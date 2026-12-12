@@ -10,6 +10,7 @@ use figment::{Figment, Metadata, Profile, Provider, Source};
 
 use crate::settings::INVALID_URL;
 use crate::sources::{self, Layer};
+use crate::validate::validate;
 use crate::{BuildProfile, ConfigError, ConfigIssue, Environment, Settings};
 
 /// The settings whose values a message must never repeat.
@@ -41,7 +42,7 @@ pub struct LoadedConfig {
 ///
 /// Returns `ConfigError` when `AXON_ENV` does not select an environment, when a file that is named
 /// or required cannot be read or parsed, and `ConfigError::Invalid` when a variable or a value is
-/// wrong. No error holds a secret value or the text of a line.
+/// wrong or the settings break a rule. No error holds a secret value or the text of a line.
 pub fn load(
     vars: &BTreeMap<String, String>,
     build: BuildProfile,
@@ -80,7 +81,7 @@ pub fn load(
         return Err(ConfigError::Invalid(issues));
     }
 
-    let settings = figment.extract_lossy().map_err(|errors| {
+    let settings: Settings = figment.extract_lossy().map_err(|errors| {
         ConfigError::Invalid(
             errors
                 .into_iter()
@@ -88,6 +89,13 @@ pub fn load(
                 .collect(),
         )
     })?;
+    let issues: Vec<ConfigIssue> = validate(&settings, environment, &mut warnings)
+        .into_iter()
+        .map(|(key, message)| broken_rule(&figment, key, message))
+        .collect();
+    if !issues.is_empty() {
+        return Err(ConfigError::Invalid(issues));
+    }
     Ok(LoadedConfig {
         environment,
         settings,
@@ -150,6 +158,22 @@ fn issue(figment: &Figment, error: &figment::Error) -> ConfigIssue {
         message: message(&key, &error.kind),
         key,
         layer,
+    }
+}
+
+/// The issue for a rule that the value at `key` breaks.
+fn broken_rule(figment: &Figment, key: &str, message: String) -> ConfigIssue {
+    let layer = figment.find_metadata(key).map_or_else(
+        || "not set".to_owned(),
+        |metadata| {
+            let path: Vec<String> = key.split('.').map(str::to_owned).collect();
+            layer_name(Some(metadata), &path)
+        },
+    );
+    ConfigIssue {
+        key: key.to_owned(),
+        layer,
+        message,
     }
 }
 

@@ -3,11 +3,10 @@
 mod environment;
 mod error;
 mod load;
+mod redact;
 mod settings;
 mod sources;
-
-// Declared with the settings that map onto `HttpOptions`; the mapping comes with validation.
-use axon_http as _;
+mod validate;
 
 pub use environment::{BuildProfile, Environment, env_from_os, process_env};
 pub use error::{ConfigError, ConfigIssue};

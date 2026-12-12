@@ -1,0 +1,190 @@
+//! The rules the merged settings must meet. Every rule runs, so one start names every fault. A
+//! message is fixed text and at most a path: it never repeats a value that could hold a secret.
+
+use secrecy::ExposeSecret;
+use url::Url;
+
+use crate::{AuthMode, ConfigPath, Environment, LogFormat, Settings};
+
+/// What is wrong: the key and the message.
+pub(crate) type Fault = (&'static str, String);
+
+/// The faults of `settings` in `environment`. What is worth a warning goes into `warnings`.
+pub(crate) fn validate(
+    settings: &Settings,
+    environment: Environment,
+    warnings: &mut Vec<String>,
+) -> Vec<Fault> {
+    let mut faults = Vec::new();
+    database(&settings.database.url, &mut faults);
+    if settings.crypto.keys.is_empty() {
+        faults.push(fault("crypto.keys", "at least one master key is required"));
+    }
+    match settings.auth.mode {
+        AuthMode::Oidc => oidc(settings, environment, &mut faults),
+        AuthMode::ApiKey => api_key(settings, &mut faults, warnings),
+    }
+    let bootstrap = &settings.auth.bootstrap;
+    if bootstrap.admin_email.is_some() && bootstrap.admin_subject.is_some() {
+        faults.push(fault(
+            "auth.bootstrap.admin_subject",
+            "admin_email and admin_subject are mutually exclusive",
+        ));
+    }
+    if !environment.is_development() {
+        deployed(settings, &mut faults);
+    }
+    files(settings, &mut faults);
+    cors(&settings.server.cors.allowed_origins, &mut faults);
+    // Several entries of one list can have the same fault.
+    faults.dedup();
+    faults
+}
+
+fn fault(key: &'static str, message: impl Into<String>) -> Fault {
+    (key, message.into())
+}
+
+fn database(url: &Url, faults: &mut Vec<Fault>) {
+    // A URL without an authority, such as `postgres:user:password@host`, hides its credentials in
+    // its path.
+    if !matches!(url.scheme(), "postgres" | "postgresql") || url.cannot_be_a_base() {
+        faults.push(fault("database.url", "must be a postgres:// URL"));
+    }
+    // `sqlx` reads `user` and `password` from the query string too.
+    let in_query = url.query_pairs().any(|(name, _)| {
+        name.eq_ignore_ascii_case("user") || name.eq_ignore_ascii_case("password")
+    });
+    if !url.username().is_empty() || url.password().is_some() || in_query {
+        faults.push(fault(
+            "database.url",
+            "must not carry credentials; set database.username and database.password",
+        ));
+    }
+}
+
+fn oidc(settings: &Settings, environment: Environment, faults: &mut Vec<Fault>) {
+    let oidc = &settings.auth.oidc;
+    match &oidc.issuer {
+        None => faults.push(fault("auth.oidc.issuer", "is required in oidc mode")),
+        Some(issuer) if issuer.scheme() != "https" && !environment.is_development() => {
+            faults.push(fault(
+                "auth.oidc.issuer",
+                "must use https outside development",
+            ));
+        }
+        Some(_) => {}
+    }
+    // The development stack's audiences and client ids are written by a task, not by hand.
+    let hint = if environment.is_development() {
+        "; run `cargo xtask zitadel-bootstrap` to write them to backend/config/local.toml"
+    } else {
+        ""
+    };
+    if oidc.audiences.is_empty() {
+        faults.push(fault(
+            "auth.oidc.audiences",
+            format!("at least one audience is required{hint}"),
+        ));
+    }
+    if [
+        &oidc.web_client_id,
+        &oidc.app_client_id,
+        &oidc.cli_client_id,
+    ]
+    .iter()
+    .all(|id| id.is_none())
+    {
+        faults.push(fault(
+            "auth.oidc.web_client_id",
+            format!(
+                "at least one of web_client_id, app_client_id and cli_client_id is required{hint}"
+            ),
+        ));
+    }
+}
+
+fn api_key(settings: &Settings, faults: &mut Vec<Fault>, warnings: &mut Vec<String>) {
+    let shaped = settings
+        .auth
+        .api_key
+        .as_ref()
+        .and_then(|key| key.expose_secret().strip_prefix("axk_"))
+        .is_some_and(|rest| rest.len() == 43 && rest.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if !shaped {
+        faults.push(fault(
+            "auth.api_key",
+            "must be axk_ followed by 43 base62 characters",
+        ));
+    }
+    if settings.auth.oidc.issuer.is_some() {
+        warnings.push("auth.oidc is ignored in api_key mode".to_owned());
+    }
+}
+
+/// The rules of `qa` and `production`.
+fn deployed(settings: &Settings, faults: &mut Vec<Fault>) {
+    let server = &settings.server;
+    for (key, url) in [
+        ("server.public_url", &server.public_url),
+        ("server.web_url", &server.web_url),
+    ] {
+        if url.is_none() {
+            faults.push(fault(key, "is required outside development"));
+        }
+    }
+    if settings.log.format == LogFormat::Pretty {
+        faults.push(fault("log.format", "pretty logs are for development only"));
+    }
+}
+
+/// The files the settings name. The TLS ones are looked at only when TLS is on, so a container
+/// that turns it off may inherit paths that do not exist inside it.
+fn files(settings: &Settings, faults: &mut Vec<Fault>) {
+    let tls = &settings.server.tls;
+    if tls.enabled {
+        for (key, path) in [
+            ("server.tls.cert_path", &tls.cert_path),
+            ("server.tls.key_path", &tls.key_path),
+        ] {
+            match path {
+                Some(path) => file(key, path, faults),
+                None => faults.push(fault(key, "is required when server.tls.enabled is true")),
+            }
+        }
+    }
+    for path in &settings.http.extra_ca_files {
+        file("http.extra_ca_files", path, faults);
+    }
+}
+
+fn file(key: &'static str, path: &ConfigPath, faults: &mut Vec<Fault>) {
+    let resolved = path.resolved();
+    // Outside a TOML file there is no directory a relative path could be relative to.
+    if !path.from_file() && !resolved.is_absolute() {
+        faults.push(fault(
+            key,
+            "must be an absolute path when set outside a TOML file",
+        ));
+    } else if !resolved.is_file() {
+        faults.push(fault(
+            key,
+            format!("names {}, which does not exist", resolved.display()),
+        ));
+    }
+}
+
+/// An origin is compared with the `Origin` header as text, so only its serialized form can match.
+fn cors(origins: &[String], faults: &mut Vec<Fault>) {
+    let is_origin = |value: &String| {
+        Url::parse(value).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https") && url.origin().ascii_serialization() == *value
+        })
+    };
+    if !origins.iter().all(is_origin) {
+        faults.push(fault(
+            "server.cors.allowed_origins",
+            "must be an origin such as https://app.example.com",
+        ));
+    }
+}

@@ -6,11 +6,14 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use axon_http::{HttpOptions, RootSource};
 use figment::value::magic::RelativePathBuf;
 use ipnet::IpNet;
 use secrecy::SecretString;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use url::Url;
+
+use crate::redact;
 
 /// What is said about a text that does not parse as a URL. It never repeats the text.
 pub(crate) const INVALID_URL: &str = "is not a valid URL";
@@ -28,6 +31,34 @@ pub struct Settings {
     pub http: HttpSettings,
     pub worker: WorkerSettings,
     pub log: LogSettings,
+}
+
+impl Settings {
+    /// The origins that may call the API from a browser: `server.cors.allowed_origins`, or the
+    /// origin of `server.web_url` when the list is empty.
+    #[must_use]
+    pub fn cors_origins(&self) -> Vec<String> {
+        let allowed = &self.server.cors.allowed_origins;
+        if !allowed.is_empty() {
+            return allowed.clone();
+        }
+        self.server
+            .web_url
+            .iter()
+            .map(Url::origin)
+            // An opaque origin serializes as `null`, which sandboxed pages send.
+            .filter(url::Origin::is_tuple)
+            .map(|origin| origin.ascii_serialization())
+            .collect()
+    }
+
+    /// The effective settings, with `"[REDACTED]"` in place of every secret, for the startup log.
+    #[must_use]
+    pub fn redacted(&self) -> serde_json::Value {
+        // Only a path that is not Unicode can fail, and the error does not repeat it.
+        serde_json::to_value(self)
+            .unwrap_or_else(|error| serde_json::Value::String(error.to_string()))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -70,9 +101,9 @@ pub struct CorsSettings {
 pub struct DatabaseSettings {
     #[serde(deserialize_with = "url")]
     pub url: Url,
-    #[serde(skip_serializing)]
+    #[serde(serialize_with = "redact::secret")]
     pub username: SecretString,
-    #[serde(skip_serializing)]
+    #[serde(serialize_with = "redact::secret")]
     pub password: SecretString,
     pub max_connections: NonZeroU32,
     #[serde(with = "humantime_serde")]
@@ -84,7 +115,7 @@ pub struct DatabaseSettings {
 pub struct AuthSettings {
     pub mode: AuthMode,
     /// The local key of `api_key` mode.
-    #[serde(skip_serializing)]
+    #[serde(serialize_with = "redact::optional_secret")]
     pub api_key: Option<SecretString>,
     #[serde(with = "humantime_serde")]
     pub principal_cache_ttl: Duration,
@@ -178,7 +209,7 @@ pub struct BootstrapSettings {
 #[serde(deny_unknown_fields)]
 pub struct CryptoSettings {
     /// The versioned envelope master keys.
-    #[serde(default, skip_serializing)]
+    #[serde(default, serialize_with = "redact::secrets")]
     pub keys: Vec<SecretString>,
 }
 
@@ -217,6 +248,29 @@ pub struct HttpSettings {
     pub user_agent: Option<String>,
     #[serde(default)]
     pub extra_ca_files: Vec<ConfigPath>,
+}
+
+impl HttpSettings {
+    /// The options of the server's outbound HTTP clients: the platform's certificate store plus
+    /// `extra_ca_files`, and `axon/<version>` as the user agent unless one is set.
+    #[must_use]
+    pub fn to_options(&self) -> HttpOptions {
+        let user_agent = self
+            .user_agent
+            .clone()
+            .unwrap_or_else(|| concat!("axon/", env!("CARGO_PKG_VERSION")).to_owned());
+        HttpOptions {
+            roots: RootSource::Native,
+            extra_ca_files: self
+                .extra_ca_files
+                .iter()
+                .map(ConfigPath::resolved)
+                .collect(),
+            connect_timeout: self.connect_timeout,
+            request_timeout: self.request_timeout,
+            user_agent,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
