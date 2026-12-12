@@ -2,8 +2,12 @@
 
 mod clock;
 mod id_generator;
+mod identity;
 mod ids;
+mod scope;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use id_generator::{IdGenerator, SequentialIdGenerator, SystemIdGenerator};
+pub use identity::*;
 pub use ids::*;
+pub use scope::OwnerScope;
