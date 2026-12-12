@@ -185,3 +185,12 @@ fn extra_ca_file_without_a_certificate_is_refused() {
     let error = HttpClient::new(&options(RootSource::Native, vec![path])).unwrap_err();
     assert!(matches!(error, BuildError::CaFileEmpty { .. }), "{error:?}");
 }
+
+#[test]
+fn the_provider_offers_post_quantum_key_exchange() {
+    let offered = crypto_provider()
+        .kx_groups
+        .iter()
+        .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768);
+    assert!(offered, "X25519MLKEM768 is not offered");
+}

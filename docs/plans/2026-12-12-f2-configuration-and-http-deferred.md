@@ -11,3 +11,9 @@
 - **Issue:** `auth.oidc.issuer` is a `Url`, which adds a trailing slash to a host-only URL: `https://axon.local:44400` reads back as `https://axon.local:44400/`. Comparing `issuer.as_str()` with a token's `iss` claim or the discovery document's `issuer` would fail. `server.public_url` and `server.web_url` get the same slash, so appending a path as text would give `//`.
 - **Why not now:** F2 only checks that these URLs are present and well formed; the comparison and the links are written with the code that uses them.
 - **Trigger:** F5 (`axon-auth`, discovery and token validation): compare normalized values and test a host-only issuer. F6 (`<public_url>/docs/oauth2-redirect.html` and invite links): build URLs with `Url::join` or normalize first.
+
+## Build `aws-lc-sys` in the server image and for mobile targets
+
+- **Issue:** `aws-lc-sys` compiles C. It builds natively on Windows without NASM, but it has not been built in the `rust:<version>-slim-trixie` builder of `server.Dockerfile`, nor for Android or iOS through the Flutter bridge, which may need CMake or NDK settings.
+- **Why not now:** neither the Dockerfile nor the bridge crate exists yet.
+- **Trigger:** 03 I6 (`server.Dockerfile`) and 04 C5 (the Rust bridge). Build for each target and add any tool the build needs to the image, `doctor` and CI.

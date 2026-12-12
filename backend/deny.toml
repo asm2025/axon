@@ -13,7 +13,7 @@ ignore = [
 ]
 
 [licenses]
-# ISC: `ring`, `rustls-webpki`, `untrusted`. BSD-3-Clause: `subtle`, `encoding_rs`.
+# ISC: `aws-lc-rs`, `rustls-webpki`, `untrusted`. BSD-3-Clause: `subtle`, `encoding_rs`.
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause"]
 confidence-threshold = 0.93
 # A permissive data license, for the root certificates `rustls-platform-verifier` uses on wasm.
@@ -30,10 +30,13 @@ allow-wildcard-paths = true
 # uses (`cargo update -p <crate> --precise <version>`), so they need no skip.
 skip = [
     { crate = "base64@0.22", reason = "`wiremock` 0.6 (test kit only) needs it; the rest of the tree is on 0.23" },
-    { crate = "getrandom@0.2", reason = "`ring` 0.17 needs it; `uuid` and `tempfile` are on 0.4" },
-    { crate = "windows-sys@0.52", reason = "`ring` 0.17 needs it; the rest of the tree is on 0.61" },
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
 ]
+
+# One TLS provider, `aws-lc-rs`: it offers post-quantum key exchange, which `rustls` no longer expects
+# of `ring`. A second provider would be built for nothing and make the process default ambiguous.
+[[bans.deny]]
+crate = "ring"
 
 # `blocking` starts a runtime of its own and `cookies` stores what a server sets; neither is ever on
 # (01). The guard test keeps them out of the manifests; this covers what the whole graph resolves.

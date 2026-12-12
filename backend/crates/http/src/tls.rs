@@ -1,4 +1,4 @@
-//! The `rustls` configuration: the `ring` provider, the chosen roots and the extra CA files.
+//! The `rustls` configuration: the `aws-lc-rs` provider, the chosen roots and the extra CA files.
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
@@ -16,13 +16,9 @@ use crate::{BuildError, HttpOptions, RootSource};
 /// A certificate of an extra CA file, with that file's path for error messages.
 type ExtraRoot<'a> = (&'a Path, CertificateDer<'static>);
 
-/// The one TLS provider of the workspace.
-#[expect(
-    deprecated,
-    reason = "ring is the chosen provider (F2); rustls deprecates it for lacking post-quantum key exchange"
-)]
+/// The one TLS provider of the workspace. It offers post-quantum key exchange (`X25519MLKEM768`).
 pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// A client configuration that trusts the roots of `options`, with no client certificate.
