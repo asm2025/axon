@@ -3,14 +3,15 @@
 use std::io;
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::testkit::{mock_server, test_client, test_options};
 use crate::{
-    ErrorClass, HttpClient, HttpError, Method, Response, StatusCode, Url, error_for_status,
+    Body, ErrorClass, HttpClient, HttpError, Method, Response, RetryPolicy, StatusCode, Url,
+    error_for_status,
 };
 
 fn url(server: &MockServer, path: &str) -> Url {
@@ -27,6 +28,40 @@ async fn mount(server: &MockServer, at: &str, response: ResponseTemplate) {
         .respond_with(response)
         .mount(server)
         .await;
+}
+
+async fn get_with_retry(client: &HttpClient, url: Url) -> Result<Response, HttpError> {
+    let request = client.request(Method::GET, url);
+    client.send_with_retry(request, &quick_policy()).await
+}
+
+/// Three attempts with delays of a few milliseconds, and `Retry-After` honored up to 5 s.
+fn quick_policy() -> RetryPolicy {
+    RetryPolicy {
+        max_attempts: 3,
+        base_delay: Duration::from_millis(1),
+        max_delay: Duration::from_secs(5),
+    }
+}
+
+async fn request_count(server: &MockServer) -> usize {
+    server.received_requests().await.unwrap().len()
+}
+
+/// A URL nothing listens on, and a client that waits long enough to see the connection refused.
+fn refused() -> (HttpClient, Url) {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    // Windows retries a refused connection for about 2 s, the connect timeout of `test_options`.
+    let mut options = test_options();
+    options.connect_timeout = Duration::from_secs(10);
+    options.request_timeout = Duration::from_secs(20);
+    let client = HttpClient::new(&options).unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+    (client, url)
 }
 
 fn redirect_to(location: &str) -> ResponseTemplate {
@@ -107,18 +142,7 @@ async fn timeout_is_transient_and_names_only_the_redacted_url() {
 
 #[tokio::test]
 async fn connection_refused_is_transient() {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    // Windows retries a refused connection for about 2 s, the connect timeout of `test_options`.
-    let mut options = test_options();
-    options.connect_timeout = Duration::from_secs(10);
-    options.request_timeout = Duration::from_secs(20);
-    let client = HttpClient::new(&options).unwrap();
-
-    let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+    let (client, url) = refused();
     let error = get(&client, url).await.unwrap_err();
     assert!(matches!(error, HttpError::Connect { .. }), "{error:?}");
     assert_eq!(error.class(), ErrorClass::Transient);
@@ -193,7 +217,7 @@ async fn same_origin_redirects_are_followed_up_to_five_hops() {
     assert_eq!(response.url().path(), "/h6");
 }
 
-/// What the subscriber of `credentials_never_reach_the_logs` writes.
+/// What the subscriber of `capture_logs` writes.
 #[derive(Clone, Default)]
 struct Logs(Arc<Mutex<Vec<u8>>>);
 
@@ -208,20 +232,41 @@ impl io::Write for Logs {
     }
 }
 
+/// The log output of this thread until it is dropped.
+struct Capture {
+    logs: Logs,
+    _guard: tracing::subscriber::DefaultGuard,
+    _second: tracing::Dispatch,
+}
+
+impl Capture {
+    fn output(&self) -> String {
+        String::from_utf8(self.logs.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
 // `set_default` covers this thread only, which the current-thread runtime runs everything on.
-#[tokio::test]
-async fn credentials_never_reach_the_logs() {
+fn capture_logs() -> Capture {
     // While only one scoped subscriber is registered, `tracing` takes a callsite's interest from the
     // thread that reaches it first, so a parallel test could switch it off. A second dispatcher makes
     // it ask every registered one.
-    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let logs = Logs::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    Capture {
+        logs,
+        _guard: tracing::subscriber::set_default(subscriber),
+        _second: second,
+    }
+}
+
+#[tokio::test]
+async fn credentials_never_reach_the_logs() {
+    let capture = capture_logs();
     let (server, client) = mock_server().await.unwrap();
     mount(&server, "/", ResponseTemplate::new(200)).await;
 
@@ -231,8 +276,186 @@ async fn credentials_never_reach_the_logs() {
         .header("x-api-key", "SENTINEL-B");
     client.send(request).await.unwrap();
 
-    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let output = capture.output();
     assert!(output.contains("http.request"), "{output}");
+    for line in output.lines().filter(|line| line.contains("http.request{")) {
+        assert_eq!(line.matches("attempt=").count(), 1, "{line}");
+    }
     assert!(output.contains("token=[REDACTED]"), "{output}");
     assert!(!output.contains("SENTINEL"), "{output}");
+}
+
+#[tokio::test]
+async fn retries_a_transient_status_then_succeeds() {
+    let capture = capture_logs();
+    let (server, client) = mock_server().await.unwrap();
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(2)
+        .mount(&server)
+        .await;
+    mount(&server, "/", ResponseTemplate::new(200)).await;
+
+    let response = get_with_retry(&client, url(&server, "/")).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 3);
+    let id = &requests[0].headers["x-request-id"];
+    for request in &requests {
+        assert_eq!(&request.headers["x-request-id"], id);
+    }
+    let output = capture.output();
+    let retries: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("WARN") && line.contains("retrying"))
+        .collect();
+    assert_eq!(retries.len(), 2, "{output}");
+    for (line, attempt) in retries.iter().zip(1..) {
+        assert!(line.contains("http.request{"), "{line}");
+        assert!(line.contains("status=503"), "{line}");
+        assert!(line.contains("delay="), "{line}");
+        assert!(
+            line.contains(&format!("retrying attempt={attempt}")),
+            "{line}"
+        );
+    }
+    let last = output
+        .lines()
+        .rfind(|line| line.contains("http.request{"))
+        .unwrap();
+    assert!(last.contains("attempt=3"), "{last}");
+}
+
+#[tokio::test]
+async fn returns_the_last_response_when_attempts_run_out() {
+    let (server, client) = mock_server().await.unwrap();
+    mount(&server, "/", ResponseTemplate::new(500)).await;
+
+    let response = get_with_retry(&client, url(&server, "/")).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(request_count(&server).await, 3);
+}
+
+#[tokio::test]
+async fn does_not_retry_a_permanent_status() {
+    let (server, client) = mock_server().await.unwrap();
+    mount(&server, "/", ResponseTemplate::new(404)).await;
+
+    let response = get_with_retry(&client, url(&server, "/")).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(request_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn honors_retry_after_on_429() {
+    let (server, client) = mock_server().await.unwrap();
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    mount(&server, "/", ResponseTemplate::new(200)).await;
+    let started = Instant::now();
+
+    let response = get_with_retry(&client, url(&server, "/")).await.unwrap();
+
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(request_count(&server).await, 2);
+}
+
+#[tokio::test]
+async fn retry_gives_up_when_retry_after_exceeds_max_delay() {
+    let tomorrow = SystemTime::now() + Duration::from_hours(24);
+    for retry_after in ["3600".to_owned(), httpdate::fmt_http_date(tomorrow)] {
+        let (server, client) = mock_server().await.unwrap();
+        let busy = ResponseTemplate::new(429).insert_header("retry-after", retry_after.as_str());
+        mount(&server, "/", busy).await;
+        let started = Instant::now();
+
+        let response = get_with_retry(&client, url(&server, "/")).await.unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(1), "{retry_after}");
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(request_count(&server).await, 1, "{retry_after}");
+    }
+}
+
+#[tokio::test]
+async fn retries_connection_errors_then_reports_them() {
+    let capture = capture_logs();
+    let (client, url) = refused();
+
+    let error = get_with_retry(&client, url).await.unwrap_err();
+
+    assert!(matches!(error, HttpError::Connect { .. }), "{error:?}");
+    let output = capture.output();
+    let retries: Vec<_> = output
+        .lines()
+        .filter(|line| line.contains("WARN") && line.contains("retrying"))
+        .collect();
+    assert_eq!(retries.len(), 2, "{output}");
+    for line in retries {
+        assert!(line.contains("class=Transient"), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn refuses_to_retry_a_non_idempotent_method() {
+    let (server, client) = mock_server().await.unwrap();
+    for refused in [Method::POST, Method::PATCH] {
+        let request = client.request(refused.clone(), url(&server, "/"));
+
+        let error = client
+            .send_with_retry(request, &quick_policy())
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, HttpError::RetryNotAllowed { method } if *method == refused),
+            "{error:?}"
+        );
+    }
+    assert_eq!(request_count(&server).await, 0);
+}
+
+#[tokio::test]
+async fn a_body_that_cannot_be_cloned_is_sent_once() {
+    let (server, client) = mock_server().await.unwrap();
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let request = client
+        .request(Method::PUT, url(&server, "/"))
+        .body(Body::wrap("streamed".to_owned()));
+
+    let response = client
+        .send_with_retry(request, &quick_policy())
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body, b"streamed");
+}
+
+#[tokio::test]
+async fn zero_max_attempts_sends_once() {
+    let (server, client) = mock_server().await.unwrap();
+    mount(&server, "/", ResponseTemplate::new(503)).await;
+    let request = client.request(Method::GET, url(&server, "/"));
+    let policy = RetryPolicy {
+        max_attempts: 0,
+        ..quick_policy()
+    };
+
+    let response = client.send_with_retry(request, &policy).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(request_count(&server).await, 1);
 }

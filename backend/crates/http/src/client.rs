@@ -66,7 +66,7 @@ impl HttpClient {
     }
 
     /// Sends a prepared request as attempt number `attempt` of the request `span` covers.
-    async fn execute(
+    pub(crate) async fn execute(
         &self,
         request: Request,
         span: &Span,
@@ -89,13 +89,13 @@ impl HttpClient {
 }
 
 /// The span one request runs in, over all its attempts.
-fn request_span(request: &Request, request_id: &str) -> Span {
+pub(crate) fn request_span(request: &Request, request_id: &str) -> Span {
     debug_span!(
         "http.request",
         method = %request.method(),
         url = %redact_url(request.url()),
         request_id = %request_id,
-        attempt = 1,
+        attempt = field::Empty,
         status = field::Empty,
     )
 }

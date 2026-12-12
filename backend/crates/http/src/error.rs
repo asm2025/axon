@@ -75,17 +75,7 @@ impl HttpError {
                 status,
                 retry_after,
                 ..
-            } => match *status {
-                StatusCode::TOO_MANY_REQUESTS => ErrorClass::RateLimited {
-                    retry_after: *retry_after,
-                },
-                StatusCode::REQUEST_TIMEOUT
-                | StatusCode::INTERNAL_SERVER_ERROR
-                | StatusCode::BAD_GATEWAY
-                | StatusCode::SERVICE_UNAVAILABLE
-                | StatusCode::GATEWAY_TIMEOUT => ErrorClass::Transient,
-                _ => ErrorClass::Permanent,
-            },
+            } => status_class(*status, *retry_after),
             Self::Request { source, .. } if source.is_request() || source.is_body() => {
                 ErrorClass::Transient
             }
@@ -108,6 +98,27 @@ impl HttpError {
     }
 }
 
+/// Whether a request answered with `status` is worth sending again.
+pub(crate) fn status_class(status: StatusCode, retry_after: Option<Duration>) -> ErrorClass {
+    match status {
+        StatusCode::TOO_MANY_REQUESTS => ErrorClass::RateLimited { retry_after },
+        StatusCode::REQUEST_TIMEOUT
+        | StatusCode::INTERNAL_SERVER_ERROR
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => ErrorClass::Transient,
+        _ => ErrorClass::Permanent,
+    }
+}
+
+/// The wait the `Retry-After` header of `response` asks for, counted from `now`.
+pub(crate) fn retry_after(response: &Response, now: SystemTime) -> Option<Duration> {
+    response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|value| parse_retry_after(value, now))
+}
+
 /// Turns a 4xx or 5xx response into `HttpError::Status`; any other response is returned as it is.
 ///
 /// # Errors
@@ -118,14 +129,10 @@ pub fn error_for_status(response: Response) -> Result<Response, HttpError> {
     if status.as_u16() < 400 {
         return Ok(response);
     }
-    let retry_after = response
-        .headers()
-        .get(RETRY_AFTER)
-        .and_then(|value| parse_retry_after(value, SystemTime::now()));
     Err(HttpError::Status {
         url: redact_url(response.url()),
         status,
-        retry_after,
+        retry_after: retry_after(&response, SystemTime::now()),
     })
 }
 
@@ -148,7 +155,7 @@ mod tests {
     use crate::header::HeaderValue;
     use crate::{Method, StatusCode, Url, redact_url};
 
-    fn status_class(status: u16, retry_after: Option<Duration>) -> ErrorClass {
+    fn class_of(status: u16, retry_after: Option<Duration>) -> ErrorClass {
         HttpError::Status {
             url: redact_url(&Url::parse("https://h.example/").unwrap()),
             status: StatusCode::from_u16(status).unwrap(),
@@ -160,22 +167,14 @@ mod tests {
     #[test]
     fn status_classes() {
         for status in [400, 401, 404, 501] {
-            assert_eq!(
-                status_class(status, None),
-                ErrorClass::Permanent,
-                "{status}"
-            );
+            assert_eq!(class_of(status, None), ErrorClass::Permanent, "{status}");
         }
         for status in [408, 500, 502, 503, 504] {
-            assert_eq!(
-                status_class(status, None),
-                ErrorClass::Transient,
-                "{status}"
-            );
+            assert_eq!(class_of(status, None), ErrorClass::Transient, "{status}");
         }
         let retry_after = Some(Duration::from_secs(7));
         assert_eq!(
-            status_class(429, retry_after),
+            class_of(429, retry_after),
             ErrorClass::RateLimited { retry_after }
         );
     }

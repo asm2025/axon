@@ -12,12 +12,14 @@ testkit = ["dep:wiremock"]
 
 [dependencies]
 httpdate.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustls-pki-types.workspace = true
 rustls-platform-verifier.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 uuid.workspace = true
 wiremock = { workspace = true, optional = true }
