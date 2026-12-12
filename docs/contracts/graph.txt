@@ -1,0 +1,144 @@
+PLAN SIZE GRAPH
+Each bar is text size (KB). Longer bar = more effort. Contract 01 has no phases (vision and architecture reference).
+Regenerate by measuring the same sections again whenever a contract or plan changes.
+
+Totals (file size, full bar = 67 KB)
+  Contract 01  ███████████████████████████████ 35 KB
+  Contract 02  ██████████████████████████████████████████ 47 KB
+  Contract 03  █████████████████████████████████ 37 KB
+  Contract 04  ████████████████████████ 27 KB
+  Plan F1      █████████████████████████████ 33 KB
+  Plan F2      ████████████████████████████████████████████████████████████ 67 KB
+  Plan F3      ████████████████████ 23 KB
+
+=== PART 1: Phase scope in the contracts (02, 03, 04) ===
+A phase entry is only a pointer ("F3: axon-crypto as specified" is 0.1 KB), so scope = the phase entry
+plus the design sections that phase builds. A section two phases share is split half and half.
+Full bar = 12.8 KB. Number in brackets = the phase entry alone.
+
+Contract 02 - Foundation
+  F1   ████████████████████████████ 6.1 KB  (0.6)
+  F2   ███████████████████████████████████████████ 9.1 KB  (0.3)
+  F3   ████████ 1.7 KB  (0.1)
+  F4   ██████████████████████████████████ 7.3 KB  (0.3)
+  F5   ████████████████████████████████████████████████████████████ 12.8 KB  (0.4)
+  F6   ███████████████████████████████████████████████████████ 11.7 KB  (1.1)
+  F7   ████████████ 2.6 KB  (0.2)
+  F8   ████████████████ 3.3 KB  (0.4)
+       Sections counted:
+       F1: 02 Crates in this contract, 02 `axon-core`, 02 `axon` (bin) and `axon-cli`, 01 Rust practices, 01 Crate dependencies
+       F2: 02 Environments and configuration, 02 `axon-config`, 02 `axon-http`
+       F3: 02 `axon-crypto`, 01 Secrets that must be backed up
+       F4: 02 `axon-data`, 01 Data model
+       F5: 02 `axon-auth`, 01 Identity and access
+       F6: 02 Process roles, 02 Worker, 02 `axon-api`, 02 `axon-server`, 02 `xtask`
+       F7: 02 `axon-client`
+       F8: 02 Testing
+
+Contract 03 - Infrastructure and tooling
+  I1   █████████████████ 3.5 KB  (0.4)
+  I2   ██████████████████████████████████ 7.3 KB  (0.4)
+  I3   ███████████████ 3.3 KB  (0.3)
+  I4   ██████████████████████ 4.7 KB  (0.5)
+  I5   █████████████████ 3.6 KB  (0.3)
+  I6   █████████████████████ 4.4 KB  (0.7)
+  I7   ████████████████████ 4.3 KB  (0.1)
+  I8   ██ 0.4 KB  (0.4)
+       Sections counted:
+       I1: 03 Repository files
+       I2: 03 Vault, 03 Rules every script keeps, 03 Shared library and tests
+       I3: 03 Files, 03 Development (half)
+       I4: 03 TLS certificate, 03 Zitadel bootstrap, 03 Development (half)
+       I5: 03 `db` details, 03 `doctor` checks
+       I6: 03 QA and production, 03 Images
+       I7: 03 CI (`.github/workflows/ci.yml`)
+       I8: phase entry only
+
+Contract 04 - Client shells
+  C1   ██████████ 2.1 KB  (0.2)
+  C2   █████████████████ 3.7 KB  (0.4)
+  C3   █████████████████ 3.7 KB  (0.3)
+  C4   ██████████████████ 3.8 KB  (0.4)
+  C5   ██████████████████████████████████ 7.3 KB  (0.3)
+  C6   ██████ 1.2 KB  (0.2)
+  C7   ██ 0.5 KB  (0.2)
+       Sections counted:
+       C1: 04 Shared artifacts
+       C2: 04 Toolchain and stack, 04 Runtime configuration and sign-in, 04 Themes and quality, 04 Tests (half)
+       C3: 04 Screens, 04 Tests (half)
+       C4: 04 CLI
+       C5: 04 Targets and layout, 04 Rust bridge, 04 Sign-in, 04 Stack and configuration, 04 Tests (half)
+       C6: 04 Screens, 04 Tests (half)
+       C7: 04 Agent guides
+
+=== PART 2: Detailed implementation plans (docs/plans), one per started phase ===
+Bar = plan file size; below it, each task. The exit gate is a task too.
+  F1   █████████████████████████████ 33 KB, 6 tasks
+  F2   ████████████████████████████████████████████████████████████ 67 KB, 7 tasks
+  F3   ████████████████████ 23 KB, 4 tasks
+
+  Per task (full bar = 19.0 KB)
+  F1 T1  █████████████████ 5.3 KB  Workspace skeleton
+  F1 T2  ██████████ 3.3 KB  `axon` binary with features and `--version`
+  F1 T3  ██████████ 3.3 KB  `Clock` and `IdGenerator`
+  F1 T4  ███████████ 3.5 KB  Id newtypes
+  F1 T5  █████████████████████ 6.6 KB  Identity enums, `Actor` and `OwnerScope`
+  F1 T6  ███████ 2.4 KB  Phase exit gate
+
+  F2 T1  █████████████████████████ 7.9 KB  `axon-http` client factory and TLS roots
+  F2 T2  █████████████████████████████ 9.2 KB  Sending: request ids, redaction, classified errors, redirect
+  F2 T3  █████████████ 4.2 KB  Opt-in retry with backoff and full jitter
+  F2 T4  ██████████ 3.3 KB  Environment selection and the process environment
+  F2 T5  ████████████████████████████████████████████████████████████ 19.0 KB  Settings tree, committed config files and the six layers
+  F2 T6  ███████████████████████ 7.2 KB  Validation, paths, the redacted dump and the HTTP options
+  F2 T7  ██████████ 3.1 KB  Phase exit gate
+
+  F3 T1  ███████████████ 4.6 KB  Master keys
+  F3 T2  ██████████████████ 5.7 KB  Seal and open
+  F3 T3  █████████ 2.9 KB  Rewrap, rotation and redaction
+  F3 T4  ████ 1.3 KB  Phase exit gate
+
+=== PART 3: Budget forecast for every phase (F1-F8, I1-I8, C1-C7) ===
+Forecast = phase scope (Part 1) x 7.4, the median plan-KB to scope-KB ratio of the phases planned so far
+(F1 5.4x, F2 7.4x, F3 13.6x; range shown as x5.4 to x13.6).
+Tasks ~ plan KB / 7.2 (the average task size so far). Floor 20 KB so a tiny scope is not read as nearly free.
+Only three Foundation phases calibrate this, so 03 and 04 forecasts are weaker: shell scripts come in bash
+and PowerShell twins with tests, and the client phases carry human sign-in checks. F8 is a review, not a build.
+Treat every estimate as +-50%, not a promise.
+█ = actual (plan already written)   ░ = estimate (range in brackets).
+Full bar = 175 KB.
+
+Contract 02 - Foundation
+  F1   ███████████ 33 KB, 6 tasks
+  F2   ███████████████████████ 67 KB, 7 tasks
+  F3   ████████ 23 KB, 4 tasks
+  F4   ░░░░░░░░░░░░░░░░░░ ~53 KB, ~7 tasks  [39-99 KB]
+  F5   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ~94 KB, ~13 tasks  [69-175 KB]
+  F6   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ~86 KB, ~12 tasks  [63-160 KB]
+  F7   ░░░░░░░ ~20 KB, ~3 tasks  [20-36 KB]
+  F8   ░░░░░░░░ ~25 KB, ~3 tasks  [20-45 KB]
+
+Contract 03 - Infrastructure and tooling
+  I1   ░░░░░░░░░ ~26 KB, ~4 tasks  [20-48 KB]
+  I2   ░░░░░░░░░░░░░░░░░░ ~53 KB, ~7 tasks  [39-99 KB]
+  I3   ░░░░░░░░ ~24 KB, ~3 tasks  [20-45 KB]
+  I4   ░░░░░░░░░░░░ ~35 KB, ~5 tasks  [25-65 KB]
+  I5   ░░░░░░░░░ ~26 KB, ~4 tasks  [20-49 KB]
+  I6   ░░░░░░░░░░░ ~33 KB, ~5 tasks  [24-61 KB]
+  I7   ░░░░░░░░░░░ ~32 KB, ~4 tasks  [23-59 KB]
+  I8   ░░░░░░░ ~20 KB, ~3 tasks  [20-20 KB]
+
+Contract 04 - Client shells
+  C1   ░░░░░░░ ~20 KB, ~3 tasks  [20-29 KB]
+  C2   ░░░░░░░░░ ~27 KB, ~4 tasks  [20-50 KB]
+  C3   ░░░░░░░░░ ~27 KB, ~4 tasks  [20-51 KB]
+  C4   ░░░░░░░░░░ ~28 KB, ~4 tasks  [21-52 KB]
+  C5   ░░░░░░░░░░░░░░░░░░ ~53 KB, ~7 tasks  [39-99 KB]
+  C6   ░░░░░░░ ~20 KB, ~3 tasks  [20-20 KB]
+  C7   ░░░░░░░ ~20 KB, ~3 tasks  [20-20 KB]
+
+Contract totals (KB, tasks, range)
+  Contract 02  ~401 KB, ~55 tasks  [333-638 KB]
+  Contract 03  ~249 KB, ~35 tasks  [192-445 KB]
+  Contract 04  ~196 KB, ~28 tasks  [160-322 KB]
+  All          ~846 KB, ~118 tasks  [685-1405 KB]
