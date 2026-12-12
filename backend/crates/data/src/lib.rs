@@ -1,8 +1,10 @@
 //! Data: the PostgreSQL pool, migrations and repositories.
 
 mod error;
+pub mod invites;
 mod page;
 mod pool;
+pub mod teams;
 pub mod user_changes;
 pub mod users;
 

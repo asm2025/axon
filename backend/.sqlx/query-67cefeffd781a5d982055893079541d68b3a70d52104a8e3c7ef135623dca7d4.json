@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.team_id FROM team_members m\n         WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (\n             SELECT 1 FROM team_members o\n             WHERE o.team_id = m.team_id AND o.role = 'owner' AND o.user_id <> m.user_id\n         )\n         ORDER BY m.team_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "67cefeffd781a5d982055893079541d68b3a70d52104a8e3c7ef135623dca7d4"
+}

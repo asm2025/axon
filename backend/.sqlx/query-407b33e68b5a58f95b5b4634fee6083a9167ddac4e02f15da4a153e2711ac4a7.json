@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.name, t.created_at, t.updated_at, m.role,\n             i.created_by AS \"invited_by?\"\n         FROM team_members m\n         JOIN teams t ON t.id = m.team_id\n         LEFT JOIN (\n             SELECT DISTINCT ON (team_id) team_id, created_by\n             FROM team_invites\n             WHERE redeemed_by = $1\n             ORDER BY team_id, redeemed_at DESC\n         ) i ON i.team_id = m.team_id\n         WHERE m.user_id = $1\n         ORDER BY t.name, t.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "invited_by?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_invites",
+            "name": "created_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "407b33e68b5a58f95b5b4634fee6083a9167ddac4e02f15da4a153e2711ac4a7"
+}

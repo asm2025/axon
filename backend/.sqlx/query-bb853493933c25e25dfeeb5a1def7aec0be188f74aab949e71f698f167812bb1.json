@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM owners WHERE id = $1 AND kind = 'team'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb853493933c25e25dfeeb5a1def7aec0be188f74aab949e71f698f167812bb1"
+}

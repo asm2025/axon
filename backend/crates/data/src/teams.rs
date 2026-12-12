@@ -1,0 +1,368 @@
+//! The teams, their `owners` rows, and their members.
+
+use axon_core::{TeamId, TeamRole, UserId, UserStatus};
+use sqlx::{PgConnection, PgTransaction};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::DataError;
+
+/// A team.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TeamRow {
+    pub id: TeamId,
+    pub name: String,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+/// A member of a team.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRow {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub status: UserStatus,
+    pub role: TeamRole,
+    pub joined_at: OffsetDateTime,
+}
+
+/// A team a user belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Membership {
+    pub team: TeamRow,
+    pub role: TeamRole,
+    /// Who created the last invite the user redeemed for this team, if any: the tombstone once
+    /// that user is deleted.
+    pub invited_by: Option<UserId>,
+}
+
+/// A team as stored.
+struct Record {
+    id: Uuid,
+    name: String,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
+}
+
+impl From<Record> for TeamRow {
+    fn from(record: Record) -> Self {
+        Self {
+            id: TeamId::from_uuid(record.id),
+            name: record.name,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
+}
+
+fn team_role(stored: &str) -> Result<TeamRole, DataError> {
+    // The parse error quotes the stored value, so it is dropped.
+    stored.parse().map_err(|_| DataError::Decode {
+        column: "team_members.role",
+    })
+}
+
+/// Inserts a team, its `owners` row, and `creator` as its owner.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database refuses the team.
+pub async fn create(
+    tx: &mut PgTransaction<'_>,
+    id: TeamId,
+    name: &str,
+    creator: UserId,
+) -> Result<TeamRow, DataError> {
+    sqlx::query!(
+        "INSERT INTO owners (id, kind) VALUES ($1, 'team')",
+        id.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
+    let record = sqlx::query_as!(
+        Record,
+        "INSERT INTO teams (id, name) VALUES ($1, $2)
+         RETURNING id, name, created_at, updated_at",
+        id.as_uuid(),
+        name
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    add_member(tx, id, creator, TeamRole::Owner).await?;
+    Ok(record.into())
+}
+
+/// The team `id`.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn get(conn: &mut PgConnection, id: TeamId) -> Result<Option<TeamRow>, DataError> {
+    let record = sqlx::query_as!(
+        Record,
+        "SELECT id, name, created_at, updated_at FROM teams WHERE id = $1",
+        id.as_uuid()
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(record.map(TeamRow::from))
+}
+
+/// Gives the team `id` another name.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database refuses the name.
+pub async fn rename(
+    conn: &mut PgConnection,
+    id: TeamId,
+    name: &str,
+) -> Result<Option<TeamRow>, DataError> {
+    let record = sqlx::query_as!(
+        Record,
+        "UPDATE teams SET name = $2, updated_at = now() WHERE id = $1
+         RETURNING id, name, created_at, updated_at",
+        id.as_uuid(),
+        name
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(record.map(TeamRow::from))
+}
+
+/// Deletes a team with its `owners` row, and so its memberships and invites. `false` when there is
+/// no such team.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database refuses.
+pub async fn delete(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataError> {
+    let done = sqlx::query!(
+        "DELETE FROM owners WHERE id = $1 AND kind = 'team'",
+        id.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Locks the team `id` until `tx` ends, waiting for whoever holds it. `false` when there is no such
+/// team. Take it before any check of how many owners the team has.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn lock(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataError> {
+    let found = sqlx::query!(
+        "SELECT id FROM teams WHERE id = $1 FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// The role of `user` in `team`, `None` when it is not a member.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked, and [`DataError::Decode`] when the role
+/// cannot be read.
+pub async fn member_role(
+    conn: &mut PgConnection,
+    team: TeamId,
+    user: UserId,
+) -> Result<Option<TeamRole>, DataError> {
+    let role = sqlx::query_scalar!(
+        "SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2",
+        team.as_uuid(),
+        user.as_uuid()
+    )
+    .fetch_optional(conn)
+    .await?;
+    role.as_deref().map(team_role).transpose()
+}
+
+/// The members of `team`, in the order they joined.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked, and [`DataError::Decode`] when a row
+/// cannot be read.
+pub async fn members(conn: &mut PgConnection, team: TeamId) -> Result<Vec<MemberRow>, DataError> {
+    let records = sqlx::query!(
+        "SELECT m.user_id, u.display_name, u.email, u.status, m.role, m.created_at
+         FROM team_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.team_id = $1
+         ORDER BY m.created_at, m.user_id",
+        team.as_uuid()
+    )
+    .fetch_all(conn)
+    .await?;
+    records
+        .into_iter()
+        .map(|record| {
+            Ok(MemberRow {
+                user_id: UserId::from_uuid(record.user_id),
+                display_name: record.display_name,
+                email: record.email,
+                status: record.status.parse().map_err(|_| DataError::Decode {
+                    column: "users.status",
+                })?,
+                role: team_role(&record.role)?,
+                joined_at: record.created_at,
+            })
+        })
+        .collect()
+}
+
+/// The teams of `user`, by name and then by id.
+///
+/// # Errors
+///
+/// As [`members`].
+pub async fn memberships(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<Vec<Membership>, DataError> {
+    // A user who left a team and came back has redeemed several invites for it.
+    let records = sqlx::query!(
+        r#"SELECT t.id, t.name, t.created_at, t.updated_at, m.role,
+             i.created_by AS "invited_by?"
+         FROM team_members m
+         JOIN teams t ON t.id = m.team_id
+         LEFT JOIN (
+             SELECT DISTINCT ON (team_id) team_id, created_by
+             FROM team_invites
+             WHERE redeemed_by = $1
+             ORDER BY team_id, redeemed_at DESC
+         ) i ON i.team_id = m.team_id
+         WHERE m.user_id = $1
+         ORDER BY t.name, t.id"#,
+        user.as_uuid()
+    )
+    .fetch_all(conn)
+    .await?;
+    records
+        .into_iter()
+        .map(|record| {
+            Ok(Membership {
+                team: TeamRow {
+                    id: TeamId::from_uuid(record.id),
+                    name: record.name,
+                    created_at: record.created_at,
+                    updated_at: record.updated_at,
+                },
+                role: team_role(&record.role)?,
+                invited_by: record.invited_by.map(UserId::from_uuid),
+            })
+        })
+        .collect()
+}
+
+/// Makes `user` a member of `team`. `false` when it already is one, whose role then stays.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database refuses, as for a missing team or user.
+pub async fn add_member(
+    conn: &mut PgConnection,
+    team: TeamId,
+    user: UserId,
+    role: TeamRole,
+) -> Result<bool, DataError> {
+    let done = sqlx::query!(
+        "INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING",
+        team.as_uuid(),
+        user.as_uuid(),
+        role.as_str()
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Sets the role of a member. `false` when `user` is not a member of `team`. Whether the team keeps
+/// an owner is for the caller to check, under [`lock`].
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database refuses.
+pub async fn set_member_role(
+    conn: &mut PgConnection,
+    team: TeamId,
+    user: UserId,
+    role: TeamRole,
+) -> Result<bool, DataError> {
+    let done = sqlx::query!(
+        "UPDATE team_members SET role = $3, updated_at = now() WHERE team_id = $1 AND user_id = $2",
+        team.as_uuid(),
+        user.as_uuid(),
+        role.as_str()
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Removes a member. `false` when `user` is not a member of `team`. Whether the team keeps an owner
+/// is for the caller to check, under [`lock`].
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database refuses.
+pub async fn remove_member(
+    conn: &mut PgConnection,
+    team: TeamId,
+    user: UserId,
+) -> Result<bool, DataError> {
+    let done = sqlx::query!(
+        "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2",
+        team.as_uuid(),
+        user.as_uuid()
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// How many owners `team` has.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn count_owners(conn: &mut PgConnection, team: TeamId) -> Result<i64, DataError> {
+    let count = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM team_members WHERE team_id = $1 AND role = 'owner'"#,
+        team.as_uuid()
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(count)
+}
+
+/// The teams whose only owner is `user`.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn sole_owned_by(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<Vec<TeamId>, DataError> {
+    let teams = sqlx::query_scalar!(
+        "SELECT m.team_id FROM team_members m
+         WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (
+             SELECT 1 FROM team_members o
+             WHERE o.team_id = m.team_id AND o.role = 'owner' AND o.user_id <> m.user_id
+         )
+         ORDER BY m.team_id",
+        user.as_uuid()
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(teams.into_iter().map(TeamId::from_uuid).collect())
+}

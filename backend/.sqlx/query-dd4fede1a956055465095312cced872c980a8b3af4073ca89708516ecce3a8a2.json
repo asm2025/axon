@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE team_invites SET revoked_at = $3\n         WHERE id = $2 AND team_id = $1\n             AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at > $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dd4fede1a956055465095312cced872c980a8b3af4073ca89708516ecce3a8a2"
+}
