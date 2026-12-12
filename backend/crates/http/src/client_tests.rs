@@ -282,15 +282,27 @@ async fn the_read_helpers_return_the_body() {
 }
 
 #[tokio::test]
-async fn a_body_that_does_not_decode_is_permanent() {
-    let reply = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nno!";
+async fn a_body_that_does_not_decode_is_permanent_and_never_quoted() {
+    // A decoder's message quotes the value it did not expect, which in a token response is a token.
+    let reply = b"HTTP/1.1 200 OK\r\ncontent-length: 15\r\n\r\n\"SENTINEL-BODY\"";
     let url = raw_server(reply, Duration::ZERO).await;
     let client = test_client().unwrap();
 
     let response = get(&client, url).await.unwrap();
     let error = read_json::<u32>(response).await.unwrap_err();
 
-    assert!(matches!(error, HttpError::Request { .. }), "{error:?}");
+    assert!(
+        matches!(
+            error,
+            HttpError::Decode {
+                line: 1,
+                column: 15,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(std::error::Error::source(&error).is_none(), "{error:?}");
     assert_eq!(error.class(), ErrorClass::Permanent);
     assert_names_only_the_redacted_url(&error);
 }

@@ -223,6 +223,7 @@ dependencies = [
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tokio",

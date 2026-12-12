@@ -20,7 +20,7 @@ disallowed-methods = [
     { path = "reqwest::RequestBuilder::send", reason = "send through axon_http::HttpClient::send (redaction, request id)" },
     { path = "reqwest::Response::text", reason = "read through axon_http::read_text, which redacts the URL of its error" },
     { path = "reqwest::Response::text_with_charset", reason = "read through axon_http::read_text, which redacts the URL of its error" },
-    { path = "reqwest::Response::json", reason = "read through axon_http::read_json, which redacts the URL of its error" },
+    { path = "reqwest::Response::json", reason = "read through axon_http::read_json, which redacts the URL and never quotes the body" },
     { path = "reqwest::Response::bytes", reason = "read through axon_http::read_bytes, which redacts the URL of its error" },
     { path = "reqwest::Response::chunk", reason = "read through axon_http::read_bytes, which redacts the URL of its error" },
     { path = "reqwest::Response::error_for_status", reason = "use axon_http::error_for_status, which redacts the URL of its error" },

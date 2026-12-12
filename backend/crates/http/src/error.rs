@@ -61,6 +61,14 @@ pub enum HttpError {
         url: RedactedUrl,
         source: reqwest::Error,
     },
+    /// The body is not the JSON expected. Only the position is kept: the decoder's own message
+    /// quotes the value it rejected.
+    #[error("the body from {url} is not the JSON expected (line {line}, column {column})")]
+    Decode {
+        url: RedactedUrl,
+        line: usize,
+        column: usize,
+    },
     #[error("invalid request")]
     InvalidRequest { source: reqwest::Error },
     #[error("{method} requests are not idempotent and are never retried")]
@@ -85,9 +93,10 @@ impl HttpError {
             {
                 ErrorClass::Transient
             }
-            Self::Request { .. } | Self::InvalidRequest { .. } | Self::RetryNotAllowed { .. } => {
-                ErrorClass::Permanent
-            }
+            Self::Request { .. }
+            | Self::Decode { .. }
+            | Self::InvalidRequest { .. }
+            | Self::RetryNotAllowed { .. } => ErrorClass::Permanent,
         }
     }
 

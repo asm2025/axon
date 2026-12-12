@@ -41,14 +41,15 @@ pub async fn read_text(response: Response) -> Result<String, HttpError> {
 ///
 /// # Errors
 ///
-/// Returns the errors of `read_bytes`, and `HttpError::Request`, classed `Permanent`, when the body
-/// is not the JSON of a `T`.
+/// Returns the errors of `read_bytes`, and `HttpError::Decode`, classed `Permanent`, when the body
+/// is not the JSON of a `T`. That error keeps only the position: the decoder's message quotes the
+/// value it rejected, which in a token response is a token.
 pub async fn read_json<T: DeserializeOwned>(response: Response) -> Result<T, HttpError> {
     let url = redact_url(response.url());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the error is mapped to one with a redacted URL"
-    )]
-    let value = response.json().await;
-    value.map_err(|error| HttpError::transport(url, error))
+    let body = read_bytes(response).await?;
+    serde_json::from_slice(&body).map_err(|error| HttpError::Decode {
+        url,
+        line: error.line(),
+        column: error.column(),
+    })
 }
