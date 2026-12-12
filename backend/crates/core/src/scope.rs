@@ -21,8 +21,9 @@ impl OwnerScope {
     }
 
     /// A team's content. Only the F6 `Scope` extractor and the services build a team scope, after
-    /// checking membership and team role; the test `tests/constructor_guard.rs` fails on a call
-    /// anywhere else outside test code.
+    /// checking membership and team role. `clippy.toml` disallows this method, so each allowed call
+    /// site carries a scoped `#[expect(clippy::disallowed_methods)]`, and `tests/constructor_guard.rs`
+    /// limits where that expect may appear.
     #[must_use]
     pub fn team(actor: Actor, team: TeamId) -> Self {
         Self {
@@ -55,6 +56,7 @@ mod tests {
     use super::*;
     use crate::{OwnerId, SequentialIdGenerator, TeamId, UserId, UserRole};
 
+    #[expect(clippy::disallowed_methods, reason = "tests build actors directly")]
     fn actor_and_team() -> (Actor, TeamId) {
         let g = SequentialIdGenerator::new();
         let actor = Actor::new(UserId::generate(&g), UserRole::Member);
@@ -71,6 +73,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests build team scopes directly"
+    )]
     fn team_scope_owner_is_team() {
         let (actor, team) = actor_and_team();
         let scope = OwnerScope::team(actor, team);

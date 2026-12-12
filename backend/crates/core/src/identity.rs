@@ -93,8 +93,10 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// Makes an actor. Only `axon-auth` builds an `Actor`, from a verified `Principal` (F5); the
-    /// test `tests/constructor_guard.rs` fails on a call anywhere else outside test code.
+    /// Makes an actor. Only `axon-auth` builds an `Actor`, from a verified `Principal` (F5).
+    /// `clippy.toml` disallows this method, so each allowed call site carries a scoped
+    /// `#[expect(clippy::disallowed_methods)]`, and `tests/constructor_guard.rs` limits where that
+    /// expect may appear.
     #[must_use]
     pub const fn new(user_id: UserId, role: UserRole) -> Self {
         Self { user_id, role }
@@ -163,6 +165,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "tests build actors directly")]
     fn actor_getters_return_constructor_values() {
         let user = UserId::generate(&SequentialIdGenerator::new());
         let actor = Actor::new(user, UserRole::Admin);
