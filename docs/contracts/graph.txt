@@ -7,9 +7,6 @@ Totals (file size, full bar = 67 KB)
   Contract 02  ██████████████████████████████████████████ 47 KB
   Contract 03  █████████████████████████████████ 37 KB
   Contract 04  ████████████████████████ 27 KB
-  Plan F1      █████████████████████████████ 33 KB
-  Plan F2      ████████████████████████████████████████████████████████████ 67 KB
-  Plan F3      ████████████████████ 23 KB
 
 === PART 1: Phase scope in the contracts (02, 03, 04) ===
 A phase entry is only a pointer ("F3: axon-crypto as specified" is 0.1 KB), so scope = the phase entry
