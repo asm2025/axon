@@ -1,5 +1,6 @@
 //! Configuration: environments, layering, secrets file and the redacted dump.
 
+mod duration;
 mod environment;
 mod error;
 mod load;

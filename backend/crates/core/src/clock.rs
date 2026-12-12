@@ -2,12 +2,12 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use time::{Duration, OffsetDateTime, UtcOffset};
 
 /// A source of the current time, so code under test never reads the system clock directly.
 pub trait Clock: Send + Sync {
     /// The current time in UTC.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> OffsetDateTime;
 }
 
 /// The real clock: reads the operating system time.
@@ -15,39 +15,39 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
     }
 }
 
 /// A clock that only moves when told to; clones share one time.
 #[derive(Clone, Debug)]
 pub struct ManualClock {
-    now: Arc<Mutex<DateTime<Utc>>>,
+    now: Arc<Mutex<OffsetDateTime>>,
 }
 
 impl ManualClock {
     /// Creates a clock that reads `start` until it is set or advanced.
     #[must_use]
-    pub fn new(start: DateTime<Utc>) -> Self {
+    pub fn new(start: OffsetDateTime) -> Self {
         Self {
-            now: Arc::new(Mutex::new(start)),
+            now: Arc::new(Mutex::new(start.to_offset(UtcOffset::UTC))),
         }
     }
 
     /// Sets the time every clone of this clock reads.
-    pub fn set(&self, now: DateTime<Utc>) {
-        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = now;
+    pub fn set(&self, now: OffsetDateTime) {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = now.to_offset(UtcOffset::UTC);
     }
 
     /// Moves the time every clone of this clock reads forward by `by`.
-    pub fn advance(&self, by: TimeDelta) {
+    pub fn advance(&self, by: Duration) {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner) += by;
     }
 }
 
 impl Clock for ManualClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> OffsetDateTime {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -55,25 +55,28 @@ impl Clock for ManualClock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+    use time::{Duration, OffsetDateTime, UtcOffset};
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 12, 10, 0, 0).unwrap()
+    /// 2026-12-12T10:00:00Z.
+    fn t0() -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_797_069_600).unwrap()
     }
 
     #[test]
     fn system_clock_returns_current_time() {
-        let skew = (SystemClock.now() - Utc::now()).abs();
-        assert!(skew < TimeDelta::seconds(5));
+        let now = SystemClock.now();
+        assert_eq!(now.offset(), UtcOffset::UTC);
+        let skew = (now - OffsetDateTime::now_utc()).abs();
+        assert!(skew < Duration::seconds(5));
     }
 
     #[test]
     fn manual_clock_starts_at_given_time_and_advances() {
         let clock = ManualClock::new(t0());
         assert_eq!(clock.now(), t0());
-        clock.advance(TimeDelta::seconds(90));
-        assert_eq!(clock.now(), t0() + TimeDelta::seconds(90));
-        let u = t0() + TimeDelta::days(3);
+        clock.advance(Duration::seconds(90));
+        assert_eq!(clock.now(), t0() + Duration::seconds(90));
+        let u = t0() + Duration::days(3);
         clock.set(u);
         assert_eq!(clock.now(), u);
     }
@@ -82,7 +85,17 @@ mod tests {
     fn manual_clock_clones_share_time() {
         let a = ManualClock::new(t0());
         let b = a.clone();
-        a.advance(TimeDelta::minutes(5));
-        assert_eq!(b.now(), t0() + TimeDelta::minutes(5));
+        a.advance(Duration::minutes(5));
+        assert_eq!(b.now(), t0() + Duration::minutes(5));
+    }
+
+    #[test]
+    fn manual_clock_reads_in_utc() {
+        let elsewhere = t0().to_offset(UtcOffset::from_hms(2, 0, 0).unwrap());
+        let clock = ManualClock::new(elsewhere);
+        assert_eq!(clock.now(), t0());
+        assert_eq!(clock.now().offset(), UtcOffset::UTC);
+        clock.set(elsewhere);
+        assert_eq!(clock.now().offset(), UtcOffset::UTC);
     }
 }

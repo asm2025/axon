@@ -5,6 +5,7 @@
 - **Issue:** `cargo deny check advisories` reports `humantime` as unmaintained (RUSTSEC-2026-0542, no vulnerability, no upgrade) because it wraps `chrono`. `humantime-serde` reads every duration setting through it; `backend/deny.toml` ignores the advisory with a reason.
 - **Why not now:** the F2 plan fixes `humantime_serde` for the duration settings, and the replacement should follow the `chrono` decision (see `2026-12-12-f1-workspace-and-core-deferred.md`), so the workspace picks one date-time library.
 - **Trigger:** F4 (date-time crate choice). Replace `humantime-serde` in `axon-config` and remove the ignore from `deny.toml`.
+- **Resolved:** F4 Task 1 (`docs/plans/2026-12-12-f4-data.md`): `axon-config`'s own `duration` serde module replaced `humantime-serde`, and `backend/deny.toml` no longer ignores RUSTSEC-2026-0542.
 
 ## Handle the URL type's trailing slash in the public and issuer URLs
 

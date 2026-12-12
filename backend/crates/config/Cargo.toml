@@ -10,7 +10,6 @@ publish.workspace = true
 axon-http.workspace = true
 dotenvy.workspace = true
 figment.workspace = true
-humantime-serde.workspace = true
 ipnet.workspace = true
 secrecy.workspace = true
 serde.workspace = true

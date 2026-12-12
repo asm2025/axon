@@ -75,7 +75,7 @@ pub struct ServerSettings {
     /// The web app's public URL.
     #[serde(default, deserialize_with = "optional_url")]
     pub web_url: Option<Url>,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub shutdown_timeout: Duration,
     pub cors: CorsSettings,
 }
@@ -105,7 +105,7 @@ pub struct DatabaseSettings {
     #[serde(serialize_with = "redact::secret")]
     pub password: SecretString,
     pub max_connections: NonZeroU32,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub acquire_timeout: Duration,
 }
 
@@ -116,7 +116,7 @@ pub struct AuthSettings {
     /// The local key of `api_key` mode.
     #[serde(serialize_with = "redact::optional_secret")]
     pub api_key: Option<SecretString>,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub principal_cache_ttl: Duration,
     pub oidc: OidcSettings,
     pub bootstrap: BootstrapSettings,
@@ -144,9 +144,9 @@ pub struct OidcSettings {
     /// The signature algorithms a token may use.
     #[serde(default)]
     pub algorithms: Vec<JwtAlgorithm>,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub leeway: Duration,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub jwks_refresh_interval: Duration,
     pub claims: ClaimNames,
     pub userinfo: UserinfoMode,
@@ -215,7 +215,7 @@ pub struct CryptoSettings {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuditSettings {
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub retention: Duration,
 }
 
@@ -240,9 +240,9 @@ pub struct RateLimit {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSettings {
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub connect_timeout: Duration,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub request_timeout: Duration,
     pub user_agent: Option<String>,
     #[serde(default)]
@@ -276,7 +276,7 @@ impl HttpSettings {
 #[serde(deny_unknown_fields)]
 pub struct WorkerSettings {
     /// The interval of the `audit_retention` task.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub audit_retention: Duration,
 }
 
