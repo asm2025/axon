@@ -3,7 +3,8 @@
 use std::error::Error;
 
 use axon_data::{DataError, TOMBSTONE_ISSUER, TOMBSTONE_USER_ID};
-use sqlx::PgPool;
+use sqlx::migrate::{Migration, MigrationType, Migrator};
+use sqlx::{PgPool, SqlSafeStr};
 
 /// A user with a membership and a token (`...01`), a team (`...02`), and an owner of each kind that
 /// has no row yet (`...03` and `...04`).
@@ -154,4 +155,55 @@ async fn a_refused_statement_shows_no_row_value(pool: PgPool) {
     );
     assert!(!format!("{error:?}").contains("leak@example.com"));
     assert!(error.source().is_none());
+}
+
+/// Every text an error gives: its own `Display` and `Debug`, and those of each `source`.
+fn everything_said(error: &dyn Error) -> Vec<String> {
+    let mut said = Vec::new();
+    let mut next = Some(error);
+    while let Some(error) = next {
+        said.push(error.to_string());
+        said.push(format!("{error:?}"));
+        next = error.source();
+    }
+    said
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_migration_shows_no_row_value(pool: PgPool) {
+    // Postgres quotes the stored value in the message of this failure.
+    let migration = Migration::new(
+        1,
+        "quotes a row".into(),
+        MigrationType::Simple,
+        "CREATE TABLE t (v text);
+         INSERT INTO t VALUES ('leak@example.com');
+         SELECT v::uuid FROM t;"
+            .into_sql_str(),
+        false,
+    );
+    let failed = Migrator::with_migrations(vec![migration])
+        .run(&pool)
+        .await
+        .unwrap_err();
+    assert!(failed.to_string().contains("leak@example.com"));
+
+    let error = DataError::from(failed);
+
+    assert!(
+        matches!(
+            error,
+            DataError::MigrationQuery {
+                version: Some(1),
+                ..
+            }
+        ),
+        "not the variant of a failed migration"
+    );
+    assert_eq!(error.to_string(), "database migration failed");
+    let said = everything_said(&error);
+    assert!(
+        said.iter().all(|text| !text.contains("leak@example.com")),
+        "{said:?}"
+    );
 }

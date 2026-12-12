@@ -69,8 +69,8 @@ pub async fn connect(settings: &DatabaseSettings) -> Result<PgPool, DataError> {
 ///
 /// # Errors
 ///
-/// [`DataError::Migrate`] when one fails, or when the database records a migration that differs
-/// from this build's.
+/// [`DataError::MigrationQuery`] when the database refuses one, and [`DataError::Migrate`] for the
+/// rest, such as a recorded migration that differs from this build's.
 pub async fn migrate(pool: &PgPool) -> Result<(), DataError> {
     crate::MIGRATOR.run(pool).await?;
     Ok(())

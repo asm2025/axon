@@ -89,18 +89,21 @@ fn unique_name(prefix: &str) -> String {
 async fn creates_a_missing_database_and_migrates_it() {
     let name = unique_name("axon_pool_");
 
-    let pool = connect(&settings_for(&name)).await.unwrap();
-    migrate(&pool).await.unwrap();
-    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let again = migrate(&pool).await;
-    pool.close().await;
+    // Nothing here panics before the database is dropped.
+    let outcome: Result<i64, Box<dyn Error>> = async {
+        let pool = connect(&settings_for(&name)).await?;
+        migrate(&pool).await?;
+        let users = sqlx::query_scalar("SELECT count(*) FROM users")
+            .fetch_one(&pool)
+            .await?;
+        migrate(&pool).await?;
+        pool.close().await;
+        Ok(users)
+    }
+    .await;
     drop_database(&name).await;
 
-    assert_eq!(users, 1, "only the tombstone user");
-    again.unwrap();
+    assert_eq!(outcome.unwrap(), 1, "only the tombstone user");
 }
 
 #[tokio::test]
@@ -108,18 +111,21 @@ async fn creates_a_database_whose_name_needs_quoting() {
     for prefix in ["axon-", "axon \"q\" "] {
         let name = unique_name(prefix);
 
-        let pool = connect(&settings_for(&name)).await.unwrap();
-        let current: String = sqlx::query_scalar("SELECT current_database()::text")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        pool.close().await;
-        let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_database WHERE datname = $1")
-            .bind(&name)
-            .fetch_one(&mut admin().await)
-            .await
-            .unwrap();
+        let outcome: Result<(String, i64), Box<dyn Error>> = async {
+            let pool = connect(&settings_for(&name)).await?;
+            let current = sqlx::query_scalar("SELECT current_database()::text")
+                .fetch_one(&pool)
+                .await?;
+            pool.close().await;
+            let listed = sqlx::query_scalar("SELECT count(*) FROM pg_database WHERE datname = $1")
+                .bind(&name)
+                .fetch_one(&mut admin().await)
+                .await?;
+            Ok((current, listed))
+        }
+        .await;
         drop_database(&name).await;
+        let (current, listed) = outcome.unwrap();
 
         assert_eq!(current, name);
         assert_eq!(listed, 1, "{name}");

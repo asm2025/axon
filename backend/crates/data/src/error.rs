@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use sqlx::migrate::MigrateError;
+
 /// A `sqlx` error that says nothing about row values. Postgres quotes them in the message and the
 /// detail of a database error (`Failing row contains (…)`, `Key (hash)=(…)`), so neither is ever
 /// shown, and the error has no `source` through which to reach them.
@@ -27,8 +29,15 @@ impl SqlError {
 impl fmt::Display for SqlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(database) = self.0.as_database_error() else {
-            // Pool, I/O and TLS errors carry no row data.
-            return fmt::Display::fmt(&self.0, f);
+            return match &self.0 {
+                // The source of a decode error can quote the stored value.
+                sqlx::Error::ColumnDecode { index, .. } => {
+                    write!(f, "cannot decode column {index}")
+                }
+                sqlx::Error::Decode(_) => f.write_str("cannot decode a value"),
+                // Pool, I/O and TLS errors carry no row data.
+                other => fmt::Display::fmt(other, f),
+            };
         };
         f.write_str("database error")?;
         if let Some(code) = self.code() {
@@ -67,9 +76,17 @@ pub enum DataError {
         #[source]
         source: SqlError,
     },
-    /// Carries errors of this crate's own migration SQL only.
+    /// The database refused a migration's SQL, or the bookkeeping around it.
     #[error("database migration failed")]
-    Migrate(#[from] sqlx::migrate::MigrateError),
+    MigrationQuery {
+        /// The migration that was running, when one was.
+        version: Option<i64>,
+        #[source]
+        source: SqlError,
+    },
+    /// Any other migration error. None made from a [`MigrateError`] holds a `sqlx` error.
+    #[error("database migration failed")]
+    Migrate(#[source] MigrateError),
     #[error("database query failed")]
     Query(#[source] SqlError),
     #[error("the database holds a value this build cannot read in {column}")]
@@ -90,6 +107,20 @@ impl DataError {
                     sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_)
                 ))
         )
+    }
+}
+
+impl From<MigrateError> for DataError {
+    fn from(error: MigrateError) -> Self {
+        let (version, error) = match error {
+            MigrateError::Execute(error) => (None, error),
+            MigrateError::ExecuteMigration(error, version) => (Some(version), error),
+            other => return Self::Migrate(other),
+        };
+        Self::MigrationQuery {
+            version,
+            source: SqlError(error),
+        }
     }
 }
 
@@ -114,5 +145,38 @@ mod tests {
         }
         assert!(!DataError::from(sqlx::Error::RowNotFound).is_unavailable());
         assert!(!DataError::NoDatabaseName.is_unavailable());
+    }
+
+    #[test]
+    fn only_a_migration_error_that_holds_a_sqlx_error_is_wrapped() {
+        assert!(matches!(
+            DataError::from(MigrateError::Execute(sqlx::Error::PoolClosed)),
+            DataError::MigrationQuery { version: None, .. }
+        ));
+        assert!(matches!(
+            DataError::from(MigrateError::VersionMismatch(1)),
+            DataError::Migrate(MigrateError::VersionMismatch(1))
+        ));
+    }
+
+    #[test]
+    fn a_decode_error_shows_no_stored_value() {
+        let quoting = || Box::from("invalid value: leak@example.com");
+        for (error, text) in [
+            (
+                sqlx::Error::ColumnDecode {
+                    index: "\"email\"".to_owned(),
+                    source: quoting(),
+                },
+                "cannot decode column \"email\"",
+            ),
+            (sqlx::Error::Decode(quoting()), "cannot decode a value"),
+        ] {
+            let error = SqlError(error);
+
+            assert_eq!(error.to_string(), text);
+            assert_eq!(format!("{error:?}"), format!("SqlError({text})"));
+            assert!(std::error::Error::source(&error).is_none());
+        }
     }
 }
