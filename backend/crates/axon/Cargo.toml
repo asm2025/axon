@@ -1,0 +1,24 @@
+[package]
+name = "axon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "axon"
+path = "src/main.rs"
+
+[features]
+default = ["server", "cli"]
+server = ["dep:axon-server"]
+cli = ["dep:axon-cli"]
+
+[dependencies]
+clap.workspace = true
+axon-server = { workspace = true, optional = true }
+axon-cli = { workspace = true, optional = true }
+
+[lints]
+workspace = true

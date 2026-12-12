@@ -1,0 +1,8 @@
+[alias]
+xtask = "run --package xtask --"
+serve = "run --package axon --no-default-features --features server -- serve"
+cli = "run --package axon --no-default-features --features cli --"
+
+[env]
+SQLX_OFFLINE = "true"
+AXON_SECRETS_FILE = { value = "../!ref/vault/development/axon.env", relative = true }
