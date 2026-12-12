@@ -55,13 +55,18 @@ async fn record_at(
     occurred_at: OffsetDateTime,
 ) -> AuditEventId {
     let id = record(pool, log, event).await;
+    happened_at(pool, id, occurred_at).await;
+    id
+}
+
+/// Makes the event `id` one that happened at `occurred_at`.
+async fn happened_at(pool: &PgPool, id: AuditEventId, occurred_at: OffsetDateTime) {
     sqlx::query("UPDATE audit_log SET occurred_at = $2 WHERE id = $1")
         .bind(id.as_uuid())
         .bind(occurred_at)
         .execute(pool)
         .await
         .unwrap();
-    id
 }
 
 async fn list(
@@ -266,6 +271,8 @@ async fn every_event_maps_to_its_columns(pool: PgPool) {
     let page = list(&pool, &AuditFilter::default(), 1, 100).await.unwrap();
 
     assert_eq!(page.total, 18);
+    // `zip` below would hide a short page.
+    assert_eq!(page.data.len(), 18);
     // The newest comes first.
     let expected: Vec<_> = events
         .into_iter()
@@ -305,6 +312,25 @@ async fn recording_in_a_rolled_back_transaction_leaves_nothing(pool: PgPool) {
     assert_eq!(inside.data[0].id, id);
     tx.rollback().await.unwrap();
     assert_eq!(found(&pool, AuditFilter::default()).await, (vec![], 0));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn events_of_one_instant_are_listed_by_id_the_later_first(pool: PgPool) {
+    let log = log();
+    let event = AuditEvent::BootstrapAdminGranted { user: user_id() };
+
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(record(&pool, &log, &event).await);
+    }
+    // Rewritten out of order, so that the table holds them in neither order of their ids.
+    for index in [2, 0, 4, 1, 3] {
+        happened_at(&pool, ids[index], at(0)).await;
+    }
+
+    assert!(ids.is_sorted_by_key(|id| id.as_uuid()));
+    ids.reverse();
+    assert_eq!(found(&pool, AuditFilter::default()).await, (ids, 5));
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

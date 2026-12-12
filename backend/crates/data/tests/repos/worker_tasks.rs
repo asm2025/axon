@@ -46,6 +46,11 @@ fn scheduled_after(row: &TaskRow) -> time::Duration {
 async fn register_is_idempotent_and_due_at_once(pool: PgPool) {
     register(&pool).await;
     register(&pool).await;
+    // The database's clock, which is the one the schedule goes by.
+    let before: OffsetDateTime = sqlx::query_scalar("SELECT now()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_tasks")
         .fetch_one(&pool)
         .await
@@ -56,8 +61,7 @@ async fn register_is_idempotent_and_due_at_once(pool: PgPool) {
 
     assert_eq!(row.name, NAME);
     assert_eq!((row.last_finished_at, row.last_outcome), (None, None));
-    let off = row.next_run_at - (OffsetDateTime::now_utc() + HOUR);
-    assert!(off.abs() < time::Duration::seconds(5), "{off}");
+    assert!(row.last_started_at.unwrap() >= before);
     assert_eq!(scheduled_after(&row), time::Duration::HOUR);
     assert_eq!(get(&pool).await, row);
 
