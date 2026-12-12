@@ -1,18 +1,22 @@
 //! The `axon_user_changed` notifications and their listener.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use axon_core::{UserId, UserRole, UserStatus};
+use axon_core::{SystemIdGenerator, UserId, UserRole, UserStatus};
 use axon_data::user_changes::{CHANNEL, UserChange, UserChanges};
 use axon_data::users::{self, Profile};
 use axon_data::{DataError, TOMBSTONE_USER_ID};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use time::OffsetDateTime;
-use tokio::net::TcpListener;
-use tokio::time::timeout;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{Instant, timeout};
 
-use crate::support;
+use crate::support::{self, set_status};
 
 async fn receive(changes: &mut UserChanges) -> Result<UserChange, DataError> {
     timeout(Duration::from_secs(5), changes.next())
@@ -23,15 +27,6 @@ async fn receive(changes: &mut UserChanges) -> Result<UserChange, DataError> {
 async fn expect_nothing(changes: &mut UserChanges) {
     let received = timeout(Duration::from_millis(500), changes.next()).await;
     assert!(received.is_err(), "received {received:?}");
-}
-
-async fn set_status(pool: &PgPool, id: UserId, status: UserStatus) {
-    let mut tx = pool.begin().await.unwrap();
-    users::set_status(&mut tx, id, status)
-        .await
-        .unwrap()
-        .unwrap();
-    tx.commit().await.unwrap();
 }
 
 /// Ends the backend of the listener of this test's database.
@@ -217,4 +212,208 @@ async fn an_abandoned_reconnection_is_still_reported(pool: PgPool) {
         receive(&mut changes).await.unwrap(),
         UserChange::Reconnected
     );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn closing_the_pool_ends_the_wait(pool: PgPool) {
+    let listening = pool_for_the_listener(&pool).await;
+    let mut changes = UserChanges::listen(&listening).await.unwrap();
+
+    // `join!` polls `next` first, so it is waiting when the pool closes.
+    let (received, closed) = tokio::join!(
+        receive(&mut changes),
+        timeout(Duration::from_secs(5), listening.close())
+    );
+
+    let error = received.unwrap_err();
+    assert!(matches!(error, DataError::Query(_)), "{error:?}");
+    closed.expect("the listener kept its connection");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn failed_reconnections_back_off_even_when_abandoned(pool: PgPool) {
+    let listening = pool_for_the_listener(&pool).await;
+    let mut changes = UserChanges::listen(&listening).await.unwrap();
+    listening.set_connect_options(
+        (*pool.connect_options())
+            .clone()
+            .database("axon_no_such_database"),
+    );
+    terminate_listener(&pool).await;
+    receive(&mut changes).await.unwrap_err();
+
+    // Each pause is twice the one before: 100 ms, 200 ms, 400 ms.
+    for pause in [80, 160, 320] {
+        let started = Instant::now();
+        receive(&mut changes).await.unwrap_err();
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(pause), "{waited:?}");
+    }
+
+    // A caller that keeps abandoning the wait still gets through the next pause, of 800 ms. Each
+    // wait is shorter than the pause and long enough for a connection attempt.
+    let retried = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(outcome) = timeout(Duration::from_millis(500), changes.next()).await {
+                break outcome;
+            }
+        }
+    })
+    .await
+    .expect("an abandoned pause starts over");
+    retried.unwrap_err();
+}
+
+/// A TCP proxy to the test server that can stop forwarding what its open connections carry
+/// without closing them, which is how a half-open connection looks from this end. Connections
+/// opened afterwards are forwarded again.
+struct Proxy {
+    port: u16,
+    opened: Arc<AtomicUsize>,
+    /// The connections numbered up to this one forward nothing.
+    frozen: Arc<AtomicUsize>,
+}
+
+impl Proxy {
+    async fn to(server: &PgConnectOptions) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = (server.get_host().to_owned(), server.get_port());
+        let opened = Arc::new(AtomicUsize::new(0));
+        let frozen = Arc::new(AtomicUsize::new(0));
+        let (count, stop) = (Arc::clone(&opened), Arc::clone(&frozen));
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let number = count.fetch_add(1, Ordering::SeqCst) + 1;
+                let target = TcpStream::connect((server.0.as_str(), server.1))
+                    .await
+                    .unwrap();
+                let (from_client, to_client) = client.into_split();
+                let (from_server, to_server) = target.into_split();
+                tokio::spawn(forward(from_client, to_server, number, Arc::clone(&stop)));
+                tokio::spawn(forward(from_server, to_client, number, Arc::clone(&stop)));
+            }
+        });
+        Self {
+            port,
+            opened,
+            frozen,
+        }
+    }
+
+    fn freeze_open_connections(&self) {
+        self.frozen
+            .store(self.opened.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+}
+
+async fn forward(
+    mut from: OwnedReadHalf,
+    mut to: OwnedWriteHalf,
+    number: usize,
+    frozen: Arc<AtomicUsize>,
+) {
+    let mut bytes = [0; 8192];
+    while let Ok(read @ 1..) = from.read(&mut bytes).await {
+        if number <= frozen.load(Ordering::SeqCst) {
+            // Both halves stay open, and nothing more passes.
+            std::future::pending::<()>().await;
+        }
+        if to.write_all(&bytes[..read]).await.is_err() {
+            break;
+        }
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_connection_that_stops_answering_is_replaced(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let options = pool.connect_options();
+    let proxy = Proxy::to(&options).await;
+    let listening = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*options).clone().host("127.0.0.1").port(proxy.port))
+        .await
+        .unwrap();
+    let mut changes = UserChanges::listen(&listening)
+        .await
+        .unwrap()
+        .with_probe(Duration::from_millis(200), Duration::from_secs(2));
+    set_status(&pool, ada.id, UserStatus::Disabled).await;
+    assert_eq!(
+        receive(&mut changes).await.unwrap(),
+        UserChange::Changed(ada.id)
+    );
+
+    proxy.freeze_open_connections();
+    // Lost with the connection.
+    set_status(&pool, ada.id, UserStatus::Active).await;
+    assert_eq!(
+        receive(&mut changes).await.unwrap(),
+        UserChange::Reconnected
+    );
+    set_status(&pool, ada.id, UserStatus::Disabled).await;
+    assert_eq!(
+        receive(&mut changes).await.unwrap(),
+        UserChange::Changed(ada.id)
+    );
+
+    // The connection that stopped answering keeps no slot of the pool.
+    drop(changes);
+    timeout(Duration::from_secs(5), listening.close())
+        .await
+        .expect("the pool cannot close");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_silent_listener_is_probed_and_stays(pool: PgPool) {
+    let mut changes = UserChanges::listen(&pool)
+        .await
+        .unwrap()
+        .with_probe(Duration::from_millis(100), Duration::from_secs(5));
+
+    expect_nothing(&mut changes).await;
+
+    let probed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND query LIKE 'SELECT 1 AS%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(probed, 1, "the listener sent no probe");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn changes_that_arrive_during_probes_are_not_lost(pool: PgPool) {
+    // Probes without pause, so that notifications arrive while one is under way.
+    let mut changes = UserChanges::listen(&pool)
+        .await
+        .unwrap()
+        .with_probe(Duration::ZERO, Duration::from_secs(5));
+    let sent: Vec<UserId> = (0..200)
+        .map(|_| UserId::generate(&SystemIdGenerator))
+        .collect();
+
+    let send = async {
+        for id in &sent {
+            sqlx::query("SELECT pg_notify($1, $2)")
+                .bind(CHANNEL)
+                .bind(id.to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let hear = async {
+        let mut heard = Vec::new();
+        while heard.len() < sent.len() {
+            heard.push(receive(&mut changes).await.unwrap());
+        }
+        heard
+    };
+    let ((), heard) = tokio::join!(send, hear);
+
+    let expected: Vec<UserChange> = sent.iter().copied().map(UserChange::Changed).collect();
+    assert_eq!(heard, expected);
 }

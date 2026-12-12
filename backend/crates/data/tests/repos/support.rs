@@ -37,6 +37,14 @@ pub async fn user(pool: &PgPool, name: &str, role: UserRole, status: UserStatus)
     insert(pool, &new_user(name, role, status)).await
 }
 
+/// Sets the status of the user `id` and commits.
+pub async fn set_status(pool: &PgPool, id: UserId, status: UserStatus) -> Option<UserRow> {
+    let mut tx = pool.begin().await.unwrap();
+    let row = users::set_status(&mut tx, id, status).await.unwrap();
+    tx.commit().await.unwrap();
+    row
+}
+
 /// The local admin of `api_key` mode, committed.
 pub async fn local_admin(pool: &PgPool) -> UserRow {
     let mut tx = pool.begin().await.unwrap();

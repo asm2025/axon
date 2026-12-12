@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::support;
+use crate::support::{self, set_status};
 
 fn id() -> UserId {
     UserId::generate(&SystemIdGenerator)
@@ -39,13 +39,6 @@ async fn list(
 async fn get(pool: &PgPool, id: UserId) -> Option<UserRow> {
     let mut connection = pool.acquire().await.unwrap();
     users::get(&mut connection, id).await.unwrap()
-}
-
-async fn set_status(pool: &PgPool, id: UserId, status: UserStatus) -> Option<UserRow> {
-    let mut tx = pool.begin().await.unwrap();
-    let row = users::set_status(&mut tx, id, status).await.unwrap();
-    tx.commit().await.unwrap();
-    row
 }
 
 async fn set_role(pool: &PgPool, id: UserId, role: UserRole) -> Option<UserRow> {
@@ -291,11 +284,8 @@ async fn count_active_admins_skips_hidden_users(pool: PgPool) {
     support::user(&pool, "cat", UserRole::Member, UserStatus::Active).await;
     support::local_admin(&pool).await;
     // The tombstone is never counted, whatever its row says.
-    sqlx::query("UPDATE users SET role = 'admin', status = 'active' WHERE id = $1")
-        .bind(TOMBSTONE_USER_ID.as_uuid())
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_role(&pool, TOMBSTONE_USER_ID, UserRole::Admin).await;
+    set_status(&pool, TOMBSTONE_USER_ID, UserStatus::Active).await;
     let mut connection = pool.acquire().await.unwrap();
 
     let without = users::count_active_admins(&mut connection, false).await;
