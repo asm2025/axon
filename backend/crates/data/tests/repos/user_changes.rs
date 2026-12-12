@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, timeout};
 
 use crate::support::{self, set_status};
@@ -273,6 +274,8 @@ struct Proxy {
     opened: Arc<AtomicUsize>,
     /// The connections numbered up to this one forward nothing.
     frozen: Arc<AtomicUsize>,
+    /// Accepts connections, and owns the tasks that forward them.
+    accepting: JoinHandle<()>,
 }
 
 impl Proxy {
@@ -283,7 +286,8 @@ impl Proxy {
         let opened = Arc::new(AtomicUsize::new(0));
         let frozen = Arc::new(AtomicUsize::new(0));
         let (count, stop) = (Arc::clone(&opened), Arc::clone(&frozen));
-        tokio::spawn(async move {
+        let accepting = tokio::spawn(async move {
+            let mut forwarding = JoinSet::new();
             while let Ok((client, _)) = listener.accept().await {
                 let number = count.fetch_add(1, Ordering::SeqCst) + 1;
                 let target = TcpStream::connect((server.0.as_str(), server.1))
@@ -291,15 +295,24 @@ impl Proxy {
                     .unwrap();
                 let (from_client, to_client) = client.into_split();
                 let (from_server, to_server) = target.into_split();
-                tokio::spawn(forward(from_client, to_server, number, Arc::clone(&stop)));
-                tokio::spawn(forward(from_server, to_client, number, Arc::clone(&stop)));
+                forwarding.spawn(forward(from_client, to_server, number, Arc::clone(&stop)));
+                forwarding.spawn(forward(from_server, to_client, number, Arc::clone(&stop)));
             }
         });
         Self {
             port,
             opened,
             frozen,
+            accepting,
         }
+    }
+
+    /// Closes every connection. The server holds the database of the test open for those that
+    /// forward nothing, so it could not be dropped.
+    async fn close(self) {
+        self.accepting.abort();
+        // Cancelled, as asked.
+        drop(self.accepting.await);
     }
 
     fn freeze_open_connections(&self) {
@@ -364,6 +377,7 @@ async fn a_connection_that_stops_answering_is_replaced(pool: PgPool) {
     timeout(Duration::from_secs(5), listening.close())
         .await
         .expect("the pool cannot close");
+    proxy.close().await;
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
