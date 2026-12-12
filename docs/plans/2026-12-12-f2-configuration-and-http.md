@@ -110,7 +110,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `crates/http/Cargo.toml` names neither `"blocking"` nor `"cookies"` on any line, because a member's `features` add to the workspace entry's.
   Its module doc says so.
 
-- [ ] **Step 1: Write the failing tests in `src/tls_tests.rs`** (declared in `lib.rs` as `#[cfg(test)] mod tls_tests;`)
+- [x] **Step 1: Write the failing tests in `src/tls_tests.rs`** (declared in `lib.rs` as `#[cfg(test)] mod tls_tests;`)
 
   A helper generates, with `rcgen`, a CA and a leaf certificate for `localhost` (SANs `DNS:localhost`, `IP:127.0.0.1`, `extended_key_usages = [ExtendedKeyUsagePurpose::ServerAuth]`, valid from one day ago to 30 days ahead, since macOS's verifier refuses a server certificate without `serverAuth` or valid for more than 825 days, and rcgen's defaults have neither) signed by it, writes the CA PEM into a `tempfile::TempDir`, and serves the leaf with `tokio-rustls` on `127.0.0.1:0`, answering each connection with `HTTP/1.1 200 OK`, `content-length: 2`, body `ok`. Requests go to `https://localhost:<port>/` through `client.request(Method::GET, url).send()` (the raw `reqwest` send; Task 2 adds `HttpClient::send`).
 
@@ -122,19 +122,19 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 
   And in `constructor_guard.rs`, extend the existing guard self-tests: `crates/http/src/client.rs` may carry the expect while `crates/http/src/tls.rs` may not; a `crates/data/Cargo.toml` is reported for each of `reqwest.workspace = true`, `[dependencies.reqwest]` and `http = { package = "reqwest", version = "0.13" }`; a workspace manifest whose `reqwest` entry lacks `default-features = false` or names `blocking` is reported; a `crates/http/Cargo.toml` with `reqwest = { workspace = true, features = ["blocking"] }` is reported, and one with `reqwest.workspace = true` is not.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
   Run: `cargo test -p axon-http` and `cargo test -p axon-core --test constructor_guard`
   Expected: `axon-http` fails to compile (types not defined); the new guard cases fail.
 
-- [ ] **Step 3: Implement `options.rs`, `tls.rs`, `client.rs` and the guard rules per the Interfaces block**
+- [x] **Step 3: Implement `options.rs`, `tls.rs`, `client.rs` and the guard rules per the Interfaces block**
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `cargo test -p axon-http`, `cargo test -p axon-core --test constructor_guard`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo deny check`, `cargo tree -i aws-lc-rs`; then plant all four calls in `crates/http/src/tls.rs` (`reqwest::Client::new()`, `reqwest::Client::builder()`, `reqwest::ClientBuilder::new()`, `reqwest::get("http://x")`), run `cargo clippy -p axon-http -- -D warnings 2>&1`, and revert.
   Expected: 5 TLS tests and every guard test pass; no warnings; `cargo deny` exits 0; the `aws-lc-rs` tree is empty ("did not match any packages"); clippy reports `disallowed_methods` on each of the four planted lines, and neither run prints `does not refer to a reachable function` (an unresolved path is only a warning, as F1 found with `axon_core::Actor::new`). If a path does not resolve, name it by the path clippy resolves (for example `reqwest::async_impl::client::Client::new`) and update `REQWEST_DISALLOWED` to match.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
   ```bash
   git add backend/Cargo.toml backend/Cargo.lock backend/clippy.toml backend/deny.toml backend/crates/http backend/crates/core/tests/constructor_guard.rs
@@ -160,8 +160,10 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
     - `Request { url, source }`, `"request to {url} failed"`: `Transient` when `source.is_request() || source.is_body()`, else `Permanent`.
     - `InvalidRequest { source }`, `"invalid request"`: `Permanent`.
     - `RetryNotAllowed { method: Method }`, `"{method} requests are not idempotent and are never retried"`: `Permanent` (Task 3 returns it).
+    - `Decode { url, line: usize, column: usize }`, `"the body from {url} is not the JSON expected (line {line}, column {column})"`: `Permanent`. Added by the branch review: it keeps no source, because `serde_json`'s message quotes the value it rejected.
     Every stored `reqwest::Error` is passed through `without_url()` first, because its `Display` would print the unredacted URL. `#[must_use] pub fn class(&self) -> ErrorClass`.
   - `pub fn error_for_status(response: Response) -> Result<Response, HttpError>`: `Ok` for 1xx to 3xx, otherwise `HttpError::Status` with `retry_after` from the `Retry-After` header.
+  - `body.rs` (added by the branch review): `pub async fn read_bytes`, `read_text` and `read_json<T: DeserializeOwned>`, each taking a `Response`; their errors carry the redacted URL, and `read_json` decodes the bytes itself and fails with `Decode`. `clippy.toml` disallows `reqwest`'s own senders, body readers and `error_for_status` outside `axon-http`'s marked call sites.
   - `pub(crate) fn parse_retry_after(value: &HeaderValue, now: SystemTime) -> Option<Duration>`: non-negative integer seconds, or an HTTP date (`httpdate`) giving the time until then (`Duration::ZERO` when past); anything else `None`.
   - `HttpClient::send(&self, request: RequestBuilder) -> Result<Response, HttpError>`: builds the request (a build error is `InvalidRequest`), prepares it, opens the request span, sends it once through `execute`, and returns any HTTP status as `Ok`; callers that want status errors call `error_for_status`.
   - `async fn execute(&self, request: Request, span: &Span, attempt: u32) -> Result<Response, HttpError>` (private): records `attempt` on the span, runs `reqwest::Client::execute` inside it, records `status`, emits the `debug!` below, and maps transport errors in this order: `is_timeout()` to `Timeout`, `is_connect()` to `Connect`, otherwise `Request`. `send` and Task 3's `send_with_retry` both call it, so a retried request keeps one span and one request id.
@@ -170,7 +172,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `redirect.rs`: `pub(crate) fn same_origin_policy() -> reqwest::redirect::Policy` (`Policy::custom`): follow while the next URL has the scheme, host and port (`port_or_known_default`) of the first URL in `attempt.previous()` and `attempt.previous().len() <= 5` (the list starts with the original URL, so its length is the number of redirects followed plus one; `reqwest`'s own `Policy::limited` counts the same way); otherwise `attempt.stop()`, which returns the 3xx response to the caller. Task 1's factory sets it.
   - `testkit.rs` (`#[cfg(any(test, feature = "testkit"))] pub mod testkit`): `#[must_use] pub fn test_options() -> HttpOptions` (`Native`, connect 2 s, request 5 s, user agent `axon-test`), `pub fn test_client() -> Result<HttpClient, BuildError>`, and `pub async fn mock_server() -> Result<(wiremock::MockServer, HttpClient), BuildError>`. They return `Result` because the `testkit` feature compiles them outside `cfg(test)`, where `allow-expect-in-tests` does not apply and `expect_used`, `unwrap_used` and `panic` stay denied (`cargo clippy --all-features` checks that build). Tests call them with `.unwrap()`. F5's test issuer and F7's client tests build on it.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   Unit tests in `redact.rs` and `error.rs`:
   - `redact_url_hides_credentials_and_token_parameters`: `https://user:pw@h.example/p?access_token=a&Key=b&page=2#frag` gives exactly `https://[REDACTED]@h.example/p?access_token=[REDACTED]&Key=[REDACTED]&page=2`; a URL without userinfo or query is unchanged.
@@ -188,19 +190,19 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `same_origin_redirects_are_followed_up_to_five_hops`: `/r1` to `/r2` to `/ok` ends in 200; a chain of six redirects ends in the sixth 302.
   - `credentials_never_reach_the_logs`: under a `tracing_subscriber::fmt` subscriber at `TRACE` for every target, writing into a shared buffer (`tracing::subscriber::set_default` on a current-thread runtime), a request with `Authorization: Bearer SENTINEL-A`, `x-api-key: SENTINEL-B` and `?token=SENTINEL-C` leaves output that contains `http.request` and `token=[REDACTED]` and none of the sentinels.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
   Run: `cargo test -p axon-http`
   Expected: FAIL to compile (`send`, `HttpError`, `redact_url`, `testkit` not defined).
 
-- [ ] **Step 3: Implement `redact.rs`, `error.rs`, `redirect.rs`, `testkit.rs` and `HttpClient::send` per the Interfaces block**
+- [x] **Step 3: Implement `redact.rs`, `error.rs`, `redirect.rs`, `testkit.rs` and `HttpClient::send` per the Interfaces block**
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `cargo test -p axon-http`, `cargo clippy -p axon-http --all-targets --all-features -- -D warnings`, `cargo deny check`
   Expected: all tests pass; no warnings; `cargo deny` exits 0.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
   ```bash
   git add backend/Cargo.toml backend/Cargo.lock backend/deny.toml backend/crates/http
@@ -226,7 +228,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `pub(crate) fn backoff_cap(policy: &RetryPolicy, attempt: u32) -> Duration`: `min(max_delay, base_delay * 2^(attempt - 1))`, saturating, for `attempt >= 1`.
   - `pub(crate) fn full_jitter(cap: Duration) -> Duration`: uniform in `[0, cap]` from `rand::random_range` over nanoseconds.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   Unit tests in `retry.rs`:
   - `backoff_cap_doubles_and_saturates`: with 100 ms and 1 s, attempts 1 to 5 give 100, 200, 400, 800 and 1000 ms; attempt 200 gives 1 s without panicking.
@@ -241,19 +243,19 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `retries_connection_errors_then_reports_them`: a refused port gives `HttpError::Connect` after the attempts.
   - `refuses_to_retry_a_non_idempotent_method`: `POST` gives `RetryNotAllowed` and the server received no request.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
   Run: `cargo test -p axon-http`
   Expected: FAIL to compile (`RetryPolicy`, `send_with_retry` not defined).
 
-- [ ] **Step 3: Implement `retry.rs` per the Interfaces block**
+- [x] **Step 3: Implement `retry.rs` per the Interfaces block**
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `cargo test -p axon-http`, `cargo clippy -p axon-http --all-targets --all-features -- -D warnings`, `cargo deny check`
   Expected: all tests pass; no warnings; `cargo deny` exits 0.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
   ```bash
   git add backend/Cargo.toml backend/Cargo.lock backend/deny.toml backend/crates/http
@@ -275,25 +277,25 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError>`: `env_from_os(std::env::vars_os())`; the only function of the crate that reads the process environment.
   - `error.rs`: `#[derive(Debug, thiserror::Error)] pub enum ConfigError`, starting with `InvalidEnvironment { value: String }` (`"AXON_ENV must be development, qa or production, not {value:?}"`), `EnvironmentRequired` (`"AXON_ENV is required in a release build: development, qa or production"`) and `NonUnicode { variable: String }` (`"environment variable {variable} is not valid Unicode"`). Tasks 5 and 6 add variants.
 
-- [ ] **Step 1: Write the failing tests** (`#[cfg(test)] mod tests` in `environment.rs`)
+- [x] **Step 1: Write the failing tests** (`#[cfg(test)] mod tests` in `environment.rs`)
 
   - `environment_parses_exact_names`: the three names parse; `"Production"`, `"prod"` and `" qa"` give `InvalidEnvironment` with that value.
   - `unset_environment_defaults_to_development_only_in_debug_builds`: `None` and `Some("")` give `Development` with `Debug` and `EnvironmentRequired` with `Release`.
   - `non_unicode_values_fail_only_under_the_axon_prefix`: build a non-Unicode `OsString` per platform (`OsString::from_wide(&[0xD800])` under `cfg(windows)`, `OsString::from_vec(vec![0xff])` under `cfg(unix)`); as the value of `AXON__LOG__LEVEL` it gives `NonUnicode { variable: "AXON__LOG__LEVEL" }`, as the value of `PATHEXT_TEST` it is skipped and the other pairs are kept.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
   Run: `cargo test -p axon-config`
   Expected: FAIL to compile.
 
-- [ ] **Step 3: Implement `environment.rs` and `error.rs` per the Interfaces block**
+- [x] **Step 3: Implement `environment.rs` and `error.rs` per the Interfaces block**
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `cargo test -p axon-config`, `cargo clippy -p axon-config --all-targets -- -D warnings`
   Expected: 3 tests pass; no warnings.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
   ```bash
   git add backend/crates/config backend/Cargo.lock
@@ -376,7 +378,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `development.toml`: binds `127.0.0.1:44410` and `127.0.0.1:44411`; `tls` enabled with `cert_path = "../../docker/shared/nginx/certs/axon.local.crt"` and `key_path = "../../docker/shared/nginx/certs/axon.local.key"`; `public_url = "https://axon.local:44410"`, `web_url = "https://axon.local:44415"`; `database.url = "postgres://localhost:5433/axon"`; `auth.oidc.issuer = "https://axon.local:44400"`; `http.extra_ca_files = ["../../docker/shared/nginx/certs/axon-dev-ca.crt"]`; `log` `format = "pretty"`, `level = "debug"`. Audiences, client ids and `auth.bootstrap.admin_email` come from `local.toml` (`cargo xtask zitadel-bootstrap`, 03); no `auth.bootstrap` key is committed, so a developer can choose `admin_subject` instead.
   - `qa.toml` and `production.toml`: binds `0.0.0.0:8080` and `0.0.0.0:8081` (inside the container; compose publishes on loopback, 03); everything else from the deployment's variables. Each file opens with a comment naming what the deployment must set.
 
-- [ ] **Step 1: Write the failing tests in `tests/load.rs`**
+- [x] **Step 1: Write the failing tests in `tests/load.rs`**
 
   Helpers: a temp config dir holding copies of the committed files (read from `concat!(env!("CARGO_MANIFEST_DIR"), "/../../config")`) plus files a test adds, and `fn base_vars(dir) -> BTreeMap` with `AXON_CONFIG_DIR`, `AXON_ENV=development`, `AXON__DATABASE__USERNAME`, `AXON__DATABASE__PASSWORD`, `AXON__CRYPTO__KEYS`, `AXON__SERVER__TLS__ENABLED=false`, `AXON__HTTP__EXTRA_CA_FILES=` (empty), `AXON__AUTH__OIDC__AUDIENCES` and `AXON__AUTH__OIDC__WEB_CLIENT_ID`, enough to pass Task 6's validation too. All calls pass `BuildProfile::Debug`.
 
@@ -396,19 +398,19 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `unparsable_url_never_echoes_its_text`: `AXON__DATABASE__URL=postgres://u:pw-SENTINEL/x@h/db` (the port does not parse) gives an issue with key `database.url`, a layer containing `AXON__DATABASE__URL` and message `is not a valid URL`; neither the error's `Display` nor its `Debug` contains `pw-SENTINEL`.
   - `wrong_type_secret_never_echoes_it`: `[database] password = 987654321` in `local.toml` gives an issue with key `database.password`, a layer containing `local.toml` and a message starting `invalid type`; neither `Display` nor `Debug` contains `987654321`.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
   Run: `cargo test -p axon-config --test load`
   Expected: FAIL to compile (`load`, `Settings` not defined).
 
-- [ ] **Step 3: Implement `settings.rs`, `sources.rs` and `load.rs`, write the four TOML files, and make the contract 02 and 03 edits listed under Files**
+- [x] **Step 3: Implement `settings.rs`, `sources.rs` and `load.rs`, write the four TOML files, and make the contract 02 and 03 edits listed under Files**
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `cargo test -p axon-config`, `cargo clippy -p axon-config --all-targets -- -D warnings`, `cargo deny check`
   Expected: all tests pass; no warnings; `cargo deny` exits 0.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
   ```bash
   git add backend/Cargo.toml backend/Cargo.lock backend/deny.toml backend/config backend/crates/config "docs/contracts/02. Foundation.md" "docs/contracts/03. Infrastructure and tooling.md"
@@ -440,7 +442,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `impl Settings { #[must_use] pub fn redacted(&self) -> serde_json::Value }`: the serialized settings, where `redact.rs`'s serializers write each secret (`database.username`, `database.password`, `auth.api_key`, every `crypto.keys` entry) as `"[REDACTED]"` and an absent optional secret as `null`. Replaces Task 5's `skip_serializing`.
   - `impl HttpSettings { #[must_use] pub fn to_options(&self) -> axon_http::HttpOptions }`: `RootSource::Native`, the two timeouts, `user_agent` or `concat!("axon/", env!("CARGO_PKG_VERSION"))`, and the resolved `extra_ca_files`.
 
-- [ ] **Step 1: Write the failing tests in `tests/validate.rs`** (Task 5's helpers, moved into `tests/common/mod.rs`)
+- [x] **Step 1: Write the failing tests in `tests/validate.rs`** (Task 5's helpers, moved into `tests/common/mod.rs`)
 
   - `database_url_with_credentials_is_refused_without_echoing_them`: `postgres://u:pw-SENTINEL@h/db` gives an issue for `database.url` with the credentials message; the error's `Display` contains neither `pw-SENTINEL` nor `u:`; `mysql://h/db` gives the scheme message.
   - `oidc_mode_requires_issuer_audience_and_client`: each missing piece gives its issue. The missing issuer is checked in qa, whose committed file sets none (in development `development.toml` sets it and an empty variable cannot clear it); the missing audience and client are checked in development by leaving their variables out of `base_vars`, and those messages contain `cargo xtask zitadel-bootstrap`. An `http://` issuer is refused in qa and accepted in development.
@@ -457,19 +459,19 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `redacted_dump_and_debug_hide_every_secret`: with sentinels as database username and password, two `crypto.keys` and an `api_key`, `redacted().to_string()` contains `[REDACTED]` and no sentinel, and `format!("{settings:?}")` contains no sentinel.
   - `http_settings_map_to_options`: `to_options()` gives `Native`, the configured timeouts, `concat!("axon/", env!("CARGO_PKG_VERSION"))` without a `user_agent` (not a hard-coded version), and resolved CA paths.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
   Run: `cargo test -p axon-config --test validate`
   Expected: FAIL to compile (`redacted`, `cors_origins`, `to_options` not defined).
 
-- [ ] **Step 3: Implement `validate.rs`, `redact.rs` and the `Settings` and `HttpSettings` methods; call validation from `load`**
+- [x] **Step 3: Implement `validate.rs`, `redact.rs` and the `Settings` and `HttpSettings` methods; call validation from `load`**
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `cargo test -p axon-config`, `cargo clippy -p axon-config --all-targets -- -D warnings`
   Expected: all tests pass (Task 5's included); no warnings.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
   ```bash
   git add backend/crates/config
@@ -480,7 +482,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 
 **Files:** none new; fixes go to the files they concern.
 
-- [ ] **Step 1: Run the F2 exit checks in `backend/`**
+- [x] **Step 1: Run the F2 exit checks in `backend/`**
 
   ```bash
   cargo build --workspace
@@ -495,7 +497,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 
   Expected: every command exits 0; `cargo build --workspace` prints no warning. The workspace test suite is not rerun: F2 changes only these two crates and the guard, and `axon`, the only crate with tests that links them, gains no code.
 
-- [ ] **Step 2: Check the dependency tree**
+- [x] **Step 2: Check the dependency tree**
 
   ```bash
   cargo tree --workspace -e features -i reqwest
@@ -505,14 +507,16 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 
   Expected: no `reqwest feature "blocking"` or `"cookies"` line; `reqwest` has `axon-http` as its only workspace dependent; the last two report no matching package.
 
-- [ ] **Step 3: Check the working tree**
+- [x] **Step 3: Check the working tree**
 
   Run: `git status --short` from the repository root.
   Expected: clean; `backend/config/local.toml` does not exist in the repository (it is git-ignored).
 
-- [ ] **Step 4: Fix every issue found, then commit any fixes**
+- [x] **Step 4: Fix every issue found, then commit any fixes**
 
   Every issue found in this phase, minor ones included, is fixed here. Only an issue that cannot be fixed inside F2 goes to `docs/plans/2026-12-12-f2-configuration-and-http-deferred.md` (issue, why not now, trigger). F2 has no human checks, so no `-verification.md` is expected.
+
+  Outcome: the branch review found raw `reqwest` paths that skipped redaction (`RequestBuilder::send`, `Client::execute`, the body readers and `error_for_status`), now disallowed in `clippy.toml` with `read_bytes`, `read_text` and `read_json` in their place (Task 2); `read_json` errors whose `serde_json` source quoted the body, now `HttpError::Decode` with only a position (Task 2); TLS handshake failures classed `Transient`, now `Permanent`, and more signed-URL and OAuth parameters to redact (Task 2); `reqwest`'s `blocking` and `cookies` features banned in `cargo deny` as well as the guard (Task 1); a misspelled variable named by a rebuilt name instead of the one set (Task 5); URLs with credentials or tokens in the dump, and secret parameters in the database URL (Task 6); and values echoed by unknown-variant errors, a byte order mark in a secrets or `__FILE` file, a `.` in a variable name, `AXON_` names in another case on Windows, and a non-Unicode path breaking the dump (Tasks 4 to 6). The deferred file holds the `humantime-serde` replacement (F4) and the OIDC issuer comparison without the trailing slash (F5). All exit checks above pass.
 
 ## Risks and checks at task start
 
