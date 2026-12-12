@@ -29,6 +29,8 @@ const HTTP_URLS: [(&str, &str); 4] = [
 const HINT: &str =
     "; run `cargo xtask zitadel-bootstrap` to write them to backend/config/local.toml";
 const CERT_HINT: &str = "; run `cert` to create the development certificate";
+const BAD_DURATION: &str = "invalid duration: expected whole numbers with a unit of ms, s, m, h or d, \
+    such as 30s, 5m or 1h 30m";
 
 #[test]
 fn database_url_with_credentials_is_refused_without_echoing_them() {
@@ -152,6 +154,24 @@ fn http_urls_need_an_http_scheme_and_a_host() {
     );
     let (issue, _) = issue_for(&vars, "auth.oidc.issuer");
     assert_eq!(issue.message, SECRET_IN_URL);
+}
+
+#[test]
+fn a_bad_duration_names_its_key_without_echoing_the_value() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    set(
+        &mut vars,
+        "AXON__SERVER__SHUTDOWN_TIMEOUT",
+        "30 SENTINEL-soon",
+    );
+    let (issue, error) = issue_for(&vars, "server.shutdown_timeout");
+    assert_eq!(issue.message, BAD_DURATION);
+    assert_eq!(
+        issue.layer,
+        "environment variable AXON__SERVER__SHUTDOWN_TIMEOUT"
+    );
+    assert_never_prints(&error, "SENTINEL");
 }
 
 #[test]

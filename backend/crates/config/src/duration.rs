@@ -46,8 +46,8 @@ pub(crate) fn serialize<S: Serializer>(
 ///
 /// # Errors
 ///
-/// Fails, without repeating the text, when it is not of that form or the sum does not fit a
-/// `Duration`.
+/// Fails, without repeating the text, when it is not of that form or the sum is more than
+/// `u64::MAX` milliseconds, the most [`serialize`] can write and this can read back.
 pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Duration, D::Error> {
@@ -61,7 +61,7 @@ fn parse(mut text: &str) -> Option<Duration> {
         let (unit, rest) = split_run(rest, |c| c.is_ascii_alphabetic());
         total = total.checked_add(group(number.parse().ok()?, unit)?)?;
         if rest.is_empty() {
-            return Some(total);
+            return u64::try_from(total.as_millis()).is_ok().then_some(total);
         }
         text = rest.strip_prefix(' ').unwrap_or(rest);
     }
@@ -136,10 +136,22 @@ mod tests {
             // Each number fits, but the product and the sum do not.
             "18446744073709551615d",
             "18446744073709551615s 1s",
+            // The sum fits a `Duration`, but not the milliseconds it is written in.
+            "18446744073709551615s 1ms",
+            "18446744073709551615ms 1ms",
         ] {
             let error = parse(text).expect_err(text);
             assert_eq!(error.to_string(), MESSAGE, "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_longest_duration_it_reads_it_also_writes() {
+        let longest = Duration::from_millis(u64::MAX);
+        let text = written(longest).unwrap();
+
+        assert_eq!(text, "18446744073709551615ms");
+        assert_eq!(parse(text.as_str().unwrap()).unwrap(), longest);
     }
 
     #[test]
