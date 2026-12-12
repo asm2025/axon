@@ -32,12 +32,12 @@
 - Each single-feature build reports only its own feature in `--version`, and the `cli` build does not link `axon-server` (nor the `server` build `axon-cli`). Tests: `version_prints_version_and_features` run under each feature set, plus the `cargo tree` checks of Task 6.
 - Ids parsed from user input never panic: malformed text is an error naming the id kind, and any valid UUID (uppercase, a non-v7 version, a fixed id such as the tombstone user's in F4) is accepted. Tests: `id_from_str_rejects_malformed_input`, `id_from_str_accepts_uppercase_and_non_v7` (Task 4).
 - The test `IdGenerator` used from many threads at once never repeats an id. Test: `sequential_id_generator_is_unique_across_threads` (Task 3).
-- `Actor::new` and `OwnerScope::team` are public, because `axon-core` sits below every crate that calls them and Rust cannot limit a public function to one downstream crate. A guard test scans the workspace sources instead: outside test code, `Actor::new` appears only in `axon-auth` and `OwnerScope::team` only in `axon-auth` and `axon-api`, and neither type is imported under another name. Tests: `restricted_constructors_appear_only_where_allowed`, `guard_flags_calls_and_renames_outside_allowed_crates`, `guard_allows_owning_crates_comments_and_test_code` (Task 5).
+- `Actor::new` and `OwnerScope::team` are public, because `axon-core` sits below every crate that calls them and Rust cannot limit a public function to one downstream crate. `clippy.toml` disallows both (`disallowed-methods` resolves names, so a type alias, a renamed import, `<Actor>::new` or a function pointer is caught too), and each allowed call site carries a scoped `#[expect(clippy::disallowed_methods, reason = "…")]`. A guard test limits where that expect may appear (`axon-auth`, `axon-api`; `Actor::new` itself only in `axon-auth`), refuses `clippy::all` and `clippy::style` in code, keeps every crate on the workspace lints, and checks the `clippy.toml` paths against the sources. Tests: `restricted_constructors_and_their_lint_appear_only_where_allowed`, `every_crate_keeps_the_workspace_lints`, `clippy_toml_disallows_the_constructors_at_their_current_paths`, and three tests of the guard's own rules (Task 5).
 - No build warns, cargo's own lints included: `-D warnings` covers rustc and clippy only, so the exit gate also reads the `cargo build` output (Task 6).
 
 ## Out of scope (owned elsewhere)
 
-- `clippy.toml`'s `disallowed-methods` entries for `reqwest`: F2, together with `axon-http` and the `reqwest` dependency they name.
+- `clippy.toml`'s `disallowed-methods` entries for `reqwest`: F2, together with `axon-http` and the `reqwest` dependency they name. F2 also adds the `axon-http` factory file (not the whole crate) to the guard's allowed places for `clippy::disallowed_methods`.
 - The `wire` module, the `openapi` feature and the `Unknown` variants of wire enums: F6. The F1 identity enums are domain types without serde and without `Unknown`; F6's wire enums are separate and convert to them.
 - `sqlx` mappings for ids and enums: F4 (the enums expose `as_str` and `FromStr` for it).
 - `serve`, `healthcheck` and the "this build lacks the feature" message (exit 2): F6.
@@ -61,7 +61,7 @@ backend/
       src/ids.rs             # id newtypes, ParseIdError
       src/identity.rs        # UserRole, UserStatus, TeamRole, ParseEnumError, Actor
       src/scope.rs           # OwnerScope
-      tests/constructor_guard.rs  # where Actor and a team OwnerScope may be built
+      tests/constructor_guard.rs  # where the Actor and team OwnerScope constructors may be allowed
     config/ http/ crypto/ data/ auth/ api/ server/ client/ cli/
                              # axon-config … axon-cli: Cargo.toml + src/lib.rs (crate doc comment only)
     axon/                    # axon bin crate: src/main.rs, tests/cli.rs
@@ -113,7 +113,7 @@ backend/
 - [x] **Step 2: Write `rust-toolchain.toml`, `clippy.toml`, `deny.toml` and `.cargo/config.toml`**
 
   - `rust-toolchain.toml` per Global Constraints (`profile = "minimal"` keeps rustup from also downloading the docs component on CI, in Docker and on a new machine).
-  - `clippy.toml`: `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`, `allow-panic-in-tests = true`.
+  - `clippy.toml`: `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`, `allow-panic-in-tests = true`. Task 5 adds `disallowed-methods`.
   - `deny.toml` (cargo-deny 0.20 format): `[graph] all-features = true`; `[advisories]` with defaults (no ignores; Task 3 adds the one `chrono` ignore, with a reason and a deferred entry); `[licenses]` with an `allow` list of permissive licenses only (start from `MIT`, `Apache-2.0`, `Unicode-3.0`; add another permissive SPDX id only when `cargo deny check licenses` names it for the current tree, never a copyleft one), `confidence-threshold = 0.93`, `[licenses.private] ignore = true`; `[bans] multiple-versions = "deny"`, `wildcards = "deny"`, `allow-wildcard-paths = true`; a duplicate that cannot be removed goes into `[bans] skip` with a `reason`; `[sources] unknown-registry = "deny"`, `unknown-git = "deny"`.
   - `.cargo/config.toml`:
 
@@ -374,7 +374,8 @@ backend/
   - `#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)] #[error("unknown {kind}: {value:?}")] pub struct ParseEnumError { pub kind: &'static str, pub value: String }`, with kinds `user role`, `user status`, `team role`.
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Actor { user_id: UserId, role: UserRole }`: the signed-in user a request acts as. Fields are private: `pub const fn new(user_id: UserId, role: UserRole) -> Self`, `pub const fn user_id(self) -> UserId`, `pub const fn role(self) -> UserRole`. The doc comment on `new` says that only `axon-auth` builds an `Actor`, from a verified `Principal` (F5).
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct OwnerScope { actor: Actor, owner: OwnerId }` with private fields, so another crate cannot build a scope with a struct literal and skip the constructors: `pub fn personal(actor: Actor) -> Self` (owner = the actor's own `OwnerId`), `pub fn team(actor: Actor, team: TeamId) -> Self`, the getters `pub const fn actor(self) -> Actor` and `pub const fn owner(self) -> OwnerId`, and `pub fn is_personal(self) -> bool`. The doc comment on `team` says that only the F6 `Scope` extractor and the services, after checking membership and team role, build a team scope. No other constructor, setter or `From` impl exists.
-  - `tests/constructor_guard.rs`: a test that walks the `backend/` sources (skipping `target`, `tests`, `benches` and dot directories) and fails on a production use of a restricted constructor. Rules, as whole tokens on non-comment lines before a file's first `#[cfg(test)]`: `Actor::new` only under `crates/core/src/` and `crates/auth/src/`; `OwnerScope::team` only under those and `crates/api/src/`; `Actor as` and `OwnerScope as` (a renaming import, which would hide the calls) only under `crates/core/src/`. The doc comments on `Actor::new` and `OwnerScope::team` name the test. A phase that adds services in another crate extends the rules in the same change.
+  - `clippy.toml` `disallowed-methods`: `axon_core::identity::Actor::new` and `axon_core::OwnerScope::team`, each with a reason. `Actor::new` is named by its module path because clippy does not resolve `axon_core::Actor::new` through the crate-root re-export (it does resolve `axon_core::OwnerScope::team`). Each allowed call site, tests included (clippy has no in-tests exemption for this lint), carries a scoped `#[expect(clippy::disallowed_methods, reason = "…")]`. The doc comments on `Actor::new` and `OwnerScope::team` say so and name the guard.
+  - `tests/constructor_guard.rs`: walks `backend/` (skipping `target`, `tests`, `benches` and dot directories). In Rust files, as whole tokens on non-comment lines before a file's first `#[cfg(test)]`: `clippy::disallowed_methods` only under `crates/auth/src/` and `crates/api/src/`; `Actor::new` only under `crates/core/src/` and `crates/auth/src/`; `clippy::all` and `clippy::style` nowhere. Every member `Cargo.toml` has `[lints] workspace = true` and no `[lints.*]` table; the workspace `Cargo.toml` sets no `disallowed_methods` or `style` level. `clippy.toml` holds both paths, and the sources still show them (`impl Actor {` and `pub const fn new(` in `identity.rs`, `impl OwnerScope {` and `pub fn team(` in `scope.rs`, `pub use scope::OwnerScope;` in `lib.rs`), because clippy only warns about a path it cannot resolve. A phase that adds an allowed call site in another crate extends the rules in the same change, with the narrowest path prefix.
 
 - [x] **Step 1: Write the failing tests**
 
@@ -383,9 +384,12 @@ backend/
   - `actor_getters_return_constructor_values`: `Actor::new(user, UserRole::Admin)` gives back `user` from `user_id()` and `UserRole::Admin` from `role()`.
   - `personal_scope_owner_is_actor_user`: `OwnerScope::personal(actor).owner() == OwnerId::from(actor.user_id())`, `actor()` is `actor`, and `is_personal()`.
   - `team_scope_owner_is_team`: `OwnerScope::team(actor, team).owner() == OwnerId::from(team)`, `actor()` is `actor`, and `!is_personal()`.
-  - `restricted_constructors_appear_only_where_allowed`: the scan reaches `crates/core/src/scope.rs` and finds no violation.
-  - `guard_flags_calls_and_renames_outside_allowed_crates`: in a `crates/data/src/` file, `axon_core::Actor::new(…)`, `OwnerScope::team(…)`, `use axon_core::{Actor as Who, OwnerScope as Where};` and the bare path `Actor::new` are each reported with file and line; `Actor::new` in `crates/api/src/` is reported.
-  - `guard_allows_owning_crates_comments_and_test_code`: `Actor::new` in `crates/auth/src/`, `OwnerScope::team` in `crates/auth/src/` and `crates/api/src/`, a comment, `ReActor::new`, `OwnerScope::personal` and code after `#[cfg(test)]` are not reported.
+  - `restricted_constructors_and_their_lint_appear_only_where_allowed`: the scan reaches `crates/core/src/scope.rs` and finds no violation.
+  - `every_crate_keeps_the_workspace_lints`: every member manifest inherits the workspace lints; the workspace manifest lowers neither lint.
+  - `clippy_toml_disallows_the_constructors_at_their_current_paths`.
+  - `guard_flags_lint_names_and_direct_calls_outside_allowed_crates`: in a `crates/data/src/` file, an expect of `clippy::disallowed_methods`, `axon_core::Actor::new(…)`, `#[allow(clippy::all)]` and `#![expect(clippy::style)]` are each reported with file and line; `Actor::new` in `crates/api/src/` and `clippy::all` in `crates/auth/src/` are reported.
+  - `guard_allows_owning_crates_comments_and_test_code`: the expect and `Actor::new` in `crates/auth/src/`, the expect in `crates/api/src/`, a comment, `ReActor::new`, `clippy::all_things` and code after `#[cfg(test)]` are not reported.
+  - `guard_checks_member_and_workspace_manifests`: a manifest with `[lints.clippy]` instead of `[lints] workspace = true` gives both violations; `style = "allow"` and `disallowed_methods = "allow"` in the workspace lints are reported.
 
 - [x] **Step 2: Run them to verify they fail**
 
@@ -396,8 +400,8 @@ backend/
 
 - [x] **Step 4: Run the tests to verify they pass**
 
-  Run: `cargo test -p axon-core` and `cargo clippy -p axon-core --all-targets -- -D warnings`; then add `Actor::new` to a file under `crates/data/src/`, see `restricted_constructors_appear_only_where_allowed` fail naming that line, and revert it.
-  Expected: all tests pass; no warnings; the planted call fails the guard.
+  Run: `cargo test -p axon-core` and `cargo clippy -p axon-core --all-targets -- -D warnings`; then plant each bypass and revert it: a type alias calling `Actor::new` in `crates/core/src/lib.rs` (clippy fails), an expect of `clippy::disallowed_methods` in `crates/data/src/lib.rs`, `[lints.clippy]` in place of `[lints] workspace = true` in `crates/data/Cargo.toml`, and the `OwnerScope::team` entry removed from `clippy.toml` (each fails the guard).
+  Expected: all tests pass; no warnings; every planted bypass fails.
 
 - [x] **Step 5: Commit**
 
@@ -445,4 +449,4 @@ backend/
 
   Every issue found in this phase, minor ones included, is fixed here. Only an issue that cannot be fixed inside F1 goes to `docs/plans/2026-12-12-f1-workspace-and-core-deferred.md` (issue, why not now, trigger). F1 has no human checks, so no `-verification.md` is expected.
 
-  Outcome: the branch review found that cargo warned about the unused `axon-server` and `axon-cli` dependencies of `axon` and about eight unused internal workspace dependencies, and that any crate could build an `Actor` or a team `OwnerScope`. Fixed by the `use … as _` links (Task 2), the narrowed `[workspace.dependencies]` (Task 1) and the constructor guard (Task 5). The deferred file keeps its one `chrono` entry. All exit checks above pass.
+  Outcome: the branch review found that cargo warned about the unused `axon-server` and `axon-cli` dependencies of `axon` and about eight unused internal workspace dependencies, and that any crate could build an `Actor` or a team `OwnerScope`. Fixed by the `use … as _` links (Task 2), the narrowed `[workspace.dependencies]` (Task 1), and the `disallowed-methods` entries with their guard test (Task 5); a first text-only guard missed type aliases and `<Actor>::new`, so clippy's name resolution replaced it. The deferred file keeps the `chrono` entry and adds one for I7: CI must fail when clippy reports a `clippy.toml` path it cannot resolve. All exit checks above pass.
