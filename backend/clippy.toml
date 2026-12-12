@@ -2,13 +2,17 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
-# Constructors that only certain places may call (02, `axon-core`): each allowed call site carries a
-# scoped `#[expect(clippy::disallowed_methods, reason = "…")]`, and
+# Constructors that only certain places may call (02, `axon-core`; 01 for the `reqwest` clients): each
+# allowed call site carries a scoped `#[expect(clippy::disallowed_methods, reason = "…")]`, and
 # `crates/core/tests/constructor_guard.rs` limits where that expect may appear. `Actor::new` is named
 # by its module path: clippy does not resolve `axon_core::Actor::new` through the crate-root
-# re-export. A path clippy cannot resolve is only a warning, so the guard also checks these entries
-# against the sources.
+# re-export. A path clippy cannot resolve is only a warning, so the guard also checks the `axon_core`
+# entries against the sources.
 disallowed-methods = [
     { path = "axon_core::identity::Actor::new", reason = "only axon-auth builds an Actor, from a verified Principal (F5)" },
     { path = "axon_core::OwnerScope::team", reason = "only the Scope extractor (F6) and the services build a team scope, after checking membership and team role" },
+    { path = "reqwest::Client::new", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::Client::builder", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::get", reason = "build HTTP clients through axon-http (01)" },
 ]

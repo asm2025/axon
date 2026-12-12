@@ -10,8 +10,11 @@ ignore = [
 ]
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+# ISC: `ring`, `rustls-webpki`, `untrusted`. BSD-3-Clause: `subtle`, `encoding_rs`.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause"]
 confidence-threshold = 0.93
+# A permissive data license, for the root certificates `rustls-platform-verifier` uses on wasm.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
 
 [licenses.private]
 ignore = true
@@ -20,6 +23,13 @@ ignore = true
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
+# `Cargo.lock` also holds `windows-registry` and `windows-sys` on the versions the rest of the tree
+# uses (`cargo update -p <crate> --precise <version>`), so they need no skip.
+skip = [
+    { crate = "getrandom@0.2", reason = "`ring` 0.17 needs it; `uuid` and `tempfile` are on 0.4" },
+    { crate = "windows-sys@0.52", reason = "`ring` 0.17 needs it; the rest of the tree is on 0.61" },
+    { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
+]
 
 [sources]
 unknown-registry = "deny"
