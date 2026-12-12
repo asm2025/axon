@@ -23,15 +23,9 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-axon-core = { path = "crates/core" }
-axon-config = { path = "crates/config" }
-axon-http = { path = "crates/http" }
-axon-crypto = { path = "crates/crypto" }
-axon-data = { path = "crates/data" }
-axon-auth = { path = "crates/auth" }
-axon-api = { path = "crates/api" }
+# An internal crate is listed here by the change that first depends on it; cargo warns about an
+# entry no crate uses.
 axon-server = { path = "crates/server" }
-axon-client = { path = "crates/client" }
 axon-cli = { path = "crates/cli" }
 
 uuid = { version = "1.29", features = ["v7", "serde"] }

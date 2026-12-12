@@ -1,6 +1,12 @@
 //! The `axon` binary: `server` and `cli` features choose which subcommands a build carries.
 
 use clap::Parser;
+// Each feature links its crate now, so a single-feature build carries exactly that crate; F6 and
+// contract 04 call into them.
+#[cfg(feature = "cli")]
+use axon_cli as _;
+#[cfg(feature = "server")]
+use axon_server as _;
 
 #[cfg(all(feature = "server", feature = "cli"))]
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (features: server, cli)");
