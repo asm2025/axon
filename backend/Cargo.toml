@@ -28,6 +28,7 @@ publish = false
 axon-server = { path = "crates/server" }
 axon-http = { path = "crates/http" }
 axon-cli = { path = "crates/cli" }
+axon-config = { path = "crates/config" }
 
 uuid = { version = "1.29", features = ["v7", "serde"] }
 httpdate = "1.0"
@@ -46,6 +47,8 @@ thiserror = "2.0"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "http2", "system-proxy", "gzip", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
+aws-lc-rs = { version = "1.18", default-features = false, features = ["alloc", "aws-lc-sys", "prebuilt-nasm"] }
+base64 = "0.23"
 rustls-platform-verifier = "0.7"
 rustls-pki-types = { version = "1.16", features = ["std"] }
 tokio = "1.54"
