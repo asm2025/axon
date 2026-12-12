@@ -418,3 +418,51 @@ async fn changes_that_arrive_during_probes_are_not_lost(pool: PgPool) {
     let expected: Vec<UserChange> = sent.iter().copied().map(UserChange::Changed).collect();
     assert_eq!(heard, expected);
 }
+
+/// Ready after `turns` polls, so that the other branch of a `select!` is dropped wherever it got to.
+async fn after(turns: u32) {
+    for _ in 0..turns {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_probe_abandoned_at_any_point_loses_nothing(pool: PgPool) {
+    let mut changes = UserChanges::listen(&pool)
+        .await
+        .unwrap()
+        .with_probe(Duration::ZERO, Duration::from_secs(5));
+    let sent: Vec<UserId> = (0..100)
+        .map(|_| UserId::generate(&SystemIdGenerator))
+        .collect();
+
+    let send = async {
+        for id in &sent {
+            sqlx::query("SELECT pg_notify($1, $2)")
+                .bind(CHANNEL)
+                .bind(id.to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let hear = async {
+        let mut heard = Vec::new();
+        let mut turns = 0;
+        while heard.len() < sent.len() {
+            turns = turns % 40 + 1;
+            tokio::select! {
+                biased;
+                change = changes.next() => heard.push(change.unwrap()),
+                () = after(turns) => {}
+            }
+        }
+        heard
+    };
+    let ((), heard) = timeout(Duration::from_secs(60), async { tokio::join!(send, hear) })
+        .await
+        .expect("not every change arrived");
+
+    let expected: Vec<UserChange> = sent.iter().copied().map(UserChange::Changed).collect();
+    assert_eq!(heard, expected);
+}
