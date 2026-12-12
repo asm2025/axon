@@ -1,0 +1,70 @@
+# Every default lives here and nowhere in the code. `<env>.toml`, `local.toml` (development only),
+# the secrets file and the `AXON__` variables override these values, in that order (contract 02).
+
+[server]
+api_bind = "127.0.0.1:8080"
+worker_bind = "127.0.0.1:8081"
+trusted_proxies = []
+shutdown_timeout = "30s"
+
+[server.tls]
+enabled = false
+
+[server.cors]
+allowed_origins = []
+
+# `url` is set by each environment file or by `AXON__DATABASE__URL`.
+[database]
+max_connections = 10
+acquire_timeout = "5s"
+
+[auth]
+mode = "oidc"
+principal_cache_ttl = "5m"
+
+[auth.oidc]
+audiences = []
+scopes = ["openid", "profile", "email", "offline_access"]
+algorithms = ["RS256", "ES256"]
+leeway = "60s"
+jwks_refresh_interval = "1h"
+userinfo = "fallback"
+
+[auth.oidc.claims]
+email = "email"
+email_verified = "email_verified"
+name = "name"
+preferred_username = "preferred_username"
+
+# No bootstrap rule by default; the table must exist.
+[auth.bootstrap]
+
+# The keys are secrets; the table must exist.
+[crypto]
+
+[audit]
+retention = "365d"
+
+[rate_limit.ip]
+per_minute = 1200
+burst = 100
+
+[rate_limit.provisioning]
+per_minute = 10
+burst = 5
+
+[rate_limit.user]
+per_minute = 600
+burst = 60
+
+[http]
+connect_timeout = "10s"
+request_timeout = "30s"
+extra_ca_files = []
+
+[worker]
+audit_retention = "1d"
+
+[log]
+format = "json"
+level = "info"

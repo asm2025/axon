@@ -5,8 +5,11 @@ all-features = true
 # RUSTSEC-2026-0543: chrono is flagged unmaintained and no replacement drop-in exists. The F1 plan fixes
 # `chrono::DateTime<Utc>` as the `Clock` type; moving to `time` or `jiff` is tracked in
 # docs/plans/2026-12-12-f1-workspace-and-core-deferred.md and decided with the F4 sqlx mappings.
+# RUSTSEC-2026-0542: `humantime` is flagged unmaintained because `chrono` is. `humantime-serde`, which
+# reads the duration settings, needs it, and there is no upgrade.
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice only (no vulnerability); replacement decided in F4" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained notice only (no vulnerability); needed by humantime-serde" },
 ]
 
 [licenses]

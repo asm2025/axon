@@ -1,0 +1,303 @@
+//! The settings tree. Its defaults live in `backend/config/default.toml`, so no field has one in
+//! code beyond an absent list being empty and an absent optional URL being `None`.
+
+use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use figment::value::magic::RelativePathBuf;
+use ipnet::IpNet;
+use secrecy::SecretString;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use url::Url;
+
+/// What is said about a text that does not parse as a URL. It never repeats the text.
+pub(crate) const INVALID_URL: &str = "is not a valid URL";
+
+/// Every setting of the server.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub server: ServerSettings,
+    pub database: DatabaseSettings,
+    pub auth: AuthSettings,
+    pub crypto: CryptoSettings,
+    pub audit: AuditSettings,
+    pub rate_limit: RateLimitSettings,
+    pub http: HttpSettings,
+    pub worker: WorkerSettings,
+    pub log: LogSettings,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    pub api_bind: SocketAddr,
+    pub worker_bind: SocketAddr,
+    pub tls: TlsSettings,
+    /// Each entry is a CIDR or a bare address, taken as a network of one host.
+    #[serde(default, deserialize_with = "networks")]
+    pub trusted_proxies: Vec<IpNet>,
+    /// The API's public URL.
+    #[serde(default, deserialize_with = "optional_url")]
+    pub public_url: Option<Url>,
+    /// The web app's public URL.
+    #[serde(default, deserialize_with = "optional_url")]
+    pub web_url: Option<Url>,
+    #[serde(with = "humantime_serde")]
+    pub shutdown_timeout: Duration,
+    pub cors: CorsSettings,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TlsSettings {
+    pub enabled: bool,
+    pub cert_path: Option<ConfigPath>,
+    pub key_path: Option<ConfigPath>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorsSettings {
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseSettings {
+    #[serde(deserialize_with = "url")]
+    pub url: Url,
+    #[serde(skip_serializing)]
+    pub username: SecretString,
+    #[serde(skip_serializing)]
+    pub password: SecretString,
+    pub max_connections: NonZeroU32,
+    #[serde(with = "humantime_serde")]
+    pub acquire_timeout: Duration,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthSettings {
+    pub mode: AuthMode,
+    /// The local key of `api_key` mode.
+    #[serde(skip_serializing)]
+    pub api_key: Option<SecretString>,
+    #[serde(with = "humantime_serde")]
+    pub principal_cache_ttl: Duration,
+    pub oidc: OidcSettings,
+    pub bootstrap: BootstrapSettings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMode {
+    Oidc,
+    ApiKey,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OidcSettings {
+    #[serde(default, deserialize_with = "optional_url")]
+    pub issuer: Option<Url>,
+    #[serde(default)]
+    pub audiences: Vec<String>,
+    pub web_client_id: Option<String>,
+    pub app_client_id: Option<String>,
+    pub cli_client_id: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// The signature algorithms a token may use.
+    #[serde(default)]
+    pub algorithms: Vec<JwtAlgorithm>,
+    #[serde(with = "humantime_serde")]
+    pub leeway: Duration,
+    #[serde(with = "humantime_serde")]
+    pub jwks_refresh_interval: Duration,
+    pub claims: ClaimNames,
+    pub userinfo: UserinfoMode,
+    #[serde(default, deserialize_with = "optional_url")]
+    pub account_url: Option<Url>,
+}
+
+/// An asymmetric JWS algorithm, spelled as JOSE names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum JwtAlgorithm {
+    #[serde(rename = "RS256")]
+    Rs256,
+    #[serde(rename = "RS384")]
+    Rs384,
+    #[serde(rename = "RS512")]
+    Rs512,
+    #[serde(rename = "PS256")]
+    Ps256,
+    #[serde(rename = "PS384")]
+    Ps384,
+    #[serde(rename = "PS512")]
+    Ps512,
+    #[serde(rename = "ES256")]
+    Es256,
+    #[serde(rename = "ES384")]
+    Es384,
+    #[serde(rename = "EdDSA")]
+    EdDsa,
+}
+
+/// The names of the claims the profile fields are read from.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimNames {
+    pub email: String,
+    pub email_verified: String,
+    pub name: String,
+    pub preferred_username: String,
+}
+
+/// When the userinfo endpoint is asked for profile claims.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserinfoMode {
+    Fallback,
+    Always,
+    Never,
+}
+
+/// Who becomes the first admin.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapSettings {
+    pub admin_email: Option<String>,
+    pub admin_subject: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CryptoSettings {
+    /// The versioned envelope master keys.
+    #[serde(default, skip_serializing)]
+    pub keys: Vec<SecretString>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditSettings {
+    #[serde(with = "humantime_serde")]
+    pub retention: Duration,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateLimitSettings {
+    /// Per IP address, for every request.
+    pub ip: RateLimit,
+    /// Per IP address, for requests that provision a user.
+    pub provisioning: RateLimit,
+    /// Per user, for authenticated requests.
+    pub user: RateLimit,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateLimit {
+    pub per_minute: NonZeroU32,
+    pub burst: NonZeroU32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpSettings {
+    #[serde(with = "humantime_serde")]
+    pub connect_timeout: Duration,
+    #[serde(with = "humantime_serde")]
+    pub request_timeout: Duration,
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub extra_ca_files: Vec<ConfigPath>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSettings {
+    /// The interval of the `audit_retention` task.
+    #[serde(with = "humantime_serde")]
+    pub audit_retention: Duration,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogSettings {
+    pub format: LogFormat,
+    pub level: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogFormat {
+    Pretty,
+    Json,
+}
+
+/// A path from the configuration. One that a TOML file sets resolves against that file's directory.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(transparent)]
+pub struct ConfigPath(RelativePathBuf);
+
+impl ConfigPath {
+    /// The path to open: as written, or joined to the directory of the file that sets it.
+    #[must_use]
+    pub fn resolved(&self) -> PathBuf {
+        self.0.relative()
+    }
+
+    /// Whether a file set this path, and not a variable or the secrets file.
+    #[must_use]
+    pub fn from_file(&self) -> bool {
+        self.0.metadata_path().is_some()
+    }
+}
+
+impl Serialize for ConfigPath {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.resolved().serialize(serializer)
+    }
+}
+
+/// `Url`'s own `Deserialize` repeats the whole text in its error, credentials included.
+fn parse_url<E: de::Error>(text: &str) -> Result<Url, E> {
+    Url::parse(text).map_err(|_| E::custom(INVALID_URL))
+}
+
+fn url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Url, D::Error> {
+    parse_url(&String::deserialize(deserializer)?)
+}
+
+fn optional_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Url>, D::Error> {
+    Option::<String>::deserialize(deserializer)?
+        .map(|text| parse_url(&text))
+        .transpose()
+}
+
+/// An entry of `trusted_proxies`.
+struct Network(IpNet);
+
+impl<'de> Deserialize<'de> for Network {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse::<IpNet>()
+            .or_else(|_| text.parse::<IpAddr>().map(IpNet::from))
+            .map(Self)
+            .map_err(|_| de::Error::custom("is not a CIDR or an IP address"))
+    }
+}
+
+fn networks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<IpNet>, D::Error> {
+    let entries = Vec::<Network>::deserialize(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .map(|Network(network)| network)
+        .collect())
+}

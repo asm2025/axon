@@ -1,0 +1,27 @@
+# The development stack (contract 03). Audiences, client ids and `auth.bootstrap.admin_email` come
+# from `local.toml`, which `cargo xtask zitadel-bootstrap` writes. No `auth.bootstrap` key is set
+# here, so a developer can set `admin_subject` in `local.toml` instead.
+
+[server]
+api_bind = "127.0.0.1:44410"
+worker_bind = "127.0.0.1:44411"
+public_url = "https://axon.local:44410"
+web_url = "https://axon.local:44415"
+
+[server.tls]
+enabled = true
+cert_path = "../../docker/shared/nginx/certs/axon.local.crt"
+key_path = "../../docker/shared/nginx/certs/axon.local.key"
+
+[database]
+url = "postgres://localhost:5433/axon"
+
+[auth.oidc]
+issuer = "https://axon.local:44400"
+
+[http]
+extra_ca_files = ["../../docker/shared/nginx/certs/axon-dev-ca.crt"]
+
+[log]
+format = "pretty"
+level = "debug"

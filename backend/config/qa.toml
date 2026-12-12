@@ -1,0 +1,11 @@
+# The deployment must set, as variables: AXON__SERVER__PUBLIC_URL, AXON__SERVER__WEB_URL,
+# AXON__DATABASE__URL, AXON__DATABASE__USERNAME, AXON__DATABASE__PASSWORD, AXON__CRYPTO__KEYS,
+# AXON__AUTH__OIDC__ISSUER, AXON__AUTH__OIDC__AUDIENCES, at least one of
+# AXON__AUTH__OIDC__WEB_CLIENT_ID, AXON__AUTH__OIDC__APP_CLIENT_ID and
+# AXON__AUTH__OIDC__CLI_CLIENT_ID, and, at the first boot, AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL or
+# AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT.
+
+# Inside the container; compose publishes the ports on loopback.
+[server]
+api_bind = "0.0.0.0:8080"
+worker_bind = "0.0.0.0:8081"
