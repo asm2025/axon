@@ -2,6 +2,8 @@
 
 mod clock;
 mod id_generator;
+mod ids;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use id_generator::{IdGenerator, SequentialIdGenerator, SystemIdGenerator};
+pub use ids::*;
