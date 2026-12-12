@@ -1,7 +1,7 @@
 //! The teams, their `owners` rows, and their members.
 
 use axon_core::{TeamId, TeamRole, UserId, UserStatus};
-use sqlx::{PgConnection, PgTransaction};
+use sqlx::{Acquire, PgConnection, PgTransaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -169,9 +169,9 @@ pub async fn lock(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataEr
 /// teams in id order. Meanwhile no owner of those teams changes under [`lock`], and `user` neither
 /// creates nor joins a team, so what [`sole_owned_by`] says of it next stays true.
 ///
-/// A team joined while this waited for the user is locked after the user, out of the lock order. A
-/// transaction that holds that team and then wants the user deadlocks with this one, and Postgres
-/// fails one of the two.
+/// No team is locked while the user is held: when the user's teams change before the user is locked,
+/// every lock taken here is released and all are taken again. So this returns once no such change
+/// commits during an attempt.
 ///
 /// # Errors
 ///
@@ -180,37 +180,39 @@ pub async fn lock_for_member(
     tx: &mut PgTransaction<'_>,
     user: UserId,
 ) -> Result<Vec<TeamId>, DataError> {
-    sqlx::query!(
-        "SELECT t.id FROM teams t
-         JOIN team_members m ON m.team_id = t.id
-         WHERE m.user_id = $1
-         ORDER BY t.id
-         FOR UPDATE OF t",
-        user.as_uuid()
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    // After the teams, as the lock order has it. A new membership refers to this row.
-    sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 FOR UPDATE",
-        user.as_uuid()
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    // Asked again: a membership can commit while the statements above wait, unseen by the first, and
-    // none can follow the lock on the user. `NO KEY UPDATE` still excludes `lock`, and lets through
-    // a redeemer that holds such a team and waits for the user.
-    let teams = sqlx::query_scalar!(
-        "SELECT t.id FROM teams t
-         JOIN team_members m ON m.team_id = t.id
-         WHERE m.user_id = $1
-         ORDER BY t.id
-         FOR NO KEY UPDATE OF t",
-        user.as_uuid()
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    Ok(teams.into_iter().map(TeamId::from_uuid).collect())
+    loop {
+        // A savepoint: rolling back to it releases the locks taken since.
+        let mut attempt = tx.begin().await?;
+        let locked = sqlx::query_scalar!(
+            "SELECT t.id FROM teams t
+             JOIN team_members m ON m.team_id = t.id
+             WHERE m.user_id = $1
+             ORDER BY t.id
+             FOR UPDATE OF t",
+            user.as_uuid()
+        )
+        .fetch_all(&mut *attempt)
+        .await?;
+        // After the teams, as the lock order has it. A new membership refers to this row.
+        sqlx::query!(
+            "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+            user.as_uuid()
+        )
+        .fetch_optional(&mut *attempt)
+        .await?;
+        // A membership can commit, or go, while the statements above wait. None can be added now.
+        let current = sqlx::query_scalar!(
+            "SELECT team_id FROM team_members WHERE user_id = $1 ORDER BY team_id",
+            user.as_uuid()
+        )
+        .fetch_all(&mut *attempt)
+        .await?;
+        if current == locked {
+            attempt.commit().await?;
+            return Ok(locked.into_iter().map(TeamId::from_uuid).collect());
+        }
+        attempt.rollback().await?;
+    }
 }
 
 /// The role of `user` in `team`, `None` when it is not a member.

@@ -430,6 +430,36 @@ async fn lock_for_member_returns_a_team_joined_while_it_waits(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_holder_of_a_team_joined_meanwhile_writes_the_user_without_deadlock(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let first = support::team(&pool, "First", ada.id).await;
+    let joined = support::team(&pool, "Joined", bob.id).await;
+    let mut joining = pool.begin().await.unwrap();
+    let added = teams::add_member(&mut joining, joined.id, ada.id, TeamRole::Member).await;
+    assert!(added.unwrap());
+    let mut deleting = pool.begin().await.unwrap();
+    let mut waiting = pin!(teams::lock_for_member(&mut deleting, ada.id));
+    let early = timeout(Duration::from_millis(200), &mut waiting).await;
+    assert!(early.is_err(), "the lock did not wait for the join");
+
+    // `waiting` is not polled for now: it gets the user row, and asks for nothing more.
+    joining.commit().await.unwrap();
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, joined.id).await.unwrap());
+    let holding = async {
+        let written = users::set_status(&mut holder, ada.id, UserStatus::Disabled).await;
+        holder.commit().await.unwrap();
+        written
+    };
+    let both = async { tokio::join!(holding, waiting) };
+    let (written, locked) = timeout(Duration::from_secs(10), both).await.unwrap();
+
+    assert!(written.unwrap().is_some());
+    assert_eq!(locked.unwrap(), [first.id, joined.id]);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_user_under_lock_for_member_starts_no_team(pool: PgPool) {
     let ada = active(&pool, "ada").await;
     let mut deleting = pool.begin().await.unwrap();
