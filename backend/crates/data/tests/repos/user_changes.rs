@@ -1,7 +1,7 @@
 //! The `axon_user_changed` notifications and their listener.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axon_core::{SystemIdGenerator, UserId, UserRole, UserStatus};
@@ -9,7 +9,7 @@ use axon_data::user_changes::{CHANNEL, UserChange, UserChanges};
 use axon_data::users::{self, Profile};
 use axon_data::{DataError, TOMBSTONE_USER_ID};
 use sqlx::PgPool;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -274,6 +274,8 @@ struct Proxy {
     opened: Arc<AtomicUsize>,
     /// The connections numbered up to this one forward nothing.
     frozen: Arc<AtomicUsize>,
+    /// While set, a connection that sends `LISTEN` forwards nothing from that statement on.
+    deaf_to_listen: Arc<AtomicBool>,
     /// Accepts connections, and owns the tasks that forward them.
     accepting: JoinHandle<()>,
 }
@@ -285,7 +287,9 @@ impl Proxy {
         let server = (server.get_host().to_owned(), server.get_port());
         let opened = Arc::new(AtomicUsize::new(0));
         let frozen = Arc::new(AtomicUsize::new(0));
+        let deaf_to_listen = Arc::new(AtomicBool::new(false));
         let (count, stop) = (Arc::clone(&opened), Arc::clone(&frozen));
+        let deaf = Arc::clone(&deaf_to_listen);
         let accepting = tokio::spawn(async move {
             let mut forwarding = JoinSet::new();
             while let Ok((client, _)) = listener.accept().await {
@@ -295,14 +299,19 @@ impl Proxy {
                     .unwrap();
                 let (from_client, to_client) = client.into_split();
                 let (from_server, to_server) = target.into_split();
-                forwarding.spawn(forward(from_client, to_server, number, Arc::clone(&stop)));
-                forwarding.spawn(forward(from_server, to_client, number, Arc::clone(&stop)));
+                let (stop_up, stop_down) = (Arc::clone(&stop), Arc::clone(&stop));
+                let deaf = Arc::clone(&deaf);
+                forwarding.spawn(forward(from_client, to_server, number, stop_up, deaf));
+                // The server sends no statement.
+                let hearing = Arc::default();
+                forwarding.spawn(forward(from_server, to_client, number, stop_down, hearing));
             }
         });
         Self {
             port,
             opened,
             frozen,
+            deaf_to_listen,
             accepting,
         }
     }
@@ -326,10 +335,19 @@ async fn forward(
     mut to: OwnedWriteHalf,
     number: usize,
     frozen: Arc<AtomicUsize>,
+    deaf_to_listen: Arc<AtomicBool>,
 ) {
+    const LISTEN: &[u8] = b"LISTEN \"";
     let mut bytes = [0; 8192];
     while let Ok(read @ 1..) = from.read(&mut bytes).await {
-        if number <= frozen.load(Ordering::SeqCst) {
+        let listens = || {
+            bytes[..read]
+                .windows(LISTEN.len())
+                .any(|part| part == LISTEN)
+        };
+        if number <= frozen.load(Ordering::SeqCst)
+            || (deaf_to_listen.load(Ordering::SeqCst) && listens())
+        {
             // Both halves stay open, and nothing more passes.
             std::future::pending::<()>().await;
         }
@@ -374,6 +392,82 @@ async fn a_connection_that_stops_answering_is_replaced(pool: PgPool) {
 
     // The connection that stopped answering keeps no slot of the pool.
     drop(changes);
+    timeout(Duration::from_secs(5), listening.close())
+        .await
+        .expect("the pool cannot close");
+    proxy.close().await;
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_reconnection_whose_listen_goes_unanswered_is_retried(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let options = pool.connect_options();
+    let proxy = Proxy::to(&options).await;
+    // Without TLS, so that the proxy can read the statements.
+    let through_proxy = (*options)
+        .clone()
+        .host("127.0.0.1")
+        .port(proxy.port)
+        .ssl_mode(PgSslMode::Disable);
+    let listening = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(through_proxy)
+        .await
+        .unwrap();
+    let mut changes = UserChanges::listen(&listening)
+        .await
+        .unwrap()
+        .with_probe(Duration::from_secs(60), Duration::from_secs(1));
+
+    // The connection passes the pool's ping, and then nothing answers `LISTEN`.
+    proxy.deaf_to_listen.store(true, Ordering::SeqCst);
+    terminate_listener(&pool).await;
+    // Abandoned while `LISTEN` is under way, which must not cost the pool a slot.
+    expect_nothing(&mut changes).await;
+    let error = receive(&mut changes).await.unwrap_err();
+    assert!(matches!(error, DataError::ConnectTimeout), "{error:?}");
+
+    proxy.deaf_to_listen.store(false, Ordering::SeqCst);
+    assert_eq!(
+        receive(&mut changes).await.unwrap(),
+        UserChange::Reconnected
+    );
+    set_status(&pool, ada.id, UserStatus::Disabled).await;
+    assert_eq!(
+        receive(&mut changes).await.unwrap(),
+        UserChange::Changed(ada.id)
+    );
+
+    drop(changes);
+    timeout(Duration::from_secs(5), listening.close())
+        .await
+        .expect("the pool cannot close");
+    proxy.close().await;
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn listening_gives_up_when_listen_goes_unanswered(pool: PgPool) {
+    let options = pool.connect_options();
+    let proxy = Proxy::to(&options).await;
+    let through_proxy = (*options)
+        .clone()
+        .host("127.0.0.1")
+        .port(proxy.port)
+        .ssl_mode(PgSslMode::Disable);
+    let listening = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(through_proxy)
+        .await
+        .unwrap();
+    proxy.deaf_to_listen.store(true, Ordering::SeqCst);
+
+    // `listen` allows the answer 10 s.
+    let refused = timeout(Duration::from_secs(20), UserChanges::listen(&listening))
+        .await
+        .expect("`listen` did not give up");
+    assert!(matches!(refused, Err(DataError::ConnectTimeout)));
+
+    // The connection that stopped answering keeps no slot of the pool.
     timeout(Duration::from_secs(5), listening.close())
         .await
         .expect("the pool cannot close");
