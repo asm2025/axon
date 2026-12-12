@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE team_invites SET redeemed_by = $2 WHERE redeemed_by = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7d4a5192de0c0797fbb088da82808a99162e671fc0219080f712ad6d8afbc71d"
+}

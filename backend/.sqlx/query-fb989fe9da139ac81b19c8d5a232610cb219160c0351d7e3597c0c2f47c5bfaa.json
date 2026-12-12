@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO owners (id, kind) VALUES ($1, 'user')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fb989fe9da139ac81b19c8d5a232610cb219160c0351d7e3597c0c2f47c5bfaa"
+}

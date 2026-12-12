@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\" FROM users\n         WHERE id <> $1 AND issuer <> $2\n             AND ($3::text IS NULL OR status = $3)\n             AND ($4::text IS NULL\n                 OR email ILIKE $4 ESCAPE '\\' OR display_name ILIKE $4 ESCAPE '\\')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "18505a724f2af59b8ece7d06397738cfd1262a3fa438710cf2705547b3cb2057"
+}

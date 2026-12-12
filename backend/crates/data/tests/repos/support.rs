@@ -1,0 +1,57 @@
+//! What the repository tests share.
+
+use std::error::Error;
+
+use axon_core::{SystemIdGenerator, UserId, UserRole, UserStatus};
+use axon_data::users::{self, NewUser, UserRow};
+use sqlx::PgPool;
+
+/// A user to insert: issuer `https://issuer.test`, subject and display name `name`, email
+/// `<name>@example.test`.
+pub fn new_user(name: &str, role: UserRole, status: UserStatus) -> NewUser {
+    NewUser {
+        id: UserId::generate(&SystemIdGenerator),
+        issuer: "https://issuer.test".to_owned(),
+        subject: name.to_owned(),
+        email: Some(format!("{name}@example.test")),
+        email_verified: false,
+        display_name: name.to_owned(),
+        role,
+        status,
+    }
+}
+
+/// Inserts `user` and commits.
+pub async fn insert(pool: &PgPool, user: &NewUser) -> UserRow {
+    let mut tx = pool.begin().await.unwrap();
+    let row = users::insert(&mut tx, user).await.unwrap().unwrap();
+    tx.commit().await.unwrap();
+    row
+}
+
+/// Inserts the user [`new_user`] makes and commits.
+pub async fn user(pool: &PgPool, name: &str, role: UserRole, status: UserStatus) -> UserRow {
+    insert(pool, &new_user(name, role, status)).await
+}
+
+/// The local admin of `api_key` mode, committed.
+pub async fn local_admin(pool: &PgPool) -> UserRow {
+    let mut tx = pool.begin().await.unwrap();
+    let row = users::ensure_local_admin(&mut tx, UserId::generate(&SystemIdGenerator))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    row
+}
+
+/// Every text an error gives: its own `Display` and `Debug`, and those of each `source`.
+pub fn everything_said(error: &dyn Error) -> Vec<String> {
+    let mut said = Vec::new();
+    let mut next = Some(error);
+    while let Some(error) = next {
+        said.push(error.to_string());
+        said.push(format!("{error:?}"));
+        next = error.source();
+    }
+    said
+}

@@ -1,7 +1,10 @@
 //! Data: the PostgreSQL pool, migrations and repositories.
 
 mod error;
+mod page;
 mod pool;
+pub mod user_changes;
+pub mod users;
 
 use axon_core::UserId;
 pub use emixdb::dto::{Pagination, ResultSet};
