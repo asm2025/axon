@@ -5,8 +5,12 @@ all-features = true
 # ISC: `aws-lc-rs`, `rustls-webpki`, `untrusted`. BSD-3-Clause: `subtle`, `encoding_rs`.
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause"]
 confidence-threshold = 0.93
-# A permissive data license, for the root certificates `rustls-platform-verifier` uses on wasm.
-exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
+exceptions = [
+    # A permissive data license, for the root certificates `rustls-platform-verifier` uses on wasm.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # A permissive license: the hasher of the `hashbrown` 0.16 that `sqlx` needs.
+    { allow = ["Zlib"], crate = "foldhash" },
+]
 
 [licenses.private]
 ignore = true
@@ -18,7 +22,8 @@ allow-wildcard-paths = true
 # `Cargo.lock` also holds `windows-registry` and `windows-sys` on the versions the rest of the tree
 # uses (`cargo update -p <crate> --precise <version>`), so they need no skip.
 skip = [
-    { crate = "base64@0.22", reason = "`wiremock` 0.6 (test kit only) needs it; the rest of the tree is on 0.23" },
+    { crate = "base64@0.22", reason = "`sqlx` 0.9 and `wiremock` 0.6 (test kit only) need it; the rest of the tree is on 0.23" },
+    { crate = "hashbrown@0.16", reason = "`sqlx` 0.9 and its `hashlink` 0.11 need it; the rest of the tree is on 0.17" },
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
 ]
 

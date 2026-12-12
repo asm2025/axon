@@ -29,6 +29,7 @@ axon-server = { path = "crates/server" }
 axon-http = { path = "crates/http" }
 axon-cli = { path = "crates/cli" }
 axon-config = { path = "crates/config" }
+axon-core = { path = "crates/core" }
 
 uuid = { version = "1.29", features = ["v7", "serde"] }
 httpdate = "1.0"
@@ -52,6 +53,9 @@ rustls-platform-verifier = "0.7"
 rustls-pki-types = { version = "1.16", features = ["std"] }
 tokio = "1.54"
 tracing = "0.1"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs-native-roots", "macros", "migrate", "uuid", "time", "json"] }
+emixdb = "0.7"
+percent-encoding = "2.3"
 
 # Tests only.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }

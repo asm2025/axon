@@ -1,0 +1,124 @@
+-- The only migration until the first release: each change edits it in place, and every database is
+-- emptied afterwards (01, "Data model"; 03, "db details"). After that release, migrations are only
+-- added.
+
+CREATE TABLE owners (
+    id uuid PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('user', 'team')),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE users (
+    id uuid PRIMARY KEY REFERENCES owners ON DELETE CASCADE,
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    email text,
+    email_verified boolean NOT NULL DEFAULT false,
+    display_name text NOT NULL CHECK (display_name <> ''),
+    role text NOT NULL CHECK (role IN ('admin', 'member')),
+    status text NOT NULL CHECK (status IN ('pending', 'active', 'disabled')),
+    last_seen_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (issuer, subject)
+);
+
+CREATE TABLE teams (
+    id uuid PRIMARY KEY REFERENCES owners ON DELETE CASCADE,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE team_members (
+    team_id uuid REFERENCES teams ON DELETE CASCADE,
+    user_id uuid REFERENCES users ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('owner', 'member')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (team_id, user_id)
+);
+CREATE INDEX ON team_members (user_id);
+
+CREATE TABLE team_invites (
+    id uuid PRIMARY KEY,
+    team_id uuid NOT NULL REFERENCES teams ON DELETE CASCADE,
+    code_hash bytea NOT NULL UNIQUE CHECK (octet_length(code_hash) = 32),
+    email text,
+    created_by uuid NOT NULL REFERENCES users,
+    expires_at timestamptz NOT NULL,
+    redeemed_by uuid REFERENCES users,
+    redeemed_at timestamptz,
+    revoked_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((redeemed_by IS NULL) = (redeemed_at IS NULL))
+);
+CREATE INDEX ON team_invites (team_id);
+CREATE INDEX ON team_invites (created_by);
+CREATE INDEX ON team_invites (redeemed_by);
+
+CREATE TABLE gateway_tokens (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
+    prefix text NOT NULL CHECK (char_length(prefix) = 12),
+    hash bytea NOT NULL UNIQUE CHECK (octet_length(hash) = 32),
+    expires_at timestamptz,
+    last_used_at timestamptz,
+    revoked_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON gateway_tokens (user_id);
+
+-- No foreign keys: the history outlives the users and teams it names.
+CREATE TABLE audit_log (
+    id uuid PRIMARY KEY,
+    occurred_at timestamptz NOT NULL DEFAULT now(),
+    kind text NOT NULL CHECK (kind IN (
+        'user_provisioned',
+        'bootstrap_admin_granted',
+        'user_approved',
+        'user_disabled',
+        'user_enabled',
+        'role_changed',
+        'user_deleted',
+        'gateway_token_created',
+        'gateway_token_revoked',
+        'team_created',
+        'team_renamed',
+        'team_deleted',
+        'team_invite_created',
+        'team_invite_revoked',
+        'team_member_joined',
+        'team_member_removed',
+        'team_member_left',
+        'team_role_changed'
+    )),
+    actor_id uuid NOT NULL,
+    subject_user_id uuid,
+    subject_team_id uuid,
+    subject_id uuid,
+    details jsonb NOT NULL DEFAULT '{}'
+);
+CREATE INDEX ON audit_log (occurred_at);
+CREATE INDEX ON audit_log (actor_id);
+CREATE INDEX ON audit_log (subject_user_id);
+
+CREATE TABLE worker_tasks (
+    name text PRIMARY KEY,
+    next_run_at timestamptz NOT NULL,
+    last_started_at timestamptz,
+    last_finished_at timestamptz,
+    last_outcome text CHECK (last_outcome IN ('succeeded', 'failed'))
+);
+
+-- The tombstone user. What a deleted user created for others points at it; it never signs in.
+INSERT INTO owners (id, kind) VALUES ('00000000-0000-7000-8000-000000000000', 'user');
+INSERT INTO users (id, issuer, subject, display_name, role, status) VALUES (
+    '00000000-0000-7000-8000-000000000000',
+    'axon:tombstone',
+    'tombstone',
+    'Deleted user',
+    'member',
+    'disabled'
+);
