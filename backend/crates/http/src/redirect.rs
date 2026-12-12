@@ -30,3 +30,29 @@ fn same_origin(first: &Url, next: &Url) -> bool {
         && first.host_str() == next.host_str()
         && first.port_or_known_default() == next.port_or_known_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_origin_compares_scheme_host_and_port() {
+        for (first, next, same) in [
+            ("https://h.example/a", "https://h.example/b?c=d#e", true),
+            ("https://h.example/", "https://h.example:443/", true),
+            ("http://h.example:80/", "http://h.example/", true),
+            ("https://h.example/", "https://H.EXAMPLE/", true),
+            ("https://h.example/", "https://u@h.example/", true),
+            ("https://h.example/", "http://h.example/", false),
+            ("http://h.example/", "https://h.example/", false),
+            ("https://h.example:8443/", "http://h.example:8443/", false),
+            ("https://h.example/", "https://other.example/", false),
+            ("https://h.example/", "https://sub.h.example/", false),
+            ("https://h.example/", "https://h.example:8443/", false),
+            ("http://127.0.0.1:1000/", "http://127.0.0.1:1001/", false),
+        ] {
+            let urls = [first, next].map(|url| Url::parse(url).unwrap());
+            assert_eq!(same_origin(&urls[0], &urls[1]), same, "{first} {next}");
+        }
+    }
+}

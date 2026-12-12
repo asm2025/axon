@@ -72,6 +72,8 @@ impl HttpError {
     #[must_use]
     pub fn class(&self) -> ErrorClass {
         match self {
+            // A failed TLS handshake, such as an untrusted or expired certificate, fails again.
+            Self::Connect { source, .. } if is_tls_failure(source) => ErrorClass::Permanent,
             Self::Timeout { .. } | Self::Connect { .. } => ErrorClass::Transient,
             Self::Status {
                 status,
@@ -111,6 +113,10 @@ fn causes<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn
             None => error.source(),
         }
     })
+}
+
+fn is_tls_failure(error: &reqwest::Error) -> bool {
+    causes(error).any(<dyn Error>::is::<rustls::Error>)
 }
 
 /// Whether reading the body failed on the connection. A body reader of `reqwest` reports that as a
@@ -163,8 +169,9 @@ pub fn error_for_status(response: Response) -> Result<Response, HttpError> {
 pub(crate) fn parse_retry_after(value: &HeaderValue, now: SystemTime) -> Option<Duration> {
     let text = value.to_str().ok()?;
     // `u64::from_str` alone would also take a leading `+`.
-    if text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return text.parse().ok().map(Duration::from_secs);
+    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        // Only too many digits can fail, and they ask for longer than any caller waits.
+        return Some(Duration::from_secs(text.parse().unwrap_or(u64::MAX)));
     }
     let date = httpdate::parse_http_date(text).ok()?;
     Some(date.duration_since(now).unwrap_or(Duration::ZERO))
@@ -211,6 +218,15 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "POST requests are not idempotent and are never retried"
+        );
+    }
+
+    #[test]
+    fn retry_after_of_more_seconds_than_a_u64_holds_is_a_very_long_wait() {
+        let value = HeaderValue::from_static("99999999999999999999999");
+        assert_eq!(
+            parse_retry_after(&value, SystemTime::UNIX_EPOCH),
+            Some(Duration::from_secs(u64::MAX))
         );
     }
 

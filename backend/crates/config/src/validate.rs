@@ -53,20 +53,18 @@ fn database(url: &Url, faults: &mut Vec<Fault>) {
     if !matches!(url.scheme(), "postgres" | "postgresql") || url.cannot_be_a_base() {
         faults.push(fault("database.url", "must be a postgres:// URL"));
     }
-    // `sqlx` reads `user` and `password` from the query string too, and `sslpassword` is the
-    // name `libpq` gives the passphrase of a client key.
-    let in_query = url.query_pairs().any(|(name, _)| {
-        ["user", "password", "sslpassword"]
-            .iter()
-            .any(|secret| name.eq_ignore_ascii_case(secret))
-    });
+    // `sqlx` reads `user` from the query string too. The secrets it reads there, `password` and
+    // `sslpassword`, are names `redact_url` knows, so `holds_secret` finds them.
+    let user_in_query = url
+        .query_pairs()
+        .any(|(name, _)| name.eq_ignore_ascii_case("user"));
     // An unencoded `/`, `?` or `#` in a password ends the authority early, and the rest of it,
     // with the `@` and the host, reads as path, query or fragment.
     let spilled = [Some(url.path()), url.query(), url.fragment()]
         .into_iter()
         .flatten()
         .any(|part| part.contains('@'));
-    if holds_secret(url) || in_query || spilled {
+    if holds_secret(url) || user_in_query || spilled {
         faults.push(fault(
             "database.url",
             "must not carry credentials; set database.username and database.password",

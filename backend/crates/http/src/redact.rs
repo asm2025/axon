@@ -23,6 +23,18 @@ const SECRET_PARAMETERS: &[&str] = &[
     "password",
     "sig",
     "signature",
+    "x-amz-signature",
+    "x-amz-security-token",
+    "x-amz-credential",
+    "client_assertion",
+    "assertion",
+    "code_verifier",
+    "device_code",
+    "subject_token",
+    "actor_token",
+    "sslpassword",
+    "pwd",
+    "secret",
 ];
 
 const X_API_KEY: HeaderName = HeaderName::from_static("x-api-key");
@@ -161,6 +173,29 @@ mod tests {
             format!("{:?}", redact_url(&url)),
             "https://h.example/?token=[REDACTED]"
         );
+    }
+
+    #[test]
+    fn redact_url_hides_signed_url_and_oauth_parameters() {
+        for name in [
+            "x-amz-signature",
+            "X-Amz-Security-Token",
+            "X-Amz-Credential",
+            "client_assertion",
+            "assertion",
+            "code_verifier",
+            "device_code",
+            "subject_token",
+            "actor_token",
+            "sslpassword",
+            "pwd",
+            "secret",
+        ] {
+            assert_eq!(
+                redacted(&format!("https://h.example/?{name}=SENTINEL&page=2")),
+                format!("https://h.example/?{name}=[REDACTED]&page=2")
+            );
+        }
     }
 
     #[test]

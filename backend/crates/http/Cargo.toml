@@ -30,7 +30,8 @@ rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
 tokio-rustls.workspace = true
-tracing-subscriber.workspace = true
+tracing-log.workspace = true
+tracing-subscriber = { workspace = true, features = ["tracing-log"] }
 wiremock.workspace = true
 
 [lints]

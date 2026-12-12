@@ -13,7 +13,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use crate::testkit::{mock_server, test_client, test_options};
 use crate::{
     Body, ErrorClass, HttpClient, HttpError, Method, Response, RetryPolicy, StatusCode, Url,
-    error_for_status, read_bytes, read_json, read_text,
+    error_for_status, read_bytes, read_json, read_text, redact_url,
 };
 
 fn url(server: &MockServer, path: &str) -> Url {
@@ -361,8 +361,19 @@ impl Capture {
     }
 }
 
-// `set_default` covers this thread only, which the current-thread runtime runs everything on.
+/// Everything this thread logs, through `tracing` or `log`.
 fn capture_logs() -> Capture {
+    capture_logs_at(tracing::Level::TRACE)
+}
+
+// `set_default` covers this thread only, which the current-thread runtime runs everything on.
+fn capture_logs_at(level: tracing::Level) -> Capture {
+    // Hands the records of `log`, which `reqwest` writes, to the subscriber of the thread. The mock
+    // server logs whole requests, which would fail a test for what the client did not write. The
+    // first test to get here installs the bridge, so the others get an error.
+    let _ = tracing_log::LogTracer::builder()
+        .ignore_crate("wiremock")
+        .init();
     // While only one scoped subscriber is registered, `tracing` takes a callsite's interest from the
     // thread that reaches it first, so a parallel test could switch it off. A second dispatcher makes
     // it ask every registered one.
@@ -370,7 +381,7 @@ fn capture_logs() -> Capture {
     let logs = Logs::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
+        .with_max_level(level)
         .with_writer(move || writer.clone())
         .finish();
     Capture {
@@ -394,6 +405,8 @@ async fn credentials_never_reach_the_logs() {
 
     let output = capture.output();
     assert!(output.contains("http.request"), "{output}");
+    // A record of `log`.
+    assert!(output.contains("reqwest::connect"), "{output}");
     for line in output.lines().filter(|line| line.contains("http.request{")) {
         assert_eq!(line.matches("attempt=").count(), 1, "{line}");
     }
@@ -502,10 +515,12 @@ async fn retry_gives_up_when_retry_after_exceeds_max_delay() {
 
 #[tokio::test]
 async fn retries_connection_errors_then_reports_them() {
-    let capture = capture_logs();
-    let (client, url) = refused();
+    // The request's span is a `debug` one, so the warnings carry what identifies the request.
+    let capture = capture_logs_at(tracing::Level::INFO);
+    let (client, mut url) = refused();
+    url.set_query(Some("token=SENTINEL"));
 
-    let error = get_with_retry(&client, url).await.unwrap_err();
+    let error = get_with_retry(&client, url.clone()).await.unwrap_err();
 
     assert!(matches!(error, HttpError::Connect { .. }), "{error:?}");
     let output = capture.output();
@@ -514,9 +529,32 @@ async fn retries_connection_errors_then_reports_them() {
         .filter(|line| line.contains("WARN") && line.contains("retrying"))
         .collect();
     assert_eq!(retries.len(), 2, "{output}");
+    let named = format!("url={}", redact_url(&url));
     for line in retries {
         assert!(line.contains("class=Transient"), "{line}");
+        assert!(line.contains(&named), "{line}");
+        assert!(line.contains("request_id="), "{line}");
     }
+    assert!(!output.contains("SENTINEL"), "{output}");
+}
+
+#[tokio::test]
+async fn a_retry_warning_names_the_request_when_its_span_is_filtered_out() {
+    let capture = capture_logs_at(tracing::Level::INFO);
+    let (server, client) = mock_server().await.unwrap();
+    mount(&server, "/", ResponseTemplate::new(503)).await;
+
+    get_with_retry(&client, url(&server, "/?token=SENTINEL"))
+        .await
+        .unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let id = requests[0].headers["x-request-id"].to_str().unwrap();
+    let named = format!("url={}/?token=[REDACTED] request_id={id}", server.uri());
+    let output = capture.output();
+    assert!(!output.contains("http.request"), "{output}");
+    assert_eq!(output.matches(&named).count(), 2, "{output}");
+    assert!(!output.contains("SENTINEL"), "{output}");
 }
 
 #[tokio::test]

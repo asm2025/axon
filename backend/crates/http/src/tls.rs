@@ -52,7 +52,8 @@ fn ca_file_error(path: &Path, reason: &dyn Display) -> BuildError {
     }
 }
 
-/// Every certificate of every file; a file without one is an error.
+/// Every certificate of every file; a file without one, or with one that cannot be a trust anchor,
+/// is an error.
 fn extra_roots(files: &[PathBuf]) -> Result<Vec<ExtraRoot<'_>>, BuildError> {
     let mut roots = Vec::new();
     for path in files {
@@ -61,6 +62,12 @@ fn extra_roots(files: &[PathBuf]) -> Result<Vec<ExtraRoot<'_>>, BuildError> {
             .map_err(|error| ca_file_error(path, &error))?;
         if certificates.is_empty() {
             return Err(BuildError::CaFileEmpty { path: path.clone() });
+        }
+        // The platform verifier takes the certificates in one batch, so its error names no file.
+        for certificate in &certificates {
+            RootCertStore::empty()
+                .add(certificate.clone())
+                .map_err(|error| ca_file_error(path, &error))?;
         }
         roots.extend(
             certificates

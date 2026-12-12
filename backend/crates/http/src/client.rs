@@ -57,9 +57,7 @@ impl HttpClient {
     /// Returns `HttpError::InvalidRequest` when the request cannot be built, and
     /// `HttpError::Timeout`, `Connect` or `Request` when no response arrives.
     pub async fn send(&self, request: RequestBuilder) -> Result<Response, HttpError> {
-        let mut request = request.build().map_err(|error| HttpError::InvalidRequest {
-            source: error.without_url(),
-        })?;
+        let mut request = build(request)?;
         let request_id = prepare(&mut request);
         let span = request_span(&request, &request_id);
         self.execute(request, &span, 1).await
@@ -91,6 +89,13 @@ impl HttpClient {
             Err(error) => Err(HttpError::transport(redact_url(&url), error)),
         }
     }
+}
+
+/// The request `builder` describes.
+pub(crate) fn build(builder: RequestBuilder) -> Result<Request, HttpError> {
+    builder.build().map_err(|error| HttpError::InvalidRequest {
+        source: error.without_url(),
+    })
 }
 
 /// The span one request runs in, over all its attempts.

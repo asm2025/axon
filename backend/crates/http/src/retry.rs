@@ -5,10 +5,10 @@ use std::time::{Duration, SystemTime};
 use tokio::time::sleep;
 use tracing::warn;
 
-use crate::client::request_span;
+use crate::client::{build, request_span};
 use crate::error::{retry_after, status_class};
 use crate::redact::prepare;
-use crate::{ErrorClass, HttpClient, HttpError, Method, RequestBuilder, Response};
+use crate::{ErrorClass, HttpClient, HttpError, Method, RequestBuilder, Response, redact_url};
 
 /// How often `HttpClient::send_with_retry` sends a request, and how long it waits in between.
 #[derive(Clone, Debug)]
@@ -52,9 +52,7 @@ impl HttpClient {
         request: RequestBuilder,
         policy: &RetryPolicy,
     ) -> Result<Response, HttpError> {
-        let mut request = request.build().map_err(|error| HttpError::InvalidRequest {
-            source: error.without_url(),
-        })?;
+        let mut request = build(request)?;
         if !is_idempotent(request.method()) {
             return Err(HttpError::RetryNotAllowed {
                 method: request.method().clone(),
@@ -62,6 +60,8 @@ impl HttpClient {
         }
         let request_id = prepare(&mut request);
         let span = request_span(&request, &request_id);
+        // The warnings repeat these: the span is a `debug` one, which a subscriber may filter out.
+        let url = redact_url(request.url());
         let mut attempt = 1;
         loop {
             // The last attempt, and a request that cannot be copied, send the original.
@@ -78,11 +78,11 @@ impl HttpClient {
             match &outcome {
                 Ok(response) => {
                     let status = response.status().as_u16();
-                    warn!(parent: &span, attempt, status, ?delay, "retrying");
+                    warn!(parent: &span, attempt, status, ?delay, %url, %request_id, "retrying");
                 }
                 Err(error) => {
                     let class = error.class();
-                    warn!(parent: &span, attempt, ?class, ?delay, "retrying");
+                    warn!(parent: &span, attempt, ?class, ?delay, %url, %request_id, "retrying");
                 }
             }
             // Frees the connection of the response before the wait.

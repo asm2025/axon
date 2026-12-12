@@ -17,7 +17,8 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::tls::crypto_provider;
 use crate::{
-    BuildError, HttpClient, HttpError, HttpOptions, Method, RootSource, StatusCode, Url, read_text,
+    BuildError, ErrorClass, HttpClient, HttpError, HttpOptions, Method, RootSource, StatusCode,
+    Url, read_text,
 };
 
 const RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
@@ -138,6 +139,8 @@ async fn server_signed_by_an_unknown_ca_is_refused() {
             matches!(error, HttpError::Connect { .. }),
             "{roots:?}: {error:?}"
         );
+        // Sending again meets the same certificate.
+        assert_eq!(error.class(), ErrorClass::Permanent, "{roots:?}: {error:?}");
         // The certificate is what failed, not the connection to the server.
         assert!(
             format!("{error:?}").contains("InvalidCertificate"),
@@ -156,6 +159,22 @@ fn missing_extra_ca_file_names_its_path() {
         error.to_string().contains(&path.display().to_string()),
         "{error}"
     );
+}
+
+#[test]
+fn an_extra_ca_certificate_with_bad_der_names_its_path() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("bad-der.pem");
+    // A well-formed PEM block around the bytes of `hello`.
+    let pem = "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
+    std::fs::write(&path, pem).unwrap();
+    for roots in [RootSource::Native, RootSource::Platform] {
+        let error = HttpClient::new(&options(roots, vec![path.clone()])).unwrap_err();
+        assert!(
+            matches!(&error, BuildError::CaFile { path: named, .. } if *named == path),
+            "{roots:?}: {error:?}"
+        );
+    }
 }
 
 #[test]
