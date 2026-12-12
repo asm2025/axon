@@ -93,7 +93,8 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// Makes an actor. Only `axon-auth` builds an `Actor`, from a verified `Principal` (F5).
+    /// Makes an actor. Only `axon-auth` builds an `Actor`, from a verified `Principal` (F5); the
+    /// test `tests/constructor_guard.rs` fails on a call anywhere else outside test code.
     #[must_use]
     pub const fn new(user_id: UserId, role: UserRole) -> Self {
         Self { user_id, role }

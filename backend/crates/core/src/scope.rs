@@ -21,7 +21,8 @@ impl OwnerScope {
     }
 
     /// A team's content. Only the F6 `Scope` extractor and the services build a team scope, after
-    /// checking membership and team role.
+    /// checking membership and team role; the test `tests/constructor_guard.rs` fails on a call
+    /// anywhere else outside test code.
     #[must_use]
     pub fn team(actor: Actor, team: TeamId) -> Self {
         Self {
