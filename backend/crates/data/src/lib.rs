@@ -5,6 +5,7 @@ pub mod invites;
 mod page;
 mod pool;
 pub mod teams;
+pub mod tokens;
 pub mod user_changes;
 pub mod users;
 

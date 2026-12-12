@@ -10,5 +10,6 @@ mod invites;
 mod schema;
 mod support;
 mod teams;
+mod tokens;
 mod user_changes;
 mod users;

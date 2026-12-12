@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE gateway_tokens SET last_used_at = $2\n         WHERE id = $1\n             AND (last_used_at IS NULL OR last_used_at < $2::timestamptz - interval '1 minute')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86b302ff7c6afd52324b2918c5fd264c1772bd2a41ab1a7b8c5846f852daaafb"
+}
