@@ -9,7 +9,10 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use secrecy::SecretString;
 use support::{entry, keyring};
 
-#[expect(clippy::unwrap_used, reason = "test helper, outside a `#[test]` function")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "test helper, outside a `#[test]` function"
+)]
 fn fault_of(text: &str) -> KeyringError {
     Keyring::parse(&[SecretString::from(text.to_owned())]).unwrap_err()
 }
