@@ -36,7 +36,7 @@ pub struct LoadedConfig {
 /// `AXON__` variables and their `__FILE` variants. A list replaces the list of an earlier layer.
 ///
 /// The TOML files are read from `AXON_CONFIG_DIR`, by default `backend/config` of the source tree
-/// the binary was built from.
+/// the binary was built from. A `default.toml` that cannot be opened there asks for the variable.
 ///
 /// # Errors
 ///
@@ -53,15 +53,13 @@ pub fn load(
             .filter(|value| !value.is_empty())
     };
     let environment = Environment::resolve(value("AXON_ENV"), build)?;
-    let dir = value("AXON_CONFIG_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config"),
-        PathBuf::from,
-    );
+    let config_dir = value("AXON_CONFIG_DIR");
+    let dir = config_dir.map_or_else(source_config_dir, PathBuf::from);
     let mut warnings = Vec::new();
     let mut issues = Vec::new();
 
     let mut figment = Figment::new()
-        .merge(toml_layer(dir.join("default.toml"))?)
+        .merge(default_layer(&dir, config_dir.is_some())?)
         .merge(toml_layer(dir.join(format!("{environment}.toml")))?);
     let local = dir.join("local.toml");
     // A file whose existence cannot be told is read, so that the failure is reported.
@@ -101,6 +99,26 @@ pub fn load(
         settings,
         warnings,
     })
+}
+
+/// `backend/config` of the source tree this crate was built in.
+fn source_config_dir() -> PathBuf {
+    // This crate is `backend/crates/config`.
+    let backend = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
+    backend.map_or_else(|| PathBuf::from("config"), |backend| backend.join("config"))
+}
+
+/// The layer of `default.toml` in `dir`, which `AXON_CONFIG_DIR` named or not. A deployed binary
+/// has no source tree, so a file that cannot be opened in the unnamed one asks for the variable.
+fn default_layer(dir: &Path, named: bool) -> Result<Layer, ConfigError> {
+    let path = dir.join("default.toml");
+    if !named && let Err(error) = fs::File::open(&path) {
+        return Err(ConfigError::ConfigFile {
+            reason: format!("{error}; set AXON_CONFIG_DIR"),
+            path,
+        });
+    }
+    toml_layer(path)
 }
 
 /// The layer of the TOML file at `path`, which must exist. It is parsed here, once, so that a
@@ -198,6 +216,12 @@ fn message(key: &str, kind: &Kind) -> String {
         Kind::InvalidType(_, expected) => format!("invalid type, expected {expected}"),
         Kind::InvalidValue(_, expected) => format!("invalid value, expected {expected}"),
         Kind::InvalidLength(_, expected) => format!("invalid length, expected {expected}"),
+        Kind::UnknownVariant(_, expected) => {
+            format!(
+                "unknown variant, expected one of `{}`",
+                expected.join("`, `")
+            )
+        }
         // A deserializer of another crate may repeat its input.
         Kind::Message(text) if text != INVALID_URL && is_secret(key) => "is not valid".to_owned(),
         other => other.to_string(),
@@ -210,4 +234,40 @@ fn is_secret(key: &str) -> bool {
         key.strip_prefix(secret)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Component;
+
+    use super::*;
+
+    #[test]
+    fn the_default_config_dir_is_that_of_the_source_tree() {
+        let dir = source_config_dir();
+        assert!(dir.ends_with("backend/config"), "{}", dir.display());
+        assert!(
+            !dir.components().any(|part| part == Component::ParentDir),
+            "{}",
+            dir.display()
+        );
+        assert!(dir.join("default.toml").is_file(), "{}", dir.display());
+    }
+
+    #[test]
+    fn a_missing_default_toml_asks_for_the_config_dir_when_it_is_not_named() {
+        let dir = Path::new("no-such-directory");
+        for (named, asks) in [(false, true), (true, false)] {
+            let error = default_layer(dir, named).err().unwrap();
+            assert!(
+                matches!(&error, ConfigError::ConfigFile { path, .. } if path.ends_with("default.toml")),
+                "{error:?}"
+            );
+            assert_eq!(
+                error.to_string().ends_with("; set AXON_CONFIG_DIR"),
+                asks,
+                "{error}"
+            );
+        }
+    }
 }

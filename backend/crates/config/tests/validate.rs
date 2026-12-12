@@ -28,6 +28,7 @@ const HTTP_URLS: [(&str, &str); 4] = [
 ];
 const HINT: &str =
     "; run `cargo xtask zitadel-bootstrap` to write them to backend/config/local.toml";
+const CERT_HINT: &str = "; run `cert` to create the development certificate";
 
 #[test]
 fn database_url_with_credentials_is_refused_without_echoing_them() {
@@ -343,7 +344,7 @@ fn tls_paths_are_checked_only_when_enabled() {
     let (issue, _) = issue_for(&vars, "server.tls.cert_path");
     assert_eq!(
         issue.message,
-        format!("names {absent}, which does not exist")
+        format!("names {absent}, which does not exist{CERT_HINT}")
     );
     assert_eq!(
         issue.layer,
@@ -351,6 +352,7 @@ fn tls_paths_are_checked_only_when_enabled() {
     );
     let (issue, _) = issue_for(&vars, "server.tls.key_path");
     assert!(issue.layer.ends_with("development.toml"), "{}", issue.layer);
+    assert!(issue.message.ends_with(CERT_HINT), "{}", issue.message);
 
     let mut vars = deployed_vars(&dir, "qa");
     set(&mut vars, "AXON__SERVER__TLS__ENABLED", "true");
@@ -359,6 +361,14 @@ fn tls_paths_are_checked_only_when_enabled() {
         assert_eq!(issue.message, "is required when server.tls.enabled is true");
         assert_eq!(issue.layer, "not set");
     }
+
+    // The development certificate is of no use to a deployment.
+    set(&mut vars, "AXON__SERVER__TLS__CERT_PATH", &absent);
+    let (issue, _) = issue_for(&vars, "server.tls.cert_path");
+    assert_eq!(
+        issue.message,
+        format!("names {absent}, which does not exist")
+    );
 }
 
 #[test]
@@ -424,7 +434,7 @@ fn extra_ca_files_must_exist() {
     assert_eq!(found[0].key, "http.extra_ca_files");
     assert_eq!(
         found[0].message,
-        format!("names {absent}, which does not exist")
+        format!("names {absent}, which does not exist{CERT_HINT}")
     );
     assert_eq!(
         found[0].layer,

@@ -36,7 +36,7 @@ pub(crate) fn validate(
     if !environment.is_development() {
         deployed(settings, &mut faults);
     }
-    files(settings, &mut faults);
+    files(settings, environment, &mut faults);
     cors(&settings.server.cors.allowed_origins, &mut faults);
     // Several entries of one list can have the same fault.
     faults.dedup();
@@ -182,7 +182,13 @@ fn deployed(settings: &Settings, faults: &mut Vec<Fault>) {
 
 /// The files the settings name. The TLS ones are looked at only when TLS is on, so a container
 /// that turns it off may inherit paths that do not exist inside it.
-fn files(settings: &Settings, faults: &mut Vec<Fault>) {
+fn files(settings: &Settings, environment: Environment, faults: &mut Vec<Fault>) {
+    // In development they are the certificate and the CA that a script creates.
+    let hint = if environment.is_development() {
+        "; run `cert` to create the development certificate"
+    } else {
+        ""
+    };
     let tls = &settings.server.tls;
     if tls.enabled {
         for (key, path) in [
@@ -190,17 +196,18 @@ fn files(settings: &Settings, faults: &mut Vec<Fault>) {
             ("server.tls.key_path", &tls.key_path),
         ] {
             match path {
-                Some(path) => file(key, path, faults),
+                Some(path) => file(key, path, hint, faults),
                 None => faults.push(fault(key, "is required when server.tls.enabled is true")),
             }
         }
     }
     for path in &settings.http.extra_ca_files {
-        file("http.extra_ca_files", path, faults);
+        file("http.extra_ca_files", path, hint, faults);
     }
 }
 
-fn file(key: &'static str, path: &ConfigPath, faults: &mut Vec<Fault>) {
+/// `hint` says how to create a file that is missing.
+fn file(key: &'static str, path: &ConfigPath, hint: &str, faults: &mut Vec<Fault>) {
     let resolved = path.resolved();
     // Outside a TOML file there is no directory a relative path could be relative to.
     if !path.from_file() && !resolved.is_absolute() {
@@ -211,7 +218,7 @@ fn file(key: &'static str, path: &ConfigPath, faults: &mut Vec<Fault>) {
     } else if !resolved.is_file() {
         faults.push(fault(
             key,
-            format!("names {}, which does not exist", resolved.display()),
+            format!("names {}, which does not exist{hint}", resolved.display()),
         ));
     }
 }

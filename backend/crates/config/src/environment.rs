@@ -79,8 +79,28 @@ impl BuildProfile {
     }
 }
 
+/// The name `load` looks up: Windows matches the names of variables ignoring case, so there a name
+/// that starts with `AXON_` in any case is taken in upper case.
+#[cfg(windows)]
+fn canonical_name(mut name: String) -> String {
+    let ours = name
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("AXON_"));
+    if ours {
+        name.make_ascii_uppercase();
+    }
+    name
+}
+
+/// The name `load` looks up: the name as it is, because it is case-sensitive here.
+#[cfg(not(windows))]
+fn canonical_name(name: String) -> String {
+    name
+}
+
 /// The variables of `vars` that are valid Unicode. A pair with a key that is not is skipped, and so
-/// is a value that is not, unless its key starts with `AXON_`.
+/// is a value that is not, unless its key starts with `AXON_`. On Windows, a key that starts with
+/// `AXON_` in any case is upper-cased (ASCII).
 ///
 /// # Errors
 ///
@@ -90,7 +110,7 @@ pub fn env_from_os(
 ) -> Result<BTreeMap<String, String>, ConfigError> {
     let mut env = BTreeMap::new();
     for (key, value) in vars {
-        let Ok(key) = key.into_string() else {
+        let Ok(key) = key.into_string().map(canonical_name) else {
             continue;
         };
         match value.into_string() {
@@ -117,15 +137,14 @@ pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::ffi::OsString;
 
     use super::*;
-    use crate::ConfigError;
 
     /// A string the platform allows in the environment that is not valid Unicode.
     #[cfg(windows)]
-    fn non_unicode() -> OsString {
+    pub(crate) fn non_unicode() -> OsString {
         use std::os::windows::ffi::OsStringExt;
 
         OsString::from_wide(&[0xD800])
@@ -133,7 +152,7 @@ mod tests {
 
     /// A string the platform allows in the environment that is not valid Unicode.
     #[cfg(unix)]
-    fn non_unicode() -> OsString {
+    pub(crate) fn non_unicode() -> OsString {
         use std::os::unix::ffi::OsStringExt;
 
         OsString::from_vec(vec![0xff])
@@ -174,6 +193,45 @@ mod tests {
                 "{value:?} gave {result:?}"
             );
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_build_with_debug_assertions_is_a_debug_build() {
+        assert_eq!(BuildProfile::current(), BuildProfile::Debug);
+    }
+
+    #[test]
+    fn only_development_is_development() {
+        assert!(Environment::Development.is_development());
+        assert!(!Environment::Qa.is_development());
+        assert!(!Environment::Production.is_development());
+    }
+
+    /// The names `env_from_os` keeps for the keys of `pairs`.
+    fn names(pairs: &[&str]) -> Vec<String> {
+        let vars = pairs
+            .iter()
+            .map(|key| (OsString::from(key), OsString::from("x")));
+        env_from_os(vars).unwrap().into_keys().collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_takes_an_axon_name_in_any_case() {
+        assert_eq!(
+            names(&["axon__log__level", "Axon_Env", "Path", "axonx"]),
+            ["AXON_ENV", "AXON__LOG__LEVEL", "Path", "axonx"]
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_name_keeps_its_case() {
+        assert_eq!(
+            names(&["axon__log__level", "Axon_Env"]),
+            ["Axon_Env", "axon__log__level"]
+        );
     }
 
     #[test]

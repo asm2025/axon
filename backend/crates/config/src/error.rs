@@ -20,6 +20,8 @@ pub enum ConfigError {
         path.display()
     )]
     SecretsFileMissing { path: PathBuf },
+    #[error("secrets file {}: {reason}", path.display())]
+    SecretsFile { path: PathBuf, reason: String },
     /// The text of the line is never kept: it may be a secret.
     #[error("secrets file {}: line {line} is not a KEY=value line", path.display())]
     SecretsFileSyntax { path: PathBuf, line: usize },

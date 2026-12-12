@@ -252,6 +252,68 @@ fn secrets_file_refuses_file_variants() {
     assert!(issue.layer.contains("axon.env"), "{}", issue.layer);
 }
 
+/// A secret set under the wrong key, such as a mode, is not a variant of it.
+#[test]
+fn an_unknown_variant_never_echoes_the_value() {
+    let dir = config_dir();
+    for (variable, key, expected) in [
+        ("AXON__AUTH__MODE", "auth.mode", "`oidc`, `api_key`"),
+        ("AXON__LOG__FORMAT", "log.format", "`pretty`, `json`"),
+    ] {
+        let mut vars = base_vars(&dir);
+        set(&mut vars, variable, "pw-SENTINEL");
+        let (issue, error) = issue_for(&vars, key);
+        assert_eq!(
+            issue.message,
+            format!("unknown variant, expected one of {expected}")
+        );
+        assert_eq!(issue.layer, format!("environment variable {variable}"));
+        assert_never_prints(&error, "pw-SENTINEL");
+    }
+}
+
+/// Windows editors put a byte order mark in front of UTF-8 text.
+#[test]
+fn a_byte_order_mark_is_not_part_of_a_file() {
+    let dir = config_dir();
+    let secrets = write(&dir, "axon.env", "\u{feff}AXON__LOG__LEVEL=error\n");
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON_SECRETS_FILE", &secrets);
+    assert_eq!(loaded(&vars).settings.log.level, "error");
+
+    let value = write(&dir, "level", "\u{feff}off\r\n");
+    set(&mut vars, "AXON__LOG__LEVEL__FILE", &value);
+    assert_eq!(loaded(&vars).settings.log.level, "off");
+
+    write(&dir, "axon.env", "\u{feff}BROKEN sentinel-SECRET\nA=1\n");
+    let error = failure(&vars);
+    assert!(
+        matches!(error, ConfigError::SecretsFileSyntax { line: 1, .. }),
+        "{error:?}"
+    );
+    assert_never_prints(&error, "sentinel-SECRET");
+}
+
+#[test]
+fn an_unreadable_secrets_file_is_named_as_one() {
+    let dir = config_dir();
+    let binary = dir.path().join("binary.env");
+    fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
+    let directory = dir.path().join("directory.env");
+    fs::create_dir(&directory).unwrap();
+    for path in [binary, directory] {
+        let mut vars = base_vars(&dir);
+        set(&mut vars, "AXON_SECRETS_FILE", path.to_str().unwrap());
+        let error = failure(&vars);
+        assert!(
+            matches!(&error, ConfigError::SecretsFile { path: named, .. } if *named == path),
+            "{error:?}"
+        );
+        let prefix = format!("secrets file {}: ", path.display());
+        assert!(error.to_string().starts_with(&prefix), "{error}");
+    }
+}
+
 #[test]
 fn unknown_keys_name_their_own_layer() {
     let dir = config_dir();
@@ -436,6 +498,13 @@ fn empty_name_segments_are_malformed() {
     assert_eq!(issue.message, "malformed variable name");
 
     vars.remove("AXON__LOG__");
+    // A `.` would read as one more level in the key of an issue.
+    set(&mut vars, "AXON__LOG.LEVEL", "x");
+    let (issue, _) = issue_for(&vars, "AXON__LOG.LEVEL");
+    assert_eq!(issue.message, "malformed variable name");
+    assert_eq!(issue.layer, "environment variable AXON__LOG.LEVEL");
+
+    vars.remove("AXON__LOG.LEVEL");
     set(&mut vars, "AXON__LOG", "x");
     set(&mut vars, "AXON__LOG__LEVEL", "info");
     let (issue, _) = issue_for(&vars, "AXON__LOG__LEVEL");

@@ -55,9 +55,8 @@ impl Settings {
     /// The effective settings, with `"[REDACTED]"` in place of every secret, for the startup log.
     #[must_use]
     pub fn redacted(&self) -> serde_json::Value {
-        // Only a path that is not Unicode can fail, and the error does not repeat it.
-        serde_json::to_value(self)
-            .unwrap_or_else(|error| serde_json::Value::String(error.to_string()))
+        // No field can fail to serialize: a path that is not Unicode is written lossily.
+        serde_json::to_value(self).unwrap_or_default()
     }
 }
 
@@ -316,7 +315,7 @@ impl ConfigPath {
 
 impl Serialize for ConfigPath {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.resolved().serialize(serializer)
+        serializer.serialize_str(&self.resolved().to_string_lossy())
     }
 }
 
@@ -354,4 +353,17 @@ fn networks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<IpNet>, D:
         .into_iter()
         .map(|Network(network)| network)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::environment::tests::non_unicode;
+
+    /// The dump is one serialization of all the settings, so no path may fail it.
+    #[test]
+    fn a_path_that_is_not_unicode_serializes() {
+        let path = ConfigPath(RelativePathBuf::from(non_unicode()));
+        assert_eq!(serde_json::to_value(path).unwrap(), "\u{fffd}");
+    }
 }

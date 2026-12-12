@@ -61,9 +61,12 @@ pub(crate) fn secrets_file(
     issues: &mut Vec<ConfigIssue>,
 ) -> Result<Layer, ConfigError> {
     let path = PathBuf::from(path);
-    let entries = dotenvy::from_path_iter(&path)
-        .and_then(Iterator::collect::<Result<BTreeMap<String, String>, _>>)
-        .map_err(|error| secrets_error(&path, error))?;
+    let contents = fs::read_to_string(&path).map_err(|error| secrets_read_error(&path, &error))?;
+    // `dotenvy`'s iterator takes a byte order mark for the start of the first name.
+    let contents = without_bom(&contents);
+    let entries = dotenvy::from_read_iter(contents.as_bytes())
+        .collect::<Result<BTreeMap<String, String>, _>>()
+        .map_err(|error| secrets_error(&path, contents, error))?;
     let label = format!("secrets file {}", path.display());
     let mut variables = Vec::new();
     for (name, value) in entries {
@@ -124,11 +127,12 @@ pub(crate) fn value_files(
         if !name.ends_with(FILE_SUFFIX) || path.is_empty() {
             continue;
         }
-        let mut value = fs::read_to_string(path).map_err(|source| ConfigError::ValueFile {
+        let contents = fs::read_to_string(path).map_err(|source| ConfigError::ValueFile {
             variable: name.clone(),
             path: PathBuf::from(path),
             source,
         })?;
+        let mut value = without_bom(&contents).to_owned();
         if value.ends_with('\n') {
             value.pop();
             if value.ends_with('\r') {
@@ -178,7 +182,11 @@ fn layer(
             });
         };
         let path: Vec<String> = setting.split("__").map(str::to_ascii_lowercase).collect();
-        if path.iter().any(String::is_empty) {
+        // A `.` would read as one more level in the key of an issue.
+        if path
+            .iter()
+            .any(|level| level.is_empty() || level.contains('.'))
+        {
             issue(&name, "malformed variable name");
             continue;
         }
@@ -266,28 +274,36 @@ fn insert(dict: &mut Dict, path: &[String], value: Value) -> bool {
     }
 }
 
-/// The error for a secrets file that `dotenvy` rejects. Its own error holds the text of the line,
-/// so it is dropped here.
-fn secrets_error(path: &Path, error: dotenvy::Error) -> ConfigError {
+/// `contents` without the byte order mark that Windows editors put in front of UTF-8 text.
+fn without_bom(contents: &str) -> &str {
+    contents.strip_prefix('\u{feff}').unwrap_or(contents)
+}
+
+/// The error for a secrets file that cannot be read.
+fn secrets_read_error(path: &Path, error: &io::Error) -> ConfigError {
+    let path = path.to_path_buf();
+    if error.kind() == io::ErrorKind::NotFound {
+        ConfigError::SecretsFileMissing { path }
+    } else {
+        ConfigError::SecretsFile {
+            path,
+            reason: error.to_string(),
+        }
+    }
+}
+
+/// The error for the `contents` of a secrets file that `dotenvy` rejects. Its own error holds the
+/// text of the line, so it is dropped here.
+fn secrets_error(path: &Path, contents: &str, error: dotenvy::Error) -> ConfigError {
     let path = path.to_path_buf();
     match error {
-        dotenvy::Error::Io(source) if source.kind() == io::ErrorKind::NotFound => {
-            ConfigError::SecretsFileMissing { path }
-        }
-        dotenvy::Error::Io(source) => ConfigError::ConfigFile {
+        dotenvy::Error::LineParse(text, _) => ConfigError::SecretsFileSyntax {
+            line: error_line(contents, &text),
             path,
-            reason: source.to_string(),
         },
-        dotenvy::Error::LineParse(text, _) => {
-            let contents = fs::read_to_string(&path).unwrap_or_default();
-            ConfigError::SecretsFileSyntax {
-                line: error_line(&contents, &text),
-                path,
-            }
-        }
-        _ => ConfigError::ConfigFile {
+        _ => ConfigError::SecretsFile {
             path,
-            reason: "cannot be read".to_owned(),
+            reason: "cannot be parsed".to_owned(),
         },
     }
 }
