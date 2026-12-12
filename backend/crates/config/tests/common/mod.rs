@@ -97,12 +97,18 @@ pub fn failure(vars: &Vars) -> ConfigError {
     load(vars, BuildProfile::Debug).unwrap_err()
 }
 
+/// Every issue of `error`, which must be `Invalid`.
+pub fn issues(error: &ConfigError) -> Vec<ConfigIssue> {
+    let ConfigError::Invalid(issues) = error else {
+        panic!("expected `Invalid`, got {error:?}");
+    };
+    issues.clone()
+}
+
 /// The issue for `key`, with the whole error it came in.
 pub fn issue_for(vars: &Vars, key: &str) -> (ConfigIssue, ConfigError) {
     let error = failure(vars);
-    let ConfigError::Invalid(issues) = &error else {
-        panic!("expected `Invalid`, got {error:?}");
-    };
+    let issues = issues(&error);
     let issue = issues
         .iter()
         .find(|issue| issue.key == key)

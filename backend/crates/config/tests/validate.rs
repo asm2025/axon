@@ -6,11 +6,11 @@ mod common;
 use std::fs;
 use std::time::Duration;
 
-use axon_config::{AuthMode, ConfigError, ConfigIssue};
+use axon_config::{AuthMode, ConfigError};
 use axon_http::RootSource;
 use common::{
-    Vars, assert_never_prints, base_vars, config_dir, copy_committed, deployed_vars, failure,
-    issue_for, loaded, path_of, set, write,
+    assert_never_prints, base_vars, config_dir, copy_committed, deployed_vars, failure, issue_for,
+    issues, loaded, path_of, set, write,
 };
 use tempfile::TempDir;
 use url::Url;
@@ -29,18 +29,6 @@ const HTTP_URLS: [(&str, &str); 4] = [
 const HINT: &str =
     "; run `cargo xtask zitadel-bootstrap` to write them to backend/config/local.toml";
 
-/// Every issue of a configuration that is refused.
-fn issues(vars: &Vars) -> Vec<ConfigIssue> {
-    match failure(vars) {
-        ConfigError::Invalid(issues) => issues,
-        error => unreachable!("expected `Invalid`, got {error:?}"),
-    }
-}
-
-fn keys(vars: &Vars) -> Vec<String> {
-    issues(vars).into_iter().map(|issue| issue.key).collect()
-}
-
 #[test]
 fn database_url_with_credentials_is_refused_without_echoing_them() {
     let dir = config_dir();
@@ -54,6 +42,12 @@ fn database_url_with_credentials_is_refused_without_echoing_them() {
         "postgres://h/db?sslmode=require&pass%77ord=pw-SENTINEL",
         "postgres://h/db?us%65r=pw-SENTINEL",
         "postgres://h/db?PASSWORD=pw-SENTINEL",
+        "postgres://h/db?sslpassword=pw-SENTINEL",
+        "postgres://h/db?SSL%50assword=pw-SENTINEL",
+        "postgres://h/db?access_token=pw-SENTINEL",
+        "postgres://h/db?sslmode=require&token=pw-SENTINEL",
+        "postgres://h/db?client_secret=pw-SENTINEL",
+        "postgres://h/db#access_token=pw-SENTINEL",
         // An unencoded `/`, `?` or `#` in a password ends the authority early.
         "postgres://u:12/pw-SENTINEL@h/db",
         "postgres://u:12?pw-SENTINEL@h/db",
@@ -76,7 +70,10 @@ fn database_url_with_credentials_is_refused_without_echoing_them() {
         assert_never_prints(&error, "pw-SENTINEL");
     }
 
-    for url in ["postgres://h/db?sslmode=require", "postgresql://h:5432/db"] {
+    for url in [
+        "postgres://h/db?sslmode=require&sslkey=/etc/axon/client.key",
+        "postgresql://h:5432/db",
+    ] {
         set(&mut vars, "AXON__DATABASE__URL", url);
         assert_eq!(loaded(&vars).settings.database.url.as_str(), url);
     }
@@ -193,7 +190,10 @@ fn oidc_mode_requires_issuer_audience_and_client() {
     let mut vars = deployed_vars(&dir, "qa");
     vars.remove("AXON__AUTH__OIDC__AUDIENCES");
     vars.remove("AXON__AUTH__OIDC__WEB_CLIENT_ID");
-    let messages: Vec<String> = issues(&vars).into_iter().map(|i| i.message).collect();
+    let messages: Vec<String> = issues(&failure(&vars))
+        .into_iter()
+        .map(|i| i.message)
+        .collect();
     assert_eq!(messages, ["at least one audience is required", clients]);
 
     let mut vars = deployed_vars(&dir, "qa");
@@ -295,7 +295,7 @@ fn qa_and_production_refuse_pretty_logs_and_require_urls() {
         set(&mut vars, "AXON__LOG__FORMAT", "pretty");
         vars.remove("AXON__SERVER__PUBLIC_URL");
         vars.remove("AXON__SERVER__WEB_URL");
-        let found: Vec<(String, String)> = issues(&vars)
+        let found: Vec<(String, String)> = issues(&failure(&vars))
             .into_iter()
             .map(|issue| (issue.key, issue.message))
             .collect();
@@ -394,7 +394,11 @@ fn relative_toml_paths_resolve_against_their_file() {
         issue.layer,
         "environment variable AXON__SERVER__TLS__CERT_PATH"
     );
-    assert_eq!(keys(&vars), ["server.tls.cert_path"]);
+    let keys: Vec<String> = issues(&failure(&vars))
+        .into_iter()
+        .map(|issue| issue.key)
+        .collect();
+    assert_eq!(keys, ["server.tls.cert_path"]);
 
     set(
         &mut vars,
@@ -415,7 +419,7 @@ fn extra_ca_files_must_exist() {
         "AXON__HTTP__EXTRA_CA_FILES",
         &format!("{present},{absent}"),
     );
-    let found = issues(&vars);
+    let found = issues(&failure(&vars));
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].key, "http.extra_ca_files");
     assert_eq!(
@@ -428,7 +432,7 @@ fn extra_ca_files_must_exist() {
     );
 
     set(&mut vars, "AXON__HTTP__EXTRA_CA_FILES", "a.crt,b.crt");
-    let found = issues(&vars);
+    let found = issues(&failure(&vars));
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(
         found[0].message,
