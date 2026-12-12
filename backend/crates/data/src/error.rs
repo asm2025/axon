@@ -4,6 +4,9 @@ use std::fmt;
 
 use sqlx::migrate::MigrateError;
 
+/// The SQLSTATE class `invalid_authorization_specification`, such as a wrong password.
+const INVALID_AUTHORIZATION: &str = "28";
+
 /// A `sqlx` error that says nothing about row values. Postgres quotes them in the message and the
 /// detail of a database error (`Failing row contains (…)`, `Key (hash)=(…)`), so neither is ever
 /// shown, and the error has no `source` through which to reach them.
@@ -35,6 +38,8 @@ impl fmt::Display for SqlError {
                     write!(f, "cannot decode column {index}")
                 }
                 sqlx::Error::Decode(_) => f.write_str("cannot decode a value"),
+                // `saslprep` quotes a character of the password it refuses.
+                sqlx::Error::Configuration(_) => f.write_str("invalid database configuration"),
                 // Pool, I/O and TLS errors carry no row data.
                 other => fmt::Display::fmt(other, f),
             };
@@ -98,17 +103,23 @@ pub enum DataError {
 }
 
 impl DataError {
-    /// Whether the database could not be reached, so that trying again later can succeed.
+    /// Whether the database could not be reached, so that trying again later can succeed. Refused
+    /// credentials and settings that no connection can be made from stay wrong until changed.
     #[must_use]
     pub fn is_unavailable(&self) -> bool {
-        matches!(
-            self,
-            Self::Connect(_)
-                | Self::ConnectTimeout
-                | Self::Query(SqlError(
-                    sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_)
-                ))
-        )
+        match self {
+            Self::Connect(error) => {
+                !matches!(error.0, sqlx::Error::Configuration(_))
+                    && !error
+                        .code()
+                        .is_some_and(|code| code.starts_with(INVALID_AUTHORIZATION))
+            }
+            Self::ConnectTimeout
+            | Self::Query(SqlError(
+                sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_),
+            )) => true,
+            _ => false,
+        }
     }
 }
 
@@ -147,6 +158,23 @@ mod tests {
         }
         assert!(!DataError::from(sqlx::Error::RowNotFound).is_unavailable());
         assert!(!DataError::NoDatabaseName.is_unavailable());
+    }
+
+    #[test]
+    fn a_configuration_error_is_never_quoted_and_trying_again_cannot_help() {
+        // What `sqlx` says when `saslprep` refuses a password: it quotes a character of it.
+        let quoting =
+            || sqlx::Error::config(std::io::Error::other("Prohibited character `\\u{7}`"));
+        let error = SqlError(quoting());
+
+        assert_eq!(error.to_string(), "invalid database configuration");
+        assert_eq!(
+            format!("{error:?}"),
+            "SqlError(invalid database configuration)"
+        );
+        assert!(!DataError::Connect(error).is_unavailable());
+        assert!(!DataError::from(quoting()).is_unavailable());
+        assert!(DataError::Connect(SqlError(sqlx::Error::PoolTimedOut)).is_unavailable());
     }
 
     #[test]

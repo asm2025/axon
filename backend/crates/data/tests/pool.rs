@@ -164,6 +164,11 @@ async fn a_role_without_createdb_gets_the_error() {
     settings.password = password.into();
 
     let result = connect(&settings).await;
+    // Should `connect` wrongly succeed, its database goes before the role.
+    if let Ok(pool) = &result {
+        pool.close().await;
+    }
+    drop_database(&database).await;
     run(format!("DROP ROLE {}", quoted(&role))).await;
 
     let Err(error @ DataError::CreateDatabase { .. }) = result else {
@@ -196,6 +201,8 @@ async fn connect_errors_never_show_the_password() {
         matches!(&error, DataError::Connect(cause) if cause.code() == Some("28P01")),
         "{error:?}"
     );
+    // Trying again with the same password cannot help.
+    assert!(!error.is_unavailable(), "{error:?}");
 }
 
 #[tokio::test]
