@@ -3,8 +3,8 @@
 //!
 //! The constructors are public because `axon-core` sits below every crate that calls them, and Rust
 //! cannot limit a public function to one downstream crate. `clippy.toml` disallows every guarded
-//! constructor and method through `disallowed-methods`, which resolves names, so a type alias, a renamed import, `<Actor>::new` or a
-//! function pointer is still caught. Each allowed call site carries a scoped
+//! constructor and method through `disallowed-methods`, which resolves names, so a type alias, a
+//! renamed import, `<Actor>::new` or a function pointer is still caught. Each allowed call site carries a scoped
 //! `#[expect(clippy::disallowed_methods, reason = "…")]`. Clippy cannot say where that expect may
 //! appear, so this test does, together with what keeps the lint itself in force:
 //!
