@@ -7,9 +7,10 @@ use axon_core::{SystemIdGenerator, TeamId, TeamRole, UserId, UserRole, UserStatu
 use axon_data::teams::{self, MemberRow, Membership, TeamRow};
 use axon_data::users::{self, UserRow};
 use axon_data::{TOMBSTONE_USER_ID, invites};
-use sqlx::PgPool;
+use sqlx::{PgPool, PgTransaction};
 use time::OffsetDateTime;
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use crate::support;
 
@@ -291,12 +292,18 @@ async fn memberships_name_the_inviter(pool: PgPool) {
 
     assert!(remove(&pool, team.id, cat.id).await);
     assert_eq!(memberships(&pool, cat.id).await, []);
+    assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
     let second = support::invite(&pool, team.id, bob.id, 2, expiry()).await;
     join(&pool, &second, cat.id, now() + Duration::from_secs(60)).await;
     assert_eq!(memberships(&pool, cat.id).await, [invited(bob.id)]);
 
     let mut tx = pool.begin().await.unwrap();
-    assert!(users::delete(&mut tx, bob.id).await.unwrap());
+    assert!(
+        users::delete(&mut tx, bob.id, now())
+            .await
+            .unwrap()
+            .is_some()
+    );
     tx.commit().await.unwrap();
     assert_eq!(
         memberships(&pool, cat.id).await,
@@ -314,11 +321,16 @@ async fn sole_owned_by_lists_only_sole_ownership(pool: PgPool) {
     assert!(add(&pool, a.id, carol.id, TeamRole::Member).await);
     assert!(add(&pool, b.id, carol.id, TeamRole::Owner).await);
     assert!(add(&pool, c.id, bob.id, TeamRole::Member).await);
+    // Bob's second sole team, made later and ordered first by its id.
+    let d = TeamId::from_uuid(Uuid::from_u128(1));
+    let mut tx = pool.begin().await.unwrap();
+    teams::create(&mut tx, d, "D", bob.id).await.unwrap();
+    tx.commit().await.unwrap();
     let mut connection = pool.acquire().await.unwrap();
 
     assert_eq!(
         teams::sole_owned_by(&mut connection, bob.id).await.unwrap(),
-        [a.id]
+        [d, a.id]
     );
     assert_eq!(
         teams::sole_owned_by(&mut connection, carol.id)
@@ -355,4 +367,127 @@ async fn lock_serializes_transactions(pool: PgPool) {
     first.commit().await.unwrap();
     let locked = timeout(Duration::from_secs(5), waiting).await.unwrap();
     assert!(locked.unwrap());
+}
+
+/// What deleting a user does first: takes the locks, then asks which teams it alone owns.
+async fn sole_owner_check(tx: &mut PgTransaction<'_>, user: UserId) -> Vec<TeamId> {
+    teams::lock_for_member(tx, user).await.unwrap();
+    teams::sole_owned_by(tx, user).await.unwrap()
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn lock_for_member_locks_every_team_of_the_user(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let first = support::team(&pool, "First", ada.id).await;
+    let second = support::team(&pool, "Second", bob.id).await;
+    let other = support::team(&pool, "Other", bob.id).await;
+    assert!(add(&pool, second.id, ada.id, TeamRole::Member).await);
+    let mut holder = pool.begin().await.unwrap();
+
+    let locked = teams::lock_for_member(&mut holder, ada.id).await.unwrap();
+
+    assert_eq!(locked, [first.id, second.id]);
+    let mut free = pool.begin().await.unwrap();
+    let unlocked = timeout(Duration::from_secs(5), teams::lock(&mut free, other.id)).await;
+    assert!(unlocked.unwrap().unwrap());
+    for team in [first.id, second.id] {
+        let mut waiting = pool.begin().await.unwrap();
+        let early = timeout(Duration::from_millis(200), teams::lock(&mut waiting, team)).await;
+        assert!(early.is_err(), "a team of the user is not locked");
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_user_under_lock_for_member_starts_no_team(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let mut deleting = pool.begin().await.unwrap();
+    assert_eq!(sole_owner_check(&mut deleting, ada.id).await, []);
+    let mut creating = pool.begin().await.unwrap();
+    let id = TeamId::generate(&SystemIdGenerator);
+    let mut waiting = pin!(teams::create(&mut creating, id, "Late", ada.id));
+
+    let early = timeout(Duration::from_millis(200), &mut waiting).await;
+    assert!(early.is_err(), "the team was made under the check");
+
+    let deleted = users::delete(&mut deleting, ada.id, now()).await;
+    assert!(deleted.unwrap().is_some());
+    deleting.commit().await.unwrap();
+    let refused = timeout(Duration::from_secs(5), waiting).await.unwrap();
+    assert!(refused.is_err(), "a deleted user owns a team");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_co_owner_leaving_during_a_deletion_waits_and_counts_again(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
+    let mut deleting = pool.begin().await.unwrap();
+    assert_eq!(sole_owner_check(&mut deleting, ada.id).await, []);
+    let mut leaving = pool.begin().await.unwrap();
+
+    {
+        let mut waiting = pin!(teams::lock(&mut leaving, team.id));
+        let early = timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(early.is_err(), "the leaver did not wait");
+
+        let deleted = users::delete(&mut deleting, ada.id, now()).await;
+        assert!(deleted.unwrap().is_some());
+        deleting.commit().await.unwrap();
+        let locked = timeout(Duration::from_secs(5), waiting).await.unwrap();
+        assert!(locked.unwrap());
+    }
+
+    // Bob is the only owner left, so leaving is refused.
+    let owners = teams::count_owners(&mut leaving, team.id).await.unwrap();
+    assert_eq!(owners, 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_deletion_during_a_co_owner_leaving_waits_and_sees_it(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
+    let mut leaving = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut leaving, team.id).await.unwrap());
+    assert_eq!(teams::count_owners(&mut leaving, team.id).await.unwrap(), 2);
+    assert!(
+        teams::remove_member(&mut leaving, team.id, bob.id)
+            .await
+            .unwrap()
+    );
+    let mut deleting = pool.begin().await.unwrap();
+    let mut waiting = pin!(sole_owner_check(&mut deleting, ada.id));
+
+    let early = timeout(Duration::from_millis(200), &mut waiting).await;
+    assert!(early.is_err(), "the deletion did not wait");
+
+    leaving.commit().await.unwrap();
+    let sole = timeout(Duration::from_secs(5), waiting).await.unwrap();
+    assert_eq!(sole, [team.id]);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deleting_a_user_locks_the_teams_before_the_user(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, team.id).await.unwrap());
+    let mut deleting = pool.begin().await.unwrap();
+
+    {
+        let mut waiting = pin!(users::delete(&mut deleting, ada.id, now()));
+        let early = timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(early.is_err(), "the delete did not wait for the team");
+
+        // The holder of the team may still write the user's row, which would deadlock otherwise.
+        let written = users::set_status(&mut holder, ada.id, UserStatus::Disabled).await;
+        assert!(written.unwrap().is_some());
+        holder.commit().await.unwrap();
+        let deleted = timeout(Duration::from_secs(5), waiting).await.unwrap();
+        assert!(deleted.unwrap().is_some());
+    }
+    deleting.commit().await.unwrap();
 }

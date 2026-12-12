@@ -1,13 +1,16 @@
 //! The users, and the `owners` row each of them has.
 
-use axon_core::{UserId, UserRole, UserStatus};
+use axon_core::{TeamId, TeamInviteId, UserId, UserRole, UserStatus};
 use sqlx::{PgConnection, PgTransaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::page::limit_offset;
 use crate::user_changes::notify_user_changed;
-use crate::{DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, ResultSet, TOMBSTONE_USER_ID};
+use crate::{
+    DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, ResultSet, TOMBSTONE_USER_ID, invites,
+    teams,
+};
 
 /// The advisory lock that whatever can leave the deployment without an active admin takes first:
 /// `axonadmn`.
@@ -87,14 +90,20 @@ impl TryFrom<Record> for UserRow {
             role: record.role.parse().map_err(|_| DataError::Decode {
                 column: "users.role",
             })?,
-            status: record.status.parse().map_err(|_| DataError::Decode {
-                column: "users.status",
-            })?,
+            status: stored_status(&record.status)?,
             last_seen_at: record.last_seen_at,
             created_at: record.created_at,
             updated_at: record.updated_at,
         })
     }
+}
+
+/// Reads a stored `users.status`.
+pub(crate) fn stored_status(stored: &str) -> Result<UserStatus, DataError> {
+    // The parse error quotes the stored value, so it is dropped.
+    stored.parse().map_err(|_| DataError::Decode {
+        column: "users.status",
+    })
 }
 
 fn row(record: Option<Record>) -> Result<Option<UserRow>, DataError> {
@@ -304,15 +313,23 @@ async fn announced(
 }
 
 /// Deletes a user with its `owners` row, and so its memberships and tokens, and announces it. The
-/// invites it created or redeemed point at the tombstone from then on. `false` when there is no such
-/// user, and for the tombstone and the local user, which stay.
+/// invites it made that are open at `now` are revoked first and returned, each with its team, in no
+/// particular order, for the caller to record. Every invite it created or redeemed points at the
+/// tombstone from then on. `None` when there is no such user, and for the tombstone and the local
+/// user, which stay.
 ///
-/// The caller first revokes the user's open invites, and checks that no team loses its only owner.
+/// Takes the locks of [`teams::lock_for_member`]. The caller takes them itself before it checks with
+/// [`teams::sole_owned_by`] that no team loses its only owner.
 ///
 /// # Errors
 ///
 /// [`DataError::Query`] when the database refuses.
-pub async fn delete(tx: &mut PgTransaction<'_>, id: UserId) -> Result<bool, DataError> {
+pub async fn delete(
+    tx: &mut PgTransaction<'_>,
+    id: UserId,
+    now: OffsetDateTime,
+) -> Result<Option<Vec<(TeamInviteId, TeamId)>>, DataError> {
+    teams::lock_for_member(tx, id).await?;
     // The lock keeps new references to the user from appearing until the transaction ends.
     let found = sqlx::query!(
         "SELECT id FROM users WHERE id = $1 AND id <> $2 AND issuer <> $3 FOR UPDATE",
@@ -323,8 +340,10 @@ pub async fn delete(tx: &mut PgTransaction<'_>, id: UserId) -> Result<bool, Data
     .fetch_optional(&mut **tx)
     .await?;
     if found.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
+    // Under the lock, so that no invite of this user can be committed after this and stay open.
+    let revoked = invites::revoke_open_by_creator(tx, id, None, now).await?;
     sqlx::query!(
         "UPDATE team_invites SET created_by = $2 WHERE created_by = $1",
         id.as_uuid(),
@@ -343,7 +362,7 @@ pub async fn delete(tx: &mut PgTransaction<'_>, id: UserId) -> Result<bool, Data
         .execute(&mut **tx)
         .await?;
     notify_user_changed(tx, id).await?;
-    Ok(true)
+    Ok(Some(revoked))
 }
 
 /// Takes [`ADMIN_LOCK_KEY`] until `tx` ends, waiting for whoever holds it.

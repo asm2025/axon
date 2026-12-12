@@ -41,6 +41,15 @@ pub struct LiveToken {
     pub owner_issuer: String,
 }
 
+/// What [`insert_capped`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TokenInsert {
+    Inserted(TokenRow),
+    /// The user already has as many live tokens as the cap allows.
+    CapReached,
+    NoSuchUser,
+}
+
 /// A row as stored.
 struct Record {
     id: Uuid,
@@ -68,10 +77,12 @@ impl From<Record> for TokenRow {
     }
 }
 
-/// Inserts a token, unless its user already has `cap` tokens that are live at `now`: then `None`.
+/// Inserts a token, unless its user already has `cap` tokens that are live at `now`, or there is no
+/// such user.
 ///
 /// Locks the user until `tx` ends, so that concurrent calls for one user count one after the other
-/// and cannot pass the cap together.
+/// and cannot pass the cap together. `tx` must be READ COMMITTED, so that the count sees what the
+/// previous holder of the lock committed.
 ///
 /// # Errors
 ///
@@ -81,13 +92,17 @@ pub async fn insert_capped(
     token: &NewToken<'_>,
     cap: i64,
     now: OffsetDateTime,
-) -> Result<Option<TokenRow>, DataError> {
-    sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+) -> Result<TokenInsert, DataError> {
+    // Not `FOR UPDATE`, which would also hold up every row that only refers to the user.
+    let user = sqlx::query!(
+        "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
         token.user_id.as_uuid()
     )
     .fetch_optional(&mut **tx)
     .await?;
+    if user.is_none() {
+        return Ok(TokenInsert::NoSuchUser);
+    }
     // A statement of its own, after the lock: it sees what the previous holder committed.
     let live = sqlx::query_scalar!(
         r#"SELECT count(*) AS "count!" FROM gateway_tokens
@@ -98,7 +113,7 @@ pub async fn insert_capped(
     .fetch_one(&mut **tx)
     .await?;
     if live >= cap {
-        return Ok(None);
+        return Ok(TokenInsert::CapReached);
     }
     let record = sqlx::query_as!(
         Record,
@@ -114,7 +129,7 @@ pub async fn insert_capped(
     )
     .fetch_one(&mut **tx)
     .await?;
-    Ok(Some(record.into()))
+    Ok(TokenInsert::Inserted(record.into()))
 }
 
 /// The tokens of `user` that are not revoked, the expired ones included, the newest first.

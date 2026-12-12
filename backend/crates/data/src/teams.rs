@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::DataError;
+use crate::users::stored_status;
 
 /// A team.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,7 +149,8 @@ pub async fn delete(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, Data
 }
 
 /// Locks the team `id` until `tx` ends, waiting for whoever holds it. `false` when there is no such
-/// team. Take it before any check of how many owners the team has.
+/// team. Take it before any check of how many owners the team has, and before any lock on a user or
+/// another row (see "Transactions and locks" in the crate documentation).
 ///
 /// # Errors
 ///
@@ -161,6 +163,37 @@ pub async fn lock(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataEr
     .fetch_optional(&mut **tx)
     .await?;
     Ok(found.is_some())
+}
+
+/// Locks every team `user` belongs to, in id order, and then the user, until `tx` ends. Returns the
+/// teams. Meanwhile no owner of those teams changes under [`lock`], and `user` neither creates nor
+/// joins a team, so what [`sole_owned_by`] says of it next stays true.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn lock_for_member(
+    tx: &mut PgTransaction<'_>,
+    user: UserId,
+) -> Result<Vec<TeamId>, DataError> {
+    let teams = sqlx::query_scalar!(
+        "SELECT t.id FROM teams t
+         JOIN team_members m ON m.team_id = t.id
+         WHERE m.user_id = $1
+         ORDER BY t.id
+         FOR UPDATE OF t",
+        user.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    // After the teams, as the lock order has it. A new membership refers to this row.
+    sqlx::query!(
+        "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+        user.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(teams.into_iter().map(TeamId::from_uuid).collect())
 }
 
 /// The role of `user` in `team`, `None` when it is not a member.
@@ -208,9 +241,7 @@ pub async fn members(conn: &mut PgConnection, team: TeamId) -> Result<Vec<Member
                 user_id: UserId::from_uuid(record.user_id),
                 display_name: record.display_name,
                 email: record.email,
-                status: record.status.parse().map_err(|_| DataError::Decode {
-                    column: "users.status",
-                })?,
+                status: stored_status(&record.status)?,
                 role: team_role(&record.role)?,
                 joined_at: record.created_at,
             })
@@ -344,7 +375,10 @@ pub async fn count_owners(conn: &mut PgConnection, team: TeamId) -> Result<i64, 
     Ok(count)
 }
 
-/// The teams whose only owner is `user`.
+/// The teams whose only owner is `user`, in id order.
+///
+/// Takes no lock. To act on the answer, as deleting the user does, call [`lock_for_member`] first, in
+/// the same transaction.
 ///
 /// # Errors
 ///

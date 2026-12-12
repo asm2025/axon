@@ -4,7 +4,7 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axon_core::{GatewayTokenId, SystemIdGenerator, UserId, UserRole, UserStatus};
-use axon_data::tokens::{self, LiveToken, NewToken, TokenRow};
+use axon_data::tokens::{self, LiveToken, NewToken, TokenInsert, TokenRow};
 use axon_data::users::{self, UserRow};
 use axon_data::{DataError, LOCAL_ISSUER};
 use sqlx::PgPool;
@@ -46,11 +46,20 @@ async fn try_insert(
     token: &NewToken<'_>,
     cap: i64,
     at: OffsetDateTime,
-) -> Result<Option<TokenRow>, DataError> {
+) -> Result<TokenInsert, DataError> {
     let mut tx = pool.begin().await.unwrap();
-    let row = tokens::insert_capped(&mut tx, token, cap, at).await?;
+    let outcome = tokens::insert_capped(&mut tx, token, cap, at).await?;
     tx.commit().await.unwrap();
-    Ok(row)
+    Ok(outcome)
+}
+
+/// The row of a token that was inserted.
+fn inserted(outcome: TokenInsert) -> TokenRow {
+    let row = match outcome {
+        TokenInsert::Inserted(row) => Some(row),
+        TokenInsert::CapReached | TokenInsert::NoSuchUser => None,
+    };
+    row.expect("the token was not inserted")
 }
 
 /// Inserts a token of `user`, far below any cap.
@@ -61,10 +70,8 @@ async fn insert(
     expires_at: Option<OffsetDateTime>,
 ) -> TokenRow {
     let hash = [hash; 32];
-    try_insert(pool, &new_token(user, &hash, expires_at), 1000, now())
-        .await
-        .unwrap()
-        .unwrap()
+    let outcome = try_insert(pool, &new_token(user, &hash, expires_at), 1000, now()).await;
+    inserted(outcome.unwrap())
 }
 
 async fn list(pool: &PgPool, user: UserId) -> Vec<TokenRow> {
@@ -97,7 +104,7 @@ async fn insert_list_and_revoke(pool: PgPool) {
     let bob = active(&pool, "bob").await;
     let new = new_token(ada.id, &[1; 32], None);
 
-    let row = try_insert(&pool, &new, 50, now()).await.unwrap().unwrap();
+    let row = inserted(try_insert(&pool, &new, 50, now()).await.unwrap());
 
     // The literal is exhaustive: a row has no hash.
     assert_eq!(
@@ -162,24 +169,21 @@ async fn cap_counts_only_live_tokens(pool: PgPool) {
     insert(&pool, ada.id, 3, None).await;
     let fourth = new_token(ada.id, &[4; 32], None);
 
-    assert_eq!(try_insert(&pool, &fourth, 3, now()).await.unwrap(), None);
+    let refused = try_insert(&pool, &fourth, 3, now()).await.unwrap();
+    assert_eq!(refused, TokenInsert::CapReached);
     assert_eq!(list(&pool, ada.id).await.len(), 3);
     // Another user's cap is its own.
     let other = new_token(bob.id, &[5; 32], None);
-    assert!(try_insert(&pool, &other, 3, now()).await.unwrap().is_some());
+    inserted(try_insert(&pool, &other, 3, now()).await.unwrap());
 
     assert!(revoke(&pool, ada.id, first.id).await);
-    assert!(
-        try_insert(&pool, &fourth, 3, now())
-            .await
-            .unwrap()
-            .is_some()
-    );
+    inserted(try_insert(&pool, &fourth, 3, now()).await.unwrap());
 
     let fifth = new_token(ada.id, &[6; 32], None);
-    assert_eq!(try_insert(&pool, &fifth, 3, now()).await.unwrap(), None);
+    let refused = try_insert(&pool, &fifth, 3, now()).await.unwrap();
+    assert_eq!(refused, TokenInsert::CapReached);
     let later = now() + 10 * SECOND;
-    assert!(try_insert(&pool, &fifth, 3, later).await.unwrap().is_some());
+    inserted(try_insert(&pool, &fifth, 3, later).await.unwrap());
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -192,10 +196,8 @@ async fn cap_holds_under_concurrent_inserts(pool: PgPool) {
     let other = new_token(ada.id, &[101; 32], None);
     let mut first = pool.begin().await.unwrap();
     let mut second = pool.begin().await.unwrap();
-    let inserted = tokens::insert_capped(&mut first, &one, 50, now())
-        .await
-        .unwrap();
-    assert!(inserted.is_some());
+    let won = tokens::insert_capped(&mut first, &one, 50, now()).await;
+    inserted(won.unwrap());
 
     {
         let mut waiting = pin!(tokens::insert_capped(&mut second, &other, 50, now()));
@@ -204,11 +206,37 @@ async fn cap_holds_under_concurrent_inserts(pool: PgPool) {
 
         first.commit().await.unwrap();
         let refused = timeout(Duration::from_secs(5), waiting).await.unwrap();
-        assert_eq!(refused.unwrap(), None);
+        assert_eq!(refused.unwrap(), TokenInsert::CapReached);
     }
     second.commit().await.unwrap();
 
     assert_eq!(list(&pool, ada.id).await.len(), 50);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_token_for_no_user_is_refused_as_such(pool: PgPool) {
+    let nobody = UserId::generate(&SystemIdGenerator);
+
+    let outcome = try_insert(&pool, &new_token(nobody, &[1; 32], None), 50, now()).await;
+
+    assert_eq!(outcome.unwrap(), TokenInsert::NoSuchUser);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_insert_under_way_lets_others_refer_to_the_user(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let token = new_token(ada.id, &[1; 32], None);
+    let mut tx = pool.begin().await.unwrap();
+    inserted(
+        tokens::insert_capped(&mut tx, &token, 50, now())
+            .await
+            .unwrap(),
+    );
+
+    // A new membership refers to the user's row.
+    let team = timeout(Duration::from_secs(5), support::team(&pool, "Team", ada.id)).await;
+
+    assert!(team.is_ok(), "the insert holds up a reference to the user");
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -236,7 +264,8 @@ async fn deleting_the_user_deletes_the_tokens(pool: PgPool) {
     let kept = insert(&pool, bob.id, 2, None).await;
     let mut tx = pool.begin().await.unwrap();
 
-    assert!(users::delete(&mut tx, ada.id).await.unwrap());
+    let deleted = users::delete(&mut tx, ada.id, now()).await;
+    assert!(deleted.unwrap().is_some());
     tx.commit().await.unwrap();
 
     assert_eq!(list(&pool, ada.id).await, []);

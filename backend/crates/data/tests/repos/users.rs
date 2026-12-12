@@ -3,9 +3,11 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use axon_core::{IdGenerator, SystemIdGenerator, UserId, UserRole, UserStatus};
+use axon_core::{
+    IdGenerator, SystemIdGenerator, TeamId, TeamInviteId, UserId, UserRole, UserStatus,
+};
 use axon_data::users::{self, Profile, UserFilter, UserRow};
-use axon_data::{DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, TOMBSTONE_USER_ID};
+use axon_data::{DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, TOMBSTONE_USER_ID, invites};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::time::timeout;
@@ -48,11 +50,16 @@ async fn set_role(pool: &PgPool, id: UserId, role: UserRole) -> Option<UserRow> 
     row
 }
 
-async fn delete(pool: &PgPool, id: UserId) -> bool {
+fn now() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
+}
+
+/// Deletes `id` at [`now`] and commits.
+async fn delete(pool: &PgPool, id: UserId) -> Option<Vec<(TeamInviteId, TeamId)>> {
     let mut tx = pool.begin().await.unwrap();
-    let deleted = users::delete(&mut tx, id).await.unwrap();
+    let revoked = users::delete(&mut tx, id, now()).await.unwrap();
     tx.commit().await.unwrap();
-    deleted
+    revoked
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -243,7 +250,8 @@ async fn delete_reassigns_invites_and_cascades(pool: PgPool) {
         .unwrap();
     }
 
-    assert!(delete(&pool, ada.id).await);
+    // Both invites are redeemed, so none is open.
+    assert_eq!(delete(&pool, ada.id).await, Some(vec![]));
 
     let invites: Vec<(Uuid, Uuid)> =
         sqlx::query_as("SELECT created_by, redeemed_by FROM team_invites ORDER BY code_hash")
@@ -270,11 +278,40 @@ async fn delete_reassigns_invites_and_cascades(pool: PgPool) {
     assert_eq!(left, (0, 0, 0), "owners, members, tokens");
     assert_eq!(get(&pool, ada.id).await, None);
 
-    assert!(!delete(&pool, ada.id).await);
-    assert!(!delete(&pool, TOMBSTONE_USER_ID).await);
-    assert!(!delete(&pool, local.id).await);
+    assert_eq!(delete(&pool, ada.id).await, None);
+    assert_eq!(delete(&pool, TOMBSTONE_USER_ID).await, None);
+    assert_eq!(delete(&pool, local.id).await, None);
     assert!(get(&pool, TOMBSTONE_USER_ID).await.is_some());
     assert!(get(&pool, local.id).await.is_some());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn delete_revokes_an_invite_made_after_an_earlier_revoke(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    let mut connection = pool.acquire().await.unwrap();
+    let earlier = invites::revoke_open_by_creator(&mut connection, ada.id, None, now())
+        .await
+        .unwrap();
+    assert_eq!(earlier, []);
+    let late = support::invite(&pool, team.id, ada.id, 1, now() + Duration::from_secs(60)).await;
+    let expired = support::invite(&pool, team.id, ada.id, 2, now()).await;
+
+    assert_eq!(delete(&pool, ada.id).await, Some(vec![(late.id, team.id)]));
+
+    let left: Vec<(Uuid, Uuid, Option<OffsetDateTime>)> =
+        sqlx::query_as("SELECT id, created_by, revoked_at FROM team_invites ORDER BY code_hash")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let tombstone = TOMBSTONE_USER_ID.as_uuid();
+    assert_eq!(
+        left,
+        [
+            (late.id.as_uuid(), tombstone, Some(now())),
+            (expired.id.as_uuid(), tombstone, None),
+        ]
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

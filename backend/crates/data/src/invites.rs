@@ -69,15 +69,41 @@ impl From<Record> for InviteRow {
     }
 }
 
-/// Inserts an invite.
+/// Inserts an invite, if its creator owns the team: `None` when there is no such team, or the
+/// creator is not one of its owners.
+///
+/// Locks the team, then the creator's membership, until `tx` ends. A demotion or a removal under way
+/// is waited for and then counted, and one that comes later waits and then sees the invite, so that
+/// [`revoke_open_by_creator`] misses none.
 ///
 /// # Errors
 ///
 /// [`DataError::Query`] when the database refuses the invite.
 pub async fn create(
-    conn: &mut PgConnection,
+    tx: &mut PgTransaction<'_>,
     invite: &NewInvite<'_>,
-) -> Result<InviteRow, DataError> {
+) -> Result<Option<InviteRow>, DataError> {
+    let team = sqlx::query!(
+        "SELECT id FROM teams WHERE id = $1 FOR KEY SHARE",
+        invite.team_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    if team.is_none() {
+        return Ok(None);
+    }
+    let owner = sqlx::query!(
+        "SELECT user_id FROM team_members
+         WHERE team_id = $1 AND user_id = $2 AND role = 'owner'
+         FOR SHARE",
+        invite.team_id.as_uuid(),
+        invite.created_by.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    if owner.is_none() {
+        return Ok(None);
+    }
     let record = sqlx::query_as!(
         Record,
         "INSERT INTO team_invites (id, team_id, code_hash, email, created_by, expires_at)
@@ -91,9 +117,9 @@ pub async fn create(
         invite.created_by.as_uuid(),
         invite.expires_at
     )
-    .fetch_one(conn)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(record.into())
+    Ok(Some(record.into()))
 }
 
 /// The invites of `team` that are open at `now`, the newest first.
@@ -164,6 +190,9 @@ pub async fn find_open_by_hash(
 /// Marks the invite `id` as redeemed by `user`. `false` when it is not open at `now`, so of two
 /// concurrent calls one wins.
 ///
+/// Locks the invite's team until `tx` ends, before the invite itself: deleting a team takes them in
+/// that order, so the two cannot deadlock.
+///
 /// The caller adds the member in the same transaction, and rolls back when `user` already is one, so
 /// that the code stays unused.
 ///
@@ -176,6 +205,15 @@ pub async fn redeem(
     user: UserId,
     now: OffsetDateTime,
 ) -> Result<bool, DataError> {
+    sqlx::query!(
+        "SELECT t.id FROM teams t
+         JOIN team_invites i ON i.team_id = t.id
+         WHERE i.id = $1
+         FOR KEY SHARE OF t",
+        id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
     let redeemed = sqlx::query!(
         "UPDATE team_invites SET redeemed_by = $2, redeemed_at = $3
          WHERE id = $1 AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at > $3

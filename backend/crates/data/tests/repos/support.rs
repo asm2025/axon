@@ -64,7 +64,8 @@ pub async fn team(pool: &PgPool, name: &str, creator: UserId) -> TeamRow {
     row
 }
 
-/// Creates an invite without an email, whose code hash is 32 times `code`.
+/// Creates an invite without an email, whose code hash is 32 times `code`, and commits. `creator`
+/// must own `team`.
 pub async fn invite(
     pool: &PgPool,
     team: TeamId,
@@ -72,7 +73,7 @@ pub async fn invite(
     code: u8,
     expires_at: OffsetDateTime,
 ) -> InviteRow {
-    let mut connection = pool.acquire().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
     let invite = NewInvite {
         id: TeamInviteId::generate(&SystemIdGenerator),
         team_id: team,
@@ -81,7 +82,9 @@ pub async fn invite(
         created_by: creator,
         expires_at,
     };
-    invites::create(&mut connection, &invite).await.unwrap()
+    let row = invites::create(&mut tx, &invite).await.unwrap().unwrap();
+    tx.commit().await.unwrap();
+    row
 }
 
 /// Every text an error gives: its own `Display` and `Debug`, and those of each `source`.

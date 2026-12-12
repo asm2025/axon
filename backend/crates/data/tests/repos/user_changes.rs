@@ -72,7 +72,8 @@ async fn committed_changes_are_delivered(pool: PgPool) {
     );
 
     let mut tx = pool.begin().await.unwrap();
-    assert!(users::delete(&mut tx, ada.id).await.unwrap());
+    let deleted = users::delete(&mut tx, ada.id, OffsetDateTime::now_utc()).await;
+    assert!(deleted.unwrap().is_some());
     tx.commit().await.unwrap();
     assert_eq!(
         receive(&mut changes).await.unwrap(),

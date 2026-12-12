@@ -1,5 +1,18 @@
 //! Data: the PostgreSQL pool, migrations and repositories.
 //!
+//! # Transactions and locks
+//!
+//! Every transaction is READ COMMITTED, the default of Postgres: the guards that lock and then count
+//! depend on a statement after the lock seeing what the previous holder committed. A transaction
+//! that takes several of these locks takes them in this order, so that no two deadlock:
+//!
+//! 1. the admin advisory lock ([`users::lock_admins`]);
+//! 2. team rows, in id order ([`teams::lock_for_member`], [`teams::lock`]);
+//! 3. the user row;
+//! 4. other rows.
+//!
+//! # Rules for later contracts
+//!
 //! A later contract keeps these rules (contracts 01, 02 and 03 in `docs/contracts/`):
 //!
 //! - **One migration until the first release.** Until the first `v*` tag there is one migration,

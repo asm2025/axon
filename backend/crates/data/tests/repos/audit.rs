@@ -445,7 +445,8 @@ async fn rows_survive_the_users_they_name(pool: PgPool) {
     assert_eq!(before.len(), 2);
     let mut tx = pool.begin().await.unwrap();
 
-    assert!(users::delete(&mut tx, ada.id).await.unwrap());
+    let deleted = users::delete(&mut tx, ada.id, at(0)).await;
+    assert!(deleted.unwrap().is_some());
     tx.commit().await.unwrap();
 
     assert_eq!(list(&pool, &of_ada, 1, 100).await.unwrap().data, before);

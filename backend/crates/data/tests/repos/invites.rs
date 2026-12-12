@@ -3,11 +3,11 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use axon_core::{SystemIdGenerator, TeamId, TeamInviteId, UserId, UserRole, UserStatus};
+use axon_core::{SystemIdGenerator, TeamId, TeamInviteId, TeamRole, UserId, UserRole, UserStatus};
 use axon_data::invites::{self, InviteRow, NewInvite, OpenInvite};
-use axon_data::teams::TeamRow;
+use axon_data::teams::{self, TeamRow};
 use axon_data::users::UserRow;
-use sqlx::PgPool;
+use sqlx::{PgPool, PgTransaction};
 use time::OffsetDateTime;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -61,6 +61,24 @@ async fn revoke(pool: &PgPool, team: TeamId, id: TeamInviteId) -> bool {
         .unwrap()
 }
 
+async fn add_member(pool: &PgPool, team: TeamId, user: UserId, role: TeamRole) {
+    let mut connection = pool.acquire().await.unwrap();
+    let added = teams::add_member(&mut connection, team, user, role).await;
+    assert!(added.unwrap());
+}
+
+/// An invite of `creator` into `team`, open for a week.
+fn new_invite(team: TeamId, creator: UserId) -> NewInvite<'static> {
+    NewInvite {
+        id: TeamInviteId::generate(&SystemIdGenerator),
+        team_id: team,
+        code_hash: &[9; 32],
+        email: None,
+        created_by: creator,
+        expires_at: expiry(),
+    }
+}
+
 /// What `revoke_open_by_creator` revoked, in id order.
 async fn revoke_by_creator(
     pool: &PgPool,
@@ -98,9 +116,10 @@ async fn create_and_find_open_by_hash(pool: PgPool) {
         created_by: alice.id,
         expires_at: expiry(),
     };
-    let mut connection = pool.acquire().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
 
-    let row = invites::create(&mut connection, &new).await.unwrap();
+    let row = invites::create(&mut tx, &new).await.unwrap().unwrap();
+    tx.commit().await.unwrap();
 
     assert_eq!(
         row,
@@ -203,6 +222,7 @@ async fn revoke_open_by_creator_per_team_and_everywhere(pool: PgPool) {
     let (alice, team) = owned_team(&pool).await;
     let other = support::team(&pool, "Other", alice.id).await;
     let bob = active(&pool, "bob").await;
+    add_member(&pool, team.id, bob.id, TeamRole::Owner).await;
     let here = support::invite(&pool, team.id, alice.id, 1, expiry()).await;
     let used = support::invite(&pool, team.id, alice.id, 2, expiry()).await;
     let there = support::invite(&pool, other.id, alice.id, 3, expiry()).await;
@@ -245,4 +265,124 @@ async fn list_open_hides_used_revoked_and_expired(pool: PgPool) {
     // Newest first.
     assert_eq!(list_open(&pool, team.id, now()).await, [newer, older]);
     assert_eq!(list_open(&pool, team.id, expiry()).await, []);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deleting_a_team_waits_for_a_redeem_under_way(pool: PgPool) {
+    let (alice, team) = owned_team(&pool).await;
+    let bob = active(&pool, "bob").await;
+    let invite = support::invite(&pool, team.id, alice.id, 1, expiry()).await;
+    let mut joining = pool.begin().await.unwrap();
+    assert!(
+        invites::redeem(&mut joining, invite.id, bob.id, now())
+            .await
+            .unwrap()
+    );
+    let mut deleting = pool.begin().await.unwrap();
+
+    {
+        let mut waiting = pin!(teams::delete(&mut deleting, team.id));
+        let early = timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(early.is_err(), "the delete did not wait");
+
+        // With the invite locked before the team, this is where the two deadlock.
+        let added = teams::add_member(&mut joining, team.id, bob.id, TeamRole::Member).await;
+        assert!(added.unwrap());
+        joining.commit().await.unwrap();
+        let deleted = timeout(Duration::from_secs(5), waiting).await.unwrap();
+        assert!(deleted.unwrap());
+    }
+    deleting.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn only_an_owner_of_the_team_creates_an_invite(pool: PgPool) {
+    let (alice, team) = owned_team(&pool).await;
+    let bob = active(&pool, "bob").await;
+    let cat = active(&pool, "cat").await;
+    add_member(&pool, team.id, bob.id, TeamRole::Member).await;
+    let missing = TeamId::generate(&SystemIdGenerator);
+    let mut tx = pool.begin().await.unwrap();
+
+    for invite in [
+        new_invite(team.id, bob.id),
+        new_invite(team.id, cat.id),
+        new_invite(missing, alice.id),
+    ] {
+        assert_eq!(invites::create(&mut tx, &invite).await.unwrap(), None);
+    }
+    tx.commit().await.unwrap();
+
+    assert_eq!(list_open(&pool, team.id, now()).await, []);
+}
+
+/// The demotion of an owner, under way in `demoting`.
+async fn demote(demoting: &mut PgTransaction<'_>, team: TeamId, user: UserId) {
+    let demoted = teams::set_member_role(demoting, team, user, TeamRole::Member).await;
+    assert!(demoted.unwrap());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_invite_waits_for_a_demotion_under_the_team_lock(pool: PgPool) {
+    let (alice, team) = owned_team(&pool).await;
+    let mut demoting = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut demoting, team.id).await.unwrap());
+    let mut creating = pool.begin().await.unwrap();
+    let invite = new_invite(team.id, alice.id);
+    let mut waiting = pin!(invites::create(&mut creating, &invite));
+
+    let early = timeout(Duration::from_millis(200), &mut waiting).await;
+    assert!(early.is_err(), "the invite did not wait");
+
+    // The invite waits for the team holding nothing of it, so this does not deadlock.
+    demote(&mut demoting, team.id, alice.id).await;
+    demoting.commit().await.unwrap();
+    let refused = timeout(Duration::from_secs(5), waiting).await.unwrap();
+    assert_eq!(refused.unwrap(), None);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_invite_waits_for_a_demotion_without_the_team_lock(pool: PgPool) {
+    let (alice, team) = owned_team(&pool).await;
+    let mut demoting = pool.begin().await.unwrap();
+    demote(&mut demoting, team.id, alice.id).await;
+    let mut creating = pool.begin().await.unwrap();
+    let invite = new_invite(team.id, alice.id);
+    let mut waiting = pin!(invites::create(&mut creating, &invite));
+
+    // It waits for the membership itself.
+    let early = timeout(Duration::from_millis(200), &mut waiting).await;
+    assert!(early.is_err(), "the invite did not wait");
+
+    demoting.commit().await.unwrap();
+    let refused = timeout(Duration::from_secs(5), waiting).await.unwrap();
+    assert_eq!(refused.unwrap(), None);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_demotion_waits_for_an_invite_under_way_and_then_sees_it(pool: PgPool) {
+    let (alice, team) = owned_team(&pool).await;
+    let mut creating = pool.begin().await.unwrap();
+    let invite = new_invite(team.id, alice.id);
+    assert!(
+        invites::create(&mut creating, &invite)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let mut demoting = pool.begin().await.unwrap();
+
+    {
+        let mut waiting = pin!(teams::lock(&mut demoting, team.id));
+        let early = timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(early.is_err(), "the demotion did not wait");
+
+        creating.commit().await.unwrap();
+        let locked = timeout(Duration::from_secs(5), waiting).await.unwrap();
+        assert!(locked.unwrap());
+    }
+
+    let revoked =
+        invites::revoke_open_by_creator(&mut demoting, alice.id, Some(team.id), now()).await;
+    assert_eq!(revoked.unwrap(), [(invite.id, team.id)]);
 }
