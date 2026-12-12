@@ -26,6 +26,7 @@ allow-wildcard-paths = true
 # `Cargo.lock` also holds `windows-registry` and `windows-sys` on the versions the rest of the tree
 # uses (`cargo update -p <crate> --precise <version>`), so they need no skip.
 skip = [
+    { crate = "base64@0.22", reason = "`wiremock` 0.6 (test kit only) needs it; the rest of the tree is on 0.23" },
     { crate = "getrandom@0.2", reason = "`ring` 0.17 needs it; `uuid` and `tempfile` are on 0.4" },
     { crate = "windows-sys@0.52", reason = "`ring` 0.17 needs it; the rest of the tree is on 0.61" },
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },

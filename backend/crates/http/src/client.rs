@@ -1,25 +1,14 @@
 //! The HTTP client: the one `reqwest` factory of the workspace.
 
-use std::path::PathBuf;
+use std::time::Instant;
 
-use crate::{HttpOptions, Method, RequestBuilder, Url, tls};
+use tracing::{Instrument, Span, debug, debug_span, field};
 
-/// Why `HttpClient::new` failed.
-#[derive(Debug, thiserror::Error)]
-pub enum BuildError {
-    #[error("cannot read CA file {path}: {reason}")]
-    CaFile { path: PathBuf, reason: String },
-    #[error("CA file {path} holds no PEM certificate")]
-    CaFileEmpty { path: PathBuf },
-    #[error(
-        "no trusted root certificates: the platform store is empty and no extra CA file is set"
-    )]
-    NoRootCertificates,
-    #[error("cannot set up TLS")]
-    Tls(#[from] rustls::Error),
-    #[error("cannot build the HTTP client")]
-    Client(#[source] reqwest::Error),
-}
+use crate::redact::prepare;
+use crate::{
+    BuildError, HttpError, HttpOptions, Method, Request, RequestBuilder, Response, Url, redact_url,
+    redirect, tls,
+};
 
 /// An HTTP client with the TLS roots, timeouts and user agent of its `HttpOptions`.
 #[derive(Clone, Debug)]
@@ -48,6 +37,7 @@ impl HttpClient {
             .timeout(options.request_timeout)
             .user_agent(&options.user_agent)
             .gzip(true)
+            .redirect(redirect::same_origin_policy())
             .build()
             .map_err(BuildError::Client)?;
         Ok(Self { client })
@@ -58,4 +48,54 @@ impl HttpClient {
     pub fn request(&self, method: Method, url: Url) -> RequestBuilder {
         self.client.request(method, url)
     }
+
+    /// Sends `request` once, with an `x-request-id`, and returns the response whatever its status;
+    /// `error_for_status` turns 4xx and 5xx into an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns `HttpError::InvalidRequest` when the request cannot be built, and
+    /// `HttpError::Timeout`, `Connect` or `Request` when no response arrives.
+    pub async fn send(&self, request: RequestBuilder) -> Result<Response, HttpError> {
+        let mut request = request.build().map_err(|error| HttpError::InvalidRequest {
+            source: error.without_url(),
+        })?;
+        let request_id = prepare(&mut request);
+        let span = request_span(&request, &request_id);
+        self.execute(request, &span, 1).await
+    }
+
+    /// Sends a prepared request as attempt number `attempt` of the request `span` covers.
+    async fn execute(
+        &self,
+        request: Request,
+        span: &Span,
+        attempt: u32,
+    ) -> Result<Response, HttpError> {
+        span.record("attempt", attempt);
+        let url = request.url().clone();
+        let started = Instant::now();
+        match self.client.execute(request).instrument(span.clone()).await {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                span.record("status", status);
+                debug!(parent: span, status, elapsed_ms, "response received");
+                Ok(response)
+            }
+            Err(error) => Err(HttpError::transport(redact_url(&url), error)),
+        }
+    }
+}
+
+/// The span one request runs in, over all its attempts.
+fn request_span(request: &Request, request_id: &str) -> Span {
+    debug_span!(
+        "http.request",
+        method = %request.method(),
+        url = %redact_url(request.url()),
+        request_id = %request_id,
+        attempt = 1,
+        status = field::Empty,
+    )
 }
