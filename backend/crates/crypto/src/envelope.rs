@@ -61,6 +61,24 @@ impl Keyring {
         Ok(SecretBox::new(Box::from(&*plain)))
     }
 
+    /// Wraps the data key of `sealed` again under the current master key, with a fresh nonce,
+    /// copying the value's nonce and ciphertext unchanged. A blob already on the current version
+    /// is re-wrapped all the same; a re-wrap task compares [`Sealed::key_version`] with
+    /// [`Keyring::current_version`] to skip it.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::UnknownKeyVersion`] when the blob's master key is not listed,
+    /// [`CryptoError::Unseal`] when its wrapped data key was changed, and the errors of sealing.
+    #[tracing::instrument(level = "debug", skip_all, fields(from = %sealed.key_version(), to = %self.current))]
+    pub fn rewrap(&self, sealed: &Sealed) -> Result<Sealed, CryptoError> {
+        let parts = sealed.parts()?;
+        let data_key = self.unwrap(&parts)?;
+        let mut blob = self.wrap(&data_key)?;
+        blob.extend_from_slice(parts.value);
+        Ok(Sealed::new(blob, self.current))
+    }
+
     /// The header and wrapped data key of a new blob under the current master key.
     pub(crate) fn wrap(&self, data_key: &[u8; DATA_KEY_LEN]) -> Result<Vec<u8>, CryptoError> {
         let master = self

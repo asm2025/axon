@@ -2,9 +2,15 @@
 
 mod support;
 
-use axon_crypto::{Aad, CryptoError, Sealed};
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use axon_crypto::{Aad, CryptoError, Keyring, Sealed};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use secrecy::{ExposeSecret, SecretBox};
 use support::{entry, keyring};
+use tracing_subscriber::fmt::format::FmtSpan;
 use uuid::Uuid;
 
 const ROW: Uuid = Uuid::from_u128(0x0193_d1c4_8f2a_7c3e_9b5d_1a2b_3c4d_5e6f);
@@ -180,4 +186,130 @@ fn sealed_debug_shows_only_its_shape() {
         format!("{sealed:?}"),
         "Sealed { format: 1, key_version: v2, len: 98 }"
     );
+}
+
+#[test]
+fn rewrap_keeps_the_value_bytes() {
+    let sealed = keyring(&[entry("v1", 1)])
+        .seal(&value("sk-live-123"), &aad())
+        .unwrap();
+    let rewrapped = keyring(&[entry("v1", 1), entry("v2", 2)])
+        .rewrap(&sealed)
+        .unwrap();
+    assert_eq!(rewrapped.key_version().get(), 2);
+    assert_eq!(rewrapped.as_bytes()[65..], sealed.as_bytes()[65..]);
+    assert_ne!(rewrapped.as_bytes()[5..65], sealed.as_bytes()[5..65]);
+}
+
+#[test]
+fn rewrap_then_dropping_the_old_key_keeps_values_readable() {
+    let sealed = keyring(&[entry("v1", 1)])
+        .seal(&value("sk-live-123"), &aad())
+        .unwrap();
+    let rewrapped = keyring(&[entry("v1", 1), entry("v2", 2)])
+        .rewrap(&sealed)
+        .unwrap();
+    let opened = keyring(&[entry("v2", 2)]).open(&rewrapped, &aad()).unwrap();
+    assert_eq!(opened.expose_secret(), b"sk-live-123");
+}
+
+#[test]
+fn rewrap_or_open_without_its_version_names_it() {
+    let sealed = keyring(&[entry("v1", 1)])
+        .seal(&value("x"), &aad())
+        .unwrap();
+    let keys = keyring(&[entry("v2", 2)]);
+    for error in [
+        keys.rewrap(&sealed).unwrap_err(),
+        keys.open(&sealed, &aad()).unwrap_err(),
+    ] {
+        let CryptoError::UnknownKeyVersion(version) = error else {
+            panic!("expected an unknown version, got {error:?}");
+        };
+        assert_eq!(version.get(), 1);
+    }
+}
+
+#[test]
+fn rewrap_refuses_a_tampered_wrap() {
+    let keys = keyring(&[entry("v1", 1), entry("v2", 2)]);
+    let mut bytes = keys.seal(&value("x"), &aad()).unwrap().into_bytes();
+    bytes[40] ^= 0x10;
+    let tampered = Sealed::from_bytes(bytes).unwrap();
+    assert_eq!(keys.rewrap(&tampered).unwrap_err(), CryptoError::Unseal);
+}
+
+/// A writer the subscriber shares with the test.
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Logs {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut logs = self.0.lock().map_err(|_| io::Error::other("poisoned"))?;
+        logs.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn no_key_or_value_reaches_debug_errors_or_logs() {
+    // With one scoped subscriber, `tracing` caches a callsite's interest from the first thread to
+    // reach it, so a parallel test could switch it off; a second dispatcher prevents that.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_span_events(FmtSpan::CLOSE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+
+    let master = [0x5au8; 32];
+    let master_text = STANDARD.encode(master);
+    let keys = Keyring::parse(&[format!("v1:{master_text}").into()]).unwrap();
+    let rotated = Keyring::parse(&[format!("v1:{master_text}").into(), entry("v2", 2)]).unwrap();
+    let sealed = keys.seal(&value("sk-live-123"), &aad()).unwrap();
+    let opened = keys.open(&sealed, &aad()).unwrap();
+    let rewrapped = rotated.rewrap(&sealed).unwrap();
+    let error = keys
+        .open(
+            &sealed,
+            &Aad::new("provider_credentials", "secret", OTHER_ROW),
+        )
+        .unwrap_err();
+    drop(guard);
+
+    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(output.contains("provider_credentials"), "{output}");
+    let master_hex = "5a".repeat(32);
+    // The `Debug` of the bytes: `[115, 107, 45, …]` and `[90, 90, …]`.
+    let value_bytes = format!("{:?}", b"sk-live-123".as_slice());
+    let master_bytes = format!("{:?}", &master[..4]);
+    let master_bytes = master_bytes.trim_end_matches(']');
+    let printed = [
+        output,
+        format!("{keys:?}"),
+        format!("{rotated:?}"),
+        format!("{sealed:?}"),
+        format!("{rewrapped:?}"),
+        format!("{error:?}"),
+        error.to_string(),
+        format!("{opened:?}"),
+    ];
+    for text in printed {
+        for secret in [
+            "sk-live-123",
+            master_text.as_str(),
+            master_hex.as_str(),
+            value_bytes.trim_end_matches(']'),
+            master_bytes,
+        ] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    }
 }
