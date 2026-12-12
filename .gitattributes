@@ -12,13 +12,15 @@ tests/scripts/fakes/** text eol=lf
 *.sql text eol=lf
 *Dockerfile text eol=lf
 
-# sqlx writes its offline cache with LF; matching it keeps `./db.sh prepare` from marking
-# every file it rewrites as changed on Windows.
-backend/crates/**/.sqlx/*.json text eol=lf
+# `cargo xtask tokens --check` hashes the app icon SVG; CRLF would change its SHA-256.
+*.svg text eol=lf
 
-# The generated API contract is compared byte-for-byte; keep LF on every platform.
+# Generated files that a `--check` compares byte for byte. The generators write LF, so a
+# Windows checkout with core.autocrlf=true must not convert them, or every check fails.
 backend/openapi.json text eol=lf
-mobile/lib/api/** text eol=lf
-
-# askama compiles these into the binary; LF keeps rendered emails identical on every platform.
-backend/crates/mail/templates/** text eol=lf
+backend/.sqlx/*.json text eol=lf
+web/src/api/schema.d.ts text eol=lf
+web/src/styles/tokens.css text eol=lf
+app/lib/ui/theme/tokens.g.dart text eol=lf
+app/lib/bridge/** text eol=lf
+app/rust/src/frb_generated.rs text eol=lf
