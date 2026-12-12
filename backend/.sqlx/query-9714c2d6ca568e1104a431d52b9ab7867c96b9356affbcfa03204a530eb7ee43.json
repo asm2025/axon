@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worker_tasks SET next_run_at = now() + $2, last_started_at = now()\n         WHERE name = $1 AND next_run_at <= now()\n         RETURNING name, next_run_at, last_started_at, last_finished_at, last_outcome",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "next_run_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "next_run_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "last_started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "last_finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "last_outcome"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Interval"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "9714c2d6ca568e1104a431d52b9ab7867c96b9356affbcfa03204a530eb7ee43"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worker_tasks SET last_finished_at = now(), last_outcome = $2 WHERE name = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d53c1d959c4d3191c283e8dde43ffd5350f59b22702598ea886f9b1e3e254f4f"
+}

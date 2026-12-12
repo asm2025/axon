@@ -93,6 +93,8 @@ pub enum DataError {
     Decode { column: &'static str },
     #[error("page must be at least 1 and page_size from 1 to 100")]
     InvalidPagination,
+    #[error("a task interval must be whole microseconds and fit a Postgres interval")]
+    InvalidInterval,
 }
 
 impl DataError {

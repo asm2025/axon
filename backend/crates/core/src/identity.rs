@@ -85,6 +85,48 @@ text_enum! {
     }
 }
 
+text_enum! {
+    /// What an audit event records.
+    AuditKind, "audit kind", {
+        /// A user signed in for the first time.
+        UserProvisioned => "user_provisioned",
+        /// A user became an admin through the bootstrap setting.
+        BootstrapAdminGranted => "bootstrap_admin_granted",
+        /// An admin approved a pending user.
+        UserApproved => "user_approved",
+        /// An admin blocked a user.
+        UserDisabled => "user_disabled",
+        /// An admin unblocked a user.
+        UserEnabled => "user_enabled",
+        /// An admin changed the role of a user.
+        RoleChanged => "role_changed",
+        /// An admin deleted a user.
+        UserDeleted => "user_deleted",
+        /// A user created a gateway token.
+        GatewayTokenCreated => "gateway_token_created",
+        /// A user revoked a gateway token.
+        GatewayTokenRevoked => "gateway_token_revoked",
+        /// A team was created.
+        TeamCreated => "team_created",
+        /// A team was renamed.
+        TeamRenamed => "team_renamed",
+        /// A team was deleted.
+        TeamDeleted => "team_deleted",
+        /// An invite to a team was created.
+        TeamInviteCreated => "team_invite_created",
+        /// An invite to a team was revoked.
+        TeamInviteRevoked => "team_invite_revoked",
+        /// A user joined a team with an invite.
+        TeamMemberJoined => "team_member_joined",
+        /// A member was removed from a team.
+        TeamMemberRemoved => "team_member_removed",
+        /// A member left a team.
+        TeamMemberLeft => "team_member_left",
+        /// The role of a team member was changed.
+        TeamRoleChanged => "team_role_changed",
+    }
+}
+
 /// The signed-in user a request acts as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Actor {
@@ -117,6 +159,8 @@ impl Actor {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
     use crate::{SequentialIdGenerator, UserId};
 
@@ -162,6 +206,34 @@ mod tests {
         assert!(" active".parse::<UserStatus>().is_err());
         assert_eq!("x".parse::<TeamRole>().unwrap_err().kind, "team role");
         assert_eq!("x".parse::<UserStatus>().unwrap_err().kind, "user status");
+    }
+
+    #[test]
+    fn audit_kind_round_trips() {
+        let cases = [
+            (AuditKind::UserProvisioned, "user_provisioned"),
+            (AuditKind::BootstrapAdminGranted, "bootstrap_admin_granted"),
+            (AuditKind::UserApproved, "user_approved"),
+            (AuditKind::UserDisabled, "user_disabled"),
+            (AuditKind::UserEnabled, "user_enabled"),
+            (AuditKind::RoleChanged, "role_changed"),
+            (AuditKind::UserDeleted, "user_deleted"),
+            (AuditKind::GatewayTokenCreated, "gateway_token_created"),
+            (AuditKind::GatewayTokenRevoked, "gateway_token_revoked"),
+            (AuditKind::TeamCreated, "team_created"),
+            (AuditKind::TeamRenamed, "team_renamed"),
+            (AuditKind::TeamDeleted, "team_deleted"),
+            (AuditKind::TeamInviteCreated, "team_invite_created"),
+            (AuditKind::TeamInviteRevoked, "team_invite_revoked"),
+            (AuditKind::TeamMemberJoined, "team_member_joined"),
+            (AuditKind::TeamMemberRemoved, "team_member_removed"),
+            (AuditKind::TeamMemberLeft, "team_member_left"),
+            (AuditKind::TeamRoleChanged, "team_role_changed"),
+        ];
+        round_trip(&cases);
+        let texts: HashSet<&str> = cases.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert_eq!(texts.len(), 18);
+        assert_eq!("x".parse::<AuditKind>().unwrap_err().kind, "audit kind");
     }
 
     #[test]

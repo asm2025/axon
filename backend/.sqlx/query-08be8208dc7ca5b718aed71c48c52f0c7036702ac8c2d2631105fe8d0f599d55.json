@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO worker_tasks (name, next_run_at) VALUES ($1, now())\n         ON CONFLICT (name) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "08be8208dc7ca5b718aed71c48c52f0c7036702ac8c2d2631105fe8d0f599d55"
+}

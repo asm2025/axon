@@ -1,5 +1,6 @@
 //! Data: the PostgreSQL pool, migrations and repositories.
 
+pub mod audit;
 mod error;
 pub mod invites;
 mod page;
@@ -8,6 +9,7 @@ pub mod teams;
 pub mod tokens;
 pub mod user_changes;
 pub mod users;
+pub mod worker_tasks;
 
 use axon_core::UserId;
 pub use emixdb::dto::{Pagination, ResultSet};

@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, next_run_at, last_started_at, last_finished_at, last_outcome\n         FROM worker_tasks WHERE name = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "next_run_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "next_run_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "last_started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "last_finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worker_tasks",
+            "name": "last_outcome"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "ea2b1fb4f1aefca272e67b2ee1bbf4c4ec6588c87bd8cbdd2e22f885430c8169"
+}

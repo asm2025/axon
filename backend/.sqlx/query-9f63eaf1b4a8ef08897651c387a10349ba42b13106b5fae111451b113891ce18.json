@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\" FROM audit_log\n             WHERE ($1::text IS NULL OR kind = $1)\n                 AND ($2::timestamptz IS NULL OR occurred_at >= $2)\n                 AND ($3::timestamptz IS NULL OR occurred_at < $3)\n                 AND ($4::uuid IS NULL OR actor_id = $4 OR subject_user_id = $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9f63eaf1b4a8ef08897651c387a10349ba42b13106b5fae111451b113891ce18"
+}
