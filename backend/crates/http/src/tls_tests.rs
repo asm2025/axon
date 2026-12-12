@@ -16,7 +16,9 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use crate::tls::crypto_provider;
-use crate::{BuildError, HttpClient, HttpOptions, Method, RootSource, StatusCode, Url};
+use crate::{
+    BuildError, HttpClient, HttpError, HttpOptions, Method, RootSource, StatusCode, Url, read_text,
+};
 
 const RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
 const DAY: Duration = Duration::from_hours(24);
@@ -109,13 +111,10 @@ fn options(roots: RootSource, extra_ca_files: Vec<PathBuf>) -> HttpOptions {
 async fn assert_reaches_a_server_signed_by_the_extra_ca(roots: RootSource) {
     let server = serve_tls().await;
     let client = HttpClient::new(&options(roots, vec![server.ca_file.clone()])).unwrap();
-    let response = client
-        .request(Method::GET, server.url.clone())
-        .send()
-        .await
-        .unwrap();
+    let request = client.request(Method::GET, server.url.clone());
+    let response = client.send(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.text().await.unwrap(), "ok");
+    assert_eq!(read_text(response).await.unwrap(), "ok");
 }
 
 #[tokio::test]
@@ -133,12 +132,12 @@ async fn server_signed_by_an_unknown_ca_is_refused() {
     let server = serve_tls().await;
     for roots in [RootSource::Native, RootSource::Platform] {
         let client = HttpClient::new(&options(roots, Vec::new())).unwrap();
-        let error = client
-            .request(Method::GET, server.url.clone())
-            .send()
-            .await
-            .unwrap_err();
-        assert!(error.is_connect(), "{roots:?}: {error:?}");
+        let request = client.request(Method::GET, server.url.clone());
+        let error = client.send(request).await.unwrap_err();
+        assert!(
+            matches!(error, HttpError::Connect { .. }),
+            "{roots:?}: {error:?}"
+        );
         // The certificate is what failed, not the connection to the server.
         assert!(
             format!("{error:?}").contains("InvalidCertificate"),

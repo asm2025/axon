@@ -1,5 +1,6 @@
 //! Outbound HTTP: the one place that builds HTTP clients.
 
+mod body;
 mod client;
 mod error;
 mod options;
@@ -10,6 +11,7 @@ mod retry;
 pub mod testkit;
 mod tls;
 
+pub use body::{read_bytes, read_json, read_text};
 pub use client::HttpClient;
 pub use error::{BuildError, ErrorClass, HttpError, error_for_status};
 pub use options::{HttpOptions, RootSource};

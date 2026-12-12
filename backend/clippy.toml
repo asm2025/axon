@@ -2,7 +2,8 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
-# Constructors that only certain places may call (02, `axon-core`; 01 for the `reqwest` clients): each
+# Constructors that only certain places may call (02, `axon-core`; 01 for the `reqwest` clients), and
+# the `reqwest` methods that skip what `axon-http` does to a request and its errors: each
 # allowed call site carries a scoped `#[expect(clippy::disallowed_methods, reason = "…")]`, and
 # `crates/core/tests/constructor_guard.rs` limits where that expect may appear. `Actor::new` is named
 # by its module path: clippy does not resolve `axon_core::Actor::new` through the crate-root
@@ -15,4 +16,13 @@ disallowed-methods = [
     { path = "reqwest::Client::builder", reason = "build HTTP clients through axon-http (01)" },
     { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients through axon-http (01)" },
     { path = "reqwest::get", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::Client::execute", reason = "send through axon_http::HttpClient::send (redaction, request id)" },
+    { path = "reqwest::RequestBuilder::send", reason = "send through axon_http::HttpClient::send (redaction, request id)" },
+    { path = "reqwest::Response::text", reason = "read through axon_http::read_text, which redacts the URL of its error" },
+    { path = "reqwest::Response::text_with_charset", reason = "read through axon_http::read_text, which redacts the URL of its error" },
+    { path = "reqwest::Response::json", reason = "read through axon_http::read_json, which redacts the URL of its error" },
+    { path = "reqwest::Response::bytes", reason = "read through axon_http::read_bytes, which redacts the URL of its error" },
+    { path = "reqwest::Response::chunk", reason = "read through axon_http::read_bytes, which redacts the URL of its error" },
+    { path = "reqwest::Response::error_for_status", reason = "use axon_http::error_for_status, which redacts the URL of its error" },
+    { path = "reqwest::Response::error_for_status_ref", reason = "use axon_http::error_for_status, which redacts the URL of its error" },
 ]

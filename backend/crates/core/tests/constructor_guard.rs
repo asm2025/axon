@@ -2,15 +2,16 @@
 //! contracts allow.
 //!
 //! The constructors are public because `axon-core` sits below every crate that calls them, and Rust
-//! cannot limit a public function to one downstream crate. `clippy.toml` disallows both through
-//! `disallowed-methods`, which resolves names, so a type alias, a renamed import, `<Actor>::new` or a
+//! cannot limit a public function to one downstream crate. `clippy.toml` disallows every guarded
+//! constructor and method through `disallowed-methods`, which resolves names, so a type alias, a renamed import, `<Actor>::new` or a
 //! function pointer is still caught. Each allowed call site carries a scoped
 //! `#[expect(clippy::disallowed_methods, reason = "…")]`. Clippy cannot say where that expect may
 //! appear, so this test does, together with what keeps the lint itself in force:
 //!
 //! - `clippy::disallowed_methods` is named only in `axon-auth` (it builds an `Actor` from a verified
 //!   `Principal`, F5, and holds the team services), `axon-api` (the `Scope` extractor, F6) and the
-//!   one file of `axon-http` that builds its `reqwest` client.
+//!   two files of `axon-http` that wrap `reqwest`: one builds its client and sends through it, the
+//!   other reads response bodies.
 //! - `Actor::new` is written only in `axon-auth`, so `axon-api` cannot use its expect to build actors.
 //! - No production code names `clippy::all` or `clippy::style`, the groups `disallowed_methods`
 //!   belongs to, so no group-level allow switches it off.
@@ -20,7 +21,9 @@
 //!   warning, so a moved or renamed constructor would otherwise drop its rule without a failure.
 //!
 //! `clippy.toml` also disallows the `reqwest` constructors, so every client comes from `axon-http`
-//! with its TLS roots and timeouts. The manifests keep it that way:
+//! with its TLS roots and timeouts, and the `reqwest` methods that send a request or read a
+//! response, so both go through `axon-http`, which redacts the URL of every error. The manifests
+//! keep it that way:
 //!
 //! - No member but `axon-http` depends on `reqwest`, under its own name or another.
 //! - The workspace `reqwest` entry turns default features off, and neither it nor `axon-http` turns
@@ -47,6 +50,7 @@ const RULES: &[Rule] = &[
         allowed: &[
             "crates/auth/src/",
             "crates/api/src/",
+            "crates/http/src/body.rs",
             "crates/http/src/client.rs",
         ],
     },
@@ -78,12 +82,22 @@ const DISALLOWED: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// The `reqwest` constructors. They are external, so there is no source marker to check them against.
+/// The `reqwest` constructors and methods. They are external, so there is no source marker to check
+/// them against.
 const REQWEST_DISALLOWED: &[&str] = &[
     "reqwest::Client::new",
     "reqwest::Client::builder",
     "reqwest::ClientBuilder::new",
     "reqwest::get",
+    "reqwest::Client::execute",
+    "reqwest::RequestBuilder::send",
+    "reqwest::Response::text",
+    "reqwest::Response::text_with_charset",
+    "reqwest::Response::json",
+    "reqwest::Response::bytes",
+    "reqwest::Response::chunk",
+    "reqwest::Response::error_for_status",
+    "reqwest::Response::error_for_status_ref",
 ];
 
 /// The one member manifest that may depend on `reqwest`.
@@ -139,6 +153,21 @@ fn violations_in(path: &str, text: &str) -> Vec<String> {
     found
 }
 
+/// Whether a manifest line of `axon-http` turns on `blocking` or `cookies`: as a feature of its
+/// `reqwest` dependency, or forwarded from a feature of its own.
+fn turns_on_forbidden_feature(line: &str) -> bool {
+    let line = line.replace('\'', "\"");
+    ["blocking", "cookies"].iter().any(|feature| {
+        [
+            format!("\"{feature}\""),
+            format!("reqwest/{feature}"),
+            format!("reqwest?/{feature}"),
+        ]
+        .iter()
+        .any(|form| line.contains(form.as_str()))
+    })
+}
+
 /// The violations in a member crate's `Cargo.toml`: it must inherit the workspace lints and add no
 /// lint table of its own, only `axon-http` may depend on `reqwest`, and it may not turn on
 /// `blocking` or `cookies`.
@@ -162,10 +191,7 @@ fn member_manifest_violations(path: &str, text: &str) -> Vec<String> {
                     index + 1
                 ));
             }
-        } else if ["\"blocking\"", "\"cookies\""]
-            .iter()
-            .any(|feature| line.replace('\'', "\"").contains(feature))
-        {
+        } else if turns_on_forbidden_feature(line) {
             // A member's `features` add to those of the workspace entry.
             found.push(format!(
                 "{path}:{}: forbidden `reqwest` feature: `{line}`",
@@ -478,7 +504,25 @@ fn guard_keeps_blocking_and_cookies_off() {
                 "crates/http/Cargo.toml:5: forbidden `reqwest` feature: `{line}`"
             )]
         );
+        // Forwarded from a feature of `axon-http` itself.
+        for form in [format!("reqwest/{feature}"), format!("reqwest?/{feature}")] {
+            let line = format!("extra = ['{form}']");
+            assert_eq!(
+                member_manifest_violations(
+                    "crates/http/Cargo.toml",
+                    &manifest(&format!("[features]\n{line}"))
+                ),
+                [format!(
+                    "crates/http/Cargo.toml:6: forbidden `reqwest` feature: `{line}`"
+                )]
+            );
+        }
     }
+    let allowed = manifest("[features]\nextra = [\"reqwest/json\"]");
+    assert_eq!(
+        member_manifest_violations("crates/http/Cargo.toml", &allowed),
+        Vec::<String>::new()
+    );
 
     let entry = |line: &str| format!("[workspace.dependencies]\n{line}\n");
     let good = "reqwest = { version = \"0.13\", default-features = false, features = [\"json\"] }";

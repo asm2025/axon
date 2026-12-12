@@ -5,13 +5,15 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener as AsyncTcpListener;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::testkit::{mock_server, test_client, test_options};
 use crate::{
     Body, ErrorClass, HttpClient, HttpError, Method, Response, RetryPolicy, StatusCode, Url,
-    error_for_status,
+    error_for_status, read_bytes, read_json, read_text,
 };
 
 fn url(server: &MockServer, path: &str) -> Url {
@@ -215,6 +217,120 @@ async fn same_origin_redirects_are_followed_up_to_five_hops() {
     let response = get(&client, url(&server, "/h1")).await.unwrap();
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(response.url().path(), "/h6");
+}
+
+/// A server that reads each request, writes `reply`, keeps the connection for `hold` and closes it.
+/// The URL carries a secret query parameter, which no error may repeat.
+async fn raw_server(reply: &'static [u8], hold: Duration) -> Url {
+    let listener = AsyncTcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                // Reading the request first makes the close a clean one, not a reset.
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(read) => request.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                stream.write_all(reply).await.unwrap();
+                tokio::time::sleep(hold).await;
+            });
+        }
+    });
+    Url::parse(&format!("http://127.0.0.1:{port}/?token=SENTINEL")).unwrap()
+}
+
+/// The error of each read helper for a response from `url`.
+async fn read_errors(client: &HttpClient, url: &Url) -> [HttpError; 3] {
+    let respond = || async { get(client, url.clone()).await.unwrap() };
+    [
+        read_bytes(respond().await).await.unwrap_err(),
+        read_text(respond().await).await.unwrap_err(),
+        read_json::<u32>(respond().await).await.unwrap_err(),
+    ]
+}
+
+fn assert_names_only_the_redacted_url(error: &HttpError) {
+    let message = error.to_string();
+    assert!(message.contains("token=[REDACTED]"), "{message}");
+    assert!(!message.contains("SENTINEL"), "{message}");
+    let debug = format!("{error:?}");
+    assert!(!debug.contains("SENTINEL"), "{debug}");
+}
+
+#[tokio::test]
+async fn the_read_helpers_return_the_body() {
+    let (server, client) = mock_server().await.unwrap();
+    mount(
+        &server,
+        "/",
+        ResponseTemplate::new(200).set_body_string("[1,2]"),
+    )
+    .await;
+    let respond = || async { get(&client, url(&server, "/")).await.unwrap() };
+
+    assert_eq!(read_bytes(respond().await).await.unwrap(), b"[1,2]");
+    assert_eq!(read_text(respond().await).await.unwrap(), "[1,2]");
+    assert_eq!(
+        read_json::<Vec<u32>>(respond().await).await.unwrap(),
+        [1, 2]
+    );
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_decode_is_permanent() {
+    let reply = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nno!";
+    let url = raw_server(reply, Duration::ZERO).await;
+    let client = test_client().unwrap();
+
+    let response = get(&client, url).await.unwrap();
+    let error = read_json::<u32>(response).await.unwrap_err();
+
+    assert!(matches!(error, HttpError::Request { .. }), "{error:?}");
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert_names_only_the_redacted_url(&error);
+}
+
+#[tokio::test]
+async fn a_body_cut_short_is_transient() {
+    let reply = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n12";
+    let url = raw_server(reply, Duration::ZERO).await;
+
+    for error in read_errors(&test_client().unwrap(), &url).await {
+        assert!(matches!(error, HttpError::Request { .. }), "{error:?}");
+        assert_eq!(error.class(), ErrorClass::Transient, "{error:?}");
+        assert_names_only_the_redacted_url(&error);
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_stalls_times_out() {
+    let reply = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n12";
+    let url = raw_server(reply, Duration::from_secs(5)).await;
+    let mut options = test_options();
+    options.request_timeout = Duration::from_millis(500);
+    let client = HttpClient::new(&options).unwrap();
+
+    for error in read_errors(&client, &url).await {
+        assert!(matches!(error, HttpError::Timeout { .. }), "{error:?}");
+        assert_eq!(error.class(), ErrorClass::Transient);
+        assert_names_only_the_redacted_url(&error);
+    }
+}
+
+#[tokio::test]
+async fn a_connection_closed_without_a_response_is_a_transient_request_error() {
+    let url = raw_server(b"", Duration::ZERO).await;
+
+    let error = get(&test_client().unwrap(), url).await.unwrap_err();
+
+    assert!(matches!(error, HttpError::Request { .. }), "{error:?}");
+    assert_eq!(error.class(), ErrorClass::Transient);
+    assert_names_only_the_redacted_url(&error);
 }
 
 /// What the subscriber of `capture_logs` writes.

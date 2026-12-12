@@ -35,6 +35,12 @@ skip = [
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
 ]
 
+# `blocking` starts a runtime of its own and `cookies` stores what a server sets; neither is ever on
+# (01). The guard test keeps them out of the manifests; this covers what the whole graph resolves.
+[[bans.features]]
+crate = "reqwest"
+deny = ["blocking", "cookies"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

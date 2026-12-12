@@ -75,7 +75,12 @@ impl HttpClient {
         span.record("attempt", attempt);
         let url = request.url().clone();
         let started = Instant::now();
-        match self.client.execute(request).instrument(span.clone()).await {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one place a request is sent, with its errors redacted"
+        )]
+        let sent = self.client.execute(request);
+        match sent.instrument(span.clone()).await {
             Ok(response) => {
                 let status = response.status().as_u16();
                 let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);

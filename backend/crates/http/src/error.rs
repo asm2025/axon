@@ -1,5 +1,7 @@
 //! Why building a client or sending a request failed, and whether trying again can help.
 
+use std::error::Error;
+use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -76,7 +78,9 @@ impl HttpError {
                 retry_after,
                 ..
             } => status_class(*status, *retry_after),
-            Self::Request { source, .. } if source.is_request() || source.is_body() => {
+            Self::Request { source, .. }
+                if source.is_request() || source.is_body() || body_was_cut_short(source) =>
+            {
                 ErrorClass::Transient
             }
             Self::Request { .. } | Self::InvalidRequest { .. } | Self::RetryNotAllowed { .. } => {
@@ -96,6 +100,25 @@ impl HttpError {
             Self::Request { url, source }
         }
     }
+}
+
+/// `error` and the errors behind it, outermost first: each one's source, and what an `io::Error`
+/// wraps, which its `source` skips.
+fn causes<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn Error + 'static)> {
+    std::iter::successors(Some(error), |&error| {
+        match error.downcast_ref::<io::Error>() {
+            Some(io) => io.get_ref().map(|inner| inner as &(dyn Error + 'static)),
+            None => error.source(),
+        }
+    })
+}
+
+/// Whether reading the body failed on the connection. A body reader of `reqwest` reports that as a
+/// decode error around the body error.
+fn body_was_cut_short(error: &reqwest::Error) -> bool {
+    causes(error)
+        .skip(1)
+        .any(|cause| cause.downcast_ref().is_some_and(reqwest::Error::is_body))
 }
 
 /// Whether a request answered with `status` is worth sending again.
