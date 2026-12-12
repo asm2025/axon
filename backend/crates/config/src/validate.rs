@@ -1,6 +1,7 @@
 //! The rules the merged settings must meet. Every rule runs, so one start names every fault. A
 //! message is fixed text and at most a path: it never repeats a value that could hold a secret.
 
+use axon_http::redact_url;
 use secrecy::ExposeSecret;
 use url::Url;
 
@@ -17,6 +18,7 @@ pub(crate) fn validate(
 ) -> Vec<Fault> {
     let mut faults = Vec::new();
     database(&settings.database.url, &mut faults);
+    http_urls(settings, &mut faults);
     if settings.crypto.keys.is_empty() {
         faults.push(fault("crypto.keys", "at least one master key is required"));
     }
@@ -55,12 +57,51 @@ fn database(url: &Url, faults: &mut Vec<Fault>) {
     let in_query = url.query_pairs().any(|(name, _)| {
         name.eq_ignore_ascii_case("user") || name.eq_ignore_ascii_case("password")
     });
-    if !url.username().is_empty() || url.password().is_some() || in_query {
+    // An unencoded `/`, `?` or `#` in a password ends the authority early, and the rest of it,
+    // with the `@` and the host, reads as path, query or fragment.
+    let spilled = [Some(url.path()), url.query(), url.fragment()]
+        .into_iter()
+        .flatten()
+        .any(|part| part.contains('@'));
+    if !url.username().is_empty() || url.password().is_some() || in_query || spilled {
         faults.push(fault(
             "database.url",
             "must not carry credentials; set database.username and database.password",
         ));
     }
+}
+
+/// The URLs the server gives out or calls. The dump and `Debug` print them as they are, so none
+/// may hold a secret.
+fn http_urls(settings: &Settings, faults: &mut Vec<Fault>) {
+    let server = &settings.server;
+    let oidc = &settings.auth.oidc;
+    for (key, url) in [
+        ("server.public_url", &server.public_url),
+        ("server.web_url", &server.web_url),
+        ("auth.oidc.issuer", &oidc.issuer),
+        ("auth.oidc.account_url", &oidc.account_url),
+    ] {
+        let Some(url) = url else {
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+            faults.push(fault(key, "must be an http or https URL"));
+        }
+        if holds_secret(url) {
+            faults.push(fault(key, "must not carry credentials or tokens"));
+        }
+    }
+}
+
+/// Whether `url` has userinfo or a token in its query, which is what `redact_url` replaces. It
+/// drops the fragment too, so that is looked at on its own: with `@` or `=` it may hold either.
+fn holds_secret(url: &Url) -> bool {
+    let without_fragment = url.as_str().split('#').next().unwrap_or_default();
+    redact_url(url).to_string() != without_fragment
+        || url
+            .fragment()
+            .is_some_and(|fragment| fragment.contains(['@', '=']))
 }
 
 fn oidc(settings: &Settings, environment: Environment, faults: &mut Vec<Fault>) {

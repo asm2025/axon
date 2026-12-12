@@ -13,9 +13,19 @@ use common::{
     issue_for, loaded, path_of, set, write,
 };
 use tempfile::TempDir;
+use url::Url;
 
 const CREDENTIALS: &str = "must not carry credentials; set database.username and database.password";
 const KEY_SHAPE: &str = "must be axk_ followed by 43 base62 characters";
+const SECRET_IN_URL: &str = "must not carry credentials or tokens";
+const NOT_HTTP: &str = "must be an http or https URL";
+/// The URLs the server gives out or calls, which the dump shows, and their variables.
+const HTTP_URLS: [(&str, &str); 4] = [
+    ("server.public_url", "AXON__SERVER__PUBLIC_URL"),
+    ("server.web_url", "AXON__SERVER__WEB_URL"),
+    ("auth.oidc.issuer", "AXON__AUTH__OIDC__ISSUER"),
+    ("auth.oidc.account_url", "AXON__AUTH__OIDC__ACCOUNT_URL"),
+];
 const HINT: &str =
     "; run `cargo xtask zitadel-bootstrap` to write them to backend/config/local.toml";
 
@@ -44,6 +54,10 @@ fn database_url_with_credentials_is_refused_without_echoing_them() {
         "postgres://h/db?sslmode=require&pass%77ord=pw-SENTINEL",
         "postgres://h/db?us%65r=pw-SENTINEL",
         "postgres://h/db?PASSWORD=pw-SENTINEL",
+        // An unencoded `/`, `?` or `#` in a password ends the authority early.
+        "postgres://u:12/pw-SENTINEL@h/db",
+        "postgres://u:12?pw-SENTINEL@h/db",
+        "postgres://u:12#pw-SENTINEL@h/db",
     ] {
         set(&mut vars, "AXON__DATABASE__URL", url);
         let (issue, error) = issue_for(&vars, "database.url");
@@ -66,6 +80,80 @@ fn database_url_with_credentials_is_refused_without_echoing_them() {
         set(&mut vars, "AXON__DATABASE__URL", url);
         assert_eq!(loaded(&vars).settings.database.url.as_str(), url);
     }
+}
+
+#[test]
+fn http_urls_with_credentials_or_tokens_are_refused_without_echoing_them() {
+    let dir = config_dir();
+    for (key, variable) in HTTP_URLS {
+        let mut vars = deployed_vars(&dir, "qa");
+        for url in [
+            "https://u:pw-SENTINEL@h.example",
+            "https://pw-SENTINEL@h.example",
+            "https://:pw-SENTINEL@h.example",
+            "https://h.example/?access_token=pw-SENTINEL",
+            "https://h.example/?a=1&Client%5Fsecret=pw-SENTINEL",
+            "https://h.example/?token=pw-SENTINEL#profile",
+            "https://h.example/#access_token=pw-SENTINEL",
+            "https://h.example/#pw-SENTINEL@h",
+        ] {
+            set(&mut vars, variable, url);
+            let (issue, error) = issue_for(&vars, key);
+            assert_eq!(issue.message, SECRET_IN_URL, "{key} {url}");
+            assert_eq!(issue.layer, format!("environment variable {variable}"));
+            assert_never_prints(&error, "pw-SENTINEL");
+        }
+        for url in [
+            "https://h.example/p?tenant=a#profile",
+            "https://h.example/#/security",
+        ] {
+            set(&mut vars, variable, url);
+            loaded(&vars);
+        }
+    }
+}
+
+#[test]
+fn http_urls_need_an_http_scheme_and_a_host() {
+    let dir = config_dir();
+    for (key, variable) in HTTP_URLS {
+        let mut vars = base_vars(&dir);
+        for url in [
+            "localhost:3000",
+            "ftp://h.example",
+            "ws://h.example",
+            "file:///srv/axon",
+            "mailto:axon@h.example",
+        ] {
+            set(&mut vars, variable, url);
+            let (issue, _) = issue_for(&vars, key);
+            assert_eq!(issue.message, NOT_HTTP, "{key} {url}");
+            assert_eq!(issue.layer, format!("environment variable {variable}"));
+        }
+        set(&mut vars, variable, "http://localhost:3000");
+        loaded(&vars);
+    }
+
+    let mut vars = deployed_vars(&dir, "qa");
+    set(&mut vars, "AXON__SERVER__WEB_URL", "localhost:3000");
+    let (issue, _) = issue_for(&vars, "server.web_url");
+    assert_eq!(issue.message, NOT_HTTP);
+
+    // The dump shows the issuer in `api_key` mode too.
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__AUTH__MODE", "api_key");
+    set(
+        &mut vars,
+        "AXON__AUTH__API_KEY",
+        &format!("axk_{}", "a".repeat(43)),
+    );
+    set(
+        &mut vars,
+        "AXON__AUTH__OIDC__ISSUER",
+        "https://u:pw@h.example",
+    );
+    let (issue, _) = issue_for(&vars, "auth.oidc.issuer");
+    assert_eq!(issue.message, SECRET_IN_URL);
 }
 
 #[test]
@@ -404,12 +492,12 @@ fn cors_origins_must_be_origins_and_default_to_web_url() {
         ["https://app.example.com:8443"]
     );
 
-    // A URL with no origin of its own would otherwise allow the origin `null`.
-    set(&mut vars, "AXON__SERVER__WEB_URL", "localhost:3000");
-    assert_eq!(loaded(&vars).settings.cors_origins(), Vec::<String>::new());
-
     let mut settings = loaded(&vars).settings;
     settings.server.web_url = None;
+    assert_eq!(settings.cors_origins(), Vec::<String>::new());
+    // A URL with no origin of its own would otherwise allow the origin `null`. `load` refuses
+    // one, but the field is public.
+    settings.server.web_url = Some(Url::parse("localhost:3000").unwrap());
     assert_eq!(settings.cors_origins(), Vec::<String>::new());
 }
 
