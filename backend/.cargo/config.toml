@@ -5,4 +5,7 @@ cli = "run --package axon --no-default-features --features cli --"
 
 [env]
 SQLX_OFFLINE = "true"
+# `sqlx::test` shares 20 connections among the test pools of a binary, so the default of one thread
+# per core times them out on a machine with many cores.
+RUST_TEST_THREADS = "8"
 AXON_SECRETS_FILE = { value = "../!ref/vault/development/axon.env", relative = true }
