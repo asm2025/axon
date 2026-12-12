@@ -1,13 +1,4 @@
 //! The stored form of a sealed value.
-//!
-//! | Offset | Bytes | Field |
-//! | --- | --- | --- |
-//! | 0 | 1 | format version, `1` |
-//! | 1 | 4 | master key version, `u32` big-endian, never 0 |
-//! | 5 | 12 | nonce of the data-key wrap |
-//! | 17 | 48 | wrapped data key (32) and its tag (16) |
-//! | 65 | 12 | nonce of the value |
-//! | 77 | n + 16 | value ciphertext and its tag |
 
 use std::fmt;
 
@@ -30,7 +21,16 @@ pub(crate) const VALUE_START: usize = HEADER_LEN + NONCE_LEN + WRAPPED_LEN;
 /// The length of a sealed empty value.
 pub(crate) const MIN_LEN: usize = VALUE_START + NONCE_LEN + TAG_LEN;
 
-/// A sealed value, as stored.
+/// A sealed value, as stored. Format version 1:
+///
+/// | Offset | Bytes | Field |
+/// | --- | --- | --- |
+/// | 0 | 1 | format version, `1` |
+/// | 1 | 4 | master key version, `u32` big-endian, never 0 |
+/// | 5 | 12 | nonce of the data-key wrap |
+/// | 17 | 48 | wrapped data key (32) and its tag (16) |
+/// | 65 | 12 | nonce of the value |
+/// | 77 | n + 16 | value ciphertext and its tag |
 #[derive(Clone, PartialEq, Eq)]
 pub struct Sealed {
     bytes: Vec<u8>,

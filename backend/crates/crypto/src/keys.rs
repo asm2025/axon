@@ -5,6 +5,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 
 use aws_lc_rs::aead::{AES_256_GCM, RandomizedNonceKey};
+use aws_lc_rs::constant_time;
 use axon_config::CryptoSettings;
 use base64::Engine as _;
 use base64::alphabet::STANDARD;
@@ -65,20 +66,50 @@ impl Keyring {
     ///
     /// # Errors
     ///
-    /// [`KeyringError`] when the list is empty, an entry is malformed or a version is listed
-    /// twice. The error names the entry's position, never its text.
+    /// [`KeyringError`] when the list is empty, an entry is malformed, a version is listed twice
+    /// or two versions hold the same key. The error names positions and versions, never text.
     #[tracing::instrument(level = "debug", skip_all, fields(entries = entries.len()))]
     pub fn parse(entries: &[SecretString]) -> Result<Self, KeyringError> {
-        let mut keys = BTreeMap::new();
+        // Sized up front, so no key bytes are left behind by a reallocation.
+        let mut parsed: Vec<(KeyVersion, Zeroizing<[u8; KEY_LEN]>)> =
+            Vec::with_capacity(entries.len());
         for (index, entry) in entries.iter().enumerate() {
-            let (version, key) =
-                parse_entry(entry.expose_secret()).map_err(|reason| KeyringError::Entry {
+            let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
+            let version = parse_entry(entry.expose_secret(), &mut bytes).map_err(|reason| {
+                KeyringError::Entry {
                     position: index + 1,
                     reason,
-                })?;
-            if keys.insert(version, key).is_some() {
-                return Err(KeyringError::Duplicate { version });
+                }
+            })?;
+            for (earlier, earlier_bytes) in &parsed {
+                if *earlier == version {
+                    return Err(KeyringError::Duplicate { version });
+                }
+                // A copy-paste "rotation" that changes nothing.
+                if constant_time::verify_slices_are_equal(
+                    earlier_bytes.as_slice(),
+                    bytes.as_slice(),
+                )
+                .is_ok()
+                {
+                    return Err(KeyringError::SameKey {
+                        first: *earlier,
+                        second: version,
+                    });
+                }
             }
+            parsed.push((version, bytes));
+        }
+        let mut keys = BTreeMap::new();
+        for (index, (version, bytes)) in parsed.iter().enumerate() {
+            // Fails only for a key of the wrong length, which `parse_entry` has refused.
+            let key = RandomizedNonceKey::new(&AES_256_GCM, bytes.as_slice()).map_err(|_| {
+                KeyringError::Entry {
+                    position: index + 1,
+                    reason: EntryFault::Key,
+                }
+            })?;
+            keys.insert(*version, key);
         }
         let current = *keys.keys().next_back().ok_or(KeyringError::Empty)?;
         Ok(Self { keys, current })
@@ -109,7 +140,8 @@ impl fmt::Debug for Keyring {
     }
 }
 
-fn parse_entry(entry: &str) -> Result<(KeyVersion, RandomizedNonceKey), EntryFault> {
+/// Parses one entry, writing its key into `out`.
+fn parse_entry(entry: &str, out: &mut [u8; KEY_LEN]) -> Result<KeyVersion, EntryFault> {
     let (digits, key) = entry
         .split_once(':')
         .and_then(|(version, key)| Some((version.strip_prefix('v')?, key)))
@@ -127,12 +159,13 @@ fn parse_entry(entry: &str) -> Result<(KeyVersion, RandomizedNonceKey), EntryFau
     let len = KEY_ENGINE
         .decode_slice(key, bytes.as_mut_slice())
         .map_err(|_| EntryFault::Key)?;
-    let bytes = bytes
-        .get(..len)
-        .filter(|bytes| bytes.len() == KEY_LEN)
-        .ok_or(EntryFault::Key)?;
-    let key = RandomizedNonceKey::new(&AES_256_GCM, bytes).map_err(|_| EntryFault::Key)?;
-    Ok((version, key))
+    out.copy_from_slice(
+        bytes
+            .get(..len)
+            .filter(|bytes| bytes.len() == KEY_LEN)
+            .ok_or(EntryFault::Key)?,
+    );
+    Ok(version)
 }
 
 /// Why `crypto.keys` cannot be used. The text of an entry is never part of it.
@@ -144,6 +177,11 @@ pub enum KeyringError {
     Entry { position: usize, reason: EntryFault },
     #[error("crypto.keys: {version} is listed more than once")]
     Duplicate { version: KeyVersion },
+    #[error("crypto.keys: {first} and {second} hold the same key")]
+    SameKey {
+        first: KeyVersion,
+        second: KeyVersion,
+    },
 }
 
 /// What is wrong with one `crypto.keys` entry.

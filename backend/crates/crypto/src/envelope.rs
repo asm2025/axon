@@ -5,7 +5,7 @@ use aws_lc_rs::rand;
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretBox};
 
-use crate::sealed::{DATA_KEY_LEN, FORMAT, HEADER_LEN, Parts, WRAPPED_LEN};
+use crate::sealed::{DATA_KEY_LEN, FORMAT, HEADER_LEN, Parts, TAG_LEN, WRAPPED_LEN};
 use crate::{Aad, KeyVersion, Keyring, Sealed};
 
 impl Keyring {
@@ -22,7 +22,10 @@ impl Keyring {
         let data = RandomizedNonceKey::new(&AES_256_GCM, data_key.as_slice())
             .map_err(|_| CryptoError::Seal)?;
         let mut blob = self.wrap(&data_key)?;
-        let mut ciphertext = Zeroizing::new(Vec::with_capacity(value.expose_secret().len() + 16));
+        // `aws-lc-rs` appends the tag before it encrypts, so the capacity must hold the tag too:
+        // a reallocation would free a copy of the plaintext without zeroing it.
+        let mut ciphertext =
+            Zeroizing::new(Vec::with_capacity(value.expose_secret().len() + TAG_LEN));
         ciphertext.extend_from_slice(value.expose_secret());
         let nonce = data
             .seal_in_place_append_tag(AeadAad::from(value_aad(aad)), &mut *ciphertext)
@@ -42,7 +45,8 @@ impl Keyring {
     #[tracing::instrument(level = "debug", skip_all, fields(table = aad.table(), column = aad.column()))]
     pub fn open(&self, sealed: &Sealed, aad: &Aad) -> Result<SecretBox<[u8]>, CryptoError> {
         let parts = sealed.parts()?;
-        let data_key = self.unwrap(&parts)?;
+        let mut data_key = Zeroizing::new([0u8; DATA_KEY_LEN]);
+        self.unwrap(&parts, &mut data_key)?;
         let data = RandomizedNonceKey::new(&AES_256_GCM, data_key.as_slice())
             .map_err(|_| CryptoError::Unseal)?;
         let (nonce, ciphertext) = parts
@@ -66,6 +70,9 @@ impl Keyring {
     /// is re-wrapped all the same; a re-wrap task compares [`Sealed::key_version`] with
     /// [`Keyring::current_version`] to skip it.
     ///
+    /// Only the wrapped data key is checked: a blob whose value was changed, or that was copied
+    /// whole into another row, re-wraps fine and fails at [`Keyring::open`].
+    ///
     /// # Errors
     ///
     /// [`CryptoError::UnknownKeyVersion`] when the blob's master key is not listed,
@@ -73,7 +80,8 @@ impl Keyring {
     #[tracing::instrument(level = "debug", skip_all, fields(from = %sealed.key_version(), to = %self.current))]
     pub fn rewrap(&self, sealed: &Sealed) -> Result<Sealed, CryptoError> {
         let parts = sealed.parts()?;
-        let data_key = self.unwrap(&parts)?;
+        let mut data_key = Zeroizing::new([0u8; DATA_KEY_LEN]);
+        self.unwrap(&parts, &mut data_key)?;
         let mut blob = self.wrap(&data_key)?;
         blob.extend_from_slice(parts.value);
         Ok(Sealed::new(blob, self.current))
@@ -100,11 +108,13 @@ impl Keyring {
         Ok(blob)
     }
 
-    /// The data key of a blob, unwrapped with the master key its header names.
+    /// Unwraps the data key of a blob into `data_key`, with the master key its header names. The
+    /// caller owns the buffer, so the key is never moved to an unzeroed place.
     pub(crate) fn unwrap(
         &self,
         parts: &Parts<'_>,
-    ) -> Result<Zeroizing<[u8; DATA_KEY_LEN]>, CryptoError> {
+        data_key: &mut [u8; DATA_KEY_LEN],
+    ) -> Result<(), CryptoError> {
         let master = self
             .keys
             .get(&parts.key_version)
@@ -117,9 +127,8 @@ impl Keyring {
                 buffer.as_mut_slice(),
             )
             .map_err(|_| CryptoError::Unseal)?;
-        let mut data_key = Zeroizing::new([0u8; DATA_KEY_LEN]);
         data_key.copy_from_slice(key);
-        Ok(data_key)
+        Ok(())
     }
 }
 
@@ -147,4 +156,44 @@ pub enum CryptoError {
     Random,
     #[error("sealing failed")]
     Seal,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use aws_lc_rs::aead::{AES_256_GCM, RandomizedNonceKey};
+    use secrecy::{ExposeSecret, SecretBox};
+    use uuid::Uuid;
+
+    use crate::{Aad, CryptoError, KeyVersion, Keyring, Sealed};
+
+    /// Two versions holding the same key bytes, which `Keyring::parse` refuses: only the wrap's
+    /// associated data, the header, tells them apart.
+    fn twin_keyring() -> Keyring {
+        let version = |number| KeyVersion::new(number).unwrap();
+        let key = || RandomizedNonceKey::new(&AES_256_GCM, &[7u8; 32]).unwrap();
+        Keyring {
+            keys: BTreeMap::from([(version(1), key()), (version(2), key())]),
+            current: version(2),
+        }
+    }
+
+    #[test]
+    fn relabeled_key_version_with_the_same_key_fails_to_open() {
+        let keys = twin_keyring();
+        let aad = Aad::new("provider_credentials", "secret", Uuid::nil());
+        let sealed = keys
+            .seal(&SecretBox::new(b"x".as_slice().into()), &aad)
+            .unwrap();
+        assert_eq!(keys.open(&sealed, &aad).unwrap().expose_secret(), b"x");
+        let mut bytes = sealed.into_bytes();
+        bytes[1..5].copy_from_slice(&1u32.to_be_bytes());
+        let relabeled = Sealed::from_bytes(bytes).unwrap();
+        assert_eq!(
+            keys.open(&relabeled, &aad).unwrap_err(),
+            CryptoError::Unseal
+        );
+        assert_eq!(keys.rewrap(&relabeled).unwrap_err(), CryptoError::Unseal);
+    }
 }

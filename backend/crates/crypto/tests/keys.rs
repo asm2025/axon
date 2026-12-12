@@ -149,3 +149,16 @@ fn keyring_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Keyring>();
 }
+
+#[test]
+fn same_key_under_two_versions_is_refused() {
+    let error = Keyring::parse(&[entry("v1", 1), entry("v3", 3), entry("v2", 1)]).unwrap_err();
+    let KeyringError::SameKey { first, second } = error else {
+        panic!("expected the same key twice, got {error:?}");
+    };
+    assert_eq!((first.get(), second.get()), (1, 2));
+    assert_eq!(
+        error.to_string(),
+        "crypto.keys: v1 and v2 hold the same key"
+    );
+}

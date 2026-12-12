@@ -4,7 +4,7 @@
 //! with AES-256-GCM under the current master key. The value's associated data names its place
 //! (table, column, row id), so a value copied elsewhere does not open; the wrap's associated data
 //! is the blob's header (format and master key version), so `Keyring::rewrap` can move a data key
-//! to a new master key without touching the value. The blob layout is in [`Sealed`]'s module.
+//! to a new master key without touching the value. The blob layout is documented on [`Sealed`].
 //!
 //! # Rotating the master key
 //!
