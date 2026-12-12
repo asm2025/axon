@@ -1,4 +1,23 @@
 //! Data: the PostgreSQL pool, migrations and repositories.
+//!
+//! A later contract keeps these rules (contracts 01, 02 and 03 in `docs/contracts/`):
+//!
+//! - **One migration until the first release.** Until the first `v*` tag there is one migration,
+//!   `migrations/0001_InitialSchema.sql`, and each contract edits it in place to add its tables and
+//!   columns. A database that applied the earlier text fails the checksum check, so it is emptied
+//!   (contract 03's `db drop <env>`) after such a change, in every environment.
+//! - **After the first release, migrations are only added,** and each release stays compatible with
+//!   the previous one, because during an upgrade the new `api` may migrate while an old `worker`
+//!   still runs. A release only adds tables and nullable or defaulted columns; dropping or renaming
+//!   waits for a later release (expand, then contract).
+//! - **Privileges.** axon connects as the owner of its database and migrates with that role, so a
+//!   migration needs no superuser right beyond the owner's. Creating a missing database also needs
+//!   `CREATEDB`.
+//! - **Query cache.** Builds read the committed `backend/.sqlx/` (`SQLX_OFFLINE=true`) and need no
+//!   database. `cargo sqlx prepare --workspace` writes it, with `DATABASE_URL` naming a scratch
+//!   database `axon_prepare` that `sqlx migrate run` has just built from the migrations, so a
+//!   development database that lags them cannot leak into the cache. The scratch database is
+//!   dropped afterwards. Contract 03's `db prepare` does all of this.
 
 pub mod audit;
 mod error;
