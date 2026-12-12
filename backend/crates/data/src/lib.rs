@@ -2,9 +2,11 @@
 //!
 //! # Transactions and locks
 //!
-//! Every transaction is READ COMMITTED, the default of Postgres: the guards that lock and then count
-//! depend on a statement after the lock seeing what the previous holder committed. A transaction
-//! that takes several of these locks takes them in this order, so that no two deadlock:
+//! Every transaction is READ COMMITTED: the guards that lock and then count depend on a statement
+//! after the lock seeing what the previous holder committed. [`connect`] sets it on each connection,
+//! over whatever default the server, the database or the role has. A transaction that takes several
+//! of these locks takes them in this order, so that no two deadlock
+//! ([`teams::lock_for_member`] documents its one exception):
 //!
 //! 1. the admin advisory lock ([`users::lock_admins`]);
 //! 2. team rows, in id order ([`teams::lock_for_member`], [`teams::lock`]);

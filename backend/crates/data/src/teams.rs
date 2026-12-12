@@ -166,8 +166,12 @@ pub async fn lock(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataEr
 }
 
 /// Locks every team `user` belongs to, in id order, and then the user, until `tx` ends. Returns the
-/// teams. Meanwhile no owner of those teams changes under [`lock`], and `user` neither creates nor
-/// joins a team, so what [`sole_owned_by`] says of it next stays true.
+/// teams in id order. Meanwhile no owner of those teams changes under [`lock`], and `user` neither
+/// creates nor joins a team, so what [`sole_owned_by`] says of it next stays true.
+///
+/// A team joined while this waited for the user is locked after the user, out of the lock order. A
+/// transaction that holds that team and then wants the user deadlocks with this one, and Postgres
+/// fails one of the two.
 ///
 /// # Errors
 ///
@@ -176,7 +180,7 @@ pub async fn lock_for_member(
     tx: &mut PgTransaction<'_>,
     user: UserId,
 ) -> Result<Vec<TeamId>, DataError> {
-    let teams = sqlx::query_scalar!(
+    sqlx::query!(
         "SELECT t.id FROM teams t
          JOIN team_members m ON m.team_id = t.id
          WHERE m.user_id = $1
@@ -192,6 +196,19 @@ pub async fn lock_for_member(
         user.as_uuid()
     )
     .fetch_optional(&mut **tx)
+    .await?;
+    // Asked again: a membership can commit while the statements above wait, unseen by the first, and
+    // none can follow the lock on the user. `NO KEY UPDATE` still excludes `lock`, and lets through
+    // a redeemer that holds such a team and waits for the user.
+    let teams = sqlx::query_scalar!(
+        "SELECT t.id FROM teams t
+         JOIN team_members m ON m.team_id = t.id
+         WHERE m.user_id = $1
+         ORDER BY t.id
+         FOR NO KEY UPDATE OF t",
+        user.as_uuid()
+    )
+    .fetch_all(&mut **tx)
     .await?;
     Ok(teams.into_iter().map(TeamId::from_uuid).collect())
 }

@@ -107,6 +107,30 @@ async fn creates_a_missing_database_and_migrates_it() {
 }
 
 #[tokio::test]
+async fn transactions_are_read_committed_whatever_the_server_says() {
+    let name = unique_name("axon_isolation_");
+    run(format!("CREATE DATABASE {}", quoted(&name))).await;
+    run(format!(
+        "ALTER DATABASE {} SET default_transaction_isolation = 'repeatable read'",
+        quoted(&name)
+    ))
+    .await;
+
+    let outcome: Result<String, Box<dyn Error>> = async {
+        let pool = connect(&settings_for(&name)).await?;
+        let isolation = sqlx::query_scalar("SHOW default_transaction_isolation")
+            .fetch_one(&pool)
+            .await?;
+        pool.close().await;
+        Ok(isolation)
+    }
+    .await;
+    drop_database(&name).await;
+
+    assert_eq!(outcome.unwrap(), "read committed");
+}
+
+#[tokio::test]
 async fn creates_a_database_whose_name_needs_quoting() {
     for prefix in ["axon-", "axon \"q\" "] {
         let name = unique_name(prefix);

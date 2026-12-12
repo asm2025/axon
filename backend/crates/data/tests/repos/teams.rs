@@ -399,6 +399,37 @@ async fn lock_for_member_locks_every_team_of_the_user(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn lock_for_member_returns_a_team_joined_while_it_waits(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    // The team joined has the higher id, so that the order of the list shows.
+    let first = support::team(&pool, "First", ada.id).await;
+    let joined = support::team(&pool, "Joined", bob.id).await;
+    let mut joining = pool.begin().await.unwrap();
+    let added = teams::add_member(&mut joining, joined.id, ada.id, TeamRole::Member).await;
+    assert!(added.unwrap());
+    let mut holder = pool.begin().await.unwrap();
+
+    let locked = {
+        let mut waiting = pin!(teams::lock_for_member(&mut holder, ada.id));
+        let early = timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(early.is_err(), "the lock did not wait for the join");
+        joining.commit().await.unwrap();
+        let locked = timeout(Duration::from_secs(5), waiting).await.unwrap();
+        locked.unwrap()
+    };
+
+    assert_eq!(locked, [first.id, joined.id]);
+    let mut other = pool.begin().await.unwrap();
+    let early = timeout(
+        Duration::from_millis(200),
+        teams::lock(&mut other, joined.id),
+    )
+    .await;
+    assert!(early.is_err(), "the team joined is not locked");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_user_under_lock_for_member_starts_no_team(pool: PgPool) {
     let ada = active(&pool, "ada").await;
     let mut deleting = pool.begin().await.unwrap();

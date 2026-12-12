@@ -45,7 +45,10 @@ pub async fn connect(settings: &DatabaseSettings) -> Result<PgPool, DataError> {
         .database(&name)
         .username(settings.username.expose_secret())
         .password(settings.password.expose_secret())
-        .application_name("axon");
+        .application_name("axon")
+        // Over the default of the server, the database or the role: the guards that lock and then
+        // count need it.
+        .options([("default_transaction_isolation", "read committed")]);
 
     // One connection outside the pool: the pool would hide why it cannot open one.
     match open(&options, settings.acquire_timeout).await {

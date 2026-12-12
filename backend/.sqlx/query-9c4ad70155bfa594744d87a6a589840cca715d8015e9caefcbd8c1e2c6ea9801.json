@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id FROM teams t\n         JOIN team_members m ON m.team_id = t.id\n         WHERE m.user_id = $1\n         ORDER BY t.id\n         FOR NO KEY UPDATE OF t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9c4ad70155bfa594744d87a6a589840cca715d8015e9caefcbd8c1e2c6ea9801"
+}
