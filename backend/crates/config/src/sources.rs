@@ -162,6 +162,8 @@ fn layer(
     issues: &mut Vec<ConfigIssue>,
 ) -> Layer {
     let mut dict = Dict::new();
+    // The path and the written name of every variable in `dict`.
+    let mut written = Vec::new();
     for Variable {
         name,
         setting,
@@ -194,12 +196,13 @@ fn layer(
         };
         if !insert(&mut dict, &path, value) {
             issue(&name, "conflicts with a value for a whole section");
+            continue;
         }
+        written.push((path, name));
     }
 
-    let mut metadata = Metadata::named(label).interpolater(move |_: &Profile, keys: &[&str]| {
-        format!("{PREFIX}{}{suffix}", keys.join("__").to_ascii_uppercase())
-    });
+    let mut metadata = Metadata::named(label)
+        .interpolater(move |_: &Profile, keys: &[&str]| names_of(&written, keys, suffix));
     if let Some(source) = source {
         metadata = metadata.source(source);
     }
@@ -207,6 +210,30 @@ fn layer(
         metadata,
         data: Profile::Default.collect(dict),
     }
+}
+
+/// The names, as written, of the variables that set `keys` or something under it: an error stops at
+/// the first unknown or wrong level, so a name cannot be rebuilt from its key. When no variable
+/// matches, the name is rebuilt all the same.
+fn names_of(written: &[(Vec<String>, String)], mut keys: &[&str], suffix: &str) -> String {
+    loop {
+        let names: Vec<&str> = written
+            .iter()
+            .filter(|(path, _)| {
+                path.len() >= keys.len() && path.iter().zip(keys).all(|(level, key)| level == key)
+            })
+            .map(|(_, name)| name.as_str())
+            .collect();
+        if !names.is_empty() {
+            return names.join(", ");
+        }
+        // The index of a list entry is not part of a name: a list is one variable.
+        match keys.split_last() {
+            Some((last, shorter)) if last.parse::<usize>().is_ok() => keys = shorter,
+            _ => break,
+        }
+    }
+    format!("{PREFIX}{}{suffix}", keys.join("__").to_ascii_uppercase())
 }
 
 /// The entries of a comma-separated value, or `None` when one of several is empty.

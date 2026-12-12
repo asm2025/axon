@@ -528,3 +528,58 @@ fn empty_name_segments_are_malformed() {
     let (issue, _) = issue_for(&vars, "AXON__LOG__LEVEL");
     assert_eq!(issue.message, "conflicts with a value for a whole section");
 }
+
+/// The key of an error stops at the first unknown or wrong level, so the variable is not rebuilt
+/// from it.
+#[test]
+fn a_misspelled_variable_is_named_as_it_was_set() {
+    let dir = config_dir();
+    for (name, key) in [
+        ("AXON__DATABSE__PASSWORD", "databse"),
+        ("AXON__AUTH__OIDCC__ISSUER", "auth.oidcc"),
+        ("AXON__LOG__LEVEL__EXTRA", "log.level"),
+        ("AXON__database__pasword", "database.pasword"),
+        ("AXON__DATABASE__1", "database.1"),
+    ] {
+        let mut vars = base_vars(&dir);
+        set(&mut vars, name, "x");
+        let (issue, _) = issue_for(&vars, key);
+        assert_eq!(issue.layer, format!("environment variable {name}"));
+    }
+
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__DATABSE__PASSWORD", "x");
+    set(&mut vars, "AXON__DATABSE__USERNAME", "x");
+    set(&mut vars, "AXON__DATABSE__URL", "");
+    let (issue, _) = issue_for(&vars, "databse");
+    assert_eq!(
+        issue.layer,
+        "environment variable AXON__DATABSE__PASSWORD, AXON__DATABSE__USERNAME"
+    );
+}
+
+#[test]
+fn a_misspelled_file_variant_is_named_as_it_was_set() {
+    let dir = config_dir();
+    let path = write(&dir, "value", "x\n");
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__DATABSE__PASSWORD__FILE", &path);
+    let (issue, _) = issue_for(&vars, "databse");
+    assert_eq!(
+        issue.layer,
+        "file named by environment variable AXON__DATABSE__PASSWORD__FILE"
+    );
+}
+
+#[test]
+fn a_misspelled_secrets_file_entry_is_named_as_it_was_written() {
+    let dir = config_dir();
+    let path = write(&dir, "axon.env", "AXON__DATABSE__PASSWORD=x\n");
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON_SECRETS_FILE", &path);
+    let (issue, _) = issue_for(&vars, "databse");
+    assert_eq!(
+        issue.layer,
+        format!("secrets file {path} AXON__DATABSE__PASSWORD")
+    );
+}

@@ -153,7 +153,7 @@ fn issue(figment: &Figment, error: &figment::Error) -> ConfigIssue {
     }
 }
 
-/// A file by its path; any other layer by its name and the variable that sets `path`.
+/// A file by its path; any other layer by its name and the variables that set `path`.
 fn layer_name(metadata: Option<&Metadata>, path: &[String]) -> String {
     let Some(metadata) = metadata else {
         return "an unknown layer".to_owned();
@@ -161,16 +161,10 @@ fn layer_name(metadata: Option<&Metadata>, path: &[String]) -> String {
     if let Some(file) = metadata.source.as_ref().and_then(Source::file_path) {
         return file.display().to_string();
     }
-    // A list is one variable, so the index of an element is not part of its name.
-    let keys: Vec<&str> = path
-        .iter()
-        .map(String::as_str)
-        .take_while(|key| key.parse::<usize>().is_err())
-        .collect();
     format!(
         "{} {}",
         metadata.name,
-        metadata.interpolate(&Profile::Default, &keys)
+        metadata.interpolate(&Profile::Default, path)
     )
 }
 
