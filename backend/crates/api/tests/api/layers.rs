@@ -103,6 +103,41 @@ async fn api_responses_are_nosniff_and_no_store() {
 }
 
 #[tokio::test]
+async fn security_headers_and_ids_are_on_every_kind_of_answer() {
+    async fn public() -> ([(&'static str, &'static str); 1], &'static str) {
+        ([("cache-control", "public, max-age=60")], "cached")
+    }
+    let app = axon_api::with_outer_layers(
+        Router::new()
+            .route("/boom", route(boom))
+            .route("/public", route(public)),
+    );
+
+    // A handler cannot make its answer cacheable.
+    let answer = send(&app, get("/public")).await;
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+
+    // A panic's 500, a 405 and the worker's 404 are rendered again by the normalizer.
+    let worker = worker_router(unreachable_pool());
+    for (router, method, uri, status) in [
+        (&app, "GET", "/boom", 500),
+        (&app, "POST", "/public", 405),
+        (&worker, "GET", "/nope", 404),
+    ] {
+        let answer = send(router, with(method, uri, &[])).await;
+        assert_eq!(answer.status, status, "{uri}");
+        assert_eq!(
+            answer.header("x-content-type-options"),
+            Some("nosniff"),
+            "{uri}"
+        );
+        assert_eq!(answer.header("cache-control"), Some("no-store"), "{uri}");
+        assert_eq!(answer.json()["request_id"], id_of(&answer), "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn worker_answers_problems_too() {
     let worker = worker_router(unreachable_pool());
 
@@ -171,6 +206,37 @@ async fn cors_allows_the_web_origin_without_credentials() {
         exposed.contains("x-request-id") && exposed.contains("retry-after"),
         "{exposed}"
     );
+}
+
+#[tokio::test]
+async fn cors_headers_are_on_problems_too() {
+    let app = api().await;
+    let origin = web_origin();
+
+    let answer = send(&app, with("GET", "/api/v1/nope", &[("origin", &origin)])).await;
+    assert_eq!(answer.status, 404);
+    assert_eq!(answer.header("content-type"), Some(PROBLEM_JSON));
+    assert_eq!(
+        answer.header("access-control-allow-origin"),
+        Some(origin.as_str())
+    );
+    let exposed = answer.header("access-control-expose-headers").unwrap();
+    assert!(
+        exposed.contains("x-request-id") && exposed.contains("retry-after"),
+        "{exposed}"
+    );
+    // Still the outer layers' own.
+    assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(answer.json()["request_id"], id_of(&answer));
+
+    // The 503 of `/ready` is a problem a script has to read `retry-after` from.
+    let answer = send(&app, with("GET", "/ready", &[("origin", &origin)])).await;
+    assert_eq!(answer.status, 503);
+    assert_eq!(
+        answer.header("access-control-allow-origin"),
+        Some(origin.as_str())
+    );
+    assert_eq!(answer.header("retry-after"), Some("5"));
 }
 
 #[tokio::test]

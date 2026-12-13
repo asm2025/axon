@@ -4,7 +4,9 @@
 //! Outermost first, `common_layers` is: the request id (sanitized and set on the request, echoed on
 //! the response), the security headers, the trace span, the normalizer, the panic catcher. The headers sit
 //! outside the normalizer because it renders a failed response again, and a response it renders
-//! has to carry them too. CORS is the innermost layer, and only the API has it.
+//! has to carry them too. The same goes for CORS, which only the API has: `outer_layers` puts it
+//! right outside the normalizer (inside the trace span and the headers), so a browser can read
+//! the problem of a failed cross-origin request and its `x-request-id` and `retry-after`.
 
 use std::any::Any;
 use std::time::Duration;
@@ -79,7 +81,7 @@ pub(crate) fn common_layers(router: Router) -> Router {
     stack(router, None)
 }
 
-/// [`common_layers`] and, innermost, CORS for the origins of `settings`.
+/// [`common_layers`] and CORS, just outside the normalizer, for the origins of `settings`.
 ///
 /// # Errors
 ///
@@ -92,13 +94,15 @@ fn stack(router: Router, cors: Option<CorsLayer>) -> Router {
     let router = router
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed);
+    let router = router
+        .layer(CatchPanicLayer::custom(panicked))
+        .layer(middleware::from_fn(normalize));
+    // Outside the normalizer, which renders a failed response again and would drop the CORS headers.
     let router = match cors {
         Some(cors) => router.layer(cors),
         None => router,
     };
     router
-        .layer(CatchPanicLayer::custom(panicked))
-        .layer(middleware::from_fn(normalize))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(make_span)
