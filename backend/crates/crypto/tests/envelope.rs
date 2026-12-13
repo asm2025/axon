@@ -269,8 +269,11 @@ fn no_key_or_value_reaches_debug_errors_or_logs() {
         .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
     let logs = Logs::default();
     let writer = logs.clone();
+    // No colors: `axon-server` enables the `ansi` feature, which turns them on by default in a build
+    // that has both, and escape codes split the text the test looks for.
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
         .with_span_events(FmtSpan::CLOSE)
         .with_writer(move || writer.clone())
         .finish();

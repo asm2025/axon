@@ -397,8 +397,11 @@ fn capture_logs_at(level: tracing::Level) -> Capture {
         .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
     let logs = Logs::default();
     let writer = logs.clone();
+    // No colors: the `ansi` feature of `tracing-subscriber`, which `axon-server` enables, turns them
+    // on by default in any build that has both, and escape codes split the text the tests look for.
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(level)
+        .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
     Capture {
