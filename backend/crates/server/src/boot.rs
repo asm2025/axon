@@ -304,6 +304,7 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         verifier,
         discovery,
         listener: Some(watch),
+        ready_ttl: axon_api::READY_TTL,
     })
     .context("cannot build the API router")?;
     running
@@ -341,7 +342,7 @@ async fn start_worker(
 
     let listener = Listener::serve(
         "worker",
-        axon_api::worker_router(parts.pool.clone()),
+        axon_api::worker_router(parts.pool.clone(), axon_api::READY_TTL),
         settings.server.worker_bind,
         parts.tls.clone(),
         &running.control,

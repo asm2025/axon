@@ -663,4 +663,8 @@ async fn refused_bodies_are_not_echoed(pool: PgPool) {
     // The capture sees the requests: it holds the lines that name the kind of each rejection.
     assert!(log.contains("refused a request body"), "{log}");
     assert!(!log.contains(s4), "the log holds the secret:\n{log}");
+    assert!(
+        !log.contains(&jwt),
+        "the log holds the bearer token:\n{log}"
+    );
 }

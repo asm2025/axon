@@ -24,9 +24,9 @@ serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tower = { workspace = true, features = ["util"] }
-tower-http = { workspace = true, features = ["cors", "trace", "timeout", "limit", "set-header", "catch-panic", "util"] }
+tower-http = { workspace = true, features = ["cors", "trace", "timeout", "set-header", "catch-panic"] }
 tower_governor.workspace = true
 tracing.workspace = true
 utoipa.workspace = true

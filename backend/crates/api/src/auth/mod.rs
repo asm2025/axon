@@ -98,11 +98,14 @@ fn read_credential(headers: &HeaderMap, group: RouteGroup) -> Option<Credential>
     Some(Credential::new(SecretString::from(value.to_owned())))
 }
 
-/// The token of an `Authorization: Bearer <token>` value.
+/// The token of an `Authorization: Bearer <token>` value; `None` for another scheme or an empty
+/// token, so that on `/v1` an empty `Bearer` falls through to `x-api-key` like any other header that
+/// is not a usable bearer.
 fn bearer(value: &HeaderValue) -> Option<&str> {
     let value = value.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
-    scheme.eq_ignore_ascii_case(BEARER).then_some(token)
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case(BEARER) && !token.is_empty()).then_some(token)
 }
 
 /// The principal that [`authenticate`] stored, or the fault of a route that sits outside it.
@@ -178,11 +181,26 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_bearer_falls_through_to_the_api_key_on_the_gateway() {
+        for empty in ["Bearer ", "Bearer    ", "Bearer \t"] {
+            let with_key = headers(&[("authorization", empty), ("x-api-key", "abc")]);
+            assert!(present(&with_key, RouteGroup::Gateway), "{empty:?}");
+            assert!(
+                bearer(&HeaderValue::from_static(empty)).is_none(),
+                "{empty:?}"
+            );
+            // On `/api/v1` there is no key to fall to.
+            assert!(!present(&with_key, RouteGroup::Api), "{empty:?}");
+        }
+    }
+
+    #[test]
     fn an_empty_or_unreadable_credential_is_none() {
         let empty = headers(&[("authorization", "Bearer ")]);
         let blank_key = headers(&[("x-api-key", "  ")]);
         assert!(!present(&empty, RouteGroup::Api));
         assert!(!present(&blank_key, RouteGroup::Gateway));
+        assert!(!present(&empty, RouteGroup::Gateway));
 
         let mut binary = HeaderMap::new();
         binary.insert(

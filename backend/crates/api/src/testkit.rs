@@ -2,8 +2,10 @@
 //! identity provider that signs its tokens, and a way to send it requests in process. The tests of
 //! this crate and of the crates above it (the client, the server) use it.
 //!
-//! The feature also mounts two test routes, as plain axum routes outside the `OpenAPI` document:
-//! `GET /v1/testkit/whoami` and `GET /api/v1/testkit/teams/{id}/scope`.
+//! The feature also mounts four test routes, as plain axum routes outside the `OpenAPI` document:
+//! `GET /v1/testkit/whoami`, `GET /api/v1/testkit/teams/{id}/scope`, `GET /api/v1/testkit/scope`
+//! (the owner of the personal scope) and `GET /testkit/outside-authentication` (a route that reads
+//! the principal without being behind authentication).
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -39,7 +41,9 @@ use url::Url;
 
 use crate::error::ApiError;
 use crate::state::ApiState;
-use crate::{ApiBuildError, ApiParts, GatewayAuth, RateLimiters, TeamOwner, TeamScope, router};
+use crate::{
+    ApiBuildError, ApiParts, GatewayAuth, RateLimiters, Scope, TeamOwner, TeamScope, router,
+};
 
 pub use axum::http::HeaderMap;
 
@@ -91,6 +95,9 @@ pub struct TestOptions {
     pub public_url: Option<Url>,
     /// `auth.oidc.scopes`, when the test wants other scopes than the test kit's defaults.
     pub oidc_scopes: Option<Vec<String>>,
+    /// How long `/ready` keeps its answer: zero (every probe checks) unless the test is about the
+    /// cache, so that a test that flips the state of the app sees it at the next probe.
+    pub ready_ttl: Duration,
 }
 
 impl Default for TestOptions {
@@ -113,6 +120,7 @@ impl Default for TestOptions {
             web_url: Url::parse("https://web.test").ok(),
             public_url: None,
             oidc_scopes: None,
+            ready_ttl: Duration::ZERO,
         }
     }
 }
@@ -204,6 +212,7 @@ impl TestApp {
             verifier,
             discovery,
             listener: Some(listener.watch()),
+            ready_ttl: options.ready_ttl,
         };
         let api = router(parts)?;
         Ok(Self {
@@ -398,7 +407,15 @@ fn development_settings() -> Result<Settings, TestkitError> {
 
 /// The test routes of `/api/v1`, behind authentication.
 pub(crate) fn api_routes() -> Router<ApiState> {
-    Router::new().route("/testkit/teams/{id}/scope", get(team_scope))
+    Router::new()
+        .route("/testkit/teams/{id}/scope", get(team_scope))
+        .route("/testkit/scope", get(personal_scope))
+}
+
+/// A test route that reads the principal and sits outside authentication, which is a fault of the
+/// route: the extractor answers 500 `internal`.
+pub(crate) fn outside_routes() -> Router<ApiState> {
+    Router::new().route("/testkit/outside-authentication", get(personal_scope))
 }
 
 /// The test routes of `/v1`, behind authentication.
@@ -409,6 +426,11 @@ pub(crate) fn gateway_routes() -> Router<ApiState> {
 /// The owner of a team scope: the route needs the owner role.
 async fn team_scope(team: TeamScope<TeamOwner>) -> Json<Value> {
     Json(json!({ "owner": team.0.owner() }))
+}
+
+/// The owner of the personal scope: the id of the active user.
+async fn personal_scope(scope: Scope) -> Json<Value> {
+    Json(json!({ "owner": scope.0.owner() }))
 }
 
 /// The user a gateway request was authenticated as.

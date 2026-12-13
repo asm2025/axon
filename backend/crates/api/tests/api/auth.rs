@@ -12,7 +12,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::support::{active_user, context, gateway_token, limit, row, start, with_headers};
+use crate::support::{
+    active_user, capture, context, gateway_token, limit, row, start, with_headers,
+};
 
 const WWW_AUTHENTICATE: &str = r#"Bearer error="invalid_token""#;
 
@@ -420,4 +422,48 @@ async fn invite_routes_charge_once(pool: PgPool) {
     assert_eq!(refused.status, 422, "{:?}", refused.body);
     assert_eq!(refused.body["code"], "invite_invalid");
     assert!(row(&app, "alice").await.is_some());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_personal_scope_is_the_active_users_own(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let pending = app
+        .token("pending", Some("pending@example.test"), true)
+        .unwrap();
+    let (alice, alice_token) = active_user(&app, "alice").await;
+    let (bob, bob_token) = active_user(&app, "bob").await;
+
+    let own = get(&app, "/api/v1/testkit/scope", Some(&alice_token)).await;
+    assert_eq!(own.status, 200, "{:?}", own.body);
+    assert_eq!(own.body["owner"], alice.id.to_string());
+    let other = get(&app, "/api/v1/testkit/scope", Some(&bob_token)).await;
+    assert_eq!(other.body["owner"], bob.id.to_string());
+
+    // A pending user is let in by authentication, and refused by the extractor.
+    let refused = get(&app, "/api/v1/testkit/scope", Some(&pending)).await;
+    assert_eq!(refused.status, 403, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "account_pending");
+
+    assert_eq!(get(&app, "/api/v1/testkit/scope", None).await.status, 401);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_route_that_reads_the_principal_outside_authentication_is_a_500(pool: PgPool) {
+    let (buffer, _guard) = capture();
+    let app = start(pool, TestOptions::default()).await;
+    let (_, token) = active_user(&app, "alice").await;
+
+    // Even with a valid credential: nothing authenticated this request, and the fault is the
+    // route's, so it fails closed without saying what is wrong.
+    let answer = get(&app, "/testkit/outside-authentication", Some(&token)).await;
+
+    assert_eq!(answer.status, 500, "{:?}", answer.body);
+    assert_eq!(answer.body["code"], "internal");
+    assert!(answer.body.get("detail").is_none(), "{:?}", answer.body);
+    let log = buffer.text();
+    assert!(
+        log.contains("a route reads the principal outside authentication"),
+        "{log}"
+    );
+    assert!(log.contains("ERROR"), "{log}");
 }

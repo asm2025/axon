@@ -113,6 +113,7 @@ pub async fn parts(pool: PgPool, keys_loaded: bool) -> ApiParts {
         verifier: Some(verifier),
         discovery: Some(discovery),
         listener: None,
+        ready_ttl: Duration::ZERO,
     }
 }
 

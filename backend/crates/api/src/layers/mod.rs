@@ -239,8 +239,9 @@ async fn method_not_allowed() -> ApiError {
 }
 
 /// A panic in a handler is a 500. The payload may hold anything a handler formatted, so it is not
-/// logged; the panic hook has already reported it. The line carries the request id through the
-/// trace span, which is outside the panic catcher.
+/// logged here, and the server's panic hook (`axon_server::install_panic_hook`) logs the location of
+/// the panic and never the payload. The line carries the request id through the trace span, which is
+/// outside the panic catcher.
 fn panicked(_panic: Box<dyn Any + Send + 'static>) -> Response {
     tracing::error!("a handler panicked");
     ApiError::new(ErrorCode::Internal).into_response()

@@ -17,8 +17,9 @@
 //! - `/v1`, the gateway: behind authentication for [`RouteGroup::Gateway`] (`Authorization:
 //!   Bearer`, else `x-api-key`). It has no routes of its own yet; the front doors of contract 05
 //!   mount on [`GatewayAuth`] with their own [`Limits`].
-//! - `/health` and `/ready`, the container probes: no credential, no rate limit. [`worker_router`]
-//!   serves the same two paths for the worker.
+//! - `/health` and `/ready`, the container probes: no credential, no rate limit. `/ready` keeps its
+//!   answer for [`READY_TTL`] and runs one check at a time, so a flood of probes takes one pool
+//!   connection a second. [`worker_router`] serves the same two paths for the worker.
 //! - `/api/openapi.json`, and `/docs` (Swagger UI, signing in with the web client) in
 //!   `development` and `qa` only: no credential, under the IP limit.
 //!
@@ -91,6 +92,7 @@ mod state;
 pub mod testkit;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axon_auth::RouteGroup;
 use axum::Router;
@@ -105,7 +107,7 @@ pub use auth::{
 pub use error::ApiError;
 pub use layers::{Limits, RateLimiters};
 pub use openapi::document;
-pub use state::{ApiParts, Readiness};
+pub use state::{ApiParts, READY_TTL, Readiness};
 
 use state::ApiState;
 
@@ -140,6 +142,9 @@ pub fn router(parts: ApiParts) -> Result<Api, ApiBuildError> {
         .nest("/api/v1", api_group(&state))
         .nest("/v1", gateway_group(&state))
         .merge(docs_group(&state));
+    // A route that reads the principal outside authentication, for the test of that fault.
+    #[cfg(feature = "testkit")]
+    let router = router.merge(testkit::outside_routes());
     Ok(Api {
         router: layers::outer_layers(router.with_state(state), &settings)?,
         limiters,
@@ -215,13 +220,13 @@ where
     }
 }
 
-/// The router of the worker listener: `/health`, and `/ready` with the database ping only, under
-/// the same outer layers as the API but for CORS.
-pub fn worker_router(pool: PgPool) -> Router {
+/// The router of the worker listener: `/health`, and `/ready` with the database ping only (kept for
+/// `ready_ttl`, as in the API), under the same outer layers as the API but for CORS.
+pub fn worker_router(pool: PgPool, ready_ttl: Duration) -> Router {
     let router = Router::new()
         .route("/health", get(routes::health::health))
         .route("/ready", get(routes::health::ready))
-        .with_state(Readiness::new(pool, None, None));
+        .with_state(Readiness::new(pool, None, None, ready_ttl));
     layers::common_layers(router)
 }
 

@@ -176,14 +176,22 @@ pub(crate) fn routes(state: &ApiState) -> Router<ApiState> {
     }
 }
 
-/// Where Swagger UI sends the identity provider back to: `public_url` joined with
-/// `docs/oauth2-redirect.html`, whether or not `public_url` ends in a slash.
+/// Where Swagger UI sends the identity provider back to: `docs/oauth2-redirect.html` under
+/// `public_url`, whether or not `public_url` ends in a slash (`https://h/app` and `https://h/app/`
+/// both give `https://h/app/docs/oauth2-redirect.html`, and a URL of a host only gives
+/// `https://h/docs/oauth2-redirect.html`).
 ///
 /// # Errors
 ///
 /// [`url::ParseError`] when `public_url` cannot be a base.
 pub(crate) fn swagger_redirect(public_url: &Url) -> Result<Url, url::ParseError> {
-    public_url.join(REDIRECT_FILE)
+    // A base without a trailing slash would lose its last path segment in the join.
+    let mut base = public_url.clone();
+    if !base.path().ends_with('/') {
+        let path = format!("{}/", base.path());
+        base.set_path(&path);
+    }
+    base.join(REDIRECT_FILE)
 }
 
 /// Swagger UI over the served spec, signing in with the web client and PKCE.
@@ -212,6 +220,27 @@ fn swagger_ui(state: &ApiState) -> Router<ApiState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swagger_redirect_keeps_the_path_prefix_of_the_public_url() {
+        for public_url in [
+            "https://api.test/app",
+            "https://api.test/app/",
+            "https://api.test/app?x=1",
+        ] {
+            let url = Url::parse(public_url).unwrap();
+            assert_eq!(
+                swagger_redirect(&url).unwrap().as_str(),
+                "https://api.test/app/docs/oauth2-redirect.html",
+                "{public_url}"
+            );
+        }
+        let deep = Url::parse("https://api.test/a/b").unwrap();
+        assert_eq!(
+            swagger_redirect(&deep).unwrap().as_str(),
+            "https://api.test/a/b/docs/oauth2-redirect.html"
+        );
+    }
 
     #[test]
     fn swagger_redirect_joins_a_host_only_public_url() {

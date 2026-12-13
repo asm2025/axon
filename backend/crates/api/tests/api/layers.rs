@@ -2,14 +2,22 @@
 //!
 //! The limits (504 and 413) are tested next to `apply_limits`, which is crate-private.
 
+use std::net::IpAddr;
+use std::time::Duration;
+
+use axon_api::testkit::TestOptions;
 use axon_api::{router, worker_router};
 use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use axum::routing::get as route;
+use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::support::{Answer, capture, get, parts, send, settings, unreachable_pool};
+use crate::support::{
+    Answer, active_user, capture, gateway_token, get, parts, send, settings, start,
+    unreachable_pool, with_headers,
+};
 
 const PROBLEM_JSON: &str = "application/problem+json";
 
@@ -115,7 +123,7 @@ async fn security_headers_and_ids_are_on_every_kind_of_answer() {
     assert_eq!(answer.header("cache-control"), Some("no-store"));
 
     // A panic's 500, a 405 and the worker's 404 are rendered again by the normalizer.
-    let worker = worker_router(unreachable_pool());
+    let worker = worker_router(unreachable_pool(), Duration::ZERO);
     for (router, method, uri, status) in [
         (&app, "GET", "/boom", 500),
         (&app, "POST", "/public", 405),
@@ -135,7 +143,7 @@ async fn security_headers_and_ids_are_on_every_kind_of_answer() {
 
 #[tokio::test]
 async fn worker_answers_problems_too() {
-    let worker = worker_router(unreachable_pool());
+    let worker = worker_router(unreachable_pool(), Duration::ZERO);
 
     let answer = send(&worker, with("GET", "/ready", &[])).await;
     assert_eq!(answer.status, 503);
@@ -264,7 +272,8 @@ async fn unauthenticated() -> axon_api::ApiError {
 #[tokio::test]
 async fn logs_never_hold_credentials() {
     let (buffer, _guard) = capture();
-    // `/me` and the authentication come with a later task: a stand-in route that answers 401.
+    // The layers alone, around a stand-in route that answers 401. The real authentication is
+    // under the same test in `real_authentication_never_logs_credentials`.
     let app = axon_api::testkit::with_outer_layers(
         Router::new().route("/api/v1/me", route(unauthenticated)),
     );
@@ -305,6 +314,128 @@ async fn logs_never_hold_credentials() {
     }
     for forbidden in [s1, s2, s3, "/api/v1/nope", "access_token"] {
         assert!(!log.contains(forbidden), "{forbidden} is in:\n{log}");
+    }
+}
+
+/// `jwt` with the signature of another token: a well formed JWT that no key of the issuer signed.
+fn with_bad_signature(jwt: &str, other: &str) -> String {
+    let (signed, _) = jwt.rsplit_once('.').unwrap();
+    let (_, signature) = other.rsplit_once('.').unwrap();
+    format!("{signed}.{signature}")
+}
+
+/// A request of the test below: the uri, what it is, its credential headers, the status it must get
+/// and the request id it carries.
+type Case<'a> = (&'a str, &'a str, Vec<(&'a str, String)>, u16, &'a str);
+
+/// The real authentication path, on the routes that sit behind it: whatever the credential is (a
+/// forged access token, a gateway secret nobody holds, a query parameter, or a valid one of either
+/// kind), the secret reaches neither the log nor the body of an answer, and the route template and
+/// the request id do reach the log.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn real_authentication_never_logs_credentials(pool: PgPool) {
+    let (buffer, _guard) = capture();
+    let app = start(pool, TestOptions::default()).await;
+    let (user, jwt) = active_user(&app, "alice").await;
+    let other = app.token("bob", None, false).unwrap();
+    let forged = with_bad_signature(&jwt, &other);
+    let gateway = gateway_token(&app, &user).await;
+    let unknown_key = "axk_s5-unknown-gateway-secret";
+    let query = "s6-query-secret";
+
+    let bearer = |token: &str| format!("Bearer {token}");
+    let valid_me = format!("/api/v1/me?access_token={query}");
+    let cases: [Case; 6] = [
+        (
+            "/api/v1/me",
+            "forged",
+            vec![("authorization", bearer(&forged))],
+            401,
+            "id-forged",
+        ),
+        (
+            "/v1/testkit/whoami",
+            "unknown key",
+            vec![("x-api-key", unknown_key.to_owned())],
+            401,
+            "id-unknown-key",
+        ),
+        (
+            &format!("/api/v1/me?access_token={query}"),
+            "query only",
+            vec![],
+            401,
+            "id-query",
+        ),
+        (
+            &valid_me,
+            "valid access token and a query",
+            vec![("authorization", bearer(&jwt))],
+            200,
+            "id-valid-jwt",
+        ),
+        (
+            "/v1/testkit/whoami",
+            "valid gateway token in x-api-key",
+            vec![("x-api-key", gateway.clone())],
+            200,
+            "id-valid-key",
+        ),
+        (
+            "/v1/testkit/whoami",
+            "valid gateway token as bearer",
+            vec![("authorization", bearer(&gateway))],
+            200,
+            "id-valid-bearer",
+        ),
+    ];
+
+    let mut bodies = String::new();
+    for (uri, what, headers, status, id) in cases {
+        let mut pairs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        pairs.push(("x-request-id", id));
+        let answer = app
+            .call_from(
+                IpAddr::from([127, 0, 0, 1]),
+                with_headers("GET", uri, &pairs),
+            )
+            .await;
+        assert_eq!(answer.status, status, "{what}: {:?}", answer.body);
+        bodies.push_str(&answer.body.to_string());
+    }
+
+    let log = buffer.text();
+    for expected in [
+        "/api/v1/me",
+        "/v1/testkit/whoami",
+        "id-forged",
+        "id-unknown-key",
+        "id-query",
+        "id-valid-jwt",
+        "id-valid-key",
+        "id-valid-bearer",
+        "status=401",
+        "status=200",
+    ] {
+        assert!(log.contains(expected), "{expected} is missing from:\n{log}");
+    }
+    let mut secrets = vec![
+        forged.as_str(),
+        jwt.as_str(),
+        gateway.as_str(),
+        unknown_key,
+        query,
+        "access_token",
+    ];
+    // The parts of a JWT would give it away as well, the signature above all.
+    secrets.extend(jwt.split('.'));
+    secrets.extend(forged.rsplit('.').next());
+    for secret in secrets {
+        assert!(!log.contains(secret), "{secret} is in the log:\n{log}");
+        assert!(!bodies.contains(secret), "{secret} is in an answer");
     }
 }
 
