@@ -67,6 +67,20 @@ async fn role_all_serves_both_ports(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
     let gateway = get(&client, &url(running.api_addr(), "/v1/nothing"), None).await;
     assert_eq!(gateway.status, StatusCode::NOT_FOUND);
+    // The test routes of `axon-api` answer this key with 200 when they are mounted. They are when
+    // one `cargo test` run builds `axon-api`'s own tests too, which turns `testkit` on for the
+    // library these tests link: run `cargo test -p axon-server` on its own.
+    let test_route = get(
+        &client,
+        &url(running.api_addr(), "/v1/testkit/whoami"),
+        Some(LOCAL_KEY),
+    )
+    .await;
+    assert_eq!(
+        test_route.status,
+        StatusCode::NOT_FOUND,
+        "the server serves the testkit routes: run `cargo test -p axon-server` alone"
+    );
     assert!(has_task_row(&pool, "audit_retention").await);
 
     running.shutdown().await;

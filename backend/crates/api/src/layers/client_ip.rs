@@ -1,7 +1,7 @@
 //! The client address of a request: the peer, or, behind a trusted proxy, the address the proxy
 //! forwarded.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -38,8 +38,9 @@ impl ClientIp {
 /// listener as `::ffff:10.0.0.2` still matches `10.0.0.0/8`. A peer that is not in `trusted` is the
 /// client, whatever the header says. Otherwise the entries (all the values, comma-separated, in
 /// header order) are read from the right, skipping trusted addresses; the first untrusted address
-/// is the client. An entry that does not parse stops the walk and the last trusted hop is the
-/// client; when every entry is trusted, the leftmost is.
+/// is the client. An entry may carry a port or brackets (`203.0.113.9:443`, `[2001:db8::1]`,
+/// `[2001:db8::1]:443`), as some proxies write it. An entry that does not parse stops the walk and
+/// the last trusted hop is the client; when every entry is trusted, the leftmost is.
 pub(crate) fn resolve_client_ip(peer: IpAddr, forwarded_for: &[&str], trusted: &[IpNet]) -> IpAddr {
     let is_trusted = |ip: &IpAddr| trusted.iter().any(|network| network.contains(ip));
     let peer = peer.to_canonical();
@@ -52,7 +53,7 @@ pub(crate) fn resolve_client_ip(peer: IpAddr, forwarded_for: &[&str], trusted: &
         .flat_map(|value| value.split(','))
         .rev()
     {
-        let Ok(ip) = entry.trim().parse::<IpAddr>() else {
+        let Some(ip) = parse_entry(entry) else {
             return client;
         };
         let ip = ip.to_canonical();
@@ -62,6 +63,22 @@ pub(crate) fn resolve_client_ip(peer: IpAddr, forwarded_for: &[&str], trusted: &
         client = ip;
     }
     client
+}
+
+/// The address of an `X-Forwarded-For` entry: a bare address, or one with a port or brackets.
+fn parse_entry(entry: &str) -> Option<IpAddr> {
+    let entry = entry.trim();
+    entry
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| entry.parse::<SocketAddr>().ok().map(|socket| socket.ip()))
+        .or_else(|| {
+            entry
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .and_then(|inner| inner.parse::<Ipv6Addr>().ok())
+                .map(IpAddr::V6)
+        })
 }
 
 /// The key a client is limited by: an IPv4 address as it is, an IPv6 address by its `/64`, since a
@@ -158,6 +175,19 @@ mod tests {
                 "203.0.113.9",
             ),
             ("::ffff:192.0.2.1", vec!["203.0.113.9"], &ten, "192.0.2.1"),
+            // Entries with a port or brackets, as some proxies write them.
+            ("10.0.0.1", vec!["203.0.113.9:443"], &ten, "203.0.113.9"),
+            ("10.0.0.1", vec!["[2001:db8::9]"], &ten, "2001:db8::9"),
+            ("10.0.0.1", vec!["[2001:db8::9]:443"], &ten, "2001:db8::9"),
+            (
+                "10.0.0.1",
+                vec!["198.51.100.7, 10.0.0.2:8080"],
+                &ten,
+                "198.51.100.7",
+            ),
+            // Brackets around an IPv4 address, or around nothing, are not an address.
+            ("10.0.0.1", vec!["[203.0.113.9]"], &ten, "10.0.0.1"),
+            ("10.0.0.1", vec!["[]"], &ten, "10.0.0.1"),
         ];
         for (peer, values, trusted, expected) in cases {
             assert_eq!(
