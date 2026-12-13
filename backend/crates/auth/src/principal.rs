@@ -91,7 +91,7 @@ pub(crate) async fn ensure_active_user(
 }
 
 /// [`ensure_active_user`] for what a pending user may do too: it fails only for a disabled account
-/// or a row that is gone.
+/// or a row that is gone, and returns the row it read.
 ///
 /// # Errors
 ///
@@ -100,21 +100,30 @@ pub(crate) async fn ensure_active_user(
 pub(crate) async fn ensure_not_disabled_user(
     conn: &mut PgConnection,
     id: UserId,
-) -> Result<(), ServiceError> {
+) -> Result<UserRow, ServiceError> {
     let row = users::get(conn, id).await?.ok_or(ServiceError::NotFound)?;
     match row.status {
         UserStatus::Disabled => Err(ServiceError::AccountDisabled),
-        UserStatus::Pending | UserStatus::Active => Ok(()),
+        UserStatus::Pending | UserStatus::Active => Ok(row),
     }
 }
 
-/// The claim `name` of `claims`, unless it is missing, blank or not a string.
+/// The longest text claim that is kept, in characters: the longest email address.
+pub(crate) const MAX_CLAIM_CHARS: usize = 320;
+
+/// The claim `name` of `claims`, trimmed, unless it is missing, blank or not a string. A value that
+/// cannot be stored is absent too: one holding a control character (Postgres refuses NUL in `text`,
+/// and the others have no place in a name or an address) or longer than [`MAX_CLAIM_CHARS`].
 pub(crate) fn text_claim<'a>(claims: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     claims
         .get(name)
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())
+        .filter(|value| {
+            !value.is_empty()
+                && value.chars().count() <= MAX_CLAIM_CHARS
+                && !value.chars().any(char::is_control)
+        })
 }
 
 /// The claim `name` of `claims`, unless it is missing or not a boolean.
@@ -145,7 +154,9 @@ pub(crate) fn profile_from_claims(
 /// Whether two email addresses are the same: the whole trimmed address, whatever its case.
 #[must_use]
 pub fn emails_match(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    // ASCII case only: Unicode lowercasing folds characters such as KELVIN SIGN (U+212A) onto
+    // ASCII letters, which would let another address pass for a bootstrap or invite address.
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 #[cfg(test)]
@@ -272,6 +283,23 @@ mod tests {
         assert!(emails_match("Alice@Example.TEST", "alice@example.test"));
         assert!(emails_match(" alice@example.test ", "alice@example.test"));
         assert!(!emails_match("alice@example.test", "alice@example.tes"));
+        // Only ASCII letters fold: KELVIN SIGN and ANGSTROM SIGN are not `k` and `å`.
+        assert!(!emails_match("\u{212A}im@corp.test", "kim@corp.test"));
+        assert!(!emails_match("\u{212B}sa@corp.test", "\u{e5}sa@corp.test"));
+        assert!(emails_match("\u{e5}sa@corp.test", "\u{e5}sa@corp.test"));
+    }
+
+    #[test]
+    fn claims_that_cannot_be_stored_are_absent() {
+        let long = "a".repeat(MAX_CLAIM_CHARS + 1);
+        let longest = "a".repeat(MAX_CLAIM_CHARS);
+        for bad in ["Al\u{0}ice", "Al\nice", "Al\u{7f}ice", long.as_str()] {
+            let claims = json!({ "name": bad, "preferred_username": bad, "email": bad });
+            let profile = profile(&claims);
+            assert_eq!(profile.email, None, "{bad:?}");
+            assert_eq!(profile.display_name, "subject-1", "{bad:?}");
+        }
+        assert_eq!(profile(&json!({ "name": longest })).display_name, longest);
     }
 
     #[test]

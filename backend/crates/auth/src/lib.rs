@@ -23,11 +23,15 @@
 //! - **One principal cache.** Build one `Arc<PrincipalCache>` with `auth.principal_cache_ttl` and
 //!   the same `Clock` as the [`AuthContext`], and give that same `Arc` to [`Authenticator::start`]
 //!   and to [`spawn_listener`], whose [`UserChanges`](axon_data::user_changes::UserChanges) comes
-//!   from `UserChanges::listen(pool)`. A second cache would never hear an eviction.
+//!   from `UserChanges::listen(pool)`. A second cache would never hear an eviction. Readiness
+//!   reports [`ListenerHandle::is_running`]: a listener that panicked leaves each cached principal
+//!   stale for up to `auth.principal_cache_ttl`.
 //! - **Signing keys.** Spawn `OidcVerifier::keep_fresh(settings.oidc.jwks_refresh_interval)` as a
 //!   task on an `Arc<OidcVerifier>`, and report readiness from `OidcVerifier::is_ready`. Nothing
 //!   loads the keys on demand: until the task has fetched them, `verify` answers
-//!   `NotLoaded`, which [`Authenticator`] turns into [`AuthError::Unavailable`].
+//!   `NotLoaded`, which [`Authenticator`] turns into [`AuthError::Unavailable`]. The discovery
+//!   document is read once per process and kept: the keys at its `jwks_uri` are refreshed, but a
+//!   provider that moves `jwks_uri` or `userinfo_endpoint` is followed only after a restart.
 //! - **The admin check.** Call [`startup_admin_check`] once at boot. It looks at the environment
 //!   itself: only `qa` and `production`, only in `oidc` mode and only without a bootstrap rule, can
 //!   fail it.
@@ -58,8 +62,10 @@
 //!   revocation): an active user who still has the role, after the team lock.
 //! - [`Teams::create`], [`Teams::create_invite`] and [`Tokens::create`]: an active user, before the
 //!   commit (for the invite and the token, after the lock on the team or the user row).
-//! - [`Teams::redeem_invite`]: a user who is not disabled (a pending user joins and stays pending),
-//!   before the commit.
+//! - [`Teams::redeem_invite`]: a user who is not disabled (a pending user joins and stays pending)
+//!   and, for an invite restricted to an email, who has that address verified in the row, before
+//!   the commit. A profile change evicts no cache, so the copy may still hold an address the row
+//!   has lost.
 //!
 //! What is left reads or acts without a lock a disabling could be queued behind: [`Users::me`],
 //! the lists and getters, and [`Tokens::revoke`], whose one `UPDATE` touches only the token's own

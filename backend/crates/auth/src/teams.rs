@@ -328,7 +328,8 @@ impl Teams {
     ///
     /// # Errors
     ///
-    /// As [`Teams::inspect_invite`]; [`ServiceError::Conflict`] when `p` is a member already, in
+    /// As [`Teams::inspect_invite`], with the email restriction checked against the stored user as
+    /// well as against `p`; [`ServiceError::Conflict`] when `p` is a member already, in
     /// which case the code stays unused; [`ServiceError::NotFound`] when the user was deleted since
     /// they authenticated.
     #[instrument(skip_all)]
@@ -353,8 +354,18 @@ impl Teams {
             tx.rollback().await.map_err(DataError::from)?;
             return Err(ServiceError::Conflict);
         }
-        // A pending user may join, so only a disabled account is refused.
-        ensure_not_disabled_user(&mut tx, p.user_id).await?;
+        // A pending user may join, so only a disabled account is refused. The email restriction is
+        // checked again against the stored row: the principal is a cache copy, and a profile change
+        // evicts no cache, so an address lost since then must not still open the invite.
+        let user = ensure_not_disabled_user(&mut tx, p.user_id).await?;
+        if !email_allows(
+            open.invite.email.as_deref(),
+            user.email_verified,
+            user.email.as_deref(),
+        ) {
+            tx.rollback().await.map_err(DataError::from)?;
+            return Err(ServiceError::InviteInvalid);
+        }
         let row = teams::get(&mut tx, team)
             .await?
             .ok_or(ServiceError::InviteInvalid)?;
@@ -554,17 +565,23 @@ impl Teams {
         let open = invites::find_open_by_hash(&mut conn, &hash, self.ctx.clock.now())
             .await?
             .ok_or(ServiceError::InviteInvalid)?;
-        if let Some(restricted_to) = &open.invite.email {
-            let allowed = p.email_verified
-                && p.email
-                    .as_deref()
-                    .is_some_and(|email| emails_match(email, restricted_to));
-            if !allowed {
-                return Err(ServiceError::InviteInvalid);
-            }
+        if !email_allows(
+            open.invite.email.as_deref(),
+            p.email_verified,
+            p.email.as_deref(),
+        ) {
+            return Err(ServiceError::InviteInvalid);
         }
         Ok(open)
     }
+}
+
+/// Whether a user with `email`, verified or not, may use an invite `restricted_to` an address: any
+/// user when the invite names none, else only one who has that address verified.
+fn email_allows(restricted_to: Option<&str>, verified: bool, email: Option<&str>) -> bool {
+    restricted_to.is_none_or(|restricted_to| {
+        verified && email.is_some_and(|email| emails_match(email, restricted_to))
+    })
 }
 
 /// `email` trimmed, if it is at most 320 characters and has one `@` with text on both sides.

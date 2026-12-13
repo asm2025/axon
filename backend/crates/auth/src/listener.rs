@@ -43,6 +43,14 @@ pub struct ListenerHandle {
 }
 
 impl ListenerHandle {
+    /// Whether the task still runs. It never ends by itself, so `false` means it panicked: the
+    /// cache then hears no change and keeps each principal up to `auth.principal_cache_ttl`.
+    /// Readiness reports it.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.task.is_finished()
+    }
+
     /// Ends the task and waits for it, so that its [`UserChanges`] is dropped when this returns. Do
     /// so before [`PgPool::close`](sqlx::PgPool::close), which waits for the connection it holds.
     pub async fn stop(mut self) {
@@ -119,6 +127,27 @@ mod tests {
 
         assert!(log.contains("ERROR"), "{log}");
         assert!(log.contains("ended without being stopped"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn a_panicked_task_is_not_running() {
+        let handle = ListenerHandle {
+            task: tokio::spawn(async { panic!("listener test panic") }),
+        };
+        let running = ListenerHandle {
+            task: tokio::spawn(std::future::pending()),
+        };
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while handle.is_running() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(running.is_running());
+        running.stop().await;
     }
 
     #[tokio::test]

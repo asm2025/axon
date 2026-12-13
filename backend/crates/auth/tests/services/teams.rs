@@ -30,10 +30,22 @@ async fn member(pool: &PgPool, name: &str) -> (UserRow, Principal) {
     make(pool, name, UserStatus::Active).await
 }
 
-/// `principal`, with the email it has verified.
-fn verified(mut principal: Principal) -> Principal {
+/// `principal`, with the email it has verified, in its stored row as in the copy.
+async fn verified(pool: &PgPool, mut principal: Principal) -> Principal {
     principal.email_verified = true;
+    store_email(pool, &principal, principal.email.as_deref(), true).await;
     principal
+}
+
+/// Sets the stored email of the user of `principal`, leaving the principal as it was.
+async fn store_email(pool: &PgPool, principal: &Principal, email: Option<&str>, verified: bool) {
+    sqlx::query("UPDATE users SET email = $2, email_verified = $3 WHERE id = $1")
+        .bind(principal.user_id.as_uuid())
+        .bind(email)
+        .bind(verified)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn service(pool: &PgPool) -> (Started, Teams) {
@@ -698,8 +710,8 @@ async fn email_restriction(pool: PgPool) {
         Err(ServiceError::InviteInvalid)
     ));
     // Verified, but another address, or none.
-    let other = verified(carol.clone());
-    let mut nameless = verified(carol);
+    let other = verified(&pool, carol.clone()).await;
+    let mut nameless = verified(&pool, carol).await;
     nameless.email = None;
     for refused in [&other, &nameless] {
         assert!(matches!(
@@ -715,12 +727,54 @@ async fn email_restriction(pool: PgPool) {
     assert_eq!(kinds(&pool).await.len(), 2);
 
     // Verified, whatever the case of the address.
-    let bob = verified(bob);
+    let bob = verified(&pool, bob).await;
     let preview = teams.inspect_invite(&bob, &code).await.unwrap();
     assert_eq!(preview.team_id, team);
     let joined = teams.redeem_invite(&bob, &code).await.unwrap();
     assert_eq!(joined.team.id, team);
     assert_eq!(open_invites(&teams, &owner, team).await.len(), 0);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn redemption_checks_the_stored_email(pool: PgPool) {
+    let (_, teams) = service(&pool).await;
+    let (_, owner) = member(&pool, "alice").await;
+    let (_, bob) = member(&pool, "bob").await;
+    let team = new_team(&teams, &owner, "Crew").await;
+    let code = teams
+        .create_invite(&owner, team, Some("bob@example.test"))
+        .await
+        .unwrap()
+        .code;
+    // A cached copy that still has the address verified, while the stored row has lost it: first
+    // another address, then the same one unverified.
+    let bob = verified(&pool, bob).await;
+    for (email, verified) in [
+        (Some("bob@elsewhere.test"), true),
+        (Some("bob@example.test"), false),
+    ] {
+        store_email(&pool, &bob, email, verified).await;
+
+        // The preview reads the copy alone; joining reads the row.
+        teams.inspect_invite(&bob, &code).await.unwrap();
+        assert!(
+            matches!(
+                teams.redeem_invite(&bob, &code).await,
+                Err(ServiceError::InviteInvalid)
+            ),
+            "{email:?} {verified}"
+        );
+        assert_eq!(role_of(&pool, team, bob.user_id).await, None);
+        assert_eq!(open_invites(&teams, &owner, team).await.len(), 1);
+        assert_eq!(events_on(&pool, team, "team_member_joined").await, 0);
+    }
+
+    store_email(&pool, &bob, Some("Bob@Example.TEST"), true).await;
+    teams.redeem_invite(&bob, &code).await.unwrap();
+    assert_eq!(
+        role_of(&pool, team, bob.user_id).await,
+        Some(TeamRole::Member)
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

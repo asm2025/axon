@@ -234,6 +234,29 @@ async fn first_sign_in_provisions_a_pending_member(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn claims_that_cannot_be_stored_are_dropped(pool: PgPool) {
+    let deployment = Deployment::with(&pool, |settings| {
+        settings.oidc.userinfo = UserinfoMode::Never;
+    })
+    .await;
+
+    // Postgres refuses NUL in `text`: the sign-in succeeds without those claims instead of failing
+    // on every request.
+    let token = deployment
+        .token("alice")
+        .claim("email", json!("alice\u{0}@example.test"))
+        .claim("email_verified", json!(true))
+        .claim("name", json!("Al\u{0}ice"))
+        .claim("preferred_username", json!("x".repeat(321)));
+    let principal = deployment.sign_in(token).await;
+
+    let row = deployment.row("alice").await;
+    assert_eq!(principal, Principal::from(&row));
+    assert_eq!(row.email, None);
+    assert_eq!(row.display_name, "alice");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn concurrent_first_sign_ins_create_one_user(pool: PgPool) {
     let deployment = Deployment::start(&pool).await;
     let mut processes = Vec::new();

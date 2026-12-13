@@ -260,6 +260,29 @@ async fn refuses_wrong_issuer_audience_and_times() {
 }
 
 #[tokio::test]
+async fn refuses_subjects_that_cannot_be_stored() {
+    let setup = Setup::new().await;
+    let token = || setup.issuer.token("alice");
+
+    // Postgres refuses NUL in `text`, and OIDC caps a subject at 255 ASCII characters.
+    for (case, subject) in [
+        ("a NUL", "al\u{0}ice".to_owned()),
+        ("a newline", "al\nice".to_owned()),
+        ("256 characters", "a".repeat(256)),
+    ] {
+        let signed = token().claim("sub", json!(subject)).sign().unwrap();
+        assert_eq!(
+            setup.refusal(&signed).await,
+            Unauthenticated::Malformed,
+            "{case}"
+        );
+    }
+    let longest = token().claim("sub", json!("a".repeat(255))).sign().unwrap();
+    let verified = setup.verifier.verify(&longest).await.unwrap();
+    assert_eq!(verified.subject.len(), 255);
+}
+
+#[tokio::test]
 async fn refuses_bad_signatures_and_algorithms() {
     use Unauthenticated::{AlgorithmNotAllowed, BadSignature, Malformed, MissingKid, UnknownKey};
 

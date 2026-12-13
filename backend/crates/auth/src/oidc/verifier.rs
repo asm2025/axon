@@ -25,6 +25,9 @@ pub const KID_REFETCH_INTERVAL: Duration = Duration::from_mins(1);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_mins(1);
 
+/// The longest subject accepted, in bytes: OIDC Core caps it at 255 ASCII characters.
+const MAX_SUBJECT_BYTES: usize = 255;
+
 /// A token whose signature and claims hold.
 pub struct VerifiedToken {
     pub subject: String,
@@ -254,12 +257,17 @@ impl OidcVerifier {
             }
         }
 
-        claims
+        let subject = claims
             .get("sub")
             .and_then(Value::as_str)
             .filter(|subject| !subject.is_empty())
-            .map(str::to_owned)
-            .ok_or(Unauthenticated::MissingSubject)
+            .ok_or(Unauthenticated::MissingSubject)?;
+        // OpenID Connect caps a subject at 255 ASCII characters; one with a control character (a
+        // NUL, which Postgres refuses in `text`) or past the cap cannot be stored.
+        if subject.len() > MAX_SUBJECT_BYTES || subject.chars().any(char::is_control) {
+            return Err(Unauthenticated::Malformed);
+        }
+        Ok(subject.to_owned())
     }
 
     /// The keys to look `kid` up in, refetched first when it is not among them and the last attempt
