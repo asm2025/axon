@@ -1,12 +1,14 @@
 //! `api_key` mode: the local key, the local user, and who else gets in.
 
-use axon_auth::testkit::{LOCAL_KEY, TestIssuer};
+use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings};
 use std::sync::Arc;
 
 use axon_auth::{AuthError, Authenticator, PrincipalCache, RouteGroup, Unauthenticated};
+use axon_config::AuthMode;
 use axon_core::{UserRole, UserStatus};
 use axon_data::users::{self, UserRow};
 use axon_data::{LOCAL_ISSUER, LOCAL_SUBJECT};
+use secrecy::SecretString;
 use sqlx::PgPool;
 
 use crate::support::{self, start_api_key};
@@ -73,6 +75,35 @@ async fn a_wrong_key_of_the_same_length_is_refused(pool: PgPool) {
         let refusal = started.call(other, RouteGroup::Api).await;
         assert!(refused(&refusal, Unauthenticated::WrongKey), "{other:?}");
     }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn start_needs_a_gateway_shaped_key(pool: PgPool) {
+    for key in [
+        None,
+        Some(""),
+        Some("axk_"),
+        Some("axk_short"),
+        Some("not a key at all"),
+    ] {
+        let mut settings = auth_settings("https://issuer.test", AuthMode::ApiKey).unwrap();
+        settings.api_key = key.map(SecretString::from);
+        let ctx = support::context(&pool, settings);
+        let cache = Arc::new(PrincipalCache::new(
+            ctx.settings.principal_cache_ttl,
+            Arc::clone(&ctx.clock),
+        ));
+
+        let started = Authenticator::start(ctx, cache, None).await;
+
+        assert!(
+            matches!(started, Err(AuthError::Unavailable)),
+            "{key:?}: {:?}",
+            started.err()
+        );
+    }
+    // Nothing was provisioned by the refused starts.
+    assert_eq!(user_count(&pool).await, 1);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

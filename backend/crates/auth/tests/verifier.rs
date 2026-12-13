@@ -365,6 +365,24 @@ async fn unknown_kids_refetch_at_most_once_a_minute() {
 }
 
 #[tokio::test]
+async fn a_clock_step_back_does_not_block_refetching() {
+    let setup = Setup::new().await;
+    assert_eq!(setup.source.fetches(), 1);
+
+    // The keys were fetched at t0; the clock now reads earlier. An elapsed time below zero is not a
+    // reason to wait, or the verifier would stay deaf to new keys until the clock caught up.
+    setup.clock.set(t0() - time::Duration::seconds(30));
+    let token = unknown_kid_token(&setup.issuer);
+    assert_eq!(setup.refusal(&token).await, Unauthenticated::UnknownKey);
+    assert_eq!(setup.source.fetches(), 2);
+
+    // The attempt is stamped on the new reading, so the limit applies again from there.
+    let token = unknown_kid_token(&setup.issuer);
+    assert_eq!(setup.refusal(&token).await, Unauthenticated::UnknownKey);
+    assert_eq!(setup.source.fetches(), 2);
+}
+
+#[tokio::test]
 async fn failed_refetches_are_limited_too() {
     let setup = Setup::new().await;
     setup.source.fail_from_now();

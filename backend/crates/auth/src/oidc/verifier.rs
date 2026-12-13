@@ -315,7 +315,11 @@ impl KeyCache {
             .attempted
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        attempted.is_none_or(|at| self.clock.now() - at >= KID_REFETCH_INTERVAL)
+        // A negative elapsed time (the clock stepped back) is no reason to wait.
+        attempted.is_none_or(|at| {
+            let elapsed = self.clock.now() - at;
+            elapsed.is_negative() || elapsed >= KID_REFETCH_INTERVAL
+        })
     }
 
     /// Records an attempt. Called before the fetch, so that failed and unfinished ones count.

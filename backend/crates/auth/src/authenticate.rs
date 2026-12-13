@@ -10,7 +10,7 @@ use axon_data::audit::AuditEvent;
 use axon_data::tokens;
 use axon_data::users::{self, NewUser, Profile, UserRow};
 use axon_data::{DataError, LOCAL_ISSUER};
-use secrecy::{ExposeSecret as _, SecretString};
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Map, Value};
 use subtle::ConstantTimeEq as _;
 use tracing::{debug, instrument, warn};
@@ -91,13 +91,23 @@ struct Unanswered {
     named: bool,
 }
 
+/// Whether `secret` is the local `key`, compared in constant time. A key that does not have the
+/// shape of a gateway token is no key at all, so an empty or malformed bearer never matches a
+/// setting that is empty or malformed.
+fn matches_local_key(key: Option<&SecretString>, secret: &str) -> bool {
+    key.map(ExposeSecret::expose_secret)
+        .filter(|key| has_gateway_shape(key))
+        .is_some_and(|key| bool::from(key.as_bytes().ct_eq(secret.as_bytes())))
+}
+
 impl Authenticator {
     /// An authenticator for the mode of `ctx.settings`. In `oidc` mode `oidc` verifies the tokens;
     /// in `api_key` mode it is not used, and the local user is made sure of.
     ///
     /// # Errors
     ///
-    /// [`AuthError::Unavailable`] when `oidc` mode is given no provider or names no issuer, and
+    /// [`AuthError::Unavailable`] when `oidc` mode is given no provider or names no issuer, when
+    /// `api_key` mode has no key of the shape of a gateway token (`axon-config` checks it too), and
     /// when the database cannot be reached; [`AuthError::Internal`] when it refuses.
     pub async fn start(
         ctx: AuthContext,
@@ -115,9 +125,20 @@ impl Authenticator {
                     discovery,
                 }
             }
-            AuthMode::ApiKey => Mode::ApiKey {
-                local_user: ensure_local_user(&ctx).await?,
-            },
+            AuthMode::ApiKey => {
+                // Without a usable key every request would be refused: fail at boot, not then.
+                let key = ctx
+                    .settings
+                    .api_key
+                    .as_ref()
+                    .map(ExposeSecret::expose_secret);
+                if !key.is_some_and(has_gateway_shape) {
+                    return Err(AuthError::Unavailable);
+                }
+                Mode::ApiKey {
+                    local_user: ensure_local_user(&ctx).await?,
+                }
+            }
         };
         Ok(Self { ctx, cache, mode })
     }
@@ -183,11 +204,7 @@ impl Authenticator {
 
     /// Whether `secret` is `auth.api_key`, compared in constant time.
     fn is_local_key(&self, secret: &str) -> bool {
-        self.ctx
-            .settings
-            .api_key
-            .as_ref()
-            .is_some_and(|key| bool::from(key.expose_secret().as_bytes().ct_eq(secret.as_bytes())))
+        matches_local_key(self.ctx.settings.api_key.as_ref(), secret)
     }
 
     /// `oidc` mode: the access token is verified, and its user is provisioned on first sight.
@@ -531,6 +548,26 @@ mod tests {
         let credential = Credential::new(SecretString::from("axk_secret"));
 
         assert_eq!(format!("{credential:?}"), "Credential([REDACTED])");
+    }
+
+    #[test]
+    fn only_a_gateway_shaped_key_is_a_key() {
+        let key = SecretString::from(crate::testkit::LOCAL_KEY);
+        assert!(matches_local_key(Some(&key), crate::testkit::LOCAL_KEY));
+        assert!(!matches_local_key(Some(&key), ""));
+        assert!(!matches_local_key(Some(&key), "axk_"));
+        assert!(!matches_local_key(None, ""));
+        // A setting that is not a key is matched by nothing, not even by itself.
+        for bad in [
+            "",
+            "axk_",
+            "axk_short",
+            "not a key",
+            "axk_!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+        ] {
+            let setting = SecretString::from(bad);
+            assert!(!matches_local_key(Some(&setting), bad), "{bad:?}");
+        }
     }
 
     /// An authenticator in `oidc` mode that trusts `issuer`.

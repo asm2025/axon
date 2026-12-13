@@ -126,10 +126,11 @@ impl PrincipalCache {
 }
 
 impl State {
-    /// The principal of `id`, whose entry is removed instead when it is older than `ttl`.
+    /// The principal of `id`, whose entry is removed instead when it is older than `ttl` or stored
+    /// in the future of `now` (the clock went back).
     fn read(&mut self, id: UserId, now: OffsetDateTime, ttl: Duration) -> Option<Principal> {
         let entry = self.entries.get(&id)?;
-        if age(entry.stored_at, now) > ttl {
+        if !is_live(entry.stored_at, now, ttl) {
             self.remove(id);
             return None;
         }
@@ -141,14 +142,14 @@ impl State {
     fn sweep(&mut self, now: OffsetDateTime, ttl: Duration) {
         let due = self
             .swept_at
-            .is_none_or(|swept_at| age(swept_at, now) >= ttl);
+            .is_none_or(|swept_at| elapsed(swept_at, now).is_none_or(|age| age >= ttl));
         if self.entries.len() < SWEEP_AT || !due {
             return;
         }
         self.swept_at = Some(now);
         let by_subject = &mut self.by_subject;
         self.entries.retain(|_, entry| {
-            let live = age(entry.stored_at, now) <= ttl;
+            let live = is_live(entry.stored_at, now, ttl);
             if !live {
                 by_subject.remove(&subject_key(&entry.principal));
             }
@@ -185,9 +186,16 @@ fn subject_key(principal: &Principal) -> (String, String) {
     (principal.issuer.clone(), principal.subject.clone())
 }
 
-/// How long `since` is before `now`; nothing when the clock has gone back past it.
-fn age(since: OffsetDateTime, now: OffsetDateTime) -> Duration {
-    Duration::try_from(now - since).unwrap_or_default()
+/// How long `since` is before `now`; `None` when the clock has gone back past it.
+fn elapsed(since: OffsetDateTime, now: OffsetDateTime) -> Option<Duration> {
+    Duration::try_from(now - since).ok()
+}
+
+/// Whether something stored at `stored_at` is still within `ttl` at `now`. An age below zero (the
+/// clock went back) is not known to be within it, so it counts as expired: an entry must not
+/// outlive its TTL because the time moved.
+fn is_live(stored_at: OffsetDateTime, now: OffsetDateTime, ttl: Duration) -> bool {
+    elapsed(stored_at, now).is_some_and(|age| age <= ttl)
 }
 
 #[cfg(test)]
@@ -267,6 +275,33 @@ mod tests {
         assert_eq!(setup.sizes(), (1, 1));
         assert_eq!(setup.cache.get_by_subject(ISSUER, "bob"), None);
         assert_eq!(setup.sizes(), (0, 0));
+    }
+
+    #[test]
+    fn a_clock_step_back_expires_entries() {
+        let setup = Setup::new();
+        let alice = setup.principal("alice");
+        let bob = setup.principal("bob");
+        assert!(setup.insert(&alice));
+        assert!(setup.insert(&bob));
+
+        // Stored at t0, read at t0 - 1 s: the age is below zero, so the entry is not trusted.
+        setup.clock.set(t0() - SECOND);
+        assert_eq!(setup.cache.get(alice.user_id), None);
+        assert_eq!(setup.cache.get_by_subject(ISSUER, "bob"), None);
+        assert_eq!(setup.sizes(), (0, 0));
+    }
+
+    #[test]
+    fn a_sweep_after_a_clock_step_back_removes_what_was_stored_ahead() {
+        let setup = Setup::new();
+        setup.fill(1_024);
+        // The clock goes back; the next insert sweeps, because the last sweep lies ahead of the time
+        // now, and the entries stored ahead of it go too.
+        setup.cache.lock().swept_at = Some(t0());
+        setup.clock.set(t0() - SECOND);
+        setup.fill(1);
+        assert_eq!(setup.sizes(), (1, 1));
     }
 
     #[test]

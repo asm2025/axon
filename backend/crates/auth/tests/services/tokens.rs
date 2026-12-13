@@ -615,9 +615,12 @@ async fn logs_never_show_credentials(pool: PgPool) {
 
     // `api_key` mode: its start, the key on both groups, a wrong key of the same length.
     let api_key = start_api_key(&pool).await;
+    // Alphanumeric, like the key: a wrong key of the right shape, which the gateway routes take for
+    // a gateway token nobody has, not for a malformed one.
     let mut wrong = LOCAL_KEY.to_owned();
-    wrong.pop();
-    wrong.push('!');
+    let last = wrong.pop().unwrap();
+    wrong.push(if last == 'x' { 'y' } else { 'x' });
+    assert!(has_gateway_shape(&wrong));
     for group in [RouteGroup::Api, RouteGroup::Gateway] {
         assert!(api_key.call(LOCAL_KEY, group).await.is_ok());
         assert!(api_key.call(&wrong, group).await.is_err());
@@ -628,7 +631,7 @@ async fn logs_never_show_credentials(pool: PgPool) {
     let output = logs.contents();
     // The capture sees what the code does at `trace` level, and what the HTTP stack and the
     // database layer do: were it deaf, the checks below would pass for nothing.
-    for expected in ["authenticate", "sqlx::query", "userinfo"] {
+    for expected in ["authenticate", "sqlx::query", "userinfo", "hyper_util"] {
         assert!(output.contains(expected), "the capture lacks {expected:?}");
     }
     assert_no_secret(&output, &secrets);

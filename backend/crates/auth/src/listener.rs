@@ -4,8 +4,8 @@ use std::error::Error;
 use std::sync::Arc;
 
 use axon_data::user_changes::{UserChange, UserChanges};
-use tokio::task::JoinHandle;
-use tracing::{info, warn};
+use tokio::task::{JoinError, JoinHandle};
+use tracing::{error, info, warn};
 
 use crate::PrincipalCache;
 
@@ -47,8 +47,22 @@ impl ListenerHandle {
     /// so before [`PgPool::close`](sqlx::PgPool::close), which waits for the connection it holds.
     pub async fn stop(mut self) {
         self.task.abort();
-        // It never returns, so this is the report of the abort.
-        drop((&mut self.task).await);
+        // The task never returns by itself, so the result is the abort, unless it had panicked.
+        report_end((&mut self.task).await);
+    }
+}
+
+/// Logs how the task ended, unless it was cancelled, which is what `stop` asks for. A panic would
+/// otherwise go unseen, and the cache would be left without anyone to evict from it.
+fn report_end(result: Result<(), JoinError>) {
+    if let Err(end) = result
+        && !end.is_cancelled()
+    {
+        error!(
+            error = &end as &dyn Error,
+            "the user-change listener ended without being stopped; the principal cache is no longer \
+             evicted by changes"
+        );
     }
 }
 
@@ -56,5 +70,63 @@ impl Drop for ListenerHandle {
     /// A task left behind would hold its connection of the pool for the life of the process.
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What `report_end` logs for the end of `task`.
+    async fn logged(task: JoinHandle<()>, abort: bool) -> String {
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        if abort {
+            task.abort();
+        }
+        let result = task.await;
+        tracing::subscriber::with_default(subscriber, || report_end(result));
+        let bytes = buffer.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_panicked_task_is_logged() {
+        let task = tokio::spawn(async { panic!("listener test panic") });
+
+        let log = logged(task, false).await;
+
+        assert!(log.contains("ERROR"), "{log}");
+        assert!(log.contains("ended without being stopped"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_task_is_not() {
+        let task = tokio::spawn(std::future::pending());
+
+        let log = logged(task, true).await;
+
+        assert_eq!(log, "");
     }
 }

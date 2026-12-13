@@ -5,6 +5,7 @@ use std::fmt;
 
 use aws_lc_rs::rand;
 use emixcrypto::{HashAlgorithm, Sha256Hash};
+use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 
 /// What every gateway token starts with.
@@ -109,25 +110,30 @@ fn has_shape(text: &str, prefix: &str, chars: usize) -> bool {
 
 /// `prefix` followed by `chars` random characters, and the hash of the whole.
 fn generate(prefix: &str, chars: usize) -> Result<(SecretString, [u8; 32]), CodeError> {
+    // Every plain copy of the secret is zeroized when it is dropped; `with_capacity` is exact, so
+    // none is left behind by a reallocation.
     let body = base62(random, chars)?;
-    let secret = SecretString::from(format!("{prefix}{body}"));
-    let hash = hash_secret(secret.expose_secret())?;
-    Ok((secret, hash))
+    let mut text = Zeroizing::new(String::with_capacity(prefix.len() + chars));
+    text.push_str(prefix);
+    text.push_str(&body);
+    let hash = hash_secret(&text)?;
+    Ok((SecretString::from(text.as_str()), hash))
 }
 
 fn random(buffer: &mut [u8]) -> Result<(), CodeError> {
     rand::fill(buffer).map_err(|_| CodeError::Random)
 }
 
-/// Draws `len` base62 characters from the bytes of `fill`, by rejection sampling.
+/// Draws `len` base62 characters from the bytes of `fill`, by rejection sampling. The text is
+/// zeroized when dropped, as are the bytes `fill` wrote.
 pub(crate) fn base62(
     mut fill: impl FnMut(&mut [u8]) -> Result<(), CodeError>,
     len: usize,
-) -> Result<String, CodeError> {
-    let mut text = String::with_capacity(len);
-    let mut buffer = [0_u8; 64];
+) -> Result<Zeroizing<String>, CodeError> {
+    let mut text = Zeroizing::new(String::with_capacity(len));
+    let mut buffer = Zeroizing::new([0_u8; 64]);
     while text.len() < len {
-        fill(&mut buffer)?;
+        fill(&mut *buffer)?;
         let missing = len - text.len();
         text.extend(
             buffer
@@ -195,7 +201,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(text, "z0z0");
+        assert_eq!(text.as_str(), "z0z0");
     }
 
     #[test]
@@ -211,7 +217,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(text, "A".repeat(100));
+        assert_eq!(text.as_str(), "A".repeat(100));
         assert_eq!(draws, 3);
         assert_eq!(
             base62(|_| Err(CodeError::Random), 1),

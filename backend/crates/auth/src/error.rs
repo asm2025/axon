@@ -17,8 +17,8 @@ pub enum AuthError {
     AccountPending,
     #[error("the account is disabled")]
     AccountDisabled,
-    /// The database or the identity provider cannot be reached yet.
-    #[error("authentication is not available yet")]
+    /// The database or the identity provider cannot be reached.
+    #[error("authentication is unavailable")]
     Unavailable,
     #[error("authentication failed")]
     Internal(#[source] DataError),
@@ -74,7 +74,7 @@ pub enum ServiceError {
     /// What was to be locked kept changing; the same request can succeed later.
     #[error("busy; try again")]
     Busy,
-    #[error("the service is not available yet")]
+    #[error("the service is unavailable")]
     Unavailable,
     #[error("the request failed")]
     Internal(#[source] DataError),
@@ -106,6 +106,19 @@ impl From<DataError> for ServiceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_does_not_say_it_is_early() {
+        // The outage may come long after start, so the text must not say "yet".
+        assert_eq!(
+            AuthError::Unavailable.to_string(),
+            "authentication is unavailable"
+        );
+        assert_eq!(
+            ServiceError::Unavailable.to_string(),
+            "the service is unavailable"
+        );
+    }
 
     #[test]
     fn lock_contended_is_busy() {

@@ -135,7 +135,8 @@ impl JwksSource for OidcDiscovery {
 }
 
 /// Whether `document` may be used for the provider at `issuer`: it names that issuer, and one
-/// reached over `https` names no endpoint that this process would call without it.
+/// reached over `https` names no endpoint, of those the process or the clients it serves call, that
+/// is not `https` too.
 fn check_document(issuer: &str, document: &DiscoveryDocument) -> Result<(), OidcError> {
     if normalize_issuer(&document.issuer) != issuer {
         return Err(OidcError::IssuerMismatch);
@@ -144,6 +145,9 @@ fn check_document(issuer: &str, document: &DiscoveryDocument) -> Result<(), Oidc
     let called = [
         Some(&document.jwks_uri),
         document.userinfo_endpoint.as_ref(),
+        document.authorization_endpoint.as_ref(),
+        document.token_endpoint.as_ref(),
+        document.device_authorization_endpoint.as_ref(),
     ];
     if secure
         && called
@@ -192,6 +196,37 @@ mod tests {
                 "{jwks_uri} {userinfo:?}: {refused:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_https_issuer_names_only_https_oauth_endpoints() {
+        let issuer = "https://idp.test";
+        let base = json!({
+            "issuer": issuer,
+            "jwks_uri": "https://idp.test/jwks",
+            "authorization_endpoint": "https://idp.test/authorize",
+            "token_endpoint": "https://idp.test/token",
+            "device_authorization_endpoint": "https://idp.test/device",
+        });
+        let parse = |value: serde_json::Value| -> DiscoveryDocument {
+            serde_json::from_value(value).unwrap()
+        };
+        check_document(issuer, &parse(base.clone())).unwrap();
+
+        for field in [
+            "authorization_endpoint",
+            "token_endpoint",
+            "device_authorization_endpoint",
+        ] {
+            let mut value = base.clone();
+            value[field] = json!("http://idp.test/plain");
+            let refused = check_document(issuer, &parse(value));
+            assert!(matches!(refused, Err(OidcError::Document)), "{field}");
+        }
+        // An endpoint that is absent is no reason to refuse.
+        let mut value = base;
+        value["device_authorization_endpoint"] = serde_json::Value::Null;
+        check_document(issuer, &parse(value)).unwrap();
     }
 
     #[test]
