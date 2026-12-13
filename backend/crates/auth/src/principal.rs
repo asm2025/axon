@@ -71,35 +71,35 @@ impl Principal {
     }
 }
 
+/// The claim `name` of `claims`, unless it is missing, blank or not a string.
+pub(crate) fn text_claim<'a>(claims: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    claims
+        .get(name)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// The claim `name` of `claims`, unless it is missing or not a boolean.
+pub(crate) fn flag_claim(claims: &Map<String, Value>, name: &str) -> Option<bool> {
+    claims.get(name).and_then(Value::as_bool)
+}
+
 /// The profile the `claims` of a token or of userinfo describe, read under the configured `names`.
 /// A claim that is not a string, or is blank, is absent; `email_verified` counts only as `true`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the authenticator (F5 Task 5) reads profiles with it"
-    )
-)]
 pub(crate) fn profile_from_claims(
     claims: &Map<String, Value>,
     names: &ClaimNames,
     subject: &str,
 ) -> Profile {
-    let text = |name: &str| {
-        claims
-            .get(name)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
+    let text = |name: &str| text_claim(claims, name).map(str::to_owned);
     let email = text(&names.email);
     let display_name = text(&names.name)
         .or_else(|| text(&names.preferred_username))
         .or_else(|| email.clone())
         .unwrap_or_else(|| subject.to_owned());
     Profile {
-        email_verified: claims.get(&names.email_verified).and_then(Value::as_bool) == Some(true),
+        email_verified: flag_claim(claims, &names.email_verified) == Some(true),
         email,
         display_name,
     }

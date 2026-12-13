@@ -106,6 +106,7 @@ struct State {
     keys: Arc<Keys>,
     generation: u32,
     jwks_requests: usize,
+    userinfo_requests: usize,
     userinfo: HashMap<String, Value>,
     userinfo_failing: bool,
 }
@@ -132,6 +133,7 @@ impl TestIssuer {
             keys: Arc::new(Keys::generate(1)?),
             generation: 1,
             jwks_requests: 0,
+            userinfo_requests: 0,
             userinfo: HashMap::new(),
             userinfo_failing: false,
         }));
@@ -175,6 +177,12 @@ impl TestIssuer {
     #[must_use]
     pub fn jwks_requests(&self) -> usize {
         lock(&self.state).jwks_requests
+    }
+
+    /// How many times `/userinfo` has been asked for.
+    #[must_use]
+    pub fn userinfo_requests(&self) -> usize {
+        lock(&self.state).userinfo_requests
     }
 
     /// Replaces both keys with fresh ones under new key ids.
@@ -395,7 +403,8 @@ struct Userinfo(Arc<Mutex<State>>);
 
 impl Respond for Userinfo {
     fn respond(&self, request: &Request) -> ResponseTemplate {
-        let state = lock(&self.0);
+        let mut state = lock(&self.0);
+        state.userinfo_requests += 1;
         if state.userinfo_failing {
             return ResponseTemplate::new(500);
         }
@@ -556,6 +565,8 @@ mod tests {
         assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         issuer.fail_userinfo(false);
         assert_eq!(get(&url, Some(&alice)).await.status(), StatusCode::OK);
+        // Every request counts, however it was answered.
+        assert_eq!(issuer.userinfo_requests(), 6);
     }
 
     #[tokio::test]

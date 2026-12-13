@@ -1,5 +1,7 @@
 //! Auth: token verification, principals, bootstrap and the gateway-token and team services.
 
+mod authenticate;
+mod bootstrap;
 mod cache;
 pub mod codes;
 mod context;
@@ -10,6 +12,8 @@ mod principal;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
+pub use authenticate::{Authenticator, Credential, RouteGroup};
+pub use bootstrap::{StartupError, startup_admin_check};
 pub use cache::{LoadTicket, PrincipalCache};
 pub use context::AuthContext;
 pub use error::{AuthError, ServiceError, Unauthenticated};
