@@ -1,0 +1,10 @@
+//! The service and identity tests: one binary with a module for each area, to keep link time down.
+
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "the helpers of an integration test are test code, outside a `#[test]` function"
+)]
+
+mod cache_listener;
+mod support;
