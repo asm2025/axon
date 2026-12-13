@@ -89,6 +89,8 @@ pub struct TestOptions {
     pub trusted_proxies: Vec<IpNet>,
     pub web_url: Option<Url>,
     pub public_url: Option<Url>,
+    /// `auth.oidc.scopes`, when the test wants other scopes than the test kit's defaults.
+    pub oidc_scopes: Option<Vec<String>>,
 }
 
 impl Default for TestOptions {
@@ -110,6 +112,7 @@ impl Default for TestOptions {
             trusted_proxies: Vec::new(),
             web_url: Url::parse("https://web.test").ok(),
             public_url: None,
+            oidc_scopes: None,
         }
     }
 }
@@ -154,6 +157,9 @@ impl TestApp {
         settings.server.trusted_proxies = options.trusted_proxies;
         settings.server.web_url = options.web_url;
         settings.server.public_url = options.public_url;
+        if let Some(scopes) = options.oidc_scopes {
+            settings.auth.oidc.scopes = scopes;
+        }
 
         let clock = Arc::new(ManualClock::new(t0()));
         let ids = Arc::new(SystemIdGenerator);

@@ -10,6 +10,7 @@ mod convert;
 mod error;
 mod input;
 mod layers;
+mod openapi;
 mod routes;
 mod state;
 #[cfg(feature = "testkit")]
@@ -29,6 +30,7 @@ pub use auth::{
 };
 pub use error::ApiError;
 pub use layers::{Limits, RateLimiters};
+pub use openapi::document;
 pub use state::{ApiParts, Readiness};
 
 use state::ApiState;
@@ -62,7 +64,8 @@ pub fn router(parts: ApiParts) -> Result<Api, ApiBuildError> {
     // group, its 404 included.
     let router = probes
         .nest("/api/v1", api_group(&state))
-        .nest("/v1", gateway_group(&state));
+        .nest("/v1", gateway_group(&state))
+        .merge(docs_group(&state));
     Ok(Api {
         router: layers::outer_layers(router.with_state(state), &settings)?,
         limiters,
@@ -99,6 +102,11 @@ fn gateway_group(state: &ApiState) -> Router<ApiState> {
     behind_authentication(routes, RouteGroup::Gateway, state)
         .fallback(layers::not_found)
         .layer(state.limiters().ip_layer())
+}
+
+/// `/api/openapi.json` and, outside `production`, `/docs`: no authentication, under the IP limit.
+fn docs_group(state: &ApiState) -> Router<ApiState> {
+    openapi::routes(state).layer(state.limiters().ip_layer())
 }
 
 /// `routes` behind the authentication of `group`, with the user rate limit inside it (it keys on

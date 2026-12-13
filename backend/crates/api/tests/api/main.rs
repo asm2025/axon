@@ -11,5 +11,6 @@ mod basics;
 mod layers;
 mod limits;
 mod me_tokens;
+mod openapi;
 mod support;
 mod teams;

@@ -10,6 +10,9 @@ exceptions = [
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
     # A permissive license: the hasher of the `hashbrown` 0.16 that `sqlx` needs.
     { allow = ["Zlib"], crate = "foldhash" },
+    # A permissive license: the compression backend of `flate2`, which `zip` (the build script of
+    # `utoipa-swagger-ui`, which unpacks the Swagger UI bundle) uses.
+    { allow = ["Zlib"], crate = "zlib-rs" },
 ]
 
 [licenses.private]
