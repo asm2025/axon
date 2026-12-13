@@ -1,9 +1,56 @@
-//! Server: the composition root that builds the services and runs the API and worker roles.
+//! Server: the composition root that builds the services and runs the API and worker roles
+//! (contract 02, sections "Process roles", "Worker" and `axon-server`).
 //!
 //! The `axon` binary stays free of `tokio`: [`serve_main`] and [`healthcheck_main`] build their own
 //! runtime, and end it with a one-second `shutdown_timeout` rather than by dropping it, which waits
 //! for every task and could hold the process past `server.shutdown_timeout` after
 //! [`Running::shutdown`] gave up on one.
+//!
+//! # Roles
+//!
+//! `AXON_ROLE` selects what a process runs ([`Role`]): `api` (the API listener), `worker` (the
+//! periodic tasks and their health listener) or `all`, the default when it is unset or empty. Any
+//! other value fails the start.
+//!
+//! # What [`start`] wires
+//!
+//! The bootstrap check (`startup_admin_check`) runs first, for every role. Then:
+//!
+//! - `api`: the principal cache, in `oidc` mode the verifier and discovery (the identity provider
+//!   is not waited for: a background task loads its keys, and until it has, access tokens answer
+//!   503 and `/ready` is not ready), the authenticator, the user-change listener, the router of
+//!   `axon-api`, the once-a-minute pruning of its rate limiters, and the listener on
+//!   `server.api_bind`.
+//! - `worker`: the `audit_retention` task and any `extra_tasks`, the `/health` and `/ready`
+//!   listener on `server.worker_bind` (database ping only), and one polling loop per task. The
+//!   schedule is the `worker_tasks` table, so each interval runs once however many workers run.
+//!
+//! Both listeners are bound before `start` returns, so a port in use fails the boot. With
+//! `server.tls.enabled` they serve TLS 1.2 and 1.3 (ALPN `h2`, `http/1.1`) from the configured
+//! certificate and key; otherwise plain HTTP. Every connection carries its peer address for the
+//! client IP and the rate limits.
+//!
+//! # Running and stopping
+//!
+//! [`serve`] loads the configuration, starts logging, connects, migrates, starts the role and
+//! waits for SIGINT or SIGTERM (Ctrl-C on Windows). A signal while it starts ends it with exit
+//! code 0. If an HTTP listener stops on an error, [`Running::failure`] returns it: the listener
+//! is gone for good, so the server shuts down in the same way and exits 1 with that error.
+//!
+//! [`Running::shutdown`] works inside one deadline, `server.shutdown_timeout`, for all of it. In
+//! this order: the listeners stop accepting and the worker loops stop claiming; requests in
+//! flight and running ticks finish; the JWKS refresh and the limiter pruning are aborted; the
+//! user-change listener stops; the pool closes (it waits for every connection to come back, so
+//! the listener goes first). A step that passes the deadline is abandoned with a warning and what
+//! it left running is aborted. A second signal during the shutdown stops waiting and exits 1.
+//!
+//! # `healthcheck`
+//!
+//! [`healthcheck`] is the probe of the Docker `HEALTHCHECK`: it loads the configuration like
+//! `serve`, then calls `GET /health` over plain HTTP, directly (no system proxy), on
+//! `server.api_bind` (`api` and `all`) or `server.worker_bind` (`worker`), on loopback when the
+//! address is unspecified, with a five-second limit. It refuses to run when `server.tls.enabled`
+//! is on. Exit code 0 when the server answers 2xx, 1 otherwise.
 
 pub mod audit_retention;
 mod boot;

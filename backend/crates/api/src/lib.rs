@@ -1,9 +1,83 @@
-//! API: the `/api/v1` router, handlers and `OpenAPI` description.
+//! API: the HTTP router, handlers and `OpenAPI` description (contract 02, section `axon-api`).
 //!
 //! Every failure is an `application/problem+json` document ([`ApiError`]). Handlers fail through
 //! it and read their input through the wrapped extractors of the `input` module, and a layer
 //! makes sure that whatever else fails (an unknown path, a method the route does not take, a
 //! panic) answers in the same shape.
+//!
+//! # Route groups
+//!
+//! [`router`] serves these groups; each is wrapped as a unit, its 404 included:
+//!
+//! - `/api/v1`, public: `GET /auth/config`, which needs no credential.
+//! - `/api/v1`, authenticated: the rest (`/me`, tokens, users, audit log, teams, invites of a team)
+//!   behind authentication for [`RouteGroup::Api`] (`Authorization: Bearer` only).
+//! - `/api/v1`, provisioning-gated: the two invite routes (inspect and redeem a code). They sit
+//!   behind the same authentication, with the provisioning rate limit outside it.
+//! - `/v1`, the gateway: behind authentication for [`RouteGroup::Gateway`] (`Authorization:
+//!   Bearer`, else `x-api-key`). It has no routes of its own yet; the front doors of contract 05
+//!   mount on [`GatewayAuth`] with their own [`Limits`].
+//! - `/health` and `/ready`, the container probes: no credential, no rate limit. [`worker_router`]
+//!   serves the same two paths for the worker.
+//! - `/api/openapi.json`, and `/docs` (Swagger UI, signing in with the web client) in
+//!   `development` and `qa` only: no credential, under the IP limit.
+//!
+//! The `OpenAPI` [`document`] is built from the same route builders, so a route cannot be served
+//! without being described.
+//!
+//! # Layers
+//!
+//! Outermost first, around the whole router (the worker's router has the same stack without CORS
+//! and the client address):
+//!
+//! 1. Request id: keeps a valid `x-request-id` or makes a `UUIDv7`, so every layer below, the
+//!    trace span and every problem read an id that was checked; it echoes the id on the response.
+//! 2. Security headers (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`): outside
+//!    the normalizer, which renders a response again, so even those carry them.
+//! 3. Trace span: records the method, the matched route template (never the URI), the request id,
+//!    the status and the latency of the final response, so it sits outside what can change them.
+//! 4. CORS (API only): outside the normalizer, which would drop its headers, so a browser can
+//!    read the problem of a cross-origin request, its `x-request-id` and its `retry-after`.
+//! 5. Problem normalizer: rewrites any 4xx or 5xx that is not a problem into one.
+//! 6. Panic catcher: a panic is a 500 `internal`, which the normalizer then gives its request id.
+//! 7. Client address (API only): innermost of the shared stack, so every limit and the
+//!    authentication gate find it. It is the peer, or, behind `server.trusted_proxies`, the
+//!    address `X-Forwarded-For` names.
+//!
+//! Then, inside each group of routes:
+//!
+//! 8. IP limit: outside authentication and set after the fallback, so an unauthenticated flood
+//!    and the 404 of an unknown path are limited too.
+//! 9. [`Limits::API`] (`/api/v1` only): a 30 s timeout (504 `request_timeout`) around a 64 KiB
+//!    body limit (413 `payload_too_large`). The timeout wraps authentication, so a sign-in
+//!    waiting on the identity provider or the pool is bounded as well.
+//! 10. Provisioning limit (invite routes only): outside their authentication, so a request it
+//!     admits carries a mark that keeps the sign-in from being charged a second time.
+//! 11. Authentication: reads the credential and stores the principal in the request.
+//! 12. User limit: inside authentication, because it keys on the principal.
+//!
+//! # Rate limits
+//!
+//! [`RateLimiters`] holds three `tower_governor` limiters (period `60 s / per_minute`, burst
+//! `burst`; the values are `rate_limit.*` settings). A refusal is 429 `rate_limited` with a
+//! `Retry-After`.
+//!
+//! - `rate_limit.ip`: keyed by client address (an IPv6 client by its `/64`); every request of the
+//!   `/api/v1`, `/v1`, `/api/openapi.json` and `/docs` groups.
+//! - `rate_limit.provisioning`: keyed by client address like the first; the invite routes, and
+//!   the authentication gate when a verified token names a subject that has no user yet. A known
+//!   user whose principal merely left the cache is not charged.
+//! - `rate_limit.user`: keyed by user id; authenticated requests, after authentication.
+//!
+//! The server calls [`RateLimiters::retain_recent`] once a minute to forget clients whose quota
+//! has replenished.
+//!
+//! # Features
+//!
+//! `testkit` adds the `testkit` module, a complete API over a database with a test identity
+//! provider and in-process requests, and mounts two plain test routes (`/v1/testkit/whoami`,
+//! `/api/v1/testkit/teams/{id}/scope`) that are not in the `OpenAPI` document. Server and CLI
+//! builds never enable it.
 
 mod auth;
 mod convert;
