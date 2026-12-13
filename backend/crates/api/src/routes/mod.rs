@@ -5,6 +5,7 @@
 //! there, and whoever builds the document nests their description the same way. They come in two
 //! groups, because only the second sits behind authentication.
 
+pub(crate) mod admin;
 pub(crate) mod auth_config;
 pub(crate) mod health;
 pub(crate) mod me;
@@ -33,4 +34,11 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
         .routes(routes!(me::me, me::delete_me))
         .routes(routes!(tokens::list_tokens, tokens::create_token))
         .routes(routes!(tokens::revoke_token))
+        .routes(routes!(admin::list_users))
+        .routes(routes!(
+            admin::get_user,
+            admin::update_user,
+            admin::delete_user
+        ))
+        .routes(routes!(admin::audit_log))
 }

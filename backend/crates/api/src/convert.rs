@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use axon_auth::{AuthError, ServiceError};
 use axon_config::AuthMode;
-use axon_core::wire::{self, ErrorCode};
+use axon_core::wire::{self, ErrorCode, UnknownValue};
+use axon_data::audit::{AuditFilter, AuditRecord};
 use axon_data::teams::{Membership, TeamRow};
 use axon_data::tokens::TokenRow;
-use axon_data::users::UserRow;
+use axon_data::users::{UserFilter, UserRow};
 use url::Url;
 
 use crate::error::ApiError;
@@ -118,6 +119,54 @@ pub(crate) fn token(row: &TokenRow) -> wire::Token {
         expires_at: row.expires_at,
         last_used_at: row.last_used_at,
         created_at: row.created_at,
+    }
+}
+
+/// What a user list request asks for, as the data layer filters it.
+///
+/// # Errors
+///
+/// 422 `validation_failed` when `status` is a value this server does not know.
+pub(crate) fn user_filter(query: &wire::UserListQuery) -> Result<UserFilter, ApiError> {
+    Ok(UserFilter {
+        search: query.search.clone(),
+        status: query.status.map(known).transpose()?,
+    })
+}
+
+/// What an audit request asks for, as the data layer filters it.
+///
+/// # Errors
+///
+/// 422 `validation_failed` when `kind` is a value this server does not know.
+pub(crate) fn audit_filter(query: &wire::AuditQuery) -> Result<AuditFilter, ApiError> {
+    Ok(AuditFilter {
+        kind: query.kind.map(known).transpose()?,
+        from: query.from,
+        to: query.to,
+        user: query.user,
+    })
+}
+
+/// The domain value of a wire value a request carried; `Unknown` is 422 `validation_failed`.
+pub(crate) fn known<W, D>(value: W) -> Result<D, ApiError>
+where
+    D: TryFrom<W, Error = UnknownValue>,
+{
+    D::try_from(value).map_err(|_| ApiError::new(ErrorCode::ValidationFailed))
+}
+
+/// A recorded audit event, as the API shows it.
+pub(crate) fn audit_event(record: &AuditRecord) -> wire::AuditEvent {
+    wire::AuditEvent {
+        id: record.id,
+        occurred_at: record.occurred_at,
+        kind: record.kind.into(),
+        actor_id: record.actor_id,
+        subject_user_id: record.subject_user_id,
+        subject_team_id: record.subject_team_id,
+        subject_id: record.subject_id,
+        details: record.details.clone(),
     }
 }
 

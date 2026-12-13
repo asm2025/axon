@@ -76,10 +76,6 @@ where
 }
 
 /// The query string. A value that does not parse is 400 `bad_request`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the handlers with a query come with Task 8")
-)]
 pub(crate) struct ApiQuery<T>(pub T);
 
 impl<S, T> FromRequestParts<S> for ApiQuery<T>
@@ -105,19 +101,11 @@ where
 }
 
 /// The `page` and `page_size` of a list request.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the list handlers come with Task 8")
-)]
 pub(crate) struct PageParams {
     page: u64,
     page_size: u64,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the list handlers come with Task 8")
-)]
 impl PageParams {
     /// The page `page` and `page_size` name, with 1 and 50 for what is missing.
     ///
