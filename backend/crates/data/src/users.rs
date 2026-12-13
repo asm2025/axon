@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::stored;
-use crate::page::limit_offset;
+use crate::page_bounds;
 use crate::user_changes::notify_user_changed;
 use crate::{
     DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, ResultSet, TOMBSTONE_USER_ID, invites,
@@ -478,7 +478,7 @@ pub async fn list(
     filter: &UserFilter,
     page: Pagination,
 ) -> Result<ResultSet<UserRow>, DataError> {
-    let (limit, offset) = limit_offset(page)?;
+    let (limit, offset) = page_bounds(page)?;
     let pattern = filter.search.as_deref().map(containing);
     let status = filter.status.map(UserStatus::as_str);
 

@@ -2,13 +2,14 @@
 
 use crate::{DataError, MAX_PAGE_SIZE, Pagination};
 
-/// The `LIMIT` and `OFFSET` of `page`.
+/// The `LIMIT` and `OFFSET` of `page`, which a handler also uses to refuse a request out of range
+/// before a service sees it.
 ///
 /// # Errors
 ///
 /// [`DataError::InvalidPagination`] unless `page` is at least 1 and `page_size` from 1 to
 /// [`MAX_PAGE_SIZE`], or when the offset does not fit the database's integers.
-pub(crate) fn limit_offset(page: Pagination) -> Result<(i64, i64), DataError> {
+pub fn page_bounds(page: Pagination) -> Result<(i64, i64), DataError> {
     if page.page_size == 0 || page.page_size > MAX_PAGE_SIZE {
         return Err(DataError::InvalidPagination);
     }
@@ -27,7 +28,7 @@ mod tests {
     use super::*;
 
     fn bounds(page: u64, page_size: u64) -> Option<(i64, i64)> {
-        limit_offset(Pagination { page, page_size }).ok()
+        page_bounds(Pagination { page, page_size }).ok()
     }
 
     #[test]

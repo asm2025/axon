@@ -49,6 +49,7 @@ pub use emixdb::dto::{Pagination, ResultSet};
 use uuid::Uuid;
 
 pub use error::{DataError, SqlError};
+pub use page::page_bounds;
 pub use pool::{connect, migrate};
 
 /// The migrations, embedded. Tests use it as `#[sqlx::test(migrator = "axon_data::MIGRATOR")]`.

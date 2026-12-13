@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::stored;
-use crate::page::limit_offset;
+use crate::page_bounds;
 use crate::{DataError, Pagination, ResultSet};
 
 /// Something to record. An event holds ids and enums only, so no secret and no free text fits in
@@ -341,7 +341,7 @@ impl AuditLog {
         filter: &AuditFilter,
         page: Pagination,
     ) -> Result<ResultSet<AuditRecord>, DataError> {
-        let (limit, offset) = limit_offset(page)?;
+        let (limit, offset) = page_bounds(page)?;
         let kind = filter.kind.map(AuditKind::as_str);
         let user = filter.user.map(UserId::as_uuid);
 

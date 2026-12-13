@@ -6,5 +6,37 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The test kit of this crate and of `axon-auth`, for the tests of the crates above it.
+testkit = ["axon-auth/testkit"]
+
+[dependencies]
+axon-auth.workspace = true
+axon-config.workspace = true
+axon-core = { workspace = true, features = ["openapi"] }
+axon-data.workspace = true
+axum.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tower.workspace = true
+tower-http = { workspace = true, features = ["cors", "request-id", "trace", "timeout", "limit", "set-header", "catch-panic", "util"] }
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The crate itself, so that its tests reach `testkit`.
+axon-api = { workspace = true, features = ["testkit"] }
+axon-http = { workspace = true, features = ["testkit"] }
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+tower = { workspace = true, features = ["util"] }
+
 [lints]
 workspace = true

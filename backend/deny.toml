@@ -26,6 +26,7 @@ skip = [
     { crate = "hashbrown@0.16", reason = "`sqlx` 0.9 and its `hashlink` 0.11 need it; the rest of the tree is on 0.17" },
     { crate = "rand_core@0.6", reason = "`emixcrypto` 0.7 depends on it (unused without its `rsa` feature); the rest of the tree is on 0.10" },
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
+    { crate = "tower-http@0.6", reason = "`reqwest` 0.13 needs it; `axon-api` is on 0.7" },
     { crate = "untrusted@0.7", reason = "`jsonwebtoken` 12 keeps the default features of `aws-lc-rs`, whose ring-compatible APIs need it; `rustls-webpki` is on 0.9" },
 ]
 
