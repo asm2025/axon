@@ -10,6 +10,11 @@ pub enum RootSource {
     Native,
     /// The operating system's certificate verifier.
     Platform,
+    /// No platform roots: only the extra CA files are trusted, so an `https` server is refused
+    /// unless one of them signed it. The client builds on a machine that has no certificate store
+    /// (a container image without `ca-certificates`), which `Native` and, on Linux, `Platform`
+    /// cannot. See [`HttpOptions::plain_http_only`].
+    Empty,
 }
 
 /// The options `HttpClient::new` builds a client from.
@@ -41,6 +46,15 @@ impl HttpOptions {
         }
     }
 
+    /// The same options, for a client that only talks plain `http`: no platform root is loaded
+    /// ([`RootSource::Empty`]), so the client builds without a certificate store and any `https`
+    /// request fails its handshake.
+    #[must_use]
+    pub const fn plain_http_only(mut self) -> Self {
+        self.roots = RootSource::Empty;
+        self
+    }
+
     /// The same options, with every request sent direct: for a client that only talks to this
     /// host, whose loopback probe a proxy in the environment must not carry.
     #[must_use]
@@ -59,5 +73,11 @@ mod tests {
         let options = HttpOptions::new(RootSource::Native, "axon-test");
         assert!(options.system_proxy);
         assert!(!options.without_system_proxy().system_proxy);
+    }
+
+    #[test]
+    fn plain_http_only_trusts_no_platform_root() {
+        let options = HttpOptions::new(RootSource::Platform, "axon-test").plain_http_only();
+        assert_eq!(options.roots, RootSource::Empty);
     }
 }

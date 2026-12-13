@@ -129,9 +129,31 @@ async fn platform_roots_with_extra_ca_reach_a_server_it_signed() {
 }
 
 #[tokio::test]
+async fn empty_roots_with_extra_ca_reach_a_server_it_signed() {
+    assert_reaches_a_server_signed_by_the_extra_ca(RootSource::Empty).await;
+}
+
+/// The client of a probe that only speaks plain `http` reads no platform store, so it builds where
+/// there is none, and it reaches a plain `http` server all the same.
+#[tokio::test]
+async fn plain_http_only_reaches_a_plain_http_server() {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+    let options = HttpOptions::new(RootSource::Native, "axon-test").plain_http_only();
+    let client = HttpClient::new(&options).unwrap();
+
+    let url = Url::parse(&server.uri()).unwrap();
+    let response = client.send(client.request(Method::GET, url)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn server_signed_by_an_unknown_ca_is_refused() {
     let server = serve_tls().await;
-    for roots in [RootSource::Native, RootSource::Platform] {
+    for roots in [RootSource::Native, RootSource::Platform, RootSource::Empty] {
         let client = HttpClient::new(&options(roots, Vec::new())).unwrap();
         let request = client.request(Method::GET, server.url.clone());
         let error = client.send(request).await.unwrap_err();
@@ -168,7 +190,7 @@ fn an_extra_ca_certificate_with_bad_der_names_its_path() {
     // A well-formed PEM block around the bytes of `hello`.
     let pem = "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
     std::fs::write(&path, pem).unwrap();
-    for roots in [RootSource::Native, RootSource::Platform] {
+    for roots in [RootSource::Native, RootSource::Platform, RootSource::Empty] {
         let error = HttpClient::new(&options(roots, vec![path.clone()])).unwrap_err();
         assert!(
             matches!(&error, BuildError::CaFile { path: named, .. } if *named == path),

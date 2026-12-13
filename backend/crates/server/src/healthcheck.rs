@@ -47,11 +47,13 @@ pub async fn check_health(server: &ServerSettings, role: Role) -> anyhow::Result
     let url = Url::parse(&format!("http://{target}/health"))
         .with_context(|| format!("{target} is not a usable address"))?;
 
-    // Plain HTTP needs no trusted root, so the platform verifier builds even on an image without
-    // a certificate store. The probe goes direct: a container with `HTTP_PROXY` and no `NO_PROXY`
-    // would otherwise send a loopback request through the proxy and report itself unhealthy.
-    let mut options =
-        HttpOptions::new(RootSource::Platform, "axon-healthcheck").without_system_proxy();
+    // Plain HTTP needs no trusted root, and the platform verifiers and the native store refuse to
+    // build on an image without CA certificates (Linux), so the client reads none. The probe goes
+    // direct: a container with `HTTP_PROXY` and no `NO_PROXY` would otherwise send a loopback
+    // request through the proxy and report itself unhealthy.
+    let mut options = HttpOptions::new(RootSource::Platform, "axon-healthcheck")
+        .plain_http_only()
+        .without_system_proxy();
     options.connect_timeout = TIMEOUT;
     options.request_timeout = TIMEOUT;
     let client = HttpClient::new(&options).context("cannot build the HTTP client")?;

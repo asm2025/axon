@@ -31,6 +31,11 @@ pub(crate) fn client_config(options: &HttpOptions) -> Result<ClientConfig, Build
         RootSource::Native => builder
             .with_root_certificates(native_roots(extra)?)
             .with_no_client_auth(),
+        // Nothing is read from the machine: the store holds the extra CA files and no more, and may
+        // be empty, which `NoRootCertificates` refuses for `Native` only.
+        RootSource::Empty => builder
+            .with_root_certificates(extra_store(extra)?)
+            .with_no_client_auth(),
         RootSource::Platform => builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(platform_verifier(extra, provider)?))
@@ -72,6 +77,17 @@ fn extra_roots(files: &[PathBuf]) -> Result<Vec<ExtraRoot<'_>>, BuildError> {
         );
     }
     Ok(roots)
+}
+
+/// A store of the extra certificates alone.
+fn extra_store(extra: Vec<ExtraRoot<'_>>) -> Result<RootCertStore, BuildError> {
+    let mut store = RootCertStore::empty();
+    for (path, certificate) in extra {
+        store
+            .add(certificate)
+            .map_err(|error| ca_file_error(path, &error))?;
+    }
+    Ok(store)
 }
 
 /// The platform store plus the extra certificates.
