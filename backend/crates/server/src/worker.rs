@@ -68,7 +68,7 @@ impl Worker {
         Ok(())
     }
 
-    /// Starts the loops. They run until `stop` is cancelled, and each finishes its running tick
+    /// Starts the loops. They run until `stop` is canceled, and each finishes its running tick
     /// first. A loop's `claim` is not raced against `stop`: a database that is down can delay its
     /// exit by the pool's acquire timeout, so the caller bounds the wait with a deadline and then
     /// drops or aborts the handle.

@@ -13,7 +13,8 @@ use rustls::crypto::aws_lc_rs;
 use rustls_pki_types::pem::PemObject as _;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
+use tokio_util::sync::CancellationToken;
 use tracing::error;
 
 /// A spawned task that is aborted when this is dropped, so that a boot that fails halfway, or a
@@ -78,20 +79,50 @@ pub(crate) fn tls_config(tls: &TlsSettings) -> anyhow::Result<RustlsConfig> {
     Ok(RustlsConfig::from_config(Arc::new(config)))
 }
 
-/// Where a listener reports that it stopped serving because of an error, so that the process can
-/// end instead of running on without it.
+/// Where a listener reports that it ended before the shutdown, so that the process can end instead
+/// of running on without it.
 pub(crate) type Failures = UnboundedSender<anyhow::Error>;
 
-/// What a listener's task does when `serve` returns: an error is logged and reported to `failures`.
-/// A listener that is stopped on purpose returns `Ok`, which reports nothing.
-fn finished(name: &'static str, outcome: std::io::Result<()>, failures: &Failures) {
-    if let Err(error) = outcome {
-        error!(listener = name, %error, "the listener failed");
-        // The receiver is gone once the server is being dropped, and then nobody waits.
-        failures
-            .send(anyhow::Error::new(error).context(format!("the {name} listener failed")))
-            .ok();
-    }
+/// What a listener's task does when `serve` has ended, however it did: while `stop` is not
+/// canceled, nothing asked the listener to end, so that is a failure whether it returned an error
+/// (`axum-server` does not for an accept error, which it retries), returned `Ok`, or panicked, and
+/// it is logged and reported to `failures`. After the shutdown has begun the end is the plan.
+fn finished(
+    name: &'static str,
+    outcome: Result<std::io::Result<()>, JoinError>,
+    stop: &CancellationToken,
+    failures: &Failures,
+) {
+    let error = match outcome {
+        Ok(Ok(())) if stop.is_cancelled() => return,
+        Ok(Ok(())) => anyhow::anyhow!("the {name} listener ended before the shutdown"),
+        Ok(Err(error)) => anyhow::Error::new(error).context(format!("the {name} listener failed")),
+        // A panic of the serving task, or its abort. The payload is not read: it is not ours to log.
+        Err(error) if error.is_panic() => anyhow::anyhow!("the {name} listener panicked"),
+        Err(_) => anyhow::anyhow!("the {name} listener was aborted"),
+    };
+    error!(listener = name, error = %format!("{error:#}"), "the listener stopped");
+    // The receiver is gone once the server is being dropped, and then nobody waits.
+    failures.send(error).ok();
+}
+
+/// Serves on its own task and reports how that task ended, a panic included, to `failures`. The
+/// task is aborted when the returned one is, as [`Task`] says.
+fn watched<F>(
+    name: &'static str,
+    serving: F,
+    stop: &CancellationToken,
+    failures: &Failures,
+) -> Task<()>
+where
+    F: Future<Output = std::io::Result<()>> + Send + 'static,
+{
+    let (stop, failures) = (stop.clone(), failures.clone());
+    Task::spawn(async move {
+        let mut serving = Task::spawn(serving);
+        let outcome = (&mut serving.0).await;
+        finished(name, outcome, &stop, &failures);
+    })
 }
 
 /// A listener that is serving.
@@ -105,8 +136,8 @@ impl Listener {
     /// Binds `bind` at once, so that a port in use fails the boot, and serves `router` on it from a
     /// task: with TLS when `tls` is given. Every connection carries its peer address
     /// (`ConnectInfo<SocketAddr>`), which the client IP and the rate limits read. `control` stops
-    /// this listener with the others that share it. A listener that fails after it started reports
-    /// the error to `failures`.
+    /// this listener with the others that share it. A listener that ends while `stop` is not
+    /// canceled, whatever the cause, reports it to `failures`.
     ///
     /// # Errors
     ///
@@ -117,6 +148,7 @@ impl Listener {
         bind: SocketAddr,
         tls: Option<RustlsConfig>,
         control: &Control,
+        stop: &CancellationToken,
         failures: &Failures,
     ) -> anyhow::Result<Self> {
         let socket = TcpListener::bind(bind)
@@ -130,18 +162,12 @@ impl Listener {
             let server = axum_server::from_tcp_rustls(socket, config)
                 .with_context(|| format!("cannot serve the {name} over TLS"))?
                 .handle(handle);
-            let failures = failures.clone();
-            Task::spawn(async move {
-                finished(name, server.serve(service).await, &failures);
-            })
+            watched(name, server.serve(service), stop, failures)
         } else {
             let server = axum_server::from_tcp(socket)
                 .with_context(|| format!("cannot serve the {name}"))?
                 .handle(handle);
-            let failures = failures.clone();
-            Task::spawn(async move {
-                finished(name, server.serve(service).await, &failures);
-            })
+            watched(name, server.serve(service), stop, failures)
         };
         Ok(Self { addr, task })
     }
@@ -150,22 +176,109 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::time::Duration;
 
+    use axum::routing::get;
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
 
-    #[test]
-    fn a_listener_that_fails_reports_it_and_one_that_ends_does_not() {
-        let (failures, mut heard) = unbounded_channel();
+    async fn ended(handle: JoinHandle<io::Result<()>>) -> Result<io::Result<()>, JoinError> {
+        handle.await
+    }
 
-        finished("API", Ok(()), &failures);
-        assert!(heard.try_recv().is_err(), "a clean end is not a failure");
+    #[tokio::test]
+    async fn an_end_before_the_shutdown_is_a_failure_whatever_the_cause() {
+        let (failures, mut heard) = unbounded_channel();
+        let running = CancellationToken::new();
 
         let refused = io::Error::new(io::ErrorKind::ConnectionAborted, "accept failed");
-        finished("API", Err(refused), &failures);
+        finished("API", Ok(Err(refused)), &running, &failures);
         let error = heard.try_recv().unwrap();
         assert_eq!(error.to_string(), "the API listener failed");
         assert!(format!("{error:#}").contains("accept failed"), "{error:#}");
+
+        finished("API", Ok(Ok(())), &running, &failures);
+        let error = heard.try_recv().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "the API listener ended before the shutdown"
+        );
+
+        let panicked = ended(tokio::spawn(async {
+            std::panic::resume_unwind(Box::new("payload that is not logged"))
+        }))
+        .await;
+        finished("worker", panicked, &running, &failures);
+        let error = heard.try_recv().unwrap();
+        assert_eq!(error.to_string(), "the worker listener panicked");
+        assert!(!format!("{error:#}").contains("payload"), "{error:#}");
+
+        let aborted = tokio::spawn(std::future::pending());
+        aborted.abort();
+        finished("worker", ended(aborted).await, &running, &failures);
+        let error = heard.try_recv().unwrap();
+        assert_eq!(error.to_string(), "the worker listener was aborted");
+    }
+
+    #[test]
+    fn an_end_after_the_shutdown_began_is_not_a_failure() {
+        let (failures, mut heard) = unbounded_channel();
+        let stopped = CancellationToken::new();
+        stopped.cancel();
+
+        finished("API", Ok(Ok(())), &stopped, &failures);
+
+        assert!(
+            heard.try_recv().is_err(),
+            "an end on purpose is not a failure"
+        );
+    }
+
+    /// A real listener that stops without the shutdown, which stands for the task ending on its own.
+    #[tokio::test]
+    async fn a_real_listener_that_ends_early_is_reported_and_one_that_is_stopped_is_not() {
+        let (failures, mut heard) = unbounded_channel();
+        let stop = CancellationToken::new();
+        let control = Control::new();
+        let router = Router::new().route("/", get(|| async { "ok" }));
+        let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+
+        let listener = Listener::serve(
+            "API",
+            router.clone(),
+            bind,
+            None,
+            &control,
+            &stop,
+            &failures,
+        )
+        .unwrap();
+        control.shutdown();
+        let error = tokio::time::timeout(Duration::from_secs(5), heard.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "the API listener ended before the shutdown"
+        );
+        drop(listener);
+
+        // The same stop, after the shutdown was asked for: nothing is reported.
+        let control = Control::new();
+        let listener =
+            Listener::serve("API", router, bind, None, &control, &stop, &failures).unwrap();
+        stop.cancel();
+        control.shutdown();
+        let mut task = listener.task;
+        tokio::time::timeout(Duration::from_secs(5), &mut task.0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            heard.try_recv().is_err(),
+            "a stopped listener is not a failure"
+        );
     }
 }

@@ -84,7 +84,7 @@ impl ListenerWatch {
     }
 }
 
-/// Logs how the task ended, unless it was cancelled, which is what `stop` asks for. A panic would
+/// Logs how the task ended, unless it was canceled, which is what `stop` asks for. A panic would
 /// otherwise go unseen, and the cache would be left without anyone to evict from it.
 fn report_end(result: Result<(), JoinError>) {
     if let Err(end) = result

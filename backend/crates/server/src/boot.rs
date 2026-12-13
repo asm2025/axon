@@ -29,7 +29,7 @@ use tracing::{info, warn};
 
 use crate::audit_retention::audit_retention;
 use crate::listen::{Listener, Task, tls_config};
-use crate::logging::init_tracing;
+use crate::logging::{init_tracing, install_panic_hook};
 use crate::role::Role;
 use crate::worker::{TaskSpec, Worker, WorkerHandle};
 
@@ -62,7 +62,8 @@ pub struct Running {
     background: Vec<Task<()>>,
     changes: Option<ListenerHandle>,
     pool: PgPool,
-    /// What the listeners report when they stop on an error; the sender is the one they clone.
+    /// What the listeners report when they end before the shutdown; the sender is the one they
+    /// clone.
     failures: (
         UnboundedSender<anyhow::Error>,
         UnboundedReceiver<anyhow::Error>,
@@ -82,9 +83,10 @@ impl Running {
         self.worker_addr
     }
 
-    /// Waits until an HTTP listener stops serving because of an error, and returns it. A listener
-    /// that fails is gone for good, so the process should end rather than run on without it:
-    /// [`serve`] shuts down and exits non-zero. It never returns while every listener serves.
+    /// Waits until an HTTP listener ends before [`Running::shutdown`], and returns why: an error,
+    /// a panic of its task, or an end for no reason. A listener that is gone is gone for good, so
+    /// the process should end rather than run on without it: [`serve`] shuts down and exits
+    /// non-zero. It never returns while every listener serves.
     pub async fn failure(&mut self) -> anyhow::Error {
         match self.failures.1.recv().await {
             Some(error) => error,
@@ -317,6 +319,7 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         settings.server.api_bind,
         parts.tls.clone(),
         &running.control,
+        &running.stop,
         &running.failures.0,
     )?;
     running.api_addr = Some(listener.addr);
@@ -346,6 +349,7 @@ async fn start_worker(
         settings.server.worker_bind,
         parts.tls.clone(),
         &running.control,
+        &running.stop,
         &running.failures.0,
     )?;
     running.worker_addr = Some(listener.addr);
@@ -387,6 +391,8 @@ pub async fn serve(vars: BTreeMap<String, String>) -> anyhow::Result<()> {
     let loaded = load(&vars, BuildProfile::current())?;
     let role = Role::from_vars(&vars)?;
     init_tracing(&loaded.settings.log)?;
+    // After the subscriber, so that a panic is logged as an event and not printed with its payload.
+    install_panic_hook();
     for warning in &loaded.warnings {
         warn!(%warning, "configuration warning");
     }
@@ -478,5 +484,69 @@ impl Signals {
     #[cfg(windows)]
     async fn recv(&mut self) {
         self.ctrl_c.recv().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+    use axum::routing::get;
+    use sqlx::postgres::PgPoolOptions;
+
+    use super::*;
+
+    /// A `Running` with nothing started and a pool that never connects.
+    fn idle() -> Running {
+        Running {
+            api_addr: None,
+            worker_addr: None,
+            shutdown_timeout: Duration::from_secs(1),
+            stop: CancellationToken::new(),
+            control: Control::new(),
+            listeners: Vec::new(),
+            worker: None,
+            background: Vec::new(),
+            changes: None,
+            pool: PgPoolOptions::new()
+                .connect_lazy("postgres://nobody:none@127.0.0.1:1/none")
+                .unwrap(),
+            failures: unbounded_channel(),
+        }
+    }
+
+    /// A listener that ends on its own, before `shutdown`, is what `failure` returns: the process
+    /// is not left serving with one of its ports gone.
+    #[tokio::test]
+    async fn failure_returns_a_listener_that_ended_before_the_shutdown() {
+        let mut running = idle();
+        let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = Listener::serve(
+            "API",
+            Router::new().route("/", get(|| async { "ok" })),
+            bind,
+            None,
+            &running.control,
+            &running.stop,
+            &running.failures.0,
+        )
+        .unwrap();
+        running.listeners.push(listener);
+
+        // Nothing has ended yet.
+        let early = tokio::time::timeout(Duration::from_millis(100), running.failure()).await;
+        assert!(early.is_err(), "a serving listener was reported");
+
+        // The listener's task ends without the shutdown having been asked for.
+        running.control.shutdown();
+        let error = tokio::time::timeout(Duration::from_secs(5), running.failure())
+            .await
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "the API listener ended before the shutdown"
+        );
+
+        // From here the shutdown is the plan, and it completes.
+        running.shutdown().await;
     }
 }

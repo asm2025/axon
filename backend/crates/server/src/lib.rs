@@ -32,10 +32,12 @@
 //!
 //! # Running and stopping
 //!
-//! [`serve`] loads the configuration, starts logging, connects, migrates, starts the role and
+//! [`serve`] loads the configuration, starts logging (with the `log` crate's records, and a panic
+//! hook that logs where a panic happened and never what it said), connects, migrates, starts the role and
 //! waits for SIGINT or SIGTERM (Ctrl-C on Windows). A signal while it starts ends it with exit
-//! code 0. If an HTTP listener stops on an error, [`Running::failure`] returns it: the listener
-//! is gone for good, so the server shuts down in the same way and exits 1 with that error.
+//! code 0. If an HTTP listener ends before a shutdown was asked for, whether on an error, a panic of
+//! its task or with no reason, [`Running::failure`] returns why: the listener is gone for good, so
+//! the server shuts down in the same way and exits 1 with that error.
 //!
 //! [`Running::shutdown`] works inside one deadline, `server.shutdown_timeout`, for all of it. In
 //! this order: the listeners stop accepting and the worker loops stop claiming; requests in
@@ -66,7 +68,7 @@ use std::time::Duration;
 
 pub use boot::{Running, ServerConfig, serve, start};
 pub use healthcheck::{check_health, healthcheck};
-pub use logging::init_tracing;
+pub use logging::{init_tracing, install_panic_hook};
 pub use role::{Role, RoleError};
 
 /// How long the runtime waits for its tasks once the command is done.

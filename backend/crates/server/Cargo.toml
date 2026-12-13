@@ -25,7 +25,7 @@ time.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "signal", "net"] }
 tokio-util.workspace = true
 tracing.workspace = true
-tracing-subscriber = { workspace = true, features = ["env-filter", "json", "ansi"] }
+tracing-subscriber = { workspace = true, features = ["env-filter", "json", "ansi", "tracing-log"] }
 
 [dev-dependencies]
 axon-auth = { workspace = true, features = ["testkit"] }
@@ -33,6 +33,7 @@ axon-http = { workspace = true, features = ["testkit"] }
 rcgen.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+tracing-log.workspace = true
 uuid.workspace = true
 
 [lints]

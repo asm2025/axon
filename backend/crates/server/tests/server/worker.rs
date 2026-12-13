@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use axon_core::{SequentialIdGenerator, SystemClock, SystemIdGenerator, UserId};
 use axon_data::audit::{AuditEvent, AuditLog};
-use axon_data::worker_tasks::TaskOutcome;
+use axon_data::worker_tasks::{self, TaskOutcome};
 use axon_server::audit_retention::audit_retention;
 use axon_server::worker::{TaskReport, TaskSpec, Worker};
 use sqlx::PgPool;
@@ -46,14 +46,33 @@ async fn wait_for_outcome(pool: &PgPool, name: &str, wanted: TaskOutcome, limit:
     .unwrap();
 }
 
+/// With two runners of one task, each interval runs once. The gaps are read from the schedule the
+/// database keeps, not from clocks of the test: a claim sets `last_started_at = now()` and
+/// `next_run_at = now() + interval` in one statement, and the next claim needs `next_run_at <=
+/// now()`, so two claims of the same task are at least one interval apart on the database's own
+/// clock, whatever the load of the machine. A second run in an interval would show as a smaller gap.
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn two_runners_run_each_interval_once(pool: PgPool) {
-    let starts = Arc::new(Mutex::new(Vec::new()));
-    let recorder = Arc::clone(&starts);
-    let task = spec("count", INTERVAL, move || {
-        recorder.lock().unwrap().push(Instant::now());
-        Ok(TaskReport::default())
-    });
+    let claims = Arc::new(Mutex::new(Vec::new()));
+    let (recorder, database) = (Arc::clone(&claims), pool.clone());
+    let task = TaskSpec {
+        name: "count",
+        interval: INTERVAL,
+        run: Arc::new(move || {
+            let (recorder, database) = (Arc::clone(&recorder), database.clone());
+            Box::pin(async move {
+                // The claim that started this run, as the database stored it: nobody can claim the
+                // task again before the interval is over, so it is still the last one.
+                let mut connection = database.acquire().await?;
+                let row = worker_tasks::get(&mut connection, "count").await?;
+                recorder
+                    .lock()
+                    .unwrap()
+                    .push(row.and_then(|row| row.last_started_at));
+                Ok(TaskReport::default())
+            })
+        }),
+    };
     let first = Worker::new(pool.clone(), vec![task.clone()], POLL);
     let second = Worker::new(pool.clone(), vec![task], POLL);
     first.register().await.unwrap();
@@ -68,11 +87,18 @@ async fn two_runners_run_each_interval_once(pool: PgPool) {
     first.join().await;
     second.join().await;
 
-    let starts = starts.lock().unwrap();
-    assert!((3..=4).contains(&starts.len()), "{} runs", starts.len());
-    for pair in starts.windows(2) {
+    let claims: Vec<_> = claims
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|claim| claim.expect("a run has a claim"))
+        .collect();
+    // 0, 0.5, 1 and 1.5 s at best; two runners without the schedule would give about twice that.
+    assert!((2..=4).contains(&claims.len()), "{} runs", claims.len());
+    let interval = time::Duration::try_from(INTERVAL).unwrap();
+    for pair in claims.windows(2) {
         assert!(
-            pair[1] - pair[0] >= Duration::from_millis(450),
+            pair[1] - pair[0] >= interval,
             "{:?} apart",
             pair[1] - pair[0]
         );
