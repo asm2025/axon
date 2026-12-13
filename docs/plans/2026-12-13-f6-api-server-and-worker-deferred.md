@@ -12,8 +12,8 @@
 - **Why not now:** same as above, `docs/deployment.md` is owned by 03 I8 and F8.
 - **Trigger:** 03 I8 / F8, when `docs/deployment.md` is written.
 
-## Contract 02: the `database.max_connections` minimum
+## CI: run the `axon-server` tests in their own `cargo test` invocation
 
-- **Issue:** `axon-config` validation refuses `database.max_connections` below 3 (`MIN_MAX_CONNECTIONS` in `backend/crates/config/src/validate.rs`: the user-change listener holds one connection for the life of the process, one spare is needed while it replaces a silent one, and requests need the rest). Contract 02's settings section lists `max_connections` (the `database` line) but its Validation list has no rule for it.
-- **Why not now:** a contract change is made in a contract pass, not inside a code phase's exit gate; no behavior depends on it.
-- **Trigger:** the next edit of contract 02's settings section (Settings tree or Validation list): add the rule "`database.max_connections` is at least 3".
+- **Issue:** the CI test job must run `cargo test -p axon-server` on its own. `cargo test -p axon-api -p axon-server` unifies the `testkit` feature that `axon-api` enables on itself through its self dev-dependency into the `axon-api` library the server tests link, so the server tests then run against a router built with the test routes instead of the router a release ships.
+- **Why not now:** there is no CI job yet; the jobs are 03 I6 and I7.
+- **Trigger:** 03 I6 / I7, when the CI test jobs are written.
