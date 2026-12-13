@@ -1,10 +1,12 @@
-//! Core types shared by every crate: ids, clock, id generator, identity enums, actor and owner scope.
+//! Core types shared by every crate: ids, clock, id generator, identity enums, actor and owner scope,
+//! and the `/api/v1` wire types.
 
 mod clock;
 mod id_generator;
 mod identity;
 mod ids;
 mod scope;
+pub mod wire;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use id_generator::{IdGenerator, SequentialIdGenerator, SystemIdGenerator};

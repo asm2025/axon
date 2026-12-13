@@ -8,12 +8,15 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["serde", "formatting", "parsing"] }
+utoipa = { workspace = true, optional = true }
 uuid.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true
+[features]
+# `utoipa::ToSchema` derives on the wire types; only `axon-api` and `xtask` enable it.
+openapi = ["dep:utoipa"]
 
 [lints]
 workspace = true
