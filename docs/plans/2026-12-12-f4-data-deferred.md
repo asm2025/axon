@@ -18,3 +18,4 @@
 - **Issue:** `teams::lock_for_member` gives up with `DataError::LockContended` after `LOCK_ATTEMPTS` attempts during which the user's team memberships kept changing. `is_unavailable` is false for it, because the database did answer, so without a mapping of its own it would reach the client as a 500, though trying again can succeed.
 - **Why not now:** F4 has no HTTP layer, and contract 02's error table has no code for it; choosing the status and the error code belongs to the services and routes that call `lock_for_member`.
 - **Trigger:** F5 (`axon-auth`, user deletion) and F6 (`axon-api`, the error table of contract 02): map it to a retryable answer, such as 409 or 503 with `Retry-After`, and add it to the contract's table.
+- **F5 part resolved:** F5 Tasks 1 and 7 (`docs/plans/2026-12-13-f5-auth.md`): `ServiceError::Busy`. F6 still picks the status and adds it to contract 02's table.
