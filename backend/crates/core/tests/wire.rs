@@ -55,18 +55,33 @@ fn spelled<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap()
 }
 
+/// Every wire enum reads an unrecognized string as `Unknown` and refuses to write `Unknown`.
+fn check_unknown<T>(unknown: &T)
+where
+    T: Serialize + DeserializeOwned + PartialEq + Debug,
+{
+    assert_eq!(&parse::<T>("not_a_known_value"), unknown);
+    assert!(serde_json::to_string(unknown).is_err());
+}
+
 #[test]
 fn unknown_enum_values_read_as_unknown() {
     assert_eq!(parse::<UserRole>("auditor"), UserRole::Unknown);
     assert_eq!(parse::<UserStatus>("archived"), UserStatus::Unknown);
     assert_eq!(parse::<AuditKind>("future_kind"), AuditKind::Unknown);
     assert_eq!(parse::<ErrorCode>("teapot"), ErrorCode::Unknown);
+    assert_eq!(parse::<wire::TeamRole>("guest"), wire::TeamRole::Unknown);
+    assert_eq!(parse::<AuthMode>("passkey"), AuthMode::Unknown);
 }
 
 #[test]
 fn unknown_is_never_written() {
-    assert!(serde_json::to_string(&UserRole::Unknown).is_err());
-    assert!(serde_json::to_string(&ErrorCode::Unknown).is_err());
+    check_unknown(&UserRole::Unknown);
+    check_unknown(&UserStatus::Unknown);
+    check_unknown(&wire::TeamRole::Unknown);
+    check_unknown(&AuthMode::Unknown);
+    check_unknown(&AuditKind::Unknown);
+    check_unknown(&ErrorCode::Unknown);
 }
 
 #[test]
@@ -230,4 +245,42 @@ fn schemas_leave_unknown_out() {
     }
     let role = serde_json::to_string(&UserRole::schema()).unwrap();
     assert!(role.contains("admin") && role.contains("member"), "{role}");
+}
+
+#[cfg(feature = "openapi")]
+#[test]
+fn schemas_spell_ids_secrets_and_timestamps_as_strings() {
+    use utoipa::PartialSchema;
+
+    fn property<'a>(schema: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        schema
+            .get("properties")
+            .and_then(|properties| properties.get(name))
+            .unwrap()
+    }
+
+    // Ids and secrets are named components, referenced by the structs that hold them.
+    let token = serde_json::to_value(Token::schema()).unwrap();
+    let id_ref = property(&token, "id").to_string();
+    assert!(id_ref.contains("schemas/GatewayTokenId"), "{id_ref}");
+    let id = serde_json::to_value(GatewayTokenId::schema()).unwrap();
+    assert_eq!(id["type"], "string", "{id}");
+    assert_eq!(id["format"], "uuid", "{id}");
+
+    let created = property(&token, "created_at");
+    assert_eq!(created["type"], "string", "{created}");
+    assert_eq!(created["format"], "date-time", "{created}");
+    // An optional timestamp is `string | null`; its string arm must be a date-time.
+    let expires = property(&token, "expires_at").to_string();
+    assert!(
+        expires.contains("string") && expires.contains("date-time"),
+        "{expires}"
+    );
+
+    let created_token = serde_json::to_value(CreatedToken::schema()).unwrap();
+    let secret_ref = property(&created_token, "secret").to_string();
+    assert!(secret_ref.contains("schemas/Secret"), "{secret_ref}");
+    let secret = serde_json::to_value(Secret::schema()).unwrap();
+    assert_eq!(secret["type"], "string", "{secret}");
+    assert!(secret.get("format").is_none(), "{secret}");
 }

@@ -172,6 +172,9 @@ impl Authenticator {
     /// it. It is called before userinfo is asked and before anything is inserted; `Err(wait)` ends
     /// the sign-in with [`AuthError::RateLimited`], and nobody is provisioned.
     ///
+    /// One path is not gated: a user known to the database who is deleted while the sign-in is in
+    /// flight is provisioned anew by the update step without asking `gate`.
+    ///
     /// # Errors
     ///
     /// Those of [`Authenticator::authenticate`], and [`AuthError::RateLimited`] when `gate` refuses.
@@ -330,6 +333,7 @@ impl Authenticator {
                 .await;
             self.update_known(found, &sign_in).await?
         } else {
+            // The gate is charged here even when another request then wins the insert race.
             admit().map_err(|retry_after| AuthError::RateLimited { retry_after })?;
             let sign_in = self
                 .read_sign_in(issuer, discovery, access_token, token)
