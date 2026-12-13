@@ -4,7 +4,7 @@
 //! `burst`. A refused request is the problem `rate_limited` with a `Retry-After`.
 
 use std::convert::Infallible;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -43,15 +43,8 @@ impl KeyExtractor for ClientIpKey {
     type Key = IpAddr;
 
     fn extract<T>(&self, request: &Request<T>) -> Result<Self::Key, GovernorError> {
-        Ok(rate_key(client_ip_of(request)))
+        Ok(rate_key(ClientIp::of(request)))
     }
-}
-
-fn client_ip_of<T>(request: &Request<T>) -> IpAddr {
-    request
-        .extensions()
-        .get::<ClientIp>()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |client| client.0)
 }
 
 /// What the user limit counts a request against.
@@ -76,7 +69,7 @@ impl KeyExtractor for UserKey {
             .extensions()
             .get::<axon_auth::Principal>()
             .map_or_else(
-                || UserLimitKey::Client(rate_key(client_ip_of(request))),
+                || UserLimitKey::Client(rate_key(ClientIp::of(request))),
                 |principal| UserLimitKey::User(principal.user_id),
             ))
     }

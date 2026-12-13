@@ -15,10 +15,7 @@ use std::time::{Duration, Instant};
 
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings, t0, test_client};
-use axon_auth::{
-    AuthContext, AuthError, Authenticator, ListenerHandle, PrincipalCache, Teams, Tokens, Users,
-    spawn_listener,
-};
+use axon_auth::{AuthContext, AuthError, ListenerHandle, PrincipalCache, spawn_listener};
 use axon_config::{
     AuthMode, BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load,
 };
@@ -195,25 +192,20 @@ impl TestApp {
             }
             AuthMode::ApiKey => None,
         };
-        let authenticator = Authenticator::start(ctx.clone(), cache.clone(), oidc.clone()).await?;
+        let mut parts = ApiParts::start(
+            Arc::new(settings),
+            options.environment,
+            ctx,
+            cache.clone(),
+            oidc,
+        )
+        .await?;
         let changes = UserChanges::listen(&pool)
             .await
             .map_err(TestkitError::Listen)?;
         let listener = spawn_listener(changes, cache.clone());
-        let (verifier, discovery) = oidc.unzip();
-        let parts = ApiParts {
-            settings: Arc::new(settings),
-            environment: options.environment,
-            pool: pool.clone(),
-            authenticator: Arc::new(authenticator),
-            users: Users::new(ctx.clone()),
-            teams: Teams::new(ctx.clone()),
-            tokens: Tokens::new(ctx),
-            verifier,
-            discovery,
-            listener: Some(listener.watch()),
-            ready_ttl: options.ready_ttl,
-        };
+        parts.listener = Some(listener.watch());
+        parts.ready_ttl = options.ready_ttl;
         let api = router(parts)?;
         Ok(Self {
             router: api.router,

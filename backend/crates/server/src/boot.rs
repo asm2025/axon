@@ -9,28 +9,24 @@ use std::time::Duration;
 use anyhow::Context as _;
 use axon_api::{ApiParts, RateLimiters};
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
-use axon_auth::{
-    AuthContext, Authenticator, ListenerHandle, PrincipalCache, Teams, Tokens, Users,
-    spawn_listener, startup_admin_check,
-};
+use axon_auth::{AuthContext, ListenerHandle, PrincipalCache, spawn_listener, startup_admin_check};
 use axon_config::{AuthMode, BuildProfile, Environment, Settings, load};
 use axon_core::{Clock, IdGenerator, SystemClock, SystemIdGenerator};
 use axon_data::audit::AuditLog;
 use axon_data::user_changes::UserChanges;
 use axon_data::{connect, migrate};
 use axon_http::HttpClient;
-use axum_server::Control;
 use axum_server::tls_rustls::RustlsConfig;
 use sqlx::PgPool;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout_at};
-use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::audit_retention::audit_retention;
-use crate::listen::{Listener, Task, tls_config};
+use crate::listen::{Lifecycle, Listener, tls_config};
 use crate::logging::{init_tracing, install_panic_hook};
 use crate::role::Role;
+use crate::task::Task;
 use crate::worker::{TaskSpec, Worker, WorkerHandle};
 
 /// How often a worker tries to claim each of its tasks.
@@ -52,22 +48,17 @@ pub struct Running {
     api_addr: Option<SocketAddr>,
     worker_addr: Option<SocketAddr>,
     shutdown_timeout: Duration,
-    /// Stops the worker loops from claiming.
-    stop: CancellationToken,
-    /// Stops the HTTP listeners.
-    control: Control,
+    /// Stops the HTTP listeners and the worker loops, and hears of a listener that ended early.
+    lifecycle: Lifecycle,
     listeners: Vec<Listener>,
     worker: Option<WorkerHandle>,
     /// The JWKS refresh and the pruning of the limiters.
     background: Vec<Task<()>>,
     changes: Option<ListenerHandle>,
     pool: PgPool,
-    /// What the listeners report when they end before the shutdown; the sender is the one they
-    /// clone.
-    failures: (
-        UnboundedSender<anyhow::Error>,
-        UnboundedReceiver<anyhow::Error>,
-    ),
+    /// What the listeners report to the `failures` of `lifecycle` when they end before the
+    /// shutdown.
+    failures: UnboundedReceiver<anyhow::Error>,
 }
 
 impl Running {
@@ -88,9 +79,9 @@ impl Running {
     /// the process should end rather than run on without it: [`serve`] shuts down and exits
     /// non-zero. It never returns while every listener serves.
     pub async fn failure(&mut self) -> anyhow::Error {
-        match self.failures.1.recv().await {
+        match self.failures.recv().await {
             Some(error) => error,
-            // The sender lives as long as `self`, so this is not reached.
+            // The sender, in `lifecycle`, lives as long as `self`, so this is not reached.
             None => std::future::pending().await,
         }
     }
@@ -105,8 +96,7 @@ impl Running {
     pub async fn shutdown(self) {
         let Self {
             shutdown_timeout,
-            stop,
-            control,
+            lifecycle: Lifecycle { stop, control, .. },
             listeners,
             worker,
             background,
@@ -215,18 +205,18 @@ pub async fn start(
         settings: Arc::clone(&settings),
     };
     // From here the guards of what is started drop with `running` when a step fails.
+    let (lifecycle, failures) = Lifecycle::new();
     let mut running = Running {
         api_addr: None,
         worker_addr: None,
         shutdown_timeout: settings.server.shutdown_timeout,
-        stop: CancellationToken::new(),
-        control: Control::new(),
+        lifecycle,
         listeners: Vec::new(),
         worker: None,
         background: Vec::new(),
         changes: None,
         pool,
-        failures: unbounded_channel(),
+        failures,
     };
     if role.runs_api() {
         start_api(&mut running, &parts).await?;
@@ -284,31 +274,23 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         AuthMode::ApiKey => None,
     };
 
-    let authenticator = Authenticator::start(ctx.clone(), Arc::clone(&cache), oidc.clone())
-        .await
-        .context("cannot start authentication")?;
+    let mut api_parts = ApiParts::start(
+        Arc::clone(settings),
+        parts.environment,
+        ctx,
+        Arc::clone(&cache),
+        oidc,
+    )
+    .await
+    .context("cannot start authentication")?;
     let changes = UserChanges::listen(&parts.pool)
         .await
         .context("cannot listen to user changes")?;
     let changes = spawn_listener(changes, cache);
-    let watch = changes.watch();
+    api_parts.listener = Some(changes.watch());
     running.changes = Some(changes);
 
-    let (verifier, discovery) = oidc.unzip();
-    let api = axon_api::router(ApiParts {
-        settings: Arc::clone(settings),
-        environment: parts.environment,
-        pool: parts.pool.clone(),
-        authenticator: Arc::new(authenticator),
-        users: Users::new(ctx.clone()),
-        teams: Teams::new(ctx.clone()),
-        tokens: Tokens::new(ctx),
-        verifier,
-        discovery,
-        listener: Some(watch),
-        ready_ttl: axon_api::READY_TTL,
-    })
-    .context("cannot build the API router")?;
+    let api = axon_api::router(api_parts).context("cannot build the API router")?;
     running
         .background
         .push(Task::spawn(prune_limiters(api.limiters)));
@@ -318,9 +300,7 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         api.router,
         settings.server.api_bind,
         parts.tls.clone(),
-        &running.control,
-        &running.stop,
-        &running.failures.0,
+        &running.lifecycle,
     )?;
     running.api_addr = Some(listener.addr);
     running.listeners.push(listener);
@@ -348,9 +328,7 @@ async fn start_worker(
         axon_api::worker_router(parts.pool.clone(), axon_api::READY_TTL),
         settings.server.worker_bind,
         parts.tls.clone(),
-        &running.control,
-        &running.stop,
-        &running.failures.0,
+        &running.lifecycle,
     )?;
     running.worker_addr = Some(listener.addr);
     running.listeners.push(listener);
@@ -360,7 +338,7 @@ async fn start_worker(
         .register()
         .await
         .context("cannot register the periodic tasks")?;
-    running.worker = Some(worker.spawn(running.stop.clone()));
+    running.worker = Some(worker.spawn(running.lifecycle.stop.clone()));
     Ok(())
 }
 
@@ -497,12 +475,12 @@ mod tests {
 
     /// A `Running` with nothing started and a pool that never connects.
     fn idle() -> Running {
+        let (lifecycle, failures) = Lifecycle::new();
         Running {
             api_addr: None,
             worker_addr: None,
             shutdown_timeout: Duration::from_secs(1),
-            stop: CancellationToken::new(),
-            control: Control::new(),
+            lifecycle,
             listeners: Vec::new(),
             worker: None,
             background: Vec::new(),
@@ -510,7 +488,7 @@ mod tests {
             pool: PgPoolOptions::new()
                 .connect_lazy("postgres://nobody:none@127.0.0.1:1/none")
                 .unwrap(),
-            failures: unbounded_channel(),
+            failures,
         }
     }
 
@@ -525,9 +503,7 @@ mod tests {
             Router::new().route("/", get(|| async { "ok" })),
             bind,
             None,
-            &running.control,
-            &running.stop,
-            &running.failures.0,
+            &running.lifecycle,
         )
         .unwrap();
         running.listeners.push(listener);
@@ -537,7 +513,7 @@ mod tests {
         assert!(early.is_err(), "a serving listener was reported");
 
         // The listener's task ends without the shutdown having been asked for.
-        running.control.shutdown();
+        running.lifecycle.control.shutdown();
         let error = tokio::time::timeout(Duration::from_secs(5), running.failure())
             .await
             .unwrap();

@@ -12,30 +12,12 @@ use rustls::ServerConfig;
 use rustls::crypto::aws_lc_rs;
 use rustls_pki_types::pem::PemObject as _;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::{JoinError, JoinHandle};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 use tracing::error;
 
-/// A spawned task that is aborted when this is dropped, so that a boot that fails halfway, or a
-/// shutdown that gives up, leaves nothing running.
-pub(crate) struct Task<T>(pub(crate) JoinHandle<T>);
-
-impl<T> Task<T> {
-    pub(crate) fn spawn<F>(future: F) -> Self
-    where
-        F: Future<Output = T> + Send + 'static,
-        T: Send + 'static,
-    {
-        Self(tokio::spawn(future))
-    }
-}
-
-impl<T> Drop for Task<T> {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
+use crate::task::Task;
 
 /// The `rustls` configuration of `server.tls`: the `aws-lc-rs` provider (no process-wide one is
 /// installed), TLS 1.2 and 1.3, ALPN `h2` and `http/1.1`.
@@ -82,6 +64,30 @@ pub(crate) fn tls_config(tls: &TlsSettings) -> anyhow::Result<RustlsConfig> {
 /// Where a listener reports that it ended before the shutdown, so that the process can end instead
 /// of running on without it.
 pub(crate) type Failures = UnboundedSender<anyhow::Error>;
+
+/// What every listener of one server shares: how it is told to stop, and where it reports an end
+/// that nobody asked for.
+pub(crate) struct Lifecycle {
+    /// Canceled when the shutdown begins. It also stops the worker loops from claiming.
+    pub(crate) stop: CancellationToken,
+    /// Stops the HTTP listeners.
+    pub(crate) control: Control,
+    /// Where a listener reports that it ended while `stop` was not canceled.
+    pub(crate) failures: Failures,
+}
+
+impl Lifecycle {
+    /// A lifecycle that nothing has stopped, and the receiver of its failures.
+    pub(crate) fn new() -> (Self, UnboundedReceiver<anyhow::Error>) {
+        let (failures, heard) = unbounded_channel();
+        let lifecycle = Self {
+            stop: CancellationToken::new(),
+            control: Control::new(),
+            failures,
+        };
+        (lifecycle, heard)
+    }
+}
 
 /// What a listener's task does when `serve` has ended, however it did: while `stop` is not
 /// canceled, nothing asked the listener to end, so that is a failure whether it returned an error
@@ -135,9 +141,9 @@ pub(crate) struct Listener {
 impl Listener {
     /// Binds `bind` at once, so that a port in use fails the boot, and serves `router` on it from a
     /// task: with TLS when `tls` is given. Every connection carries its peer address
-    /// (`ConnectInfo<SocketAddr>`), which the client IP and the rate limits read. `control` stops
-    /// this listener with the others that share it. A listener that ends while `stop` is not
-    /// canceled, whatever the cause, reports it to `failures`.
+    /// (`ConnectInfo<SocketAddr>`), which the client IP and the rate limits read. The `control` of
+    /// `lifecycle` stops this listener with the others that share it. A listener that ends while
+    /// its `stop` is not canceled, whatever the cause, reports it to its `failures`.
     ///
     /// # Errors
     ///
@@ -147,10 +153,13 @@ impl Listener {
         router: Router,
         bind: SocketAddr,
         tls: Option<RustlsConfig>,
-        control: &Control,
-        stop: &CancellationToken,
-        failures: &Failures,
+        lifecycle: &Lifecycle,
     ) -> anyhow::Result<Self> {
+        let Lifecycle {
+            stop,
+            control,
+            failures,
+        } = lifecycle;
         let socket = TcpListener::bind(bind)
             .with_context(|| format!("cannot listen on {bind} for the {name}"))?;
         let addr = socket
@@ -180,6 +189,7 @@ mod tests {
 
     use axum::routing::get;
     use tokio::sync::mpsc::unbounded_channel;
+    use tokio::task::JoinHandle;
 
     use super::*;
 
@@ -238,23 +248,12 @@ mod tests {
     /// A real listener that stops without the shutdown, which stands for the task ending on its own.
     #[tokio::test]
     async fn a_real_listener_that_ends_early_is_reported_and_one_that_is_stopped_is_not() {
-        let (failures, mut heard) = unbounded_channel();
-        let stop = CancellationToken::new();
-        let control = Control::new();
+        let (lifecycle, mut heard) = Lifecycle::new();
         let router = Router::new().route("/", get(|| async { "ok" }));
         let bind = SocketAddr::from(([127, 0, 0, 1], 0));
 
-        let listener = Listener::serve(
-            "API",
-            router.clone(),
-            bind,
-            None,
-            &control,
-            &stop,
-            &failures,
-        )
-        .unwrap();
-        control.shutdown();
+        let listener = Listener::serve("API", router.clone(), bind, None, &lifecycle).unwrap();
+        lifecycle.control.shutdown();
         let error = tokio::time::timeout(Duration::from_secs(5), heard.recv())
             .await
             .unwrap()
@@ -266,11 +265,13 @@ mod tests {
         drop(listener);
 
         // The same stop, after the shutdown was asked for: nothing is reported.
-        let control = Control::new();
-        let listener =
-            Listener::serve("API", router, bind, None, &control, &stop, &failures).unwrap();
-        stop.cancel();
-        control.shutdown();
+        let lifecycle = Lifecycle {
+            control: Control::new(),
+            ..lifecycle
+        };
+        let listener = Listener::serve("API", router, bind, None, &lifecycle).unwrap();
+        lifecycle.stop.cancel();
+        lifecycle.control.shutdown();
         let mut task = listener.task;
         tokio::time::timeout(Duration::from_secs(5), &mut task.0)
             .await

@@ -1,8 +1,6 @@
 //! Sending requests to local mock servers.
 
-use std::io;
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -10,7 +8,9 @@ use tokio::net::TcpListener as AsyncTcpListener;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::testkit::{mock_server, test_client, test_options};
+use crate::testkit::{
+    bridge_log_records, capture_logs, capture_logs_at, mock_server, test_client, test_options,
+};
 use crate::{
     Body, ErrorClass, HttpClient, HttpError, Method, Response, RetryPolicy, StatusCode, Url,
     error_for_status, read_bytes, read_json, read_text, redact_url,
@@ -345,74 +345,10 @@ async fn a_connection_closed_without_a_response_is_a_transient_request_error() {
     assert_names_only_the_redacted_url(&error);
 }
 
-/// What the subscriber of `capture_logs` writes.
-#[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Logs {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buffer);
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// The log output of this thread until it is dropped.
-struct Capture {
-    logs: Logs,
-    _guard: tracing::subscriber::DefaultGuard,
-}
-
-impl Capture {
-    fn output(&self) -> String {
-        String::from_utf8(self.logs.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-/// Everything this thread logs, through `tracing` or `log`.
-fn capture_logs() -> Capture {
-    capture_logs_at(tracing::Level::TRACE)
-}
-
-/// A dispatcher that is registered for the life of the process, and never enabled.
-///
-/// While only one dispatcher is registered, `tracing` works out the interest of a callsite that a
-/// thread reaches for the first time from that thread's own subscriber alone. A test thread
-/// without a subscriber would then cache `never` for a span or an event that another thread's
-/// capture wants. With this one registered next to the capture's own there are always two.
-static ALWAYS_REGISTERED: OnceLock<tracing::Dispatch> = OnceLock::new();
-
-// `set_default` covers this thread only, which the current-thread runtime runs everything on.
-fn capture_logs_at(level: tracing::Level) -> Capture {
-    // Hands the records of `log`, which `reqwest` writes, to the subscriber of the thread. The mock
-    // server logs whole requests, which would fail a test for what the client did not write. The
-    // first test to get here installs the bridge, so the others get an error.
-    let _ = tracing_log::LogTracer::builder()
-        .ignore_crate("wiremock")
-        .init();
-    ALWAYS_REGISTERED
-        .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
-    let logs = Logs::default();
-    let writer = logs.clone();
-    // No colors: the `ansi` feature of `tracing-subscriber`, which `axon-server` enables, turns them
-    // on by default in any build that has both, and escape codes split the text the tests look for.
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(level)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    Capture {
-        logs,
-        _guard: tracing::subscriber::set_default(subscriber),
-    }
-}
-
 #[tokio::test]
 async fn credentials_never_reach_the_logs() {
-    let capture = capture_logs();
+    bridge_log_records();
+    let (logs, _guard) = capture_logs();
     let (server, client) = mock_server().await.unwrap();
     mount(&server, "/", ResponseTemplate::new(200)).await;
 
@@ -422,7 +358,7 @@ async fn credentials_never_reach_the_logs() {
         .header("x-api-key", "SENTINEL-B");
     client.send(request).await.unwrap();
 
-    let output = capture.output();
+    let output = logs.text();
     assert!(output.contains("http.request"), "{output}");
     // A record of `log`.
     assert!(output.contains("reqwest::connect"), "{output}");
@@ -435,7 +371,8 @@ async fn credentials_never_reach_the_logs() {
 
 #[tokio::test]
 async fn retries_a_transient_status_then_succeeds() {
-    let capture = capture_logs();
+    bridge_log_records();
+    let (logs, _guard) = capture_logs();
     let (server, client) = mock_server().await.unwrap();
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(503))
@@ -453,7 +390,7 @@ async fn retries_a_transient_status_then_succeeds() {
     for request in &requests {
         assert_eq!(&request.headers["x-request-id"], id);
     }
-    let output = capture.output();
+    let output = logs.text();
     let retries: Vec<_> = output
         .lines()
         .filter(|line| line.contains("WARN") && line.contains("retrying"))
@@ -535,14 +472,15 @@ async fn retry_gives_up_when_retry_after_exceeds_max_delay() {
 #[tokio::test]
 async fn retries_connection_errors_then_reports_them() {
     // The request's span is a `debug` one, so the warnings carry what identifies the request.
-    let capture = capture_logs_at(tracing::Level::INFO);
+    bridge_log_records();
+    let (logs, _guard) = capture_logs_at(tracing::Level::INFO);
     let (client, mut url) = refused();
     url.set_query(Some("token=SENTINEL"));
 
     let error = get_with_retry(&client, url.clone()).await.unwrap_err();
 
     assert!(matches!(error, HttpError::Connect { .. }), "{error:?}");
-    let output = capture.output();
+    let output = logs.text();
     let retries: Vec<_> = output
         .lines()
         .filter(|line| line.contains("WARN") && line.contains("retrying"))
@@ -559,7 +497,8 @@ async fn retries_connection_errors_then_reports_them() {
 
 #[tokio::test]
 async fn a_retry_warning_names_the_request_when_its_span_is_filtered_out() {
-    let capture = capture_logs_at(tracing::Level::INFO);
+    bridge_log_records();
+    let (logs, _guard) = capture_logs_at(tracing::Level::INFO);
     let (server, client) = mock_server().await.unwrap();
     mount(&server, "/", ResponseTemplate::new(503)).await;
 
@@ -570,7 +509,7 @@ async fn a_retry_warning_names_the_request_when_its_span_is_filtered_out() {
     let requests = server.received_requests().await.unwrap();
     let id = requests[0].headers["x-request-id"].to_str().unwrap();
     let named = format!("url={}/?token=[REDACTED] request_id={id}", server.uri());
-    let output = capture.output();
+    let output = logs.text();
     assert!(!output.contains("http.request"), "{output}");
     assert_eq!(output.matches(&named).count(), 2, "{output}");
     assert!(!output.contains("SENTINEL"), "{output}");

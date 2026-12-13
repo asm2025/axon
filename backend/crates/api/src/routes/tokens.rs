@@ -11,6 +11,7 @@ use crate::auth::ActiveUser;
 use crate::convert::token;
 use crate::error::ApiError;
 use crate::input::{ApiJson, ApiPath};
+use crate::routes::problems;
 use crate::state::ApiState;
 
 /// The tokens of the user that are not revoked, the newest first, without their secrets.
@@ -21,30 +22,15 @@ use crate::state::ApiState;
     security(("oidc" = []), ("bearer" = [])),
     responses(
         (status = 200, description = "The live tokens.", body = Vec<Token>),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, or the credential is a gateway token.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn list_tokens(
@@ -64,18 +50,8 @@ pub(crate) async fn list_tokens(
     request_body = CreateTokenRequest,
     responses(
         (status = 201, description = "The token and its secret, which is shown once.", body = CreatedToken),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, or the credential is a gateway token.",
@@ -94,36 +70,16 @@ pub(crate) async fn list_tokens(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The name is not valid, or the expiry is not in the future.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn create_token(
@@ -158,12 +114,7 @@ pub(crate) async fn create_token(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, or the credential is a gateway token.",
@@ -176,18 +127,8 @@ pub(crate) async fn create_token(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn revoke_token(

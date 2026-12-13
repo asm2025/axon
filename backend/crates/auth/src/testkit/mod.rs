@@ -26,7 +26,9 @@ pub use self::jwks::StaticJwks;
 use self::keys::SigningKey;
 /// The HTTP client the tests give an `OidcDiscovery`, so a crate above this one needs no `axon-http`
 /// dependency of its own.
-pub use axon_http::testkit::test_client;
+pub use axon_http::testkit::{
+    LogBuffer, bridge_log_records, capture_logs, capture_logs_at, test_client,
+};
 
 /// The local key of the settings [`auth_settings`] returns.
 pub const LOCAL_KEY: &str = "axk_TestLocalKey0000000000000000000000000000000";

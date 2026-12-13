@@ -1,7 +1,6 @@
 //! The worker: one polling loop for each periodic task. The schedule is the `worker_tasks` table,
 //! which every worker shares, so each interval runs once however many workers there are.
 
-use std::error::Error;
 use std::fmt::{self, Display};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -10,10 +9,11 @@ use std::time::{Duration, Instant};
 use axon_data::DataError;
 use axon_data::worker_tasks::{self, TaskOutcome};
 use sqlx::PgPool;
-use tokio::task::JoinHandle;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+
+use crate::task::Task;
 
 /// What a tick returns: the counts it reports, or why it failed.
 pub type TaskFuture = Pin<Box<dyn Future<Output = anyhow::Result<TaskReport>> + Send>>;
@@ -81,12 +81,12 @@ impl Worker {
             .tasks
             .into_iter()
             .map(|task| {
-                LoopGuard(tokio::spawn(run_loop(
+                Task::spawn(run_loop(
                     self.pool.clone(),
                     task,
                     self.poll_every,
                     stop.clone(),
-                )))
+                ))
             })
             .collect();
         WorkerHandle { loops }
@@ -98,7 +98,8 @@ impl Worker {
 /// that gives up at its deadline leaves nothing behind.
 #[must_use]
 pub struct WorkerHandle {
-    loops: Vec<LoopGuard>,
+    /// Each loop aborts when dropped, which aborts its running tick in turn (see [`tick`]).
+    loops: Vec<Task<()>>,
 }
 
 impl WorkerHandle {
@@ -130,25 +131,6 @@ impl WorkerHandle {
     }
 }
 
-/// Aborts its loop when dropped, which aborts the loop's running tick in turn ([`Tick`]). A loop
-/// that has already ended is not affected.
-struct LoopGuard(JoinHandle<()>);
-
-impl Drop for LoopGuard {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-/// Aborts the tick when dropped, so that aborting its loop does not leave it running alone.
-struct Tick(JoinHandle<anyhow::Result<TaskReport>>);
-
-impl Drop for Tick {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 async fn run_loop(pool: PgPool, task: TaskSpec, poll_every: Duration, stop: CancellationToken) {
     while !stop.is_cancelled() {
         run_if_due(&pool, &task).await;
@@ -166,7 +148,7 @@ async fn run_if_due(pool: &PgPool, task: &TaskSpec) {
         Ok(true) => {}
         Ok(false) => return,
         Err(error) => {
-            warn!(task = task.name, error = %chain(&error), "cannot claim the task");
+            warn!(task = task.name, error = %format!("{error:#}"), "cannot claim the task");
             return;
         }
     }
@@ -177,7 +159,7 @@ async fn run_if_due(pool: &PgPool, task: &TaskSpec) {
     let duration = started.elapsed();
 
     if let Err(error) = finish(pool, task, outcome).await {
-        warn!(task = task.name, error = %chain(&error), "cannot record how the task ended");
+        warn!(task = task.name, error = %format!("{error:#}"), "cannot record how the task ended");
     }
     let outcome = match outcome {
         TaskOutcome::Succeeded => "succeeded",
@@ -192,21 +174,25 @@ async fn run_if_due(pool: &PgPool, task: &TaskSpec) {
     );
 }
 
-async fn claim(pool: &PgPool, task: &TaskSpec) -> Result<bool, DataError> {
+/// A failed claim or finish is an [`anyhow::Error`] so that its log line, like a failed tick's,
+/// prints the whole chain of sources with `{:#}`.
+async fn claim(pool: &PgPool, task: &TaskSpec) -> anyhow::Result<bool> {
     let mut connection = pool.acquire().await?;
     let row = worker_tasks::claim(&mut connection, task.name, task.interval).await?;
     Ok(row.is_some())
 }
 
-async fn finish(pool: &PgPool, task: &TaskSpec, outcome: TaskOutcome) -> Result<(), DataError> {
+async fn finish(pool: &PgPool, task: &TaskSpec, outcome: TaskOutcome) -> anyhow::Result<()> {
     let mut connection = pool.acquire().await?;
-    worker_tasks::finish(&mut connection, task.name, outcome).await
+    worker_tasks::finish(&mut connection, task.name, outcome).await?;
+    Ok(())
 }
 
 /// Runs one tick in a task of its own, so that a panic ends it as a failure and nothing more.
 async fn tick(task: &TaskSpec) -> (TaskOutcome, Vec<(&'static str, u64)>) {
     let run = Arc::clone(&task.run);
-    let mut running = Tick(tokio::spawn(async move { run().await }));
+    // Aborted when dropped, so that aborting the loop does not leave the tick running alone.
+    let mut running = Task::spawn(async move { run().await });
     match (&mut running.0).await {
         Ok(Ok(report)) => (TaskOutcome::Succeeded, report.counts),
         Ok(Err(error)) => {
@@ -241,16 +227,4 @@ impl Display for Counts<'_> {
         }
         Ok(())
     }
-}
-
-/// An error and its sources, on one line.
-fn chain(error: &dyn Error) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    text
 }

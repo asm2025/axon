@@ -4,21 +4,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier};
-use axon_auth::{Authenticator, ListenerWatch, Teams, Tokens, Users};
+use axon_auth::{
+    AuthContext, AuthError, Authenticator, ListenerWatch, PrincipalCache, Teams, Tokens, Users,
+};
 use axon_config::{Environment, Settings};
 use axon_core::wire::ErrorCode;
 use axum::extract::FromRef;
 use sqlx::{Connection as _, PgPool};
 use tokio::sync::Mutex;
 
-use crate::error::ApiError;
+use crate::error::{ApiError, UNAVAILABLE_RETRY};
 use crate::layers::RateLimiters;
 
 /// How long a database that does not answer a ping may take before the service is not ready.
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// What a client waits before it asks `/ready` again.
-const NOT_READY_RETRY: Duration = Duration::from_secs(5);
 
 /// How long an answer of `/ready`, ready or not, is kept: the probes are not rate limited, so this
 /// is what bounds the pool connections they take to one a second.
@@ -42,6 +41,40 @@ pub struct ApiParts {
     /// How long an answer of `/ready` is kept ([`READY_TTL`]; a test that flips the state of the
     /// process between two probes uses zero).
     pub ready_ttl: Duration,
+}
+
+impl ApiParts {
+    /// The parts of an API over one authentication context: starts the authenticator on `cache`
+    /// and `oidc` (the verifier and discovery, `Some` in `oidc` mode), and builds the three
+    /// services on `ctx`. The pool is the context's. No user-change listener is watched and
+    /// `/ready` answers are kept for [`READY_TTL`]; set `listener` and `ready_ttl` to change that.
+    ///
+    /// # Errors
+    ///
+    /// What [`Authenticator::start`] refuses: `oidc` mode without a verifier or an issuer.
+    pub async fn start(
+        settings: Arc<Settings>,
+        environment: Environment,
+        ctx: AuthContext,
+        cache: Arc<PrincipalCache>,
+        oidc: Option<(Arc<OidcVerifier>, Arc<OidcDiscovery>)>,
+    ) -> Result<Self, AuthError> {
+        let authenticator = Authenticator::start(ctx.clone(), cache, oidc.clone()).await?;
+        let (verifier, discovery) = oidc.unzip();
+        Ok(Self {
+            settings,
+            environment,
+            pool: ctx.pool.clone(),
+            authenticator: Arc::new(authenticator),
+            users: Users::new(ctx.clone()),
+            teams: Teams::new(ctx.clone()),
+            tokens: Tokens::new(ctx),
+            verifier,
+            discovery,
+            listener: None,
+            ready_ttl: READY_TTL,
+        })
+    }
 }
 
 /// The state of the API router: the parts, and the rate limiters that authentication asks for the
@@ -144,7 +177,7 @@ impl Readiness {
         if ready {
             Ok(())
         } else {
-            Err(ApiError::new(ErrorCode::ServiceUnavailable).with_retry_after(NOT_READY_RETRY))
+            Err(ApiError::new(ErrorCode::ServiceUnavailable).with_retry_after(UNAVAILABLE_RETRY))
         }
     }
 

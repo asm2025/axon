@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axon_auth::codes::{GATEWAY_TOKEN_PREFIX, has_gateway_shape, hash_secret};
-use axon_auth::testkit::{LOCAL_KEY, TestIssuer, t0};
+use axon_auth::testkit::{LOCAL_KEY, TestIssuer, bridge_log_records, capture_logs, t0};
 use axon_auth::{
     AuthError, MAX_LIVE_TOKENS, Principal, RouteGroup, ServiceError, Tokens, Unauthenticated,
     spawn_listener,
@@ -571,7 +571,8 @@ fn assert_no_secret(output: &str, secrets: &[(&str, String)]) {
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn logs_never_show_credentials(pool: PgPool) {
-    let (_guard, logs) = support::capture_logs();
+    bridge_log_records();
+    let (logs, _guard) = capture_logs();
     let issuer = TestIssuer::start().await.unwrap();
     let mut secrets: Vec<(&str, String)> = Vec::new();
 
@@ -629,7 +630,7 @@ async fn logs_never_show_credentials(pool: PgPool) {
     secrets.push(("local key", LOCAL_KEY.to_owned()));
     secrets.push(("wrong key", wrong));
 
-    let output = logs.contents();
+    let output = logs.text();
     // The capture sees what the code does at `trace` level, and what the HTTP stack and the
     // database layer do: were it deaf, the checks below would pass for nothing.
     for expected in ["authenticate", "sqlx::query", "userinfo", "hyper_util"] {
@@ -638,7 +639,7 @@ async fn logs_never_show_credentials(pool: PgPool) {
     assert_no_secret(&output, &secrets);
     // And the check itself can fail: a logged secret is found.
     tracing::trace!(secret = %secrets[0].1, "a mistake");
-    let mistaken = logs.contents();
+    let mistaken = logs.text();
     assert!(mistaken.contains(&secrets[0].1));
 }
 

@@ -9,7 +9,6 @@
 mod extract;
 mod scope;
 
-use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use axon_auth::{Credential, Principal, RouteGroup};
@@ -57,10 +56,7 @@ pub(crate) async fn authenticate(
     let credential = read_credential(request.headers(), group)
         .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated))?;
     let admitted = request.extensions().get::<ProvisioningAdmitted>().is_some();
-    let client = request
-        .extensions()
-        .get::<ClientIp>()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |client| client.0);
+    let client = ClientIp::of(&request);
     let limiters = state.limiters();
     let gate = move || -> Result<(), Duration> {
         if admitted {

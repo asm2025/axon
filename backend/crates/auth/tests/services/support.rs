@@ -1,7 +1,6 @@
 //! What the service tests share.
 
-use std::io;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use axon_auth::codes::generate_gateway_token;
 use axon_auth::oidc::{JwksSource, OidcDiscovery, OidcVerifier, VerifierConfig};
@@ -23,8 +22,6 @@ use jsonwebtoken::jwk::JwkSet;
 use secrecy::SecretString;
 use sqlx::PgPool;
 use time::OffsetDateTime;
-use tracing::Dispatch;
-use tracing::subscriber::{DefaultGuard, NoSubscriber};
 
 /// The issuer of [`user`]'s rows.
 pub const ISSUER: &str = "https://issuer.test";
@@ -183,60 +180,4 @@ pub async fn last_used(pool: &PgPool, id: GatewayTokenId) -> Option<OffsetDateTi
         .fetch_one(pool)
         .await
         .unwrap()
-}
-
-/// What the subscriber of [`capture_logs`] wrote.
-#[derive(Clone)]
-pub struct LogBuffer(Arc<Captured>);
-
-struct Captured {
-    bytes: Mutex<Vec<u8>>,
-}
-
-impl LogBuffer {
-    pub fn contents(&self) -> String {
-        String::from_utf8_lossy(&self.0.bytes.lock().unwrap()).into_owned()
-    }
-}
-
-impl io::Write for LogBuffer {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.0.bytes.lock().unwrap().extend_from_slice(buffer);
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A dispatcher that is registered for the life of the process, and never enabled.
-///
-/// While only one dispatcher is registered, `tracing` works out the interest of a callsite that a
-/// thread reaches for the first time from that thread's own subscriber alone. A test thread
-/// without a subscriber would then cache `never` for a span or an event that another thread's
-/// capture wants. With this one registered next to the capture's own there are always two.
-static ALWAYS_REGISTERED: OnceLock<Dispatch> = OnceLock::new();
-
-/// Everything this thread logs, at `trace` level, from every target, through `tracing` or `log`,
-/// until the guard is dropped. The tests run on a current-thread runtime, so this is everything
-/// they do.
-pub fn capture_logs() -> (DefaultGuard, LogBuffer) {
-    ALWAYS_REGISTERED.get_or_init(|| Dispatch::new(NoSubscriber::new()));
-    // Hands the records of `log` to the subscriber of the thread. The mock server, which logs whole
-    // requests, is a test double and not what is under test. The first test to get here installs
-    // the bridge, so the others get an error.
-    let _ = tracing_log::LogTracer::builder()
-        .ignore_crate("wiremock")
-        .init();
-    let buffer = LogBuffer(Arc::new(Captured {
-        bytes: Mutex::new(Vec::new()),
-    }));
-    let writer = buffer.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    (tracing::subscriber::set_default(subscriber), buffer)
 }

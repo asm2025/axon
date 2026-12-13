@@ -14,9 +14,11 @@ use axum::routing::get as route;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use axon_auth::testkit::capture_logs;
+
 use crate::support::{
-    Answer, active_user, capture, gateway_token, get, parts, send, settings, start,
-    unreachable_pool, with_headers,
+    Answer, active_user, gateway_token, get, parts, send, settings, start, unreachable_pool,
+    with_headers,
 };
 
 const PROBLEM_JSON: &str = "application/problem+json";
@@ -271,7 +273,7 @@ async fn unauthenticated() -> axon_api::ApiError {
 
 #[tokio::test]
 async fn logs_never_hold_credentials() {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
     // The layers alone, around a stand-in route that answers 401. The real authentication is
     // under the same test in `real_authentication_never_logs_credentials`.
     let app = axon_api::testkit::with_outer_layers(
@@ -334,7 +336,7 @@ type Case<'a> = (&'a str, &'a str, Vec<(&'a str, String)>, u16, &'a str);
 /// the request id do reach the log.
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn real_authentication_never_logs_credentials(pool: PgPool) {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
     let app = start(pool, TestOptions::default()).await;
     let (user, jwt) = active_user(&app, "alice").await;
     let other = app.token("bob", None, false).unwrap();
@@ -445,7 +447,7 @@ async fn boom() -> &'static str {
 
 #[tokio::test]
 async fn a_panic_is_logged_with_the_request_id_and_not_its_payload() {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
     let app = axon_api::testkit::with_outer_layers(Router::new().route("/boom", route(boom)));
     let answer = send(&app, with("GET", "/boom", &[("x-request-id", "id-panic")])).await;
 
@@ -465,10 +467,11 @@ fn probe() {
 }
 
 /// A callsite that a thread without a subscriber reaches first is still logged to a capture on
-/// another thread (see `ALWAYS_REGISTERED` in `support`): run alone, this fails without it.
+/// another thread (see `ALWAYS_REGISTERED` in `axon_http::testkit`): run alone, this fails
+/// without it.
 #[test]
 fn a_capture_hears_a_callsite_that_a_thread_without_a_subscriber_reached_first() {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
 
     std::thread::spawn(probe).join().unwrap();
     probe();

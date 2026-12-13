@@ -2,14 +2,14 @@
 //! local key.
 
 use axon_auth::codes::{INVITE_CODE_PREFIX, generate_invite_code};
-use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings};
+use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings, bridge_log_records, capture_logs};
 use axon_auth::{Credential, Principal, RouteGroup, Teams, Tokens};
 use axon_config::AuthMode;
 use axon_core::{UserRole, UserStatus};
 use secrecy::{ExposeSecret as _, SecretString};
 use sqlx::PgPool;
 
-use crate::support::{self, ISSUER, capture_logs, start_oidc_on};
+use crate::support::{self, ISSUER, start_oidc_on};
 
 /// Fails when `text` holds any of `secrets`, or the part of one after its prefix.
 fn assert_clean(what: &str, text: &str, secrets: &[(&str, &str)]) {
@@ -124,7 +124,8 @@ async fn no_secret_in_audit_rows_or_debug(pool: PgPool) {
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn logs_never_show_invite_codes(pool: PgPool) {
-    let (_guard, logs) = capture_logs();
+    bridge_log_records();
+    let (logs, _guard) = capture_logs();
     let started = support::start_oidc(&pool).await;
     let alice =
         Principal::from(&support::user(&pool, "alice", UserRole::Member, UserStatus::Active).await);
@@ -156,7 +157,7 @@ async fn logs_never_show_invite_codes(pool: PgPool) {
         ("malformed code", malformed.expose_secret().to_owned()),
     ];
 
-    let output = logs.contents();
+    let output = logs.text();
     // The capture sees what the code and the database layer do: were it deaf, the checks below
     // would pass for nothing.
     for expected in ["create_invite", "redeem_invite", "sqlx::query"] {
@@ -169,5 +170,5 @@ async fn logs_never_show_invite_codes(pool: PgPool) {
     }
     // And the check itself can fail: a logged code is found.
     tracing::trace!(code = %secrets[0].1, "a mistake");
-    assert!(logs.contents().contains(&secrets[0].1));
+    assert!(logs.text().contains(&secrets[0].1));
 }

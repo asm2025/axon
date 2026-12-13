@@ -107,40 +107,19 @@ impl Drop for ListenerHandle {
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-    use std::sync::{Arc, Mutex};
-
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Buffer {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
+    use crate::testkit::capture_logs;
 
     /// What `report_end` logs for the end of `task`.
     async fn logged(task: JoinHandle<()>, abort: bool) -> String {
-        let buffer = Buffer::default();
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
         if abort {
             task.abort();
         }
         let result = task.await;
-        tracing::subscriber::with_default(subscriber, || report_end(result));
-        let bytes = buffer.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
+        let (buffer, guard) = capture_logs();
+        report_end(result);
+        drop(guard);
+        buffer.text()
     }
 
     #[tokio::test]

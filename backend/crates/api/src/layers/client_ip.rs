@@ -18,6 +18,20 @@ const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ClientIp(pub IpAddr);
 
+/// The address of a request that does not say where it came from: only an in-process test that
+/// forgot `ConnectInfo`, or a layer placed outside [`resolve_layer`] by mistake.
+const NOWHERE: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+
+impl ClientIp {
+    /// The client address [`resolve_layer`] set on `request`, or `0.0.0.0` when it set none.
+    pub(crate) fn of<B>(request: &axum::http::Request<B>) -> IpAddr {
+        request
+            .extensions()
+            .get::<Self>()
+            .map_or(NOWHERE, |client| client.0)
+    }
+}
+
 /// Where the client is, given the address of the connection and the `X-Forwarded-For` values.
 ///
 /// The peer and every entry are canonicalized first, so an IPv4 proxy seen through a dual-stack
@@ -72,7 +86,7 @@ pub(crate) async fn resolve_layer(
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |info| info.0.ip());
+        .map_or(NOWHERE, |info| info.0.ip());
     // A value that is not text cannot be an address; it reads as an entry that does not parse.
     let values: Vec<&str> = request
         .headers()

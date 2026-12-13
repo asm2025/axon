@@ -60,6 +60,7 @@ mod healthcheck;
 mod listen;
 mod logging;
 mod role;
+mod task;
 pub mod worker;
 
 use std::collections::BTreeMap;

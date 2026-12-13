@@ -13,6 +13,7 @@ use crate::auth::RequireAdmin;
 use crate::convert::{audit_event, audit_filter, known, membership, user, user_filter};
 use crate::error::ApiError;
 use crate::input::{ApiJson, ApiPath, ApiQuery, pagination};
+use crate::routes::problems;
 use crate::state::ApiState;
 
 /// One page of the users, filtered by status and by text in the name or the email.
@@ -30,12 +31,7 @@ use crate::state::ApiState;
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The caller is not an active admin, or the credential is a gateway token.",
@@ -48,18 +44,8 @@ use crate::state::ApiState;
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn list_users(
@@ -93,12 +79,7 @@ pub(crate) async fn list_users(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The caller is not an active admin, or the credential is a gateway token.",
@@ -111,18 +92,8 @@ pub(crate) async fn list_users(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn get_user(
@@ -153,12 +124,7 @@ pub(crate) async fn get_user(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The caller is not an active admin, or the credential is a gateway token.",
@@ -177,36 +143,16 @@ pub(crate) async fn get_user(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The patch changes nothing, holds a value this server does not know, or asks for a change that is not allowed.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn update_user(
@@ -238,12 +184,7 @@ pub(crate) async fn update_user(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The caller is not an active admin, or the credential is a gateway token.",
@@ -258,7 +199,7 @@ pub(crate) async fn update_user(
         ),
         (
             status = 409,
-            description = "The user is the last admin (`last_admin`) or the only owner of a team (`sole_team_owner`, with the teams).",
+            description = "The user is the last admin (`last_admin`) or the only owner of a team (`sole_team_owner`, with the `teams`).",
             body = Problem,
             content_type = "application/problem+json"
         ),
@@ -268,18 +209,8 @@ pub(crate) async fn update_user(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn delete_user(
@@ -306,12 +237,7 @@ pub(crate) async fn delete_user(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The caller is not an active admin, or the credential is a gateway token.",
@@ -324,18 +250,8 @@ pub(crate) async fn delete_user(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn audit_log(

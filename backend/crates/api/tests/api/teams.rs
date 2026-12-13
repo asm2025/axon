@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::Duration;
 
-use crate::support::{active_user, call_as, capture, limit, row, sign_in, start};
+use axon_auth::testkit::capture_logs;
+
+use crate::support::{active_user, call_as, limit, row, sign_in, start};
 
 /// Makes a team as `jwt`'s user and returns its id.
 async fn make_team(app: &TestApp, jwt: &str, name: &str) -> String {
@@ -629,7 +631,7 @@ async fn invite_routes_are_limited_like_provisioning(pool: PgPool) {
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn refused_bodies_are_not_echoed(pool: PgPool) {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
     let app = start(pool, TestOptions::default()).await;
     let (_, jwt) = active_user(&app, "alice").await;
     let s4 = "s4-body-secret";

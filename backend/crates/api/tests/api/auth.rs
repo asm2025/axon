@@ -12,9 +12,9 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::support::{
-    active_user, capture, context, gateway_token, limit, row, start, with_headers,
-};
+use axon_auth::testkit::capture_logs;
+
+use crate::support::{active_user, context, gateway_token, limit, row, start, with_headers};
 
 const WWW_AUTHENTICATE: &str = r#"Bearer error="invalid_token""#;
 
@@ -449,7 +449,7 @@ async fn the_personal_scope_is_the_active_users_own(pool: PgPool) {
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_route_that_reads_the_principal_outside_authentication_is_a_500(pool: PgPool) {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
     let app = start(pool, TestOptions::default()).await;
     let (_, token) = active_user(&app, "alice").await;
 

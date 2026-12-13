@@ -10,6 +10,7 @@ pub(crate) mod auth_config;
 pub(crate) mod health;
 pub(crate) mod invites;
 pub(crate) mod me;
+pub(crate) mod problems;
 pub(crate) mod teams;
 pub(crate) mod tokens;
 

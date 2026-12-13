@@ -14,6 +14,7 @@ use crate::auth::Auth;
 use crate::convert::{invite_preview, membership};
 use crate::error::ApiError;
 use crate::input::ApiJson;
+use crate::routes::problems;
 use crate::state::ApiState;
 
 /// The code of a request, as a secret that is dropped with it.
@@ -30,54 +31,24 @@ fn code_of(request: &InviteCodeRequest) -> SecretString {
     request_body = InviteCodeRequest,
     responses(
         (status = 200, description = "The team the code opens.", body = InvitePreview),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is disabled, or the credential is a gateway token.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The body is of the wrong shape, or the code is not valid (`invite_invalid`): malformed, unknown, expired, used, revoked, or limited to another email.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn inspect_invite(
@@ -104,18 +75,8 @@ pub(crate) async fn inspect_invite(
     request_body = InviteCodeRequest,
     responses(
         (status = 200, description = "The team the caller joined, with their role in it.", body = TeamMembership),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is disabled, or the credential is a gateway token.",
@@ -134,36 +95,16 @@ pub(crate) async fn inspect_invite(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The body is of the wrong shape, or the code is not valid (`invite_invalid`): malformed, unknown, expired, used, revoked, or limited to another email.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn redeem_invite(

@@ -31,8 +31,9 @@ const PROVISION_ATTEMPTS: usize = 3;
 /// A credential that names nothing there is.
 const UNKNOWN_TOKEN: AuthError = AuthError::Unauthenticated(Unauthenticated::UnknownToken);
 
-/// Asked before a sign-in provisions a new user: `Ok` lets it, `Err(wait)` refuses it for `wait`.
-type Gate<'a> = &'a (dyn Fn() -> Result<(), Duration> + Send + Sync);
+/// What [`Authenticator::authenticate_gated`] asks before a sign-in provisions a new user: `Ok`
+/// lets it, `Err(wait)` refuses it, and the client is told to retry after `wait`.
+pub type ProvisioningGate<'a> = dyn Fn() -> Result<(), Duration> + Send + Sync + 'a;
 
 /// What a request presents as its bearer: an access token, a gateway token or the local key.
 pub struct Credential(SecretString);
@@ -166,24 +167,25 @@ impl Authenticator {
         self.authenticate_gated(credential, group, &|| Ok(())).await
     }
 
-    /// Like [`Authenticator::authenticate`], and asks `gate` before it provisions a user. The gate
-    /// is called at most once, and only when the subject of a verified access token is neither
-    /// cached nor known to the database, so that a user who is already known is never refused by
-    /// it. It is called before userinfo is asked and before anything is inserted; `Err(wait)` ends
-    /// the sign-in with [`AuthError::RateLimited`], and nobody is provisioned.
+    /// Like [`Authenticator::authenticate`], and asks `provisioning_gate` before it provisions a
+    /// user. The gate is called at most once, and only when the subject of a verified access token
+    /// is neither cached nor known to the database, so that a user who is already known is never
+    /// refused by it. It is called before userinfo is asked and before anything is inserted;
+    /// `Err(wait)` ends the sign-in with [`AuthError::RateLimited`], and nobody is provisioned.
     ///
     /// One path is not gated: a user known to the database who is deleted while the sign-in is in
-    /// flight is provisioned anew by the update step without asking `gate`.
+    /// flight is provisioned anew by the update step without asking the gate.
     ///
     /// # Errors
     ///
-    /// Those of [`Authenticator::authenticate`], and [`AuthError::RateLimited`] when `gate` refuses.
+    /// Those of [`Authenticator::authenticate`], and [`AuthError::RateLimited`] when the gate
+    /// refuses.
     #[instrument(skip_all, fields(group = ?group))]
     pub async fn authenticate_gated(
         &self,
         credential: &Credential,
         group: RouteGroup,
-        gate: &(dyn Fn() -> Result<(), Duration> + Send + Sync),
+        provisioning_gate: &ProvisioningGate<'_>,
     ) -> Result<Principal, AuthError> {
         let secret = credential.0.expose_secret();
         match &self.mode {
@@ -195,7 +197,14 @@ impl Authenticator {
             } => {
                 if !secret.starts_with(GATEWAY_TOKEN_PREFIX) {
                     return self
-                        .with_access_token(issuer, verifier, discovery, credential, group, gate)
+                        .with_access_token(
+                            issuer,
+                            verifier,
+                            discovery,
+                            credential,
+                            group,
+                            provisioning_gate,
+                        )
                         .await;
                 }
                 match group {
@@ -216,7 +225,7 @@ impl Authenticator {
     ) -> Result<Principal, AuthError> {
         if self.is_local_key(secret) {
             let local = self.principal(local_user).await?;
-            return gate(local.ok_or(UNKNOWN_TOKEN)?, group);
+            return account_gate(local.ok_or(UNKNOWN_TOKEN)?, group);
         }
         match group {
             RouteGroup::Api => Err(AuthError::Unauthenticated(Unauthenticated::WrongKey)),
@@ -241,7 +250,7 @@ impl Authenticator {
         discovery: &OidcDiscovery,
         credential: &Credential,
         group: RouteGroup,
-        admit: Gate<'_>,
+        provisioning_gate: &ProvisioningGate<'_>,
     ) -> Result<Principal, AuthError> {
         let token = verifier
             .verify(credential.0.expose_secret())
@@ -253,11 +262,11 @@ impl Authenticator {
         let principal = match self.cache.get_by_subject(issuer, &token.subject) {
             Some(principal) => principal,
             None => {
-                self.load(issuer, discovery, &credential.0, token, admit)
+                self.load(issuer, discovery, &credential.0, token, provisioning_gate)
                     .await?
             }
         };
-        gate(principal, group)
+        account_gate(principal, group)
     }
 
     /// A gateway token, which only the users of the current mode (`mode_issuer`) can hold. Nothing
@@ -282,7 +291,7 @@ impl Authenticator {
             return Err(AuthError::Unauthenticated(Unauthenticated::WrongMode));
         }
         let owner = self.principal(live.user_id).await?;
-        let principal = gate(owner.ok_or(UNKNOWN_TOKEN)?, group)?;
+        let principal = account_gate(owner.ok_or(UNKNOWN_TOKEN)?, group)?;
         // Only a token that was let through counts as used.
         let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
         tokens::touch(&mut conn, live.id, now).await?;
@@ -311,15 +320,15 @@ impl Authenticator {
     }
 
     /// The principal of a verified token that is not cached: the user is provisioned or brought up
-    /// to date, and then cached, whatever its status. `admit` is asked once, only for a subject that
-    /// no user has, and before userinfo is.
+    /// to date, and then cached, whatever its status. `provisioning_gate` is asked once, only for a
+    /// subject that no user has, and before userinfo is.
     async fn load(
         &self,
         issuer: &str,
         discovery: &OidcDiscovery,
         access_token: &SecretString,
         token: VerifiedToken,
-        admit: Gate<'_>,
+        provisioning_gate: &ProvisioningGate<'_>,
     ) -> Result<Principal, AuthError> {
         // Before anything is read: a change committed from here on keeps this load out of the cache.
         let ticket = self.cache.ticket();
@@ -334,7 +343,7 @@ impl Authenticator {
             self.update_known(found, &sign_in).await?
         } else {
             // The gate is charged here even when another request then wins the insert race.
-            admit().map_err(|retry_after| AuthError::RateLimited { retry_after })?;
+            provisioning_gate().map_err(|retry_after| AuthError::RateLimited { retry_after })?;
             let sign_in = self
                 .read_sign_in(issuer, discovery, access_token, token)
                 .await;
@@ -519,7 +528,7 @@ async fn ensure_local_user(ctx: &AuthContext) -> Result<UserId, DataError> {
 }
 
 /// Lets `principal` pass to the routes of `group`, unless its account does not allow it.
-fn gate(principal: Principal, group: RouteGroup) -> Result<Principal, AuthError> {
+fn account_gate(principal: Principal, group: RouteGroup) -> Result<Principal, AuthError> {
     match (principal.status, group) {
         (UserStatus::Disabled, _) => Err(AuthError::AccountDisabled),
         (UserStatus::Pending, RouteGroup::Gateway) => Err(AuthError::AccountPending),

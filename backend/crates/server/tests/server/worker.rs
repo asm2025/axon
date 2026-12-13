@@ -14,7 +14,9 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::support::{capture, is_set_soon, last_outcome, never_ending};
+use axon_auth::testkit::capture_logs;
+
+use crate::support::{is_set_soon, last_outcome, never_ending};
 
 const POLL: Duration = Duration::from_millis(50);
 const INTERVAL: Duration = Duration::from_millis(500);
@@ -184,7 +186,7 @@ async fn shutdown_waits_for_a_running_tick(pool: PgPool) {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failing_claim_keeps_the_loop_alive() {
-    let (log, _guard) = capture();
+    let (log, _guard) = capture_logs();
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(100))
         .connect_lazy("postgres://127.0.0.1:1/none")
@@ -290,10 +292,11 @@ fn probe() {
 }
 
 /// A callsite that a thread without a subscriber reaches first is still logged to a capture on
-/// another thread (see `ALWAYS_REGISTERED` in `support`): run alone, this fails without it.
+/// another thread (see `ALWAYS_REGISTERED` in `axon_http::testkit`): run alone, this fails
+/// without it.
 #[test]
 fn a_capture_hears_a_callsite_that_a_thread_without_a_subscriber_reached_first() {
-    let (buffer, _guard) = capture();
+    let (buffer, _guard) = capture_logs();
 
     std::thread::spawn(probe).join().unwrap();
     probe();

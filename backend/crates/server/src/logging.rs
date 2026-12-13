@@ -76,6 +76,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use axon_http::testkit::{LogBuffer, capture_logs};
+
     use super::*;
 
     #[test]
@@ -85,37 +87,21 @@ mod tests {
         }
     }
 
-    /// The writer of the test below.
-    #[derive(Clone, Default)]
-    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Sink {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     /// The only test of this binary that installs a global subscriber, and the only one that may.
     #[test]
     fn records_of_the_log_crate_reach_the_subscriber() {
-        let sink = Sink::default();
-        let writer = sink.clone();
+        let sink = LogBuffer::default();
         let settings = LogSettings {
             level: "warn".to_owned(),
             format: LogFormat::Json,
         };
-        install(&settings, move || writer.clone()).unwrap();
+        install(&settings, sink.clone()).unwrap();
 
         tracing_log::log::warn!(target: "reqwest::connect", "a record of the log crate");
         tracing_log::log::debug!(target: "reqwest::connect", "below the level");
         tracing::warn!("an event of tracing");
 
-        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let text = sink.text();
         assert!(text.contains("a record of the log crate"), "{text}");
         assert!(text.contains("an event of tracing"), "{text}");
         assert!(!text.contains("below the level"), "{text}");
@@ -139,13 +125,7 @@ mod tests {
     /// was there is put back.
     #[test]
     fn the_hook_logs_the_location_and_never_the_payload() {
-        let sink = Sink::default();
-        let writer = sink.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        let (sink, _guard) = capture_logs();
         let previous = panic::take_hook();
         install_panic_hook();
 
@@ -159,7 +139,7 @@ mod tests {
 
         panic::set_hook(previous);
         assert!(caught.is_err() && formatted.is_err());
-        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let text = sink.text();
         assert!(text.contains("a thread panicked"), "{text}");
         assert!(text.contains("logging.rs:"), "{text}");
         assert!(!text.contains("secret-"), "{text}");

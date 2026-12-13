@@ -136,13 +136,13 @@ async fn empty_roots_with_extra_ca_reach_a_server_it_signed() {
 /// The client of a probe that only speaks plain `http` reads no platform store, so it builds where
 /// there is none, and it reaches a plain `http` server all the same.
 #[tokio::test]
-async fn plain_http_only_reaches_a_plain_http_server() {
+async fn empty_roots_reach_a_plain_http_server() {
     let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("GET"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("ok"))
         .mount(&server)
         .await;
-    let options = HttpOptions::new(RootSource::Native, "axon-test").plain_http_only();
+    let options = HttpOptions::new(RootSource::Empty, "axon-test");
     let client = HttpClient::new(&options).unwrap();
 
     let url = Url::parse(&server.uri()).unwrap();

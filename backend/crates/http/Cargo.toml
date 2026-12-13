@@ -7,8 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# A wiremock server and a client for it, for the tests of the crates above this one.
-testkit = ["dep:wiremock"]
+# A wiremock server and a client for it, and a log capture, for the tests of the crates above this one.
+testkit = ["dep:wiremock", "dep:tracing-log", "dep:tracing-subscriber"]
 
 [dependencies]
 httpdate.workspace = true
@@ -23,6 +23,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
+tracing-log = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
 uuid.workspace = true
 wiremock = { workspace = true, optional = true }
 

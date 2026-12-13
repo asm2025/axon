@@ -16,6 +16,7 @@ use crate::auth::ActiveUser;
 use crate::convert::{invite, known, membership, team, team_detail};
 use crate::error::ApiError;
 use crate::input::{ApiJson, ApiPath};
+use crate::routes::problems;
 use crate::state::ApiState;
 
 /// The teams of the signed-in user, by name, with their role in each.
@@ -26,30 +27,15 @@ use crate::state::ApiState;
     security(("oidc" = []), ("bearer" = [])),
     responses(
         (status = 200, description = "The teams of the user.", body = Vec<TeamMembership>),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, or the credential is a gateway token.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn list_teams(
@@ -69,18 +55,8 @@ pub(crate) async fn list_teams(
     request_body = CreateTeamRequest,
     responses(
         (status = 201, description = "The new team.", body = Team),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, or the credential is a gateway token.",
@@ -93,36 +69,16 @@ pub(crate) async fn list_teams(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The name is not valid.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn create_team(
@@ -153,12 +109,7 @@ pub(crate) async fn create_team(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, or the credential is a gateway token.",
@@ -171,18 +122,8 @@ pub(crate) async fn create_team(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn get_team(
@@ -204,18 +145,8 @@ pub(crate) async fn get_team(
     request_body = RenameTeamRequest,
     responses(
         (status = 200, description = "The team with its new name.", body = Team),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is a member but not an owner of the team (`forbidden`).",
@@ -228,36 +159,16 @@ pub(crate) async fn get_team(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The name is not valid.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn rename_team(
@@ -284,18 +195,8 @@ pub(crate) async fn rename_team(
     request_body = DeleteTeamRequest,
     responses(
         (status = 204, description = "The team is deleted."),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is a member but not an owner of the team (`forbidden`).",
@@ -308,36 +209,16 @@ pub(crate) async fn rename_team(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The confirmation is not the name of the team.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn delete_team(
@@ -369,12 +250,7 @@ pub(crate) async fn delete_team(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is a member but not an owner of the team (`forbidden`).",
@@ -387,18 +263,8 @@ pub(crate) async fn delete_team(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn list_invites(
@@ -420,18 +286,8 @@ pub(crate) async fn list_invites(
     request_body = CreateInviteRequest,
     responses(
         (status = 201, description = "The invite and its code, which is shown once.", body = CreatedInvite),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is a member but not an owner of the team (`forbidden`).",
@@ -444,36 +300,16 @@ pub(crate) async fn list_invites(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The email is not an address.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn create_invite(
@@ -509,12 +345,7 @@ pub(crate) async fn create_invite(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is a member but not an owner of the team (`forbidden`).",
@@ -527,18 +358,8 @@ pub(crate) async fn create_invite(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn revoke_invite(
@@ -564,18 +385,8 @@ pub(crate) async fn revoke_invite(
     request_body = SetMemberRoleRequest,
     responses(
         (status = 204, description = "The member has the role."),
-        (
-            status = 400,
-            description = "The body is not JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::NotJson,
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is a member but not an owner of the team (`forbidden`).",
@@ -594,36 +405,16 @@ pub(crate) async fn revoke_invite(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 413,
-            description = "The body is too large.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 415,
-            description = "The body is not declared as JSON.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::TooLarge,
+        problems::NotDeclaredJson,
         (
             status = 422,
             description = "The role is not known, or a user who awaits approval would become an owner.",
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn set_member_role(
@@ -656,12 +447,7 @@ pub(crate) async fn set_member_role(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 401,
-            description = "The credential is missing or not valid.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
+        problems::Unauthenticated,
         (
             status = 403,
             description = "The account is pending or disabled, the credential is a gateway token, or the caller is not an owner and removes someone else (`forbidden`).",
@@ -680,18 +466,8 @@ pub(crate) async fn set_member_role(
             body = Problem,
             content_type = "application/problem+json"
         ),
-        (
-            status = 429,
-            description = "Too many requests; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 503,
-            description = "The service is unavailable; try again after `Retry-After`.",
-            body = Problem,
-            content_type = "application/problem+json"
-        )
+        problems::RateLimited,
+        problems::Unavailable
     )
 )]
 pub(crate) async fn remove_member(
