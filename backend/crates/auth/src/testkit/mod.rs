@@ -1,6 +1,7 @@
 //! A test identity provider on a `wiremock` server, the tokens it signs, and the settings that
 //! point at it.
 
+mod jwks;
 mod keys;
 
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+pub use self::jwks::StaticJwks;
 use self::keys::SigningKey;
 
 /// The local key of the settings [`auth_settings`] returns.

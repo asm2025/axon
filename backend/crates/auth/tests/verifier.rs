@@ -1,0 +1,674 @@
+//! Discovery, the JWKS cache and the verification of access tokens. No database.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "the helpers of an integration test are test code, outside a `#[test]` function"
+)]
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axon_auth::Unauthenticated;
+use axon_auth::oidc::{
+    BoxFuture, JwksSource, OidcDiscovery, OidcError, OidcVerifier, VerifiedToken, VerifierConfig,
+    VerifyError,
+};
+use axon_auth::testkit::{StaticJwks, TestIssuer, auth_settings, t0};
+use axon_config::{AuthMode, JwtAlgorithm};
+use axon_core::ManualClock;
+use axon_http::testkit::{mock_server, test_client};
+use jsonwebtoken::Algorithm;
+use jsonwebtoken::jwk::{JwkSet, KeyAlgorithm, PublicKeyUse};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use tokio::sync::Semaphore;
+use tokio::task::{JoinHandle, yield_now};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+const DISCOVERY_PATH: &str = "/.well-known/openid-configuration";
+
+/// An issuer, a verifier that has loaded its keys once from `source`, and the verifier's clock.
+struct Setup {
+    issuer: TestIssuer,
+    source: Arc<StaticJwks>,
+    clock: ManualClock,
+    verifier: Arc<OidcVerifier>,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let issuer = TestIssuer::start().await.unwrap();
+        let keys = served_keys(&issuer).await;
+        Self::with(issuer, keys, |_| {}).await
+    }
+
+    /// Loads `keys`, with the test settings for `issuer` as changed by `change`.
+    async fn with(
+        issuer: TestIssuer,
+        keys: JwkSet,
+        change: impl FnOnce(&mut VerifierConfig),
+    ) -> Self {
+        let mut config = config(&issuer.issuer());
+        change(&mut config);
+        let source = Arc::new(StaticJwks::new(keys));
+        let clock = ManualClock::new(t0());
+        let verifier = Arc::new(verifier(config, source.clone(), &clock));
+        verifier.refresh().await.unwrap();
+        Self {
+            issuer,
+            source,
+            clock,
+            verifier,
+        }
+    }
+
+    /// A token of the test issuer that nothing is wrong with.
+    fn good_token(&self) -> String {
+        self.issuer.token("alice").sign().unwrap()
+    }
+
+    async fn refusal(&self, token: &str) -> Unauthenticated {
+        refusal(self.verifier.verify(token).await)
+    }
+}
+
+/// The verifier settings of the test settings for `issuer`.
+fn config(issuer: &str) -> VerifierConfig {
+    let settings = auth_settings(issuer, AuthMode::Oidc).unwrap();
+    VerifierConfig::from_settings(&settings.oidc).unwrap()
+}
+
+fn verifier(
+    config: VerifierConfig,
+    source: Arc<dyn JwksSource>,
+    clock: &ManualClock,
+) -> OidcVerifier {
+    OidcVerifier::new(config, source, Arc::new(clock.clone()))
+}
+
+/// The JWKS `issuer` serves now.
+async fn served_keys(issuer: &TestIssuer) -> JwkSet {
+    OidcDiscovery::new(test_client().unwrap(), &issuer.issuer())
+        .fetch()
+        .await
+        .unwrap()
+}
+
+/// A good token in all but its key id, which no key has.
+fn unknown_kid_token(issuer: &TestIssuer) -> String {
+    let kid = Uuid::now_v7().to_string();
+    issuer.token("alice").kid(Some(&kid)).sign().unwrap()
+}
+
+fn refusal(result: Result<VerifiedToken, VerifyError>) -> Unauthenticated {
+    match result {
+        Err(VerifyError::Rejected(reason)) => reason,
+        other => panic!("not a rejection: {other:?}"),
+    }
+}
+
+/// `token` with the last character of its signature changed. That character of an RS256 or ES256
+/// signature carries two bits, so the replacement must be one of the four that are valid base64.
+fn with_another_signature(token: &str) -> String {
+    let (rest, last) = token.split_at(token.len() - 1);
+    let other = if last == "A" { "Q" } else { "A" };
+    format!("{rest}{other}")
+}
+
+/// Waits, without moving a clock, until `condition` holds.
+async fn until(condition: impl Fn() -> bool) {
+    timeout(Duration::from_secs(5), async {
+        while !condition() {
+            yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn accepts_rs256_and_es256() {
+    let setup = Setup::new().await;
+
+    for builder in [
+        setup.issuer.token("alice"),
+        setup.issuer.token("alice").es256(),
+    ] {
+        let token = builder
+            .claim("email", json!("alice@example.test"))
+            .sign()
+            .unwrap();
+        let verified = setup.verifier.verify(&token).await.unwrap();
+
+        assert_eq!(verified.subject, "alice");
+        assert_eq!(verified.claims["email"], json!("alice@example.test"));
+        assert_eq!(verified.claims["iss"], json!(setup.issuer.issuer()));
+        let printed = format!("{verified:?}");
+        assert!(printed.contains("alice"), "{printed}");
+        assert!(!printed.contains("example.test"), "{printed}");
+    }
+    assert_eq!(setup.source.fetches(), 1);
+}
+
+#[tokio::test]
+async fn refuses_wrong_issuer_audience_and_times() {
+    use Unauthenticated::{
+        Expired, Malformed, MissingSubject, NotYetValid, WrongAudience, WrongIssuer,
+    };
+
+    let setup = Setup::new().await;
+    let token = || setup.issuer.token("alice");
+    let seconds = time::Duration::seconds;
+    let now = (t0() - OffsetDateTime::UNIX_EPOCH).as_seconds_f64();
+
+    for (case, builder, reason) in [
+        (
+            "another iss",
+            token().issuer("https://elsewhere.test"),
+            WrongIssuer,
+        ),
+        (
+            "iss in an array",
+            token().claim("iss", json!([setup.issuer.issuer()])),
+            WrongIssuer,
+        ),
+        ("no iss", token().without("iss"), Malformed),
+        (
+            "another aud",
+            token().audience(json!("other")),
+            WrongAudience,
+        ),
+        (
+            "other auds",
+            token().audience(json!(["other", "another"])),
+            WrongAudience,
+        ),
+        ("an empty aud", token().audience(json!([])), WrongAudience),
+        ("no aud", token().without("aud"), Malformed),
+        ("no exp", token().without("exp"), Malformed),
+        (
+            "expired 61 s ago",
+            token().expires(t0() - seconds(61)),
+            Expired,
+        ),
+        (
+            "expired 60.5 s ago",
+            token().claim("exp", json!(now - 60.5)),
+            Expired,
+        ),
+        (
+            "exp a string",
+            token().claim("exp", json!("later")),
+            Malformed,
+        ),
+        (
+            "nbf 61 s ahead",
+            token().not_before(t0() + seconds(61)),
+            NotYetValid,
+        ),
+        (
+            "nbf a string",
+            token().claim("nbf", json!("soon")),
+            Malformed,
+        ),
+        ("no sub", token().without("sub"), MissingSubject),
+        (
+            "an empty sub",
+            token().claim("sub", json!("")),
+            MissingSubject,
+        ),
+        (
+            "a numeric sub",
+            token().claim("sub", json!(7)),
+            MissingSubject,
+        ),
+    ] {
+        let token = builder.sign().unwrap();
+        assert_eq!(setup.refusal(&token).await, reason, "{case}");
+    }
+
+    for (case, builder) in [
+        (
+            "aud in an array",
+            token().audience(json!(["other", "axon-test"])),
+        ),
+        ("expired 59 s ago", token().expires(t0() - seconds(59))),
+        (
+            "a fractional exp ahead",
+            token().claim("exp", json!(now + 30.5)),
+        ),
+        ("nbf 59 s ahead", token().not_before(t0() + seconds(59))),
+        ("no nbf", token().without("nbf")),
+    ] {
+        let token = builder.sign().unwrap();
+        let result = setup.verifier.verify(&token).await;
+        assert!(result.is_ok(), "{case}: {result:?}");
+    }
+}
+
+#[tokio::test]
+async fn refuses_bad_signatures_and_algorithms() {
+    use Unauthenticated::{AlgorithmNotAllowed, BadSignature, Malformed, MissingKid, UnknownKey};
+
+    let setup = Setup::new().await;
+    let token = || setup.issuer.token("alice");
+
+    for good in [setup.good_token(), token().es256().sign().unwrap()] {
+        let changed = with_another_signature(&good);
+        assert_eq!(setup.refusal(&changed).await, BadSignature);
+    }
+    for garbage in ["", "a.b.c", "not a token"] {
+        assert_eq!(setup.refusal(garbage).await, Malformed, "{garbage:?}");
+    }
+    assert_eq!(
+        setup.refusal(&setup.issuer.unsigned("alice")).await,
+        Malformed
+    );
+    let confused = setup.issuer.hs256_with_public_key("alice").unwrap();
+    assert_eq!(setup.refusal(&confused).await, AlgorithmNotAllowed);
+    let other_signature = token()
+        .es256()
+        .header_alg(Algorithm::RS256)
+        .kid(Some("rsa-1"))
+        .sign()
+        .unwrap();
+    assert_eq!(setup.refusal(&other_signature).await, BadSignature);
+    let no_kid = token().kid(None).sign().unwrap();
+    assert_eq!(setup.refusal(&no_kid).await, MissingKid);
+
+    // The EC key's own `alg` does not fit a header that says RS256.
+    let names_the_ec_key = token().kid(Some("ec-1")).sign().unwrap();
+    assert_eq!(setup.refusal(&names_the_ec_key).await, AlgorithmNotAllowed);
+
+    // Without an `alg` on the key, its family still does not fit.
+    let mut keys = served_keys(&setup.issuer).await;
+    for jwk in &mut keys.keys {
+        jwk.common.key_algorithm = None;
+    }
+    setup.source.set(keys);
+    setup.verifier.refresh().await.unwrap();
+    assert_eq!(setup.refusal(&names_the_ec_key).await, AlgorithmNotAllowed);
+    let names_the_rsa_key = token().es256().kid(Some("rsa-1")).sign().unwrap();
+    assert_eq!(setup.refusal(&names_the_rsa_key).await, AlgorithmNotAllowed);
+    assert!(setup.verifier.verify(&setup.good_token()).await.is_ok());
+
+    // A key for something else than a signature verifies nothing.
+    let mut keys = served_keys(&setup.issuer).await;
+    keys.keys[0].common.key_algorithm = Some(KeyAlgorithm::RSA_OAEP);
+    keys.keys[1].common.public_key_use = Some(PublicKeyUse::Encryption);
+    setup.source.set(keys);
+    setup.verifier.refresh().await.unwrap();
+    assert_eq!(
+        setup.refusal(&setup.good_token()).await,
+        AlgorithmNotAllowed
+    );
+    let encryption_key = token().es256().sign().unwrap();
+    assert_eq!(setup.refusal(&encryption_key).await, UnknownKey);
+
+    let keys = served_keys(&setup.issuer).await;
+    let es256_only = Setup::with(setup.issuer, keys, |config| {
+        config.algorithms = vec![JwtAlgorithm::Es256];
+    })
+    .await;
+    let rs256 = es256_only.good_token();
+    assert_eq!(es256_only.refusal(&rs256).await, AlgorithmNotAllowed);
+}
+
+#[tokio::test]
+async fn not_ready_until_loaded() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let source = Arc::new(StaticJwks::new(served_keys(&issuer).await));
+    let clock = ManualClock::new(t0());
+    let verifier = verifier(config(&issuer.issuer()), source.clone(), &clock);
+    let token = issuer.token("alice").sign().unwrap();
+
+    assert!(!verifier.is_ready());
+    assert_eq!(
+        verifier.verify(&token).await.unwrap_err(),
+        VerifyError::NotLoaded
+    );
+    // Loading is `refresh`'s work, not a request's.
+    assert_eq!(source.fetches(), 0);
+
+    verifier.refresh().await.unwrap();
+
+    assert!(verifier.is_ready());
+    assert!(verifier.verify(&token).await.is_ok());
+}
+
+#[tokio::test]
+async fn unknown_kids_refetch_at_most_once_a_minute() {
+    let setup = Setup::new().await;
+    assert_eq!(setup.source.fetches(), 1);
+
+    for (at, fetches) in [(30, 1), (61, 2), (90, 2)] {
+        setup.clock.set(t0() + time::Duration::seconds(at));
+        for _ in 0..20 {
+            let token = unknown_kid_token(&setup.issuer);
+            assert_eq!(setup.refusal(&token).await, Unauthenticated::UnknownKey);
+        }
+        assert_eq!(setup.source.fetches(), fetches, "at t0 + {at} s");
+    }
+}
+
+#[tokio::test]
+async fn failed_refetches_are_limited_too() {
+    let setup = Setup::new().await;
+    setup.source.fail_from_now();
+    let good = setup.good_token();
+
+    for (at, fetches) in [(61, 2), (90, 2), (120, 2), (121, 3)] {
+        setup.clock.set(t0() + time::Duration::seconds(at));
+        for _ in 0..20 {
+            let token = unknown_kid_token(&setup.issuer);
+            assert_eq!(setup.refusal(&token).await, Unauthenticated::UnknownKey);
+        }
+        assert_eq!(setup.source.fetches(), fetches, "at t0 + {at} s");
+        assert!(setup.verifier.verify(&good).await.is_ok());
+        assert!(setup.verifier.is_ready());
+    }
+}
+
+#[tokio::test]
+async fn a_hanging_refetch_does_not_hold_up_unknown_kids() {
+    let setup = Setup::new().await;
+    setup.source.hang_from_now();
+    setup.clock.set(t0() + time::Duration::seconds(61));
+
+    let first = unknown_kid_token(&setup.issuer);
+    let verifier = Arc::clone(&setup.verifier);
+    let hanging = tokio::spawn(async move { verifier.verify(&first).await });
+    until(|| setup.source.fetches() == 2).await;
+
+    let within = Duration::from_secs(1);
+    for _ in 0..3 {
+        let token = unknown_kid_token(&setup.issuer);
+        let refused = timeout(within, setup.refusal(&token)).await.unwrap();
+        assert_eq!(refused, Unauthenticated::UnknownKey);
+    }
+    let good = setup.good_token();
+    let accepted = timeout(within, setup.verifier.verify(&good)).await.unwrap();
+    assert!(accepted.is_ok(), "{accepted:?}");
+    assert_eq!(setup.source.fetches(), 2);
+    assert!(!hanging.is_finished());
+    hanging.abort();
+}
+
+/// Serves `keys`, but holds each fetch until the test lets one through.
+struct GatedJwks {
+    keys: Mutex<JwkSet>,
+    gate: Semaphore,
+    fetches: AtomicUsize,
+}
+
+impl JwksSource for GatedJwks {
+    fn fetch(&self) -> BoxFuture<'_, Result<JwkSet, OidcError>> {
+        Box::pin(async move {
+            self.fetches.fetch_add(1, Ordering::SeqCst);
+            self.gate.acquire().await.unwrap().forget();
+            Ok(self.keys.lock().unwrap().clone())
+        })
+    }
+}
+
+#[tokio::test]
+async fn requests_waiting_for_a_refetch_do_not_fetch_again() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let source = Arc::new(GatedJwks {
+        keys: Mutex::new(served_keys(&issuer).await),
+        gate: Semaphore::new(1),
+        fetches: AtomicUsize::new(0),
+    });
+    let clock = ManualClock::new(t0());
+    let verifier = Arc::new(verifier(config(&issuer.issuer()), source.clone(), &clock));
+    verifier.refresh().await.unwrap();
+    let spawn = |token: String| -> JoinHandle<Result<VerifiedToken, VerifyError>> {
+        let verifier = Arc::clone(&verifier);
+        tokio::spawn(async move { verifier.verify(&token).await })
+    };
+
+    clock.advance(time::Duration::seconds(61));
+    let fetching = spawn(unknown_kid_token(&issuer));
+    until(|| source.fetches.load(Ordering::SeqCst) == 2).await;
+    // That fetch is slow: a minute later, further requests queue behind it.
+    clock.advance(time::Duration::seconds(61));
+    issuer.rotate_keys().unwrap();
+    let still_unknown = spawn(unknown_kid_token(&issuer));
+    let rotated = spawn(issuer.token("alice").sign().unwrap());
+    let late = spawn(unknown_kid_token(&issuer));
+    for _ in 0..10 {
+        yield_now().await;
+    }
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 2);
+    *source.keys.lock().unwrap() = served_keys(&issuer).await;
+    source.gate.add_permits(10);
+
+    let answer = |handle| async move { timeout(Duration::from_secs(5), handle).await.unwrap() };
+    let unknown = Unauthenticated::UnknownKey;
+    assert_eq!(refusal(answer(fetching).await.unwrap()), unknown);
+    // The first in line finds the fetch before it a minute old, and fetches once more.
+    assert_eq!(refusal(answer(still_unknown).await.unwrap()), unknown);
+    // The others find the key that fetch brought, or its attempt too young to repeat.
+    assert_eq!(answer(rotated).await.unwrap().unwrap().subject, "alice");
+    assert_eq!(refusal(answer(late).await.unwrap()), unknown);
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn key_rotation_is_picked_up() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let discovery = Arc::new(OidcDiscovery::new(test_client().unwrap(), &issuer.issuer()));
+    let clock = ManualClock::new(t0());
+    let verifier = verifier(config(&issuer.issuer()), discovery, &clock);
+    verifier.refresh().await.unwrap();
+    let old = issuer.token("alice").sign().unwrap();
+    assert!(verifier.verify(&old).await.is_ok());
+
+    issuer.rotate_keys().unwrap();
+    let new = issuer.token("alice").sign().unwrap();
+    let fetched = issuer.jwks_requests();
+    assert_eq!(
+        refusal(verifier.verify(&new).await),
+        Unauthenticated::UnknownKey
+    );
+    assert_eq!(issuer.jwks_requests(), fetched);
+
+    clock.advance(time::Duration::seconds(61));
+
+    assert_eq!(verifier.verify(&new).await.unwrap().subject, "alice");
+    assert_eq!(
+        refusal(verifier.verify(&old).await),
+        Unauthenticated::UnknownKey
+    );
+    assert_eq!(issuer.jwks_requests(), fetched + 1);
+}
+
+#[tokio::test]
+async fn a_host_only_issuer_matches_with_or_without_slash() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let keys = served_keys(&issuer).await;
+    let settings = auth_settings("https://idp.test", AuthMode::Oidc).unwrap();
+    assert_eq!(
+        settings.oidc.issuer.as_ref().unwrap().as_str(),
+        "https://idp.test/"
+    );
+    let config = VerifierConfig::from_settings(&settings.oidc).unwrap();
+    assert_eq!(config.issuer, "https://idp.test");
+    let clock = ManualClock::new(t0());
+    let verifier = verifier(config, Arc::new(StaticJwks::new(keys)), &clock);
+    verifier.refresh().await.unwrap();
+    let token = |iss: &str| issuer.token("alice").issuer(iss).sign().unwrap();
+
+    for iss in ["https://idp.test", "https://idp.test/"] {
+        let result = verifier.verify(&token(iss)).await;
+        assert!(result.is_ok(), "{iss}: {result:?}");
+    }
+    for iss in [
+        "https://idp.test/other",
+        "https://idp.test//",
+        "https://idp.test.evil",
+        "http://idp.test",
+    ] {
+        let result = verifier.verify(&token(iss)).await;
+        assert_eq!(refusal(result), Unauthenticated::WrongIssuer, "{iss}");
+    }
+
+    let mut without_issuer = settings.oidc.clone();
+    without_issuer.issuer = None;
+    assert!(VerifierConfig::from_settings(&without_issuer).is_none());
+}
+
+#[tokio::test]
+async fn discovery_refuses_another_issuer() {
+    let (server, client) = mock_server().await.unwrap();
+    Mock::given(method("GET"))
+        .and(path(DISCOVERY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issuer": "https://elsewhere.test",
+            "jwks_uri": format!("{}/jwks", server.uri()),
+        })))
+        .mount(&server)
+        .await;
+    let discovery = OidcDiscovery::new(client, &server.uri());
+
+    assert!(matches!(
+        discovery.document().await,
+        Err(OidcError::IssuerMismatch)
+    ));
+    assert!(matches!(
+        discovery.fetch().await,
+        Err(OidcError::IssuerMismatch)
+    ));
+    // Its keys are never asked for.
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.url.path() == DISCOVERY_PATH));
+}
+
+#[tokio::test]
+async fn discovery_is_read_once_after_it_succeeds() {
+    let (server, client) = mock_server().await.unwrap();
+    let failing = |status| {
+        Mock::given(method("GET"))
+            .and(path(DISCOVERY_PATH))
+            .respond_with(ResponseTemplate::new(status).set_body_string("<html>"))
+            .up_to_n_times(1)
+    };
+    failing(503).mount(&server).await;
+    failing(200).mount(&server).await;
+    // The document spells the issuer with the slash the configured one lacks, or the reverse.
+    Mock::given(method("GET"))
+        .and(path(DISCOVERY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issuer": server.uri(),
+            "jwks_uri": format!("{}/jwks", server.uri()),
+            "something_else": true,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let discovery = OidcDiscovery::new(client, &format!("{}/", server.uri()));
+
+    assert!(matches!(
+        discovery.document().await,
+        Err(OidcError::Http(_))
+    ));
+    assert!(matches!(
+        discovery.document().await,
+        Err(OidcError::Document)
+    ));
+    for _ in 0..2 {
+        let document = discovery.document().await.unwrap();
+        assert_eq!(document.issuer, server.uri());
+        assert!(document.userinfo_endpoint.is_none());
+    }
+    let token = SecretString::from("token");
+    assert!(matches!(
+        discovery.userinfo(&token).await,
+        Err(OidcError::NoUserinfo)
+    ));
+}
+
+/// Fails `failures` fetches, then serves an empty set.
+struct FlakyJwks {
+    failures: usize,
+    fetches: AtomicUsize,
+}
+
+impl JwksSource for FlakyJwks {
+    fn fetch(&self) -> BoxFuture<'_, Result<JwkSet, OidcError>> {
+        Box::pin(async move {
+            if self.fetches.fetch_add(1, Ordering::SeqCst) < self.failures {
+                return Err(OidcError::Document);
+            }
+            Ok(JwkSet { keys: Vec::new() })
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn keep_fresh_retries_until_loaded() {
+    let source = Arc::new(FlakyJwks {
+        failures: 2,
+        fetches: AtomicUsize::new(0),
+    });
+    let clock = ManualClock::new(t0());
+    let verifier = Arc::new(verifier(config("https://idp.test"), source.clone(), &clock));
+    let task = tokio::spawn({
+        let verifier = Arc::clone(&verifier);
+        async move { verifier.keep_fresh(Duration::from_hours(1)).await }
+    });
+
+    // One second, then two.
+    sleep(Duration::from_millis(2900)).await;
+    assert!(!verifier.is_ready());
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 2);
+    sleep(Duration::from_millis(200)).await;
+    assert!(verifier.is_ready());
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 3);
+    task.abort();
+}
+
+#[tokio::test]
+async fn keep_fresh_backs_off_to_a_minute_and_keeps_the_old_keys() {
+    let setup = Setup::new().await;
+    tokio::time::pause();
+    let task = tokio::spawn({
+        let verifier = Arc::clone(&setup.verifier);
+        async move { verifier.keep_fresh(Duration::from_secs(100)).await }
+    });
+    // Its own first load, after the one of `Setup`.
+    until(|| setup.source.fetches() == 2).await;
+    setup.source.fail_from_now();
+
+    sleep(Duration::from_millis(99_500)).await;
+    assert_eq!(setup.source.fetches(), 2);
+    // Failures at 100, 101, 103, 107, 115, 131, 163, 223 and 283 s: 64 s is cut to 60.
+    sleep(Duration::from_secs(184)).await;
+    assert_eq!(setup.source.fetches(), 11);
+    assert!(setup.verifier.is_ready());
+    assert!(setup.verifier.verify(&setup.good_token()).await.is_ok());
+    task.abort();
+}
+
+#[tokio::test]
+async fn userinfo_reads_the_claims() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let claims = json!({ "sub": "alice", "email": "alice@example.test", "email_verified": true });
+    issuer.set_userinfo("alice", claims.clone());
+    let discovery = OidcDiscovery::new(test_client().unwrap(), &issuer.issuer());
+    let token = |subject: &str| SecretString::from(issuer.token(subject).sign().unwrap());
+
+    let answered = discovery.userinfo(&token("alice")).await.unwrap();
+
+    assert_eq!(Value::Object(answered), claims);
+    assert!(matches!(
+        discovery.userinfo(&token("bob")).await,
+        Err(OidcError::Http(_))
+    ));
+}

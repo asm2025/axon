@@ -3,6 +3,7 @@
 pub mod codes;
 mod context;
 mod error;
+pub mod oidc;
 mod principal;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
