@@ -1,6 +1,8 @@
 //! The errors of authentication and of the services. Their messages are fixed text: none quotes a
 //! token, a claim or an email.
 
+use std::time::Duration;
+
 use axon_core::TeamId;
 use axon_data::DataError;
 
@@ -17,6 +19,10 @@ pub enum AuthError {
     AccountPending,
     #[error("the account is disabled")]
     AccountDisabled,
+    /// The caller's gate refused to let a new user be provisioned. The sign-in may be tried again
+    /// after `retry_after`.
+    #[error("too many sign-ins; try again later")]
+    RateLimited { retry_after: Duration },
     /// The database or the identity provider cannot be reached.
     #[error("authentication is unavailable")]
     Unavailable,
@@ -118,6 +124,15 @@ mod tests {
             ServiceError::Unavailable.to_string(),
             "the service is unavailable"
         );
+    }
+
+    #[test]
+    fn a_rate_limit_says_nothing_about_who() {
+        let limited = AuthError::RateLimited {
+            retry_after: Duration::from_secs(7),
+        };
+
+        assert_eq!(limited.to_string(), "too many sign-ins; try again later");
     }
 
     #[test]

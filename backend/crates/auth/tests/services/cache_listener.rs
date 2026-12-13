@@ -172,6 +172,19 @@ async fn stop_releases_the_connection(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_watch_sees_the_listener_stop(pool: PgPool) {
+    let cache = cache(&context(&pool));
+    let listener = listen(&pool, &cache).await;
+    let watch = listener.watch();
+    assert!(watch.is_running());
+
+    listener.stop().await;
+
+    assert!(!watch.is_running());
+    assert!(!watch.clone().is_running());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn dropping_the_handle_ends_the_task(pool: PgPool) {
     let cache = cache(&context(&pool));
     let listener = listen(&pool, &cache).await;

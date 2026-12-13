@@ -1,6 +1,7 @@
 //! OIDC sign-in: provisioning, the profile, bootstrap and the gates, against the test issuer.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
@@ -231,6 +232,79 @@ async fn first_sign_in_provisions_a_pending_member(pool: PgPool) {
         )]
     );
     assert_eq!(deployment.process.cache.len(), 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_gate_is_asked_only_for_an_unknown_subject(pool: PgPool) {
+    let deployment = Deployment::start(&pool).await;
+    let asked = AtomicUsize::new(0);
+    let gate = || {
+        asked.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    let call = |token: String, group: RouteGroup| {
+        let auth = &deployment.process.auth;
+        let gate = &gate;
+        async move {
+            auth.authenticate_gated(&credential(&token), group, gate)
+                .await
+        }
+    };
+    let alice = || deployment.token("alice").sign().unwrap();
+
+    // A new subject: asked once.
+    call(alice(), RouteGroup::Api).await.unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // The same subject, cached: not asked.
+    call(alice(), RouteGroup::Api).await.unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // Known to the database but not cached: not asked, and still answered.
+    deployment.process.cache.clear();
+    let principal = call(alice(), RouteGroup::Api).await.unwrap();
+    assert_eq!(principal.user_id, deployment.row("alice").await.id);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // A gateway token and a malformed JWT never reach it.
+    let gateway = format!("axk_{}", "A".repeat(43));
+    assert!(matches!(
+        call(gateway, RouteGroup::Gateway).await,
+        Err(AuthError::Unauthenticated(Unauthenticated::UnknownToken))
+    ));
+    assert!(matches!(
+        call("not.a.jwt".to_owned(), RouteGroup::Api).await,
+        Err(AuthError::Unauthenticated(Unauthenticated::Malformed))
+    ));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_refused_gate_provisions_nobody(pool: PgPool) {
+    let deployment = Deployment::with(&pool, |settings| {
+        settings.oidc.userinfo = UserinfoMode::Always;
+    })
+    .await;
+    let token = deployment.token("alice").sign().unwrap();
+    let refuse = || Err(Duration::from_secs(7));
+
+    let refused = deployment
+        .process
+        .auth
+        .authenticate_gated(&credential(&token), RouteGroup::Api, &refuse)
+        .await;
+
+    assert!(matches!(
+        refused,
+        Err(AuthError::RateLimited { retry_after }) if retry_after == Duration::from_secs(7)
+    ));
+    assert_eq!(
+        find(&pool, &deployment.issuer.issuer(), "alice").await,
+        None
+    );
+    assert_eq!(counts(&pool).await, (1, 1));
+    assert_eq!(deployment.issuer.userinfo_requests(), 0);
+    assert!(deployment.process.cache.is_empty());
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

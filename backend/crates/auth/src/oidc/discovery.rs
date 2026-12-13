@@ -86,6 +86,12 @@ impl OidcDiscovery {
         self.document.get_or_try_init(|| self.load()).await
     }
 
+    /// The discovery document if it has been fetched, and `None` before. It never fetches.
+    #[must_use]
+    pub fn loaded(&self) -> Option<&DiscoveryDocument> {
+        self.document.get()
+    }
+
     /// What the provider's userinfo endpoint says about the bearer of `access_token`.
     ///
     /// # Errors

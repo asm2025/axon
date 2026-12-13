@@ -4,7 +4,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use axon_data::user_changes::{UserChange, UserChanges};
-use tokio::task::{JoinError, JoinHandle};
+use tokio::task::{AbortHandle, JoinError, JoinHandle};
 use tracing::{error, info, warn};
 
 use crate::PrincipalCache;
@@ -51,12 +51,36 @@ impl ListenerHandle {
         !self.task.is_finished()
     }
 
+    /// A copy of the task's state that stays valid when the handle is stopped or dropped, for
+    /// readiness to report [`ListenerWatch::is_running`] without owning the handle.
+    #[must_use]
+    pub fn watch(&self) -> ListenerWatch {
+        ListenerWatch {
+            task: self.task.abort_handle(),
+        }
+    }
+
     /// Ends the task and waits for it, so that its [`UserChanges`] is dropped when this returns. Do
     /// so before [`PgPool::close`](sqlx::PgPool::close), which waits for the connection it holds.
     pub async fn stop(mut self) {
         self.task.abort();
         // The task never returns by itself, so the result is the abort, unless it had panicked.
         report_end((&mut self.task).await);
+    }
+}
+
+/// A view of the task of a [`ListenerHandle`]. It cannot stop the task, and it does not keep it
+/// alive.
+#[derive(Clone, Debug)]
+pub struct ListenerWatch {
+    task: AbortHandle,
+}
+
+impl ListenerWatch {
+    /// Whether the task still runs: see [`ListenerHandle::is_running`].
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.task.is_finished()
     }
 }
 

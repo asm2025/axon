@@ -24,8 +24,9 @@
 //!   the same `Clock` as the [`AuthContext`], and give that same `Arc` to [`Authenticator::start`]
 //!   and to [`spawn_listener`], whose [`UserChanges`](axon_data::user_changes::UserChanges) comes
 //!   from `UserChanges::listen(pool)`. A second cache would never hear an eviction. Readiness
-//!   reports [`ListenerHandle::is_running`]: a listener that panicked leaves each cached principal
-//!   stale for up to `auth.principal_cache_ttl`.
+//!   reports [`ListenerWatch::is_running`], from the [`ListenerWatch`] that `ListenerHandle::watch`
+//!   gives while the handle stays with shutdown: a listener that panicked leaves each cached
+//!   principal stale for up to `auth.principal_cache_ttl`.
 //! - **Signing keys.** Spawn `OidcVerifier::keep_fresh(settings.oidc.jwks_refresh_interval)` as a
 //!   task on an `Arc<OidcVerifier>`, and report readiness from `OidcVerifier::is_ready`. Nothing
 //!   loads the keys on demand: until the task has fetched them, `verify` answers
@@ -36,7 +37,12 @@
 //!   itself: only `qa` and `production`, only in `oidc` mode and only without a bootstrap rule, can
 //!   fail it.
 //! - **The authenticator.** Call [`Authenticator::start`] at boot. In `api_key` mode it makes sure
-//!   the local admin exists and is active, and fails for a missing or malformed key.
+//!   the local admin exists and is active, and fails for a missing or malformed key. Serve requests
+//!   with [`Authenticator::authenticate_gated`], whose gate is asked once, and only for a verified
+//!   access token whose subject is neither cached nor known to the database: it limits the
+//!   sign-ins of *new* subjects, and never refuses a user that exists. A refusal is
+//!   [`AuthError::RateLimited`], with nobody provisioned and userinfo not asked.
+//!   [`Authenticator::authenticate`] is the same with a gate that always admits.
 //! - **The pool.** `database.max_connections` must count the connection the listener holds for the
 //!   life of the process, and one spare while it replaces a connection that went silent.
 //! - **Shutdown.** `ListenerHandle::stop` comes before `PgPool::close`: the pool waits for every
@@ -93,7 +99,7 @@ pub use bootstrap::{StartupError, startup_admin_check};
 pub use cache::{LoadTicket, PrincipalCache};
 pub use context::AuthContext;
 pub use error::{AuthError, ServiceError, Unauthenticated};
-pub use listener::{ListenerHandle, spawn_listener};
+pub use listener::{ListenerHandle, ListenerWatch, spawn_listener};
 pub use principal::{Principal, emails_match};
 pub use teams::{CreatedInvite, INVITE_LIFETIME, InvitePreview, TeamDetail, Teams};
 pub use tokens::{CreatedToken, MAX_LIVE_TOKENS, Tokens};

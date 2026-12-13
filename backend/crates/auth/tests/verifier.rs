@@ -688,6 +688,22 @@ async fn discovery_is_read_once_after_it_succeeds() {
     ));
 }
 
+#[tokio::test]
+async fn loaded_is_none_until_the_document_is_fetched() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let discovery = OidcDiscovery::new(test_client().unwrap(), &issuer.issuer());
+
+    assert!(discovery.loaded().is_none());
+
+    discovery.document().await.unwrap();
+    let loaded = discovery.loaded().unwrap();
+    let token_endpoint = format!("{}/token", issuer.issuer());
+    assert_eq!(
+        loaded.token_endpoint.as_ref().map(axon_http::Url::as_str),
+        Some(token_endpoint.as_str())
+    );
+}
+
 /// Fails `failures` fetches, then serves an empty set.
 struct FlakyJwks {
     failures: usize,
