@@ -25,7 +25,9 @@ pub struct TaskSpec {
     pub name: &'static str,
     /// How long after a claim the next one can succeed.
     pub interval: Duration,
-    /// Starts a tick.
+    /// Starts a tick. A tick must be async work, in practice database work: tokio aborts a task
+    /// only at an `.await`, so a tick that never yields (a busy loop) cannot be aborted, and a
+    /// shutdown past its deadline would leave it running.
     pub run: Arc<dyn Fn() -> TaskFuture + Send + Sync>,
 }
 

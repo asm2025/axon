@@ -5,6 +5,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 use axon_auth::testkit::LOCAL_KEY;
@@ -172,26 +173,39 @@ async fn tls_serves_https(pool: PgPool) {
     running.shutdown().await;
 }
 
-#[sqlx::test(migrator = "axon_data::MIGRATOR")]
-async fn a_bad_tls_file_fails_the_boot(pool: PgPool) {
-    let dir = TempDir::new().unwrap();
-    let (_, cert, _) = write_certificates(dir.path());
-    // The certificate where the key belongs.
+/// The error of a boot that serves TLS from `cert` and `key`.
+async fn tls_boot_error(pool: PgPool, cert: &Path, key: &Path) -> String {
     let settings = settings(
         AuthMode::ApiKey,
         &[
             ("AXON__SERVER__TLS__ENABLED", "true"),
             ("AXON__SERVER__TLS__CERT_PATH", cert.to_str().unwrap()),
-            ("AXON__SERVER__TLS__KEY_PATH", cert.to_str().unwrap()),
+            ("AXON__SERVER__TLS__KEY_PATH", key.to_str().unwrap()),
         ],
     );
-
     let error = start(config(Role::All, settings), pool, Vec::new())
         .await
         .err()
         .unwrap();
+    format!("{error:#}")
+}
 
-    let text = format!("{error:#}");
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_bad_tls_file_fails_the_boot(pool: PgPool) {
+    let dir = TempDir::new().unwrap();
+    let (_, cert, _) = write_certificates(dir.path());
+
+    // The certificate where the key belongs: the message names the key's path.
+    let wrong = dir.path().join("certificate-as-key.pem");
+    std::fs::copy(&cert, &wrong).unwrap();
+    let text = tls_boot_error(pool.clone(), &cert, &wrong).await;
+    assert!(text.contains("certificate-as-key.pem"), "{text}");
+
+    // A key that is not the certificate's: the message names both paths.
+    let other = dir.path().join("other.key");
+    std::fs::write(&other, KeyPair::generate().unwrap().serialize_pem()).unwrap();
+    let text = tls_boot_error(pool, &cert, &other).await;
+    assert!(text.contains("other.key"), "{text}");
     assert!(text.contains("server.pem"), "{text}");
 }
 
@@ -269,6 +283,76 @@ async fn shutdown_is_bounded(pool: PgPool) {
     );
     // Aborted, not left running behind the process.
     assert!(is_set_soon(&dropped).await, "the tick was left running");
+}
+
+/// Shuts a worker down that holds a connection of `pool` as long as it runs, and says how long
+/// that took. The timeout is 1 s.
+async fn shutdown_time_holding_a_connection(
+    pool: PgPool,
+    tasks: Vec<axon_server::worker::TaskSpec>,
+    running_tick: Option<&AtomicBool>,
+) -> Duration {
+    let mut settings = settings(AuthMode::ApiKey, &[]);
+    settings.server.shutdown_timeout = Duration::from_secs(1);
+    let running = start(config(Role::Worker, settings), pool.clone(), tasks)
+        .await
+        .unwrap();
+    if let Some(started) = running_tick {
+        assert!(is_set_soon(started).await, "the tick did not begin");
+    }
+    // Closing the pool waits for every connection to come back, and this one never does.
+    let held = pool.acquire().await.unwrap();
+
+    let began = Instant::now();
+    running.shutdown().await;
+    let took = began.elapsed();
+    drop(held);
+    took
+}
+
+/// The step that closes the pool is held up by a connection that is not returned, and abandoned at
+/// the deadline.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn shutdown_abandons_a_connection_that_is_not_returned(pool: PgPool) {
+    let took = shutdown_time_holding_a_connection(pool, Vec::new(), None).await;
+
+    assert!(
+        took >= Duration::from_millis(900),
+        "the pool closed in {took:?} with a connection out"
+    );
+    assert!(
+        took < Duration::from_millis(1_600),
+        "shutdown took {took:?}"
+    );
+}
+
+/// The deadline is one for the whole shutdown. A tick that never ends holds the worker's step to
+/// the deadline, and a connection that is never returned holds the closing of the pool (see the test
+/// above): if each step had a timeout of its own, the two would take twice as long.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn shutdown_shares_one_deadline(pool: PgPool) {
+    let (task, started, dropped) = never_ending("stuck", Duration::from_secs(60));
+    let took = shutdown_time_holding_a_connection(pool, vec![task], Some(&started)).await;
+
+    assert!(
+        took >= Duration::from_millis(900),
+        "shutdown took {took:?}, less than its steps are held for"
+    );
+    assert!(
+        took < Duration::from_millis(1_600),
+        "shutdown took {took:?}, more than the one timeout of 1 s"
+    );
+    assert!(is_set_soon(&dropped).await, "the tick was left running");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_healthy_server_reports_no_listener_failure(pool: PgPool) {
+    let mut running = up(&pool, Role::All, AuthMode::ApiKey).await;
+
+    let failure = tokio::time::timeout(Duration::from_millis(200), running.failure()).await;
+
+    assert!(failure.is_err(), "a listener reported a failure");
+    running.shutdown().await;
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

@@ -22,6 +22,7 @@ use axon_http::HttpClient;
 use axum_server::Control;
 use axum_server::tls_rustls::RustlsConfig;
 use sqlx::PgPool;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout_at};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -61,6 +62,11 @@ pub struct Running {
     background: Vec<Task<()>>,
     changes: Option<ListenerHandle>,
     pool: PgPool,
+    /// What the listeners report when they stop on an error; the sender is the one they clone.
+    failures: (
+        UnboundedSender<anyhow::Error>,
+        UnboundedReceiver<anyhow::Error>,
+    ),
 }
 
 impl Running {
@@ -74,6 +80,17 @@ impl Running {
     #[must_use]
     pub const fn worker_addr(&self) -> Option<SocketAddr> {
         self.worker_addr
+    }
+
+    /// Waits until an HTTP listener stops serving because of an error, and returns it. A listener
+    /// that fails is gone for good, so the process should end rather than run on without it:
+    /// [`serve`] shuts down and exits non-zero. It never returns while every listener serves.
+    pub async fn failure(&mut self) -> anyhow::Error {
+        match self.failures.1.recv().await {
+            Some(error) => error,
+            // The sender lives as long as `self`, so this is not reached.
+            None => std::future::pending().await,
+        }
     }
 
     /// Stops everything inside `server.shutdown_timeout`, which is one deadline for all of it, in
@@ -157,6 +174,9 @@ struct Parts {
 /// Builds the services and starts the role's listeners, worker and background tasks, as `axon-auth`'s
 /// crate doc says ("What F6 wires at boot"). `pool` is migrated; `extra_tasks` join the worker's.
 ///
+/// The bootstrap check (`startup_admin_check`) runs for every role, `worker` included: the spec
+/// asks for it once at boot, with no role qualifier.
+///
 /// # Errors
 ///
 /// When the bootstrap check refuses this deployment, a TLS file or an address is unusable, or a
@@ -204,6 +224,7 @@ pub async fn start(
         background: Vec::new(),
         changes: None,
         pool,
+        failures: unbounded_channel(),
     };
     if role.runs_api() {
         start_api(&mut running, &parts).await?;
@@ -295,6 +316,7 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         settings.server.api_bind,
         parts.tls.clone(),
         &running.control,
+        &running.failures.0,
     )?;
     running.api_addr = Some(listener.addr);
     running.listeners.push(listener);
@@ -323,6 +345,7 @@ async fn start_worker(
         settings.server.worker_bind,
         parts.tls.clone(),
         &running.control,
+        &running.failures.0,
     )?;
     running.worker_addr = Some(listener.addr);
     running.listeners.push(listener);
@@ -349,14 +372,16 @@ async fn prune_limiters(limiters: RateLimiters) {
 }
 
 /// `axon serve`: loads the configuration from `vars`, starts logging, connects, migrates, runs the
-/// role `AXON_ROLE` names until SIGTERM or Ctrl-C, and shuts down.
+/// role `AXON_ROLE` names until SIGTERM or Ctrl-C, and shuts down. A listener that fails ends it the
+/// same way, with that error. A second signal during the shutdown stops waiting for it.
 ///
 /// The warnings of the configuration and its settings, secrets redacted, are logged once.
 ///
 /// # Errors
 ///
 /// When the configuration or `AXON_ROLE` is invalid, logging cannot start, the database cannot be
-/// reached or migrated, or the server cannot start.
+/// reached or migrated, or the server cannot start, a listener fails, or a second signal cuts the
+/// shutdown short.
 pub async fn serve(vars: BTreeMap<String, String>) -> anyhow::Result<()> {
     let loaded = load(&vars, BuildProfile::current())?;
     let role = Role::from_vars(&vars)?;
@@ -390,16 +415,25 @@ pub async fn serve(vars: BTreeMap<String, String>) -> anyhow::Result<()> {
         )
         .await
     };
-    let running = tokio::select! {
+    let mut running = tokio::select! {
         started = boot => started?,
         () = signals.recv() => {
             info!("stopped while starting");
             return Ok(());
         }
     };
-    signals.recv().await;
-    running.shutdown().await;
-    Ok(())
+    let failure = tokio::select! {
+        () = signals.recv() => None,
+        error = running.failure() => Some(error),
+    };
+    tokio::select! {
+        () = running.shutdown() => {}
+        () = signals.recv() => {
+            warn!("a second signal; leaving without waiting for the shutdown");
+            anyhow::bail!("the shutdown was cut short by a second signal");
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 /// The signals that stop the server, installed before the boot so that none is lost during it.

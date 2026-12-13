@@ -30,7 +30,10 @@ impl HttpClient {
             clippy::disallowed_methods,
             reason = "axon-http is the only reqwest factory (01)"
         )]
-        let builder = reqwest::Client::builder();
+        let mut builder = reqwest::Client::builder();
+        if !options.system_proxy {
+            builder = builder.no_proxy();
+        }
         let client = builder
             .tls_backend_preconfigured(config)
             .connect_timeout(options.connect_timeout)

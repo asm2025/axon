@@ -48,8 +48,10 @@ pub async fn check_health(server: &ServerSettings, role: Role) -> anyhow::Result
         .with_context(|| format!("{target} is not a usable address"))?;
 
     // Plain HTTP needs no trusted root, so the platform verifier builds even on an image without
-    // a certificate store.
-    let mut options = HttpOptions::new(RootSource::Platform, "axon-healthcheck");
+    // a certificate store. The probe goes direct: a container with `HTTP_PROXY` and no `NO_PROXY`
+    // would otherwise send a loopback request through the proxy and report itself unhealthy.
+    let mut options =
+        HttpOptions::new(RootSource::Platform, "axon-healthcheck").without_system_proxy();
     options.connect_timeout = TIMEOUT;
     options.request_timeout = TIMEOUT;
     let client = HttpClient::new(&options).context("cannot build the HTTP client")?;

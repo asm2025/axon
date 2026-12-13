@@ -22,6 +22,9 @@ pub struct HttpOptions {
     /// The time limit of a whole request, from connecting to the last body byte.
     pub request_timeout: Duration,
     pub user_agent: String,
+    /// Whether requests go through the proxy the system sets (`HTTP_PROXY`, `HTTPS_PROXY` and
+    /// `NO_PROXY`, or the platform's own settings). On unless [`HttpOptions::without_system_proxy`].
+    pub system_proxy: bool,
 }
 
 impl HttpOptions {
@@ -34,6 +37,27 @@ impl HttpOptions {
             connect_timeout: Duration::from_secs(10),
             request_timeout: Duration::from_secs(30),
             user_agent: user_agent.into(),
+            system_proxy: true,
         }
+    }
+
+    /// The same options, with every request sent direct: for a client that only talks to this
+    /// host, whose loopback probe a proxy in the environment must not carry.
+    #[must_use]
+    pub const fn without_system_proxy(mut self) -> Self {
+        self.system_proxy = false;
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_proxy_is_used_unless_the_options_say_otherwise() {
+        let options = HttpOptions::new(RootSource::Native, "axon-test");
+        assert!(options.system_proxy);
+        assert!(!options.without_system_proxy().system_proxy);
     }
 }

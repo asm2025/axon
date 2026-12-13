@@ -352,6 +352,28 @@ fn qa_and_production_refuse_pretty_logs_and_require_urls() {
 }
 
 #[test]
+fn the_pool_must_hold_the_listener_and_a_spare() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    for too_few in ["1", "2"] {
+        set(&mut vars, "AXON__DATABASE__MAX_CONNECTIONS", too_few);
+        let (issue, _) = issue_for(&vars, "database.max_connections");
+        assert!(
+            issue.message.starts_with("must be at least 3"),
+            "{}",
+            issue.message
+        );
+        assert_eq!(
+            issue.layer,
+            "environment variable AXON__DATABASE__MAX_CONNECTIONS"
+        );
+    }
+
+    set(&mut vars, "AXON__DATABASE__MAX_CONNECTIONS", "3");
+    assert_eq!(loaded(&vars).settings.database.max_connections.get(), 3);
+}
+
+#[test]
 fn crypto_keys_are_required() {
     let dir = config_dir();
     let mut vars = base_vars(&dir);

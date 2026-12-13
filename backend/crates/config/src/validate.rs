@@ -12,6 +12,10 @@ use crate::{AuthMode, ConfigPath, Environment, LogFormat, Settings};
 /// The shortest wait between two loads of the identity provider's keys; zero would not wait at all.
 const MIN_JWKS_REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 
+/// The fewest connections the pool needs: the one the user-change listener holds for the life of
+/// the process, one spare while it replaces a connection that went silent, and one for requests.
+const MIN_MAX_CONNECTIONS: u32 = 3;
+
 /// What is wrong: the key and the message.
 pub(crate) type Fault = (&'static str, String);
 
@@ -23,6 +27,13 @@ pub(crate) fn validate(
 ) -> Vec<Fault> {
     let mut faults = Vec::new();
     database(&settings.database.url, &mut faults);
+    if settings.database.max_connections.get() < MIN_MAX_CONNECTIONS {
+        faults.push(fault(
+            "database.max_connections",
+            "must be at least 3: the user-change listener holds one connection for good, \
+             and requests need the rest",
+        ));
+    }
     http_urls(settings, &mut faults);
     if settings.crypto.keys.is_empty() {
         faults.push(fault("crypto.keys", "at least one master key is required"));

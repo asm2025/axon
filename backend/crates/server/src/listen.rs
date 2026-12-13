@@ -12,6 +12,7 @@ use rustls::ServerConfig;
 use rustls::crypto::aws_lc_rs;
 use rustls_pki_types::pem::PemObject as _;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 use tracing::error;
 
@@ -77,6 +78,22 @@ pub(crate) fn tls_config(tls: &TlsSettings) -> anyhow::Result<RustlsConfig> {
     Ok(RustlsConfig::from_config(Arc::new(config)))
 }
 
+/// Where a listener reports that it stopped serving because of an error, so that the process can
+/// end instead of running on without it.
+pub(crate) type Failures = UnboundedSender<anyhow::Error>;
+
+/// What a listener's task does when `serve` returns: an error is logged and reported to `failures`.
+/// A listener that is stopped on purpose returns `Ok`, which reports nothing.
+fn finished(name: &'static str, outcome: std::io::Result<()>, failures: &Failures) {
+    if let Err(error) = outcome {
+        error!(listener = name, %error, "the listener failed");
+        // The receiver is gone once the server is being dropped, and then nobody waits.
+        failures
+            .send(anyhow::Error::new(error).context(format!("the {name} listener failed")))
+            .ok();
+    }
+}
+
 /// A listener that is serving.
 pub(crate) struct Listener {
     /// The address it is bound to (the port that was asked for, or the one the system chose).
@@ -88,7 +105,8 @@ impl Listener {
     /// Binds `bind` at once, so that a port in use fails the boot, and serves `router` on it from a
     /// task: with TLS when `tls` is given. Every connection carries its peer address
     /// (`ConnectInfo<SocketAddr>`), which the client IP and the rate limits read. `control` stops
-    /// this listener with the others that share it.
+    /// this listener with the others that share it. A listener that fails after it started reports
+    /// the error to `failures`.
     ///
     /// # Errors
     ///
@@ -99,6 +117,7 @@ impl Listener {
         bind: SocketAddr,
         tls: Option<RustlsConfig>,
         control: &Control,
+        failures: &Failures,
     ) -> anyhow::Result<Self> {
         let socket = TcpListener::bind(bind)
             .with_context(|| format!("cannot listen on {bind} for the {name}"))?;
@@ -111,21 +130,42 @@ impl Listener {
             let server = axum_server::from_tcp_rustls(socket, config)
                 .with_context(|| format!("cannot serve the {name} over TLS"))?
                 .handle(handle);
+            let failures = failures.clone();
             Task::spawn(async move {
-                if let Err(error) = server.serve(service).await {
-                    error!(listener = name, %error, "the listener failed");
-                }
+                finished(name, server.serve(service).await, &failures);
             })
         } else {
             let server = axum_server::from_tcp(socket)
                 .with_context(|| format!("cannot serve the {name}"))?
                 .handle(handle);
+            let failures = failures.clone();
             Task::spawn(async move {
-                if let Err(error) = server.serve(service).await {
-                    error!(listener = name, %error, "the listener failed");
-                }
+                finished(name, server.serve(service).await, &failures);
             })
         };
         Ok(Self { addr, task })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use tokio::sync::mpsc::unbounded_channel;
+
+    use super::*;
+
+    #[test]
+    fn a_listener_that_fails_reports_it_and_one_that_ends_does_not() {
+        let (failures, mut heard) = unbounded_channel();
+
+        finished("API", Ok(()), &failures);
+        assert!(heard.try_recv().is_err(), "a clean end is not a failure");
+
+        let refused = io::Error::new(io::ErrorKind::ConnectionAborted, "accept failed");
+        finished("API", Err(refused), &failures);
+        let error = heard.try_recv().unwrap();
+        assert_eq!(error.to_string(), "the API listener failed");
+        assert!(format!("{error:#}").contains("accept failed"), "{error:#}");
     }
 }

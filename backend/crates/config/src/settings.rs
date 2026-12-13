@@ -268,6 +268,7 @@ impl HttpSettings {
             connect_timeout: self.connect_timeout,
             request_timeout: self.request_timeout,
             user_agent,
+            system_proxy: true,
         }
     }
 }
