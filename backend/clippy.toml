@@ -11,7 +11,7 @@ allow-panic-in-tests = true
 # entries against the sources.
 disallowed-methods = [
     { path = "axon_core::identity::Actor::new", reason = "only axon-auth builds an Actor, from a verified Principal (F5)" },
-    { path = "axon_core::OwnerScope::team", reason = "only the Scope extractor (F6) and the services build a team scope, after checking membership and team role" },
+    { path = "axon_core::OwnerScope::team", reason = "only crates/api/src/auth/scope.rs (F6, the TeamScope extractor) and the services build a team scope, after checking membership and team role" },
     { path = "reqwest::Client::new", reason = "build HTTP clients through axon-http (01)" },
     { path = "reqwest::Client::builder", reason = "build HTTP clients through axon-http (01)" },
     { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients through axon-http (01)" },

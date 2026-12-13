@@ -80,6 +80,11 @@ pub(crate) async fn authenticate(
 
 /// The credential a request carries for `group`, read into a secret at once. `None` for none, an
 /// empty one, or one that is not text.
+///
+/// On `/v1`, an `Authorization` header that is not a usable `Bearer` (another scheme, or no token)
+/// falls through to `x-api-key`. That is safe: the header is never used as a credential in its own
+/// right, whatever it holds is not looked at, and the key must pass the same authentication as any
+/// bearer. On `/api/v1` the key is never read, so the same header is simply 401.
 fn read_credential(headers: &HeaderMap, group: RouteGroup) -> Option<Credential> {
     let from_authorization = headers.get(AUTHORIZATION).and_then(bearer);
     let value = match group {

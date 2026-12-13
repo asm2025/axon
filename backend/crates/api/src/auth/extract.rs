@@ -57,7 +57,8 @@ impl FromRequestParts<ApiState> for RequireAdmin {
 }
 
 /// The principal of a request to a gateway route (`/v1`), where the middleware has already refused
-/// a pending or disabled account.
+/// a pending or disabled account. It checks the status again, so a route mounted on the wrong
+/// group never hands a pending user through.
 pub struct GatewayAuth(pub Principal);
 
 impl FromRequestParts<ApiState> for GatewayAuth {
@@ -67,6 +68,6 @@ impl FromRequestParts<ApiState> for GatewayAuth {
         parts: &mut Parts,
         _state: &ApiState,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> {
-        ready(principal_of(parts).map(Self))
+        ready(active_principal(parts).map(Self))
     }
 }

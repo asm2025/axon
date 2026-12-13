@@ -96,17 +96,34 @@ fn gateway_group(state: &ApiState) -> Router<ApiState> {
 
 /// `routes` behind the authentication of `group`, with the user rate limit inside it (it keys on
 /// the principal that authentication stores). Only a request that matches a route is authenticated.
+/// A group without routes (`/v1` in a build without the test routes) is returned as it is.
 fn behind_authentication(
     routes: Router<ApiState>,
     group: RouteGroup,
     state: &ApiState,
 ) -> Router<ApiState> {
-    routes
-        .route_layer(state.limiters().user_layer())
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            move |state, request, next| auth::authenticate(group, state, request, next),
-        ))
+    if_routes(routes, |routes| {
+        routes
+            .route_layer(state.limiters().user_layer())
+            .route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                move |state, request, next| auth::authenticate(group, state, request, next),
+            ))
+    })
+}
+
+/// `wrap(routes)`, unless `routes` has none: axum panics when `route_layer` is called on a router
+/// without routes, and a group that is still empty (the gateway routes come with contract 05) must
+/// build all the same.
+fn if_routes<S>(routes: Router<S>, wrap: impl FnOnce(Router<S>) -> Router<S>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    if routes.has_routes() {
+        wrap(routes)
+    } else {
+        routes
+    }
 }
 
 /// The router of the worker listener: `/health`, and `/ready` with the database ping only, under
@@ -117,4 +134,57 @@ pub fn worker_router(pool: PgPool) -> Router {
         .route("/ready", get(routes::health::ready))
         .with_state(Readiness::new(pool, None, None));
     layers::common_layers(router)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::routing::get;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    async fn ok() -> &'static str {
+        "ok"
+    }
+
+    /// The layer that `behind_authentication` adds panics on a router without routes, so a group
+    /// that has none must skip it, whichever features the crate is built with.
+    #[tokio::test]
+    async fn a_group_without_routes_builds() {
+        let wrap = |router: Router<()>| router.route_layer(middleware::from_fn(layer_noop));
+
+        let empty = if_routes(Router::<()>::new(), wrap).fallback(layers::not_found);
+        let answer = empty
+            .oneshot(
+                axum::http::Request::get("/x")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 404);
+
+        // With a route, the layer is applied.
+        let routed = if_routes(Router::<()>::new().route("/x", get(ok)), wrap);
+        let answer = routed
+            .oneshot(
+                axum::http::Request::get("/x")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.headers()["x-wrapped"], "yes");
+    }
+
+    async fn layer_noop(
+        request: axum::extract::Request,
+        next: axum::middleware::Next,
+    ) -> axum::response::Response {
+        let mut response = next.run(request).await;
+        response
+            .headers_mut()
+            .insert("x-wrapped", axum::http::HeaderValue::from_static("yes"));
+        response
+    }
 }
