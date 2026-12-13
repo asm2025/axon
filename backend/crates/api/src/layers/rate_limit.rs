@@ -128,10 +128,6 @@ impl RateLimiters {
 
     /// The provisioning limit for a request that provisions a user, which it marks with
     /// [`ProvisioningAdmitted`] when it lets it through.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the invite routes of Task 9 mount it")
-    )]
     pub(crate) fn provisioning_layer(&self) -> Stack<MarkAdmitted, LimitLayer<ClientIpKey>> {
         Stack::new(MarkAdmitted, layer(&self.provisioning))
     }

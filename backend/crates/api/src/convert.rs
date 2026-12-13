@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use axon_auth::{AuthError, ServiceError};
+use axon_auth::{AuthError, InvitePreview, ServiceError, TeamDetail};
 use axon_config::AuthMode;
 use axon_core::wire::{self, ErrorCode, UnknownValue};
 use axon_data::audit::{AuditFilter, AuditRecord};
-use axon_data::teams::{Membership, TeamRow};
+use axon_data::invites::InviteRow;
+use axon_data::teams::{MemberRow, Membership, TeamRow};
 use axon_data::tokens::TokenRow;
 use axon_data::users::{UserFilter, UserRow};
 use url::Url;
@@ -107,6 +108,48 @@ pub(crate) fn membership(membership: &Membership) -> wire::TeamMembership {
         team: team(&membership.team),
         role: membership.role.into(),
         invited_by: membership.invited_by,
+    }
+}
+
+/// A team with its members, as one of its members sees it.
+pub(crate) fn team_detail(detail: &TeamDetail) -> wire::TeamDetail {
+    wire::TeamDetail {
+        team: team(&detail.team),
+        role: detail.role.into(),
+        members: detail.members.iter().map(member).collect(),
+    }
+}
+
+/// A member of a team.
+pub(crate) fn member(row: &MemberRow) -> wire::TeamMember {
+    wire::TeamMember {
+        user_id: row.user_id,
+        display_name: row.display_name.clone(),
+        email: row.email.clone(),
+        status: row.status.into(),
+        role: row.role.into(),
+        joined_at: row.joined_at,
+    }
+}
+
+/// An open invite, without its code (which the server does not keep).
+pub(crate) fn invite(row: &InviteRow) -> wire::Invite {
+    wire::Invite {
+        id: row.id,
+        team_id: row.team_id,
+        email: row.email.clone(),
+        created_by: row.created_by,
+        expires_at: row.expires_at,
+        created_at: row.created_at,
+    }
+}
+
+/// What an invite code leads into.
+pub(crate) fn invite_preview(preview: &InvitePreview) -> wire::InvitePreview {
+    wire::InvitePreview {
+        team_id: preview.team_id,
+        team_name: preview.team_name.clone(),
+        expires_at: preview.expires_at,
     }
 }
 

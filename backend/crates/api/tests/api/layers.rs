@@ -2,18 +2,14 @@
 //!
 //! The limits (504 and 413) are tested next to `apply_limits`, which is crate-private.
 
-use std::io;
-use std::sync::{Arc, Mutex};
-
 use axon_api::{router, worker_router};
 use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use axum::routing::get as route;
-use tracing::Level;
 use uuid::Uuid;
 
-use crate::support::{Answer, get, parts, send, settings, unreachable_pool};
+use crate::support::{Answer, capture, get, parts, send, settings, unreachable_pool};
 
 const PROBLEM_JSON: &str = "application/problem+json";
 
@@ -259,39 +255,6 @@ async fn cors_refuses_other_origins() {
     )
     .await;
     assert_eq!(answer.header("access-control-allow-origin"), None);
-}
-
-/// A `tracing` writer into memory.
-#[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl Buffer {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
-    }
-}
-
-impl io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Installs a subscriber at `TRACE` for the current thread, until the guard drops.
-fn capture() -> (Buffer, tracing::subscriber::DefaultGuard) {
-    let buffer = Buffer::default();
-    let writer = buffer.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    (buffer, tracing::subscriber::set_default(subscriber))
 }
 
 async fn unauthenticated() -> axon_api::ApiError {

@@ -77,8 +77,15 @@ fn api_group(state: &ApiState) -> Router<ApiState> {
     let (authenticated, _spec) = routes::authenticated().split_for_parts();
     #[cfg(feature = "testkit")]
     let authenticated = authenticated.merge(testkit::api_routes());
+    let (invites, _spec) = routes::provisioning().split_for_parts();
+    // The provisioning limit wraps the invite routes' authentication (`route_layer` added last is
+    // outermost), so the request it admits carries the mark that keeps the sign-in from being
+    // charged a second time.
+    let invites = behind_authentication(invites, RouteGroup::Api, state)
+        .route_layer(state.limiters().provisioning_layer());
     let group = public
         .merge(behind_authentication(authenticated, RouteGroup::Api, state))
+        .merge(invites)
         .fallback(layers::not_found);
     layers::apply_limits(group, Limits::API).layer(state.limiters().ip_layer())
 }

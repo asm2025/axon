@@ -1,5 +1,4 @@
-//! `/api/v1/admin`: user administration and the audit log. The test of a user's teams and their
-//! inviter needs the team and invite routes, so it comes with them.
+//! `/api/v1/admin`: user administration and the audit log.
 
 use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_config::AuthMode;
@@ -548,4 +547,99 @@ async fn the_audit_log_filters_and_pages(pool: PgPool) {
     assert_eq!(unknown.status, 422, "{:?}", unknown.body);
     assert_eq!(unknown.body["code"], "validation_failed");
     assert!(!unknown.body.to_string().contains("teleported"));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_reads_a_users_detail(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, admin) = admin_user(&app, "alice").await;
+    sign_in(&app, "bob").await;
+    let bob = stored(&app, "bob").await;
+
+    let detail = get(&app, &format!("/api/v1/admin/users/{}", bob.id), &admin).await;
+
+    assert_eq!(detail.status, 200, "{:?}", detail.body);
+    assert_eq!(detail.body["user"]["id"], json!(bob.id));
+    assert_eq!(detail.body["user"]["display_name"], "bob");
+    assert_eq!(detail.body["user"]["email"], "bob@example.test");
+    assert_eq!(detail.body["user"]["status"], "pending");
+    assert_eq!(detail.body["user"]["role"], "member");
+    assert_eq!(detail.body["teams"], json!([]));
+    assert_eq!(
+        detail.body.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["teams", "user"]
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn rejecting_a_pending_user_deletes_them(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, admin) = admin_user(&app, "alice").await;
+    sign_in(&app, "bob").await;
+    let bob = stored(&app, "bob").await;
+    let path = format!("/api/v1/admin/users/{}", bob.id);
+
+    let deleted = app.call(Method::DELETE, &path, Some(&admin), None).await;
+
+    assert_eq!(deleted.status, 204, "{:?}", deleted.body);
+    let gone = get(&app, &path, &admin).await;
+    assert_eq!(gone.status, 404, "{:?}", gone.body);
+    assert_eq!(gone.body["code"], "not_found");
+    let audit = get(&app, "/api/v1/admin/audit?kind=user_deleted", &admin).await;
+    assert_eq!(audit.body["total"], 1, "{:?}", audit.body);
+    assert_eq!(
+        audit.body["items"][0]["actor_id"],
+        json!(stored(&app, "alice").await.id)
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn detail_shows_teams_and_the_inviter(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, admin) = admin_user(&app, "alice").await;
+    let (olga, owner_jwt) = active_user(&app, "olga").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+
+    let team = app
+        .call(
+            Method::POST,
+            "/api/v1/teams",
+            Some(&owner_jwt),
+            Some(json!({ "name": "Core" })),
+        )
+        .await;
+    assert_eq!(team.status, 201, "{:?}", team.body);
+    let team_id = team.body["id"].as_str().unwrap().to_owned();
+    let invite = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/teams/{team_id}/invites"),
+            Some(&owner_jwt),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(invite.status, 201, "{:?}", invite.body);
+    let joined = app
+        .call(
+            Method::POST,
+            "/api/v1/invites/redeem",
+            Some(&bob_jwt),
+            Some(json!({ "code": invite.body["code"] })),
+        )
+        .await;
+    assert_eq!(joined.status, 200, "{:?}", joined.body);
+
+    let detail = get(&app, &format!("/api/v1/admin/users/{}", bob.id), &admin).await;
+
+    assert_eq!(detail.status, 200, "{:?}", detail.body);
+    let teams = detail.body["teams"].as_array().unwrap();
+    assert_eq!(teams.len(), 1, "{:?}", detail.body);
+    assert_eq!(teams[0]["team"]["id"], json!(team_id));
+    assert_eq!(teams[0]["team"]["name"], "Core");
+    assert_eq!(teams[0]["role"], "member");
+    assert_eq!(teams[0]["invited_by"], json!(olga.id));
+    // The creator of the team has no inviter.
+    let owner = get(&app, &format!("/api/v1/admin/users/{}", olga.id), &admin).await;
+    assert_eq!(owner.body["teams"][0]["role"], "owner");
+    assert!(owner.body["teams"][0]["invited_by"].is_null());
 }

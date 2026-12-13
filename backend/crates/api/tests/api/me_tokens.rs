@@ -1,5 +1,4 @@
-//! `DELETE /api/v1/me` and the gateway-token routes. The test of a sole team owner who cannot
-//! delete themselves needs the team routes, so it comes with them.
+//! `DELETE /api/v1/me` and the gateway-token routes.
 
 use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_config::AuthMode;
@@ -250,4 +249,32 @@ async fn delete_me_is_refused_for_a_pending_user(pool: PgPool) {
 
     assert_eq!(refused.status, 403, "{:?}", refused.body);
     assert_eq!(refused.body["code"], "account_pending");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_sole_team_owner_cannot_delete_themselves(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (alice, jwt) = active_user(&app, "alice").await;
+    let team = send(
+        &app,
+        Method::POST,
+        "/api/v1/teams",
+        &jwt,
+        Some(json!({ "name": "Core" })),
+    )
+    .await;
+    assert_eq!(team.status, 201, "{:?}", team.body);
+
+    let refused = send(
+        &app,
+        Method::DELETE,
+        "/api/v1/me",
+        &jwt,
+        Some(json!({ "confirm_display_name": alice.display_name })),
+    )
+    .await;
+
+    assert_eq!(refused.status, 409, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "sole_team_owner");
+    assert_eq!(refused.body["teams"], json!([team.body["id"]]));
 }

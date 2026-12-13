@@ -8,7 +8,9 @@
 pub(crate) mod admin;
 pub(crate) mod auth_config;
 pub(crate) mod health;
+pub(crate) mod invites;
 pub(crate) mod me;
+pub(crate) mod teams;
 pub(crate) mod tokens;
 
 use utoipa_axum::router::OpenApiRouter;
@@ -28,7 +30,8 @@ pub(crate) fn public() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new().routes(routes!(auth_config::auth_config))
 }
 
-/// The routes of `/api/v1` that sit behind authentication.
+/// The routes of `/api/v1` that sit behind authentication, apart from the two invite routes (see
+/// [`provisioning`]).
 pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(me::me, me::delete_me))
@@ -41,4 +44,22 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
             admin::delete_user
         ))
         .routes(routes!(admin::audit_log))
+        .routes(routes!(teams::list_teams, teams::create_team))
+        .routes(routes!(
+            teams::get_team,
+            teams::rename_team,
+            teams::delete_team
+        ))
+        .routes(routes!(teams::list_invites, teams::create_invite))
+        .routes(routes!(teams::revoke_invite))
+        .routes(routes!(teams::set_member_role, teams::remove_member))
+}
+
+/// The two invite routes of `/api/v1`. They sit behind authentication like [`authenticated`], and
+/// outside it sits the provisioning rate limit, which a request that carries an invite code must
+/// pass first. The document of the API lists them with the others.
+pub(crate) fn provisioning() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(invites::inspect_invite))
+        .routes(routes!(invites::redeem_invite))
 }

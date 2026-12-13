@@ -396,3 +396,28 @@ async fn an_active_user_still_signs_in_after_the_cache_is_cleared(pool: PgPool) 
     assert_eq!(me.body["user"]["id"], alice.id.to_string());
     assert_eq!(me.body["user"]["status"], "active");
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn invite_routes_charge_once(pool: PgPool) {
+    let mut options = TestOptions::default();
+    options.rate_limit.provisioning = limit(1, 1);
+    let app = start(pool, options).await;
+    let token = app
+        .token("alice", Some("alice@example.test"), true)
+        .unwrap();
+
+    // A new subject's first request is an invite request: the layer charges the quota once, and
+    // the sign-in it admitted is not charged again (which, at a burst of 1, would refuse it).
+    let refused = app
+        .call(
+            Method::POST,
+            "/api/v1/invites/inspect",
+            Some(&token),
+            Some(json!({ "code": "axi_nope" })),
+        )
+        .await;
+
+    assert_eq!(refused.status, 422, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "invite_invalid");
+    assert!(row(&app, "alice").await.is_some());
+}
