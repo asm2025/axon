@@ -1,7 +1,7 @@
 //! What the service tests share.
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axon_auth::codes::generate_gateway_token;
 use axon_auth::oidc::{JwksSource, OidcDiscovery, OidcVerifier, VerifierConfig};
@@ -191,10 +191,6 @@ pub struct LogBuffer(Arc<Captured>);
 
 struct Captured {
     bytes: Mutex<Vec<u8>>,
-    /// While only one scoped subscriber is registered, `tracing` takes a callsite's interest from
-    /// the thread that reaches it first, so a parallel test could switch it off. A second dispatcher
-    /// makes it ask every registered one.
-    _second: Dispatch,
 }
 
 impl LogBuffer {
@@ -214,10 +210,19 @@ impl io::Write for LogBuffer {
     }
 }
 
+/// A dispatcher that is registered for the life of the process, and never enabled.
+///
+/// While only one dispatcher is registered, `tracing` works out the interest of a callsite that a
+/// thread reaches for the first time from that thread's own subscriber alone. A test thread
+/// without a subscriber would then cache `never` for a span or an event that another thread's
+/// capture wants. With this one registered next to the capture's own there are always two.
+static ALWAYS_REGISTERED: OnceLock<Dispatch> = OnceLock::new();
+
 /// Everything this thread logs, at `trace` level, from every target, through `tracing` or `log`,
 /// until the guard is dropped. The tests run on a current-thread runtime, so this is everything
 /// they do.
 pub fn capture_logs() -> (DefaultGuard, LogBuffer) {
+    ALWAYS_REGISTERED.get_or_init(|| Dispatch::new(NoSubscriber::new()));
     // Hands the records of `log` to the subscriber of the thread. The mock server, which logs whole
     // requests, is a test double and not what is under test. The first test to get here installs
     // the bridge, so the others get an error.
@@ -226,7 +231,6 @@ pub fn capture_logs() -> (DefaultGuard, LogBuffer) {
         .init();
     let buffer = LogBuffer(Arc::new(Captured {
         bytes: Mutex::new(Vec::new()),
-        _second: Dispatch::new(NoSubscriber::default()),
     }));
     let writer = buffer.clone();
     let subscriber = tracing_subscriber::fmt()

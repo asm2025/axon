@@ -2,7 +2,7 @@
 
 use std::io;
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -364,7 +364,6 @@ impl io::Write for Logs {
 struct Capture {
     logs: Logs,
     _guard: tracing::subscriber::DefaultGuard,
-    _second: tracing::Dispatch,
 }
 
 impl Capture {
@@ -378,6 +377,14 @@ fn capture_logs() -> Capture {
     capture_logs_at(tracing::Level::TRACE)
 }
 
+/// A dispatcher that is registered for the life of the process, and never enabled.
+///
+/// While only one dispatcher is registered, `tracing` works out the interest of a callsite that a
+/// thread reaches for the first time from that thread's own subscriber alone. A test thread
+/// without a subscriber would then cache `never` for a span or an event that another thread's
+/// capture wants. With this one registered next to the capture's own there are always two.
+static ALWAYS_REGISTERED: OnceLock<tracing::Dispatch> = OnceLock::new();
+
 // `set_default` covers this thread only, which the current-thread runtime runs everything on.
 fn capture_logs_at(level: tracing::Level) -> Capture {
     // Hands the records of `log`, which `reqwest` writes, to the subscriber of the thread. The mock
@@ -386,10 +393,8 @@ fn capture_logs_at(level: tracing::Level) -> Capture {
     let _ = tracing_log::LogTracer::builder()
         .ignore_crate("wiremock")
         .init();
-    // While only one scoped subscriber is registered, `tracing` takes a callsite's interest from the
-    // thread that reaches it first, so a parallel test could switch it off. A second dispatcher makes
-    // it ask every registered one.
-    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    ALWAYS_REGISTERED
+        .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
     let logs = Logs::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -399,7 +404,6 @@ fn capture_logs_at(level: tracing::Level) -> Capture {
     Capture {
         logs,
         _guard: tracing::subscriber::set_default(subscriber),
-        _second: second,
     }
 }
 

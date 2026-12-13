@@ -3,7 +3,7 @@
 mod support;
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axon_crypto::{Aad, CryptoError, Keyring, Sealed};
 use base64::Engine as _;
@@ -255,11 +255,18 @@ impl io::Write for Logs {
     }
 }
 
+/// A dispatcher that is registered for the life of the process, and never enabled.
+///
+/// While only one dispatcher is registered, `tracing` works out the interest of a callsite that a
+/// thread reaches for the first time from that thread's own subscriber alone. A test thread
+/// without a subscriber would then cache `never` for a span or an event that another thread's
+/// capture wants. With this one registered next to the capture's own there are always two.
+static ALWAYS_REGISTERED: OnceLock<tracing::Dispatch> = OnceLock::new();
+
 #[test]
 fn no_key_or_value_reaches_debug_errors_or_logs() {
-    // With one scoped subscriber, `tracing` caches a callsite's interest from the first thread to
-    // reach it, so a parallel test could switch it off; a second dispatcher prevents that.
-    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    ALWAYS_REGISTERED
+        .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
     let logs = Logs::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axon_auth::testkit::auth_settings;
@@ -39,9 +39,19 @@ impl io::Write for Buffer {
     }
 }
 
+/// A dispatcher that is registered for the life of the process, and never enabled.
+///
+/// While only one dispatcher is registered, `tracing` works out the interest of a callsite that a
+/// thread reaches for the first time from that thread's own subscriber alone. A test thread
+/// without a subscriber would then cache `never` for a span or an event that another thread's
+/// capture wants. With this one registered next to the capture's own there are always two.
+static ALWAYS_REGISTERED: OnceLock<tracing::Dispatch> = OnceLock::new();
+
 /// Installs a subscriber at `TRACE` for the current thread, until the guard drops. Spawned tasks
 /// are seen only on a current-thread runtime.
 pub fn capture() -> (Buffer, tracing::subscriber::DefaultGuard) {
+    ALWAYS_REGISTERED
+        .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
     let buffer = Buffer::default();
     let writer = buffer.clone();
     let subscriber = tracing_subscriber::fmt()
