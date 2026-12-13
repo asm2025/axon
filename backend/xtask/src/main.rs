@@ -1,7 +1,7 @@
 //! `cargo xtask <task>`: the repository's own tasks.
 //!
 //! - `openapi` writes the `OpenAPI` document of the API to `backend/openapi.json`; with `--check`
-//!   it only compares, and exits 1 when the committed file is stale.
+//!   it only compares, and exits 1 when the committed file is stale, missing or unreadable.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -52,7 +52,10 @@ fn openapi(check: bool) -> Result<bool> {
     expected.push('\n');
     let path = spec_path()?;
     if check {
-        let committed = fs::read_to_string(&path).unwrap_or_default();
+        let Ok(committed) = fs::read_to_string(&path) else {
+            eprintln!("backend/openapi.json is missing or unreadable; run cargo xtask openapi");
+            return Ok(false);
+        };
         if committed == expected {
             return Ok(true);
         }
