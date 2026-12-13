@@ -37,6 +37,7 @@ axon-http = { workspace = true, features = ["testkit"] }
 http-body-util.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { workspace = true, features = ["util"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
