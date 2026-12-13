@@ -3,6 +3,7 @@
 
 mod jwks;
 mod keys;
+mod oauth;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -63,10 +64,12 @@ pub fn auth_settings(issuer: &str, mode: AuthMode) -> Result<AuthSettings, Testk
         oidc: OidcSettings {
             issuer: Some(Url::parse(issuer).map_err(TestkitError::Url)?),
             audiences: vec![AUDIENCE.to_owned()],
-            web_client_id: None,
+            web_client_id: Some("axon-test-web".to_owned()),
             app_client_id: None,
             cli_client_id: None,
-            scopes: Vec::new(),
+            scopes: ["openid", "profile", "email", "offline_access"]
+                .map(str::to_owned)
+                .to_vec(),
             algorithms: vec![JwtAlgorithm::Rs256, JwtAlgorithm::Es256],
             leeway: std::time::Duration::from_mins(1),
             jwks_refresh_interval: std::time::Duration::from_hours(1),
@@ -109,6 +112,7 @@ struct State {
     userinfo_requests: usize,
     userinfo: HashMap<String, Value>,
     userinfo_failing: bool,
+    oauth: oauth::OAuth,
 }
 
 /// Every change to the state is a single assignment or insert, so a poisoned one is still whole.
@@ -136,6 +140,7 @@ impl TestIssuer {
             userinfo_requests: 0,
             userinfo: HashMap::new(),
             userinfo_failing: false,
+            oauth: oauth::OAuth::default(),
         }));
         let server = MockServer::start().await;
         let issuer = Self { server, state };
@@ -164,6 +169,7 @@ impl TestIssuer {
             .respond_with(Userinfo(Arc::clone(&issuer.state)))
             .mount(&issuer.server)
             .await;
+        oauth::mount(&issuer.server, &issuer.state, &base).await;
         Ok(issuer)
     }
 
@@ -201,16 +207,7 @@ impl TestIssuer {
     /// A token for `subject`, signed with the current keys. It is valid for the test settings: from
     /// this issuer, for `axon-test`, issued at [`t0`] for five minutes, RS256.
     pub fn token(&self, subject: &str) -> TokenBuilder {
-        TokenBuilder {
-            keys: Arc::clone(&lock(&self.state).keys),
-            issuer: self.issuer(),
-            subject: subject.to_owned(),
-            now: t0(),
-            changes: Vec::new(),
-            es256: false,
-            kid: Kid::OfTheKey,
-            header_alg: None,
-        }
+        TokenBuilder::new(Arc::clone(&lock(&self.state).keys), self.issuer(), subject)
     }
 
     /// The algorithm confusion attack: a token that says HS256, with the RSA public key's DER as
@@ -272,6 +269,19 @@ pub struct TokenBuilder {
 }
 
 impl TokenBuilder {
+    fn new(keys: Arc<Keys>, issuer: String, subject: &str) -> Self {
+        Self {
+            keys,
+            issuer,
+            subject: subject.to_owned(),
+            now: t0(),
+            changes: Vec::new(),
+            es256: false,
+            kid: Kid::OfTheKey,
+            header_alg: None,
+        }
+    }
+
     /// Issues the token at `now`: the default `iat`, `nbf` and `exp` follow it.
     pub fn at(mut self, now: OffsetDateTime) -> Self {
         self.now = now;
@@ -353,7 +363,7 @@ impl TokenBuilder {
             ("nbf".to_owned(), json!(now)),
             (
                 "exp".to_owned(),
-                json!((self.now + LIFETIME).unix_timestamp()),
+                json!(self.now.saturating_add(LIFETIME).unix_timestamp()),
             ),
         ]);
         for (name, value) in &self.changes {
@@ -623,6 +633,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_token_issued_at_the_end_of_time_does_not_overflow() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let end = time::OffsetDateTime::new_utc(time::Date::MAX, time::Time::MAX);
+
+        let token = issuer.token("alice").at(end).sign().unwrap();
+
+        assert_eq!(stated(&token)["exp"], json!(end.unix_timestamp()));
+    }
+
+    #[tokio::test]
     async fn forged_tokens_are_what_they_claim_to_be() {
         let issuer = TestIssuer::start().await.unwrap();
 
@@ -670,6 +690,14 @@ mod tests {
             Some("https://idp.test/")
         );
         assert_eq!(settings.oidc.audiences, ["axon-test"]);
+        assert_eq!(
+            settings.oidc.web_client_id.as_deref(),
+            Some("axon-test-web")
+        );
+        assert_eq!(
+            settings.oidc.scopes,
+            ["openid", "profile", "email", "offline_access"]
+        );
         assert!(has_gateway_shape(LOCAL_KEY));
         assert!(matches!(
             auth_settings("not a url", AuthMode::Oidc),

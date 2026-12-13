@@ -61,9 +61,12 @@ impl SigningKey {
 ///
 /// # Errors
 ///
-/// [`TestkitError::Key`] when `der` is not a `PrivateKeyInfo`.
+/// [`TestkitError::Key`] when `der` is not a `PrivateKeyInfo`, or has bytes after it.
 pub(crate) fn pkcs1_from_pkcs8(der: &[u8]) -> Result<&[u8], TestkitError> {
-    let (info, _) = element(der, SEQUENCE)?;
+    let (info, trailing) = element(der, SEQUENCE)?;
+    if !trailing.is_empty() {
+        return Err(TestkitError::Key);
+    }
     let (_version, rest) = element(info, INTEGER)?;
     let (_algorithm, rest) = element(rest, SEQUENCE)?;
     let (private_key, _) = element(rest, OCTET_STRING)?;
@@ -133,12 +136,16 @@ mod tests {
         let der = pkcs8();
         let mut wrong_tag = der.clone();
         wrong_tag[0] = 0x31;
+        let mut trailing = der.clone();
+        trailing.push(0);
         let huge_length = [0x30, 0x88, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
-        let inputs: [&[u8]; 9] = [
+        let inputs: [&[u8]; 10] = [
             &[],
             &[0x30],
             &der[..der.len() / 2],
             &wrong_tag,
+            // Bytes after the outer element.
+            &trailing,
             // A length past the end, short and long form.
             &[0x30, 0x05, 0x02],
             &huge_length,
