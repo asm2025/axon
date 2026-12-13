@@ -350,7 +350,7 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (_, alice_jwt) = active_user(&app, "alice").await;
     let (_, bob_jwt) = active_user(&app, "bob").await;
-    sign_in(&app, "dave").await;
+    let dave_jwt = sign_in(&app, "dave").await;
     let team = make_team(&app, &alice_jwt, "Core").await;
 
     let unknown = format!("axi_{}", "A".repeat(33));
@@ -370,34 +370,45 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     let (_, elsewhere) = make_invite(&app, &alice_jwt, &team, Some("someone@example.test")).await;
     let (_, expiring) = make_invite(&app, &alice_jwt, &team, None).await;
 
-    // A week and a day later every token of the test is stale: dave signs in with a fresh one.
-    app.clock.advance(Duration::days(8));
-    let dave_jwt = app.token("dave", Some("dave@example.test"), true).unwrap();
-
+    // Everything is within its week here, so each of these is refused for its own reason only. The
+    // caller (pending, like any new user) could use an open invite: the last one is open now.
     for (what, code) in [
         ("unknown", &unknown),
         ("malformed", &malformed),
-        ("expired", &expiring),
         ("used", &used),
         ("revoked", &revoked),
         ("another email", &elsewhere),
     ] {
-        for route in ["inspect", "redeem"] {
-            let answer = send(
-                &app,
-                Method::POST,
-                &format!("/api/v1/invites/{route}"),
-                &dave_jwt,
-                Some(json!({ "code": code })),
-            )
-            .await;
-            assert_eq!(answer.status, 422, "{what} {route}: {:?}", answer.body);
-            assert_eq!(answer.body["code"], "invite_invalid", "{what} {route}");
-            assert!(answer.body.get("detail").is_none(), "{what} {route}");
-        }
+        assert_invalid(&app, what, code, &dave_jwt).await;
     }
+    let open = inspect(&app, &dave_jwt, &expiring).await;
+    assert_eq!(open.status, 200, "{:?}", open.body);
+
+    // A week and a day later every token of the test is stale: dave signs in with a fresh one, and
+    // the open invite has expired.
+    app.clock.advance(Duration::days(8));
+    let dave_jwt = app.token("dave", Some("dave@example.test"), true).unwrap();
+    assert_invalid(&app, "expired", &expiring, &dave_jwt).await;
+
     let me = send(&app, Method::GET, "/api/v1/me", &dave_jwt, None).await;
     assert_eq!(me.body["teams"], json!([]));
+}
+
+/// `code` is refused by `inspect` and by `redeem` alike, as `invite_invalid` and nothing more.
+async fn assert_invalid(app: &TestApp, what: &str, code: &str, jwt: &str) {
+    for route in ["inspect", "redeem"] {
+        let answer = send(
+            app,
+            Method::POST,
+            &format!("/api/v1/invites/{route}"),
+            jwt,
+            Some(json!({ "code": code })),
+        )
+        .await;
+        assert_eq!(answer.status, 422, "{what} {route}: {:?}", answer.body);
+        assert_eq!(answer.body["code"], "invite_invalid", "{what} {route}");
+        assert!(answer.body.get("detail").is_none(), "{what} {route}");
+    }
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
