@@ -2,8 +2,9 @@
 
 use axon_config::ClaimNames;
 use axon_core::{Actor, UserId, UserRole, UserStatus};
-use axon_data::users::{Profile, UserRow};
+use axon_data::users::{self, Profile, UserRow};
 use serde_json::{Map, Value};
+use sqlx::PgConnection;
 
 use crate::ServiceError;
 
@@ -68,6 +69,42 @@ impl Principal {
             UserRole::Admin => Ok(()),
             UserRole::Member => Err(ServiceError::Forbidden),
         }
+    }
+}
+
+/// Fails unless the user `id` is active in the committed state, read now. A principal is a cache
+/// copy, so a service that writes on behalf of one calls this inside its transaction, once the lock
+/// it may have queued on is held: a user disabled or deleted meanwhile must not act. It takes no
+/// lock itself, so it fits anywhere in the lock order.
+///
+/// # Errors
+///
+/// [`ServiceError::AccountPending`] or [`ServiceError::AccountDisabled`] for an account that is not
+/// active, [`ServiceError::NotFound`] when the row is gone, and [`ServiceError::Unavailable`] or
+/// [`ServiceError::Internal`] when the database fails.
+pub(crate) async fn ensure_active_user(
+    conn: &mut PgConnection,
+    id: UserId,
+) -> Result<(), ServiceError> {
+    let row = users::get(conn, id).await?.ok_or(ServiceError::NotFound)?;
+    Principal::from(&row).require_active()
+}
+
+/// [`ensure_active_user`] for what a pending user may do too: it fails only for a disabled account
+/// or a row that is gone.
+///
+/// # Errors
+///
+/// [`ServiceError::AccountDisabled`], [`ServiceError::NotFound`], and the database errors of
+/// [`ensure_active_user`].
+pub(crate) async fn ensure_not_disabled_user(
+    conn: &mut PgConnection,
+    id: UserId,
+) -> Result<(), ServiceError> {
+    let row = users::get(conn, id).await?.ok_or(ServiceError::NotFound)?;
+    match row.status {
+        UserStatus::Disabled => Err(ServiceError::AccountDisabled),
+        UserStatus::Pending | UserStatus::Active => Ok(()),
     }
 }
 

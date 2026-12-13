@@ -23,6 +23,7 @@ use tracing::instrument;
 
 use crate::codes::{generate_invite_code, has_invite_shape, hash_secret};
 use crate::names::clean_name;
+use crate::principal::{ensure_active_user, ensure_not_disabled_user};
 use crate::{AuthContext, Principal, ServiceError, emails_match};
 
 /// How long an invite stays open.
@@ -96,6 +97,9 @@ impl Teams {
         let row = teams::create(&mut tx, id, name, p.user_id)
             .await
             .map_err(missing_user)?;
+        // The membership took only a share of the user row, which a disabling does not wait for:
+        // read the user as the commit will leave them.
+        ensure_active_user(&mut tx, p.user_id).await?;
         let event = AuditEvent::TeamCreated {
             actor: p.user_id,
             team: id,
@@ -255,6 +259,9 @@ impl Teams {
                 },
             );
         };
+        // `invites::create` queued for the team and the user row; what it found may be older than the
+        // principal.
+        ensure_active_user(&mut tx, p.user_id).await?;
         let event = AuditEvent::TeamInviteCreated {
             actor: p.user_id,
             team,
@@ -346,6 +353,8 @@ impl Teams {
             tx.rollback().await.map_err(DataError::from)?;
             return Err(ServiceError::Conflict);
         }
+        // A pending user may join, so only a disabled account is refused.
+        ensure_not_disabled_user(&mut tx, p.user_id).await?;
         let row = teams::get(&mut tx, team)
             .await?
             .ok_or(ServiceError::InviteInvalid)?;
@@ -485,8 +494,7 @@ impl Teams {
         // The user as the committed state has them now, after the wait: an account disabled or
         // deleted while the call queued for the lock must not act. A plain read, so the lock order
         // (team, then user row) is kept.
-        let row = users::get(tx, user).await?.ok_or(ServiceError::NotFound)?;
-        Principal::from(&row).require_active()?;
+        ensure_active_user(tx, user).await?;
         teams::member_role(tx, team, user)
             .await?
             .ok_or(ServiceError::NotFound)

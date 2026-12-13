@@ -45,9 +45,26 @@
 //! A [`Principal`] is a copy of the user row, held up to `auth.principal_cache_ttl`. A changed role
 //! or status is seen by the other processes on the next `LISTEN` notification, which evicts the
 //! user from their caches; when the listener is down (or has lost its connection, which clears the
-//! cache) that is at most `principal_cache_ttl` later. Nothing that changes users or teams trusts
-//! the copy: the services re-read the acting user under their locks, so a request that queued
-//! behind the change that disabled or demoted its caller is refused.
+//! cache) that is at most `principal_cache_ttl` later.
+//!
+//! The services that write on behalf of a principal do not trust the copy. Each re-reads the acting
+//! user inside its transaction, after the lock it may have queued on, and refuses an account that is
+//! no longer allowed (a deleted one is [`ServiceError::NotFound`], except where noted):
+//!
+//! - [`Users::update`] and an admin's [`Users::delete`]: an active admin, after the admin lock and
+//!   the last-admin guard (a deleted one is [`ServiceError::Forbidden`]); [`Users::delete_me`]
+//!   reads its own row under the same locks and requires it active and the confirmation to match.
+//! - Every [`Teams`] change that takes the team lock (rename, delete, member roles, removals, invite
+//!   revocation): an active user who still has the role, after the team lock.
+//! - [`Teams::create`], [`Teams::create_invite`] and [`Tokens::create`]: an active user, before the
+//!   commit (for the invite and the token, after the lock on the team or the user row).
+//! - [`Teams::redeem_invite`]: a user who is not disabled (a pending user joins and stays pending),
+//!   before the commit.
+//!
+//! What is left reads or acts without a lock a disabling could be queued behind: [`Users::me`],
+//! the lists and getters, and [`Tokens::revoke`], whose one `UPDATE` touches only the token's own
+//! row. They check the principal alone, so a change that commits while they run is seen by the next
+//! request, as it would be had the request come a moment earlier.
 
 mod authenticate;
 mod bootstrap;

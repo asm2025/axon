@@ -447,6 +447,146 @@ async fn a_disabled_user_is_refused_after_the_lock(pool: PgPool) {
     assert_eq!(audit_rows(&pool).await, audit_before);
 }
 
+/// A team service on a pool of its own, wide enough for every call to hold a connection while it
+/// waits; the test's pool serves the lock holder and the questions.
+async fn wide_teams(pool: &PgPool, started: &Started) -> std::sync::Arc<Teams> {
+    let mut ctx = started.ctx.clone();
+    ctx.pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    std::sync::Arc::new(Teams::new(ctx))
+}
+
+/// Waits until `count` backends wait for a lock.
+async fn wait_for_lock_waiters(pool: &PgPool, count: i64) {
+    let waiting = timeout(Duration::from_secs(20), async {
+        loop {
+            if lock_waiters(pool).await == count {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(waiting.is_ok(), "{count} calls do not wait for a lock");
+}
+
+async fn invite_rows(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM team_invites")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_disabled_owner_makes_no_invite(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let teams = wide_teams(&pool, &started).await;
+    let (a, a_p) = member(&pool, "a").await;
+    let team = new_team(&teams, &a_p, "Crew").await;
+    let audit_before = audit_rows(&pool).await;
+
+    // A transaction takes the team lock and disables A, and stays open: the invite insert waits
+    // for the team.
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, team).await.unwrap());
+    users::set_status(&mut holder, a.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    let call = {
+        let (teams, p) = (teams.clone(), a_p.clone());
+        tokio::spawn(async move { teams.create_invite(&p, team, None).await.map(|_| ()) })
+    };
+    wait_for_lock_waiters(&pool, 1).await;
+    assert!(!call.is_finished());
+
+    holder.commit().await.unwrap();
+
+    let result = timeout(Duration::from_secs(20), call)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(result, Err(ServiceError::AccountDisabled)),
+        "{result:?}"
+    );
+    assert_eq!(invite_rows(&pool).await, 0);
+    assert_eq!(audit_rows(&pool).await, audit_before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_disabled_user_does_not_join_by_invite(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let teams = wide_teams(&pool, &started).await;
+    let (_, owner_p) = member(&pool, "owner").await;
+    let (joiner, joiner_p) = member(&pool, "joiner").await;
+    let team = new_team(&teams, &owner_p, "Crew").await;
+    let (code, row) = invite(&teams, &owner_p, team).await;
+    let audit_before = audit_rows(&pool).await;
+
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, team).await.unwrap());
+    users::set_status(&mut holder, joiner.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    let call = {
+        let code = SecretString::from(code.expose_secret());
+        let (teams, p) = (teams.clone(), joiner_p.clone());
+        tokio::spawn(async move { teams.redeem_invite(&p, &code).await.map(|_| ()) })
+    };
+    wait_for_lock_waiters(&pool, 1).await;
+    assert!(!call.is_finished());
+
+    holder.commit().await.unwrap();
+
+    let result = timeout(Duration::from_secs(20), call)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(result, Err(ServiceError::AccountDisabled)),
+        "{result:?}"
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(
+        teams::member_role(&mut conn, team, joiner.id)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(open_invites(&teams, &owner_p, team).await, [row.id]);
+    assert_eq!(audit_rows(&pool).await, audit_before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_stale_principal_creates_no_team(pool: PgPool) {
+    let (_, teams) = service(&pool).await;
+    let (user, p) = member(&pool, "stale").await;
+    let mut tx = pool.begin().await.unwrap();
+    users::set_status(&mut tx, user.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // The principal still says active; the row, read inside the transaction, does not.
+    let result = teams.create(&p, "Crew").await;
+
+    assert!(
+        matches!(result, Err(ServiceError::AccountDisabled)),
+        "{result:?}"
+    );
+    let teams_made: i64 = sqlx::query_scalar("SELECT count(*) FROM teams")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(teams_made, 0);
+}
+
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn invites_expire_and_are_single_use(pool: PgPool) {
     let (started, teams) = service(&pool).await;

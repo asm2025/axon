@@ -18,6 +18,10 @@ pub struct LoadTicket(u64);
 
 /// Principals by user id and by `(issuer, subject)`, each kept for at most the TTL.
 ///
+/// Every method reads the clock after it holds the lock, so that the readings of the calls that
+/// change the cache are in the order of the changes: an entry stored by one call is never newer than
+/// the time another call, which got the lock later, reads.
+///
 /// [`spawn_listener`](crate::spawn_listener) evicts a user that any process changes. A load that was
 /// under way during an eviction may hold what the user was before it, so it is not cached.
 pub struct PrincipalCache {
@@ -56,16 +60,17 @@ impl PrincipalCache {
     /// The principal of the user `id`, unless it is not cached or has expired.
     #[must_use]
     pub fn get(&self, id: UserId) -> Option<Principal> {
+        let mut state = self.lock();
         let now = self.clock.now();
-        self.lock().read(id, now, self.ttl)
+        state.read(id, now, self.ttl)
     }
 
     /// The principal of the user the identity provider `issuer` knows as `subject`, unless it is not
     /// cached or has expired.
     #[must_use]
     pub fn get_by_subject(&self, issuer: &str, subject: &str) -> Option<Principal> {
-        let now = self.clock.now();
         let mut state = self.lock();
+        let now = self.clock.now();
         let id = *state
             .by_subject
             .get(&(issuer.to_owned(), subject.to_owned()))?;
@@ -82,8 +87,8 @@ impl PrincipalCache {
     /// Caches what a load found. `false`, and nothing is stored, when an eviction or a clear happened
     /// since `ticket` was taken, whichever user it named.
     pub fn insert(&self, ticket: LoadTicket, principal: Principal) -> bool {
-        let now = self.clock.now();
         let mut state = self.lock();
+        let now = self.clock.now();
         if ticket.0 != state.epoch {
             return false;
         }
@@ -200,6 +205,8 @@ fn is_live(stored_at: OffsetDateTime, now: OffsetDateTime, ttl: Duration) -> boo
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use axon_core::{IdGenerator, ManualClock, SequentialIdGenerator, UserRole, UserStatus};
 
     use super::*;
@@ -256,6 +263,56 @@ mod tests {
             let state = self.cache.lock();
             (state.entries.len(), state.by_subject.len())
         }
+    }
+
+    /// A clock that notes whether the lock of the cache is held when it is read.
+    struct ProbeClock {
+        cache: Mutex<std::sync::Weak<PrincipalCache>>,
+        reads: AtomicUsize,
+        reads_under_lock: AtomicUsize,
+    }
+
+    impl Clock for ProbeClock {
+        fn now(&self) -> OffsetDateTime {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.reads.fetch_add(1, SeqCst);
+            let cache = self.cache.lock().unwrap().upgrade();
+            if cache.is_some_and(|cache| cache.state.try_lock().is_err()) {
+                self.reads_under_lock.fetch_add(1, SeqCst);
+            }
+            t0()
+        }
+    }
+
+    #[test]
+    fn the_clock_is_read_under_the_lock() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let clock = Arc::new(ProbeClock {
+            cache: Mutex::new(std::sync::Weak::new()),
+            reads: AtomicUsize::default(),
+            reads_under_lock: AtomicUsize::default(),
+        });
+        let cache = Arc::new(PrincipalCache::new(TTL, clock.clone()));
+        *clock.cache.lock().unwrap() = Arc::downgrade(&cache);
+        let ids = SequentialIdGenerator::new();
+        let alice = Principal {
+            user_id: UserId::generate(&ids),
+            issuer: ISSUER.to_owned(),
+            subject: "alice".to_owned(),
+            role: UserRole::Member,
+            status: UserStatus::Active,
+            email: None,
+            email_verified: false,
+            display_name: "alice".to_owned(),
+        };
+
+        assert!(cache.insert(cache.ticket(), alice.clone()));
+        assert!(cache.get(alice.user_id).is_some());
+        assert!(cache.get_by_subject(ISSUER, "alice").is_some());
+
+        // Each of the three calls read the clock once, and with the lock held.
+        assert_eq!(clock.reads.load(SeqCst), 3);
+        assert_eq!(clock.reads_under_lock.load(SeqCst), 3);
     }
 
     #[test]

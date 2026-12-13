@@ -17,6 +17,7 @@ use axon_data::users::{self, NewUser, Profile, UserRow};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::json;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
 use tokio::time::{sleep, timeout};
 
@@ -639,4 +640,60 @@ async fn logs_never_show_credentials(pool: PgPool) {
     tracing::trace!(secret = %secrets[0].1, "a mistake");
     let mistaken = logs.contents();
     assert!(mistaken.contains(&secrets[0].1));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_user_disabled_while_a_token_is_made_is_refused(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    // The service gets a pool of its own, so that the call can hold a connection while it waits.
+    let mut ctx = started.ctx.clone();
+    ctx.pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let tokens = Arc::new(Tokens::new(ctx));
+    let (alice, principal) = member(&pool, "alice", UserStatus::Active).await;
+
+    // A transaction disables the user and stays open, holding their row.
+    let mut holder = pool.begin().await.unwrap();
+    users::set_status(&mut holder, alice.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    let call = {
+        let (tokens, p) = (tokens.clone(), principal.clone());
+        tokio::spawn(async move { tokens.create(&p, "ci", None).await.map(|_| ()) })
+    };
+    timeout(Duration::from_secs(20), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND state = 'active'
+                   AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting == 1 {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the call does not wait for the row");
+    assert!(!call.is_finished());
+
+    holder.commit().await.unwrap();
+
+    let result = timeout(Duration::from_secs(20), call)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(result, Err(ServiceError::AccountDisabled)),
+        "{result:?}"
+    );
+    assert_eq!(token_rows(&pool).await, 0);
 }

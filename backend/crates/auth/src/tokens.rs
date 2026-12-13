@@ -11,6 +11,7 @@ use tracing::instrument;
 
 use crate::codes::generate_gateway_token;
 use crate::names::clean_name;
+use crate::principal::ensure_active_user;
 use crate::{AuthContext, Principal, ServiceError};
 
 /// How many live tokens a user may hold.
@@ -78,7 +79,12 @@ impl Tokens {
             expires_at,
         };
         let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
-        let row = match tokens::insert_capped(&mut tx, &new, MAX_LIVE_TOKENS, now).await? {
+        let outcome = tokens::insert_capped(&mut tx, &new, MAX_LIVE_TOKENS, now).await?;
+        // `insert_capped` holds the user row, and waited for whoever held it before: the account is
+        // as the last commit left it. Checked before the outcome, so that a disabled user learns it
+        // whatever their count.
+        ensure_active_user(&mut tx, p.user_id).await?;
+        let row = match outcome {
             TokenInsert::Inserted(row) => row,
             TokenInsert::CapReached => return Err(ServiceError::TokenLimitReached),
             TokenInsert::NoSuchUser => return Err(ServiceError::NotFound),
