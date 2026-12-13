@@ -85,7 +85,10 @@ pub async fn migrate(pool: &PgPool) -> Result<(), DataError> {
 }
 
 /// One connection, given up after `timeout`: the operating system's TCP timeout is far longer.
-async fn open(options: &PgConnectOptions, timeout: Duration) -> Result<PgConnection, DataError> {
+pub(crate) async fn open(
+    options: &PgConnectOptions,
+    timeout: Duration,
+) -> Result<PgConnection, DataError> {
     tokio::time::timeout(timeout, PgConnection::connect_with(options))
         .await
         .map_err(|_| DataError::ConnectTimeout)?

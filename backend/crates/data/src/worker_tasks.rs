@@ -1,13 +1,16 @@
 //! The schedule of the periodic tasks: a row for each, which all workers share. The times are the
 //! database's, so the clocks of the workers do not matter.
 
+use std::str::FromStr;
 use std::time::Duration;
 
+use axon_core::ParseEnumError;
 use sqlx::PgConnection;
 use sqlx::postgres::types::PgInterval;
 use time::OffsetDateTime;
 
 use crate::DataError;
+use crate::error::stored;
 
 /// How a run of a task ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,13 +26,19 @@ impl TaskOutcome {
             Self::Failed => "failed",
         }
     }
+}
 
-    fn parse(stored: &str) -> Result<Self, DataError> {
-        match stored {
+impl FromStr for TaskOutcome {
+    type Err = ParseEnumError;
+
+    /// Parsing is exact: case-sensitive, no trimming.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
             "succeeded" => Ok(Self::Succeeded),
             "failed" => Ok(Self::Failed),
-            _ => Err(DataError::Decode {
-                column: "worker_tasks.last_outcome",
+            _ => Err(ParseEnumError {
+                kind: "task outcome",
+                value: text.to_owned(),
             }),
         }
     }
@@ -66,7 +75,7 @@ impl TryFrom<Record> for TaskRow {
             last_outcome: record
                 .last_outcome
                 .as_deref()
-                .map(TaskOutcome::parse)
+                .map(|outcome| stored(outcome, "worker_tasks.last_outcome"))
                 .transpose()?,
         })
     }

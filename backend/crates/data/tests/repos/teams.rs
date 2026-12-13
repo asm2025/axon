@@ -234,7 +234,7 @@ async fn members_carry_user_fields_in_join_order(pool: PgPool) {
     // The ids ascend in this order, and the first three join in the reverse of it.
     let ada = active(&pool, "ada").await;
     let mut pending = support::new_user("bob", UserRole::Member, UserStatus::Pending);
-    pending.email = None;
+    pending.profile.email = None;
     let bob = support::insert(&pool, &pending).await;
     let cat = active(&pool, "cat").await;
     let dan = active(&pool, "dan").await;

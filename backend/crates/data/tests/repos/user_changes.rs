@@ -320,7 +320,7 @@ impl Proxy {
     /// forward nothing, so it could not be dropped.
     async fn close(self) {
         self.accepting.abort();
-        // Cancelled, as asked.
+        // Canceled, as asked.
         drop(self.accepting.await);
     }
 
@@ -429,7 +429,7 @@ async fn a_reconnection_whose_listen_goes_unanswered_is_retried(pool: PgPool) {
     // Abandoned while `LISTEN` is under way, which must not cost the pool a slot.
     expect_nothing(&mut changes).await;
     let error = receive(&mut changes).await.unwrap_err();
-    assert!(matches!(error, DataError::ConnectTimeout), "{error:?}");
+    assert!(matches!(error, DataError::ListenTimeout), "{error:?}");
 
     proxy.deaf_to_listen.store(false, Ordering::SeqCst);
     assert_eq!(
@@ -500,7 +500,7 @@ async fn a_replacement_abandoned_while_its_spare_opens_is_not_asked_again(pool: 
     let started = Instant::now();
     let error = receive(&mut changes).await.unwrap_err();
     let waited = started.elapsed();
-    assert!(matches!(error, DataError::Query(_)), "{error:?}");
+    assert!(matches!(error, DataError::Connect(_)), "{error:?}");
     // The abandoned call counted its failure, the fourth, so a pause of 800 ms came first.
     assert!(waited >= Duration::from_millis(600), "{waited:?}");
 
@@ -532,7 +532,7 @@ async fn listening_gives_up_when_listen_goes_unanswered(pool: PgPool) {
     let refused = timeout(Duration::from_secs(20), UserChanges::listen(&listening))
         .await
         .expect("`listen` did not give up");
-    assert!(matches!(refused, Err(DataError::ConnectTimeout)));
+    assert!(matches!(refused, Err(DataError::ListenTimeout)));
 
     // The connection that stopped answering keeps no slot of the pool.
     timeout(Duration::from_secs(5), listening.close())

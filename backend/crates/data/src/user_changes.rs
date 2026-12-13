@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use axon_core::UserId;
 use sqlx::postgres::PgListener;
-use sqlx::{Acquire, Connection, PgConnection, PgPool, PgTransaction};
+use sqlx::{Acquire, PgPool, PgTransaction};
 use tokio::time::{Instant, sleep_until, timeout};
 use tracing::warn;
 
 use crate::DataError;
+use crate::pool::open;
 
 /// The channel of the notifications. Each names one user, by its id.
 pub const CHANNEL: &str = "axon_user_changed";
@@ -57,18 +58,55 @@ enum State {
     Lost,
 }
 
+/// When the listener asks its connection for an answer, and how long it waits for one.
+#[derive(Clone, Copy)]
+struct Probe {
+    /// The silence after which it asks.
+    after: Duration,
+    /// How long the answer, or the one to `LISTEN`, may take.
+    timeout: Duration,
+}
+
+/// The pause before the next reconnection, which grows with each one that fails in a row.
+struct Backoff {
+    /// How many reconnections in a row have failed.
+    failures: u32,
+    /// The next reconnection waits until then.
+    retry_at: Instant,
+}
+
+impl Backoff {
+    fn new() -> Self {
+        Self {
+            failures: 0,
+            retry_at: Instant::now(),
+        }
+    }
+
+    /// Waits until the next reconnection may start.
+    async fn wait(&self) {
+        sleep_until(self.retry_at).await;
+    }
+
+    /// Counts a failed reconnection and puts off the next one.
+    fn failed(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Instant::now() + pause(self.failures);
+    }
+
+    fn succeeded(&mut self) {
+        self.failures = 0;
+    }
+}
+
 /// The listener of [`CHANNEL`].
 pub struct UserChanges {
     pool: PgPool,
     state: State,
     /// When the connection last delivered a notification or answered a probe.
     heard: Instant,
-    probe_after: Duration,
-    probe_timeout: Duration,
-    /// How many reconnections in a row have failed.
-    failures: u32,
-    /// The next reconnection waits until then.
-    retry_at: Instant,
+    probe: Probe,
+    backoff: Backoff,
 }
 
 impl UserChanges {
@@ -80,12 +118,12 @@ impl UserChanges {
     ///
     /// # Errors
     ///
-    /// [`DataError::Query`] when no connection can listen, and [`DataError::ConnectTimeout`] when
+    /// [`DataError::Query`] when no connection can listen, and [`DataError::ListenTimeout`] when
     /// `LISTEN` gets no answer within 10 s.
     pub async fn listen(pool: &PgPool) -> Result<Self, DataError> {
-        let mut listener = connect(pool).await?;
+        let mut listener = new_listener(pool).await?;
         if let Err(error) = subscribe(&mut listener, PROBE_TIMEOUT).await {
-            if matches!(error, DataError::ConnectTimeout) {
+            if matches!(error, DataError::ListenTimeout) {
                 // Dropped as it is, it could keep its slot of the pool for as long as the process,
                 // which it still does should no spare open. The error to report is the first one.
                 drop(discard(&mut listener, pool, PROBE_TIMEOUT).await);
@@ -96,10 +134,11 @@ impl UserChanges {
             state: State::Listening(listener),
             pool: pool.clone(),
             heard: Instant::now(),
-            probe_after: PROBE_AFTER,
-            probe_timeout: PROBE_TIMEOUT,
-            failures: 0,
-            retry_at: Instant::now(),
+            probe: Probe {
+                after: PROBE_AFTER,
+                timeout: PROBE_TIMEOUT,
+            },
+            backoff: Backoff::new(),
         })
     }
 
@@ -108,8 +147,10 @@ impl UserChanges {
     /// reconnection gives `LISTEN` the same `answer_within`.
     #[must_use]
     pub fn with_probe(mut self, silence: Duration, answer_within: Duration) -> Self {
-        self.probe_after = silence;
-        self.probe_timeout = answer_within;
+        self.probe = Probe {
+            after: silence,
+            timeout: answer_within,
+        };
         self
     }
 
@@ -123,14 +164,15 @@ impl UserChanges {
     ///
     /// # Errors
     ///
-    /// [`DataError::Query`] and [`DataError::ConnectTimeout`] when the database cannot be listened
-    /// to, such as once the pool is closed or when `LISTEN` gets no answer. The next call tries
+    /// [`DataError::Query`], [`DataError::Connect`], [`DataError::ConnectTimeout`] and
+    /// [`DataError::ListenTimeout`] when the database cannot be listened to, such as once the pool
+    /// is closed, when no spare connection opens, or when `LISTEN` gets no answer. The next call tries
     /// again with a fresh connection, after a pause that doubles with each failure, up to 5 s.
     pub async fn next(&mut self) -> Result<UserChange, DataError> {
         loop {
             match &mut self.state {
                 State::Listening(listener) => {
-                    let silence_left = self.probe_after.saturating_sub(self.heard.elapsed());
+                    let silence_left = self.probe.after.saturating_sub(self.heard.elapsed());
                     match timeout(silence_left, listener.try_recv()).await {
                         Ok(Ok(Some(notification))) => {
                             self.heard = Instant::now();
@@ -151,7 +193,7 @@ impl UserChanges {
                         }
                         // What arrives during the probe is kept for `try_recv`.
                         Err(_) => {
-                            if answers(listener, self.probe_timeout).await {
+                            if answers(listener, self.probe.timeout).await {
                                 self.heard = Instant::now();
                             } else {
                                 warn!(channel = CHANNEL, "the listener stopped answering");
@@ -161,15 +203,15 @@ impl UserChanges {
                     }
                 }
                 State::Unanswered(listener) => {
-                    sleep_until(self.retry_at).await;
-                    if let Err(error) = discard(listener, &self.pool, self.probe_timeout).await {
+                    self.backoff.wait().await;
+                    if let Err(error) = discard(listener, &self.pool, self.probe.timeout).await {
                         return Err(self.failed(error));
                     }
                     self.state = State::Lost;
                 }
                 State::Lost => {
-                    sleep_until(self.retry_at).await;
-                    match connect(&self.pool).await {
+                    self.backoff.wait().await;
+                    match new_listener(&self.pool).await {
                         Ok(listener) => self.state = State::Subscribing(listener),
                         Err(error) => return Err(self.failed(error)),
                     }
@@ -177,14 +219,14 @@ impl UserChanges {
                 // The state holds the listener while `LISTEN` is under way: dropping this future
                 // must not drop a connection that may be half open.
                 State::Subscribing(listener) => {
-                    match subscribe(listener, self.probe_timeout).await {
+                    match subscribe(listener, self.probe.timeout).await {
                         Ok(()) => {
                             self.move_listener(State::Listening);
-                            self.failures = 0;
+                            self.backoff.succeeded();
                             self.heard = Instant::now();
                             return Ok(UserChange::Reconnected);
                         }
-                        Err(error @ DataError::ConnectTimeout) => {
+                        Err(error @ DataError::ListenTimeout) => {
                             // Counted and marked first: should this future be dropped while the
                             // spare opens, the next call pauses and does not ask this one again.
                             let error = self.failed(error);
@@ -192,7 +234,7 @@ impl UserChanges {
                             // The spare at once, as after a probe, so that dropping `self` after
                             // this holds no slot. Should none open, a later call sees to it.
                             if let State::Unanswered(listener) = &mut self.state
-                                && discard(listener, &self.pool, self.probe_timeout)
+                                && discard(listener, &self.pool, self.probe.timeout)
                                     .await
                                     .is_ok()
                             {
@@ -222,8 +264,7 @@ impl UserChanges {
 
     /// Counts a failed reconnection, puts off the next one, and gives back its error.
     fn failed(&mut self, error: DataError) -> DataError {
-        self.failures = self.failures.saturating_add(1);
-        self.retry_at = Instant::now() + pause(self.failures);
+        self.backoff.failed();
         error
     }
 }
@@ -251,10 +292,7 @@ async fn discard(
     pool: &PgPool,
     limit: Duration,
 ) -> Result<(), DataError> {
-    let options = pool.connect_options();
-    let mut spare = timeout(limit, PgConnection::connect_with(&options))
-        .await
-        .map_err(|_| DataError::ConnectTimeout)??;
+    let mut spare = open(&pool.connect_options(), limit).await?;
     // The listener still has a connection, so this opens none.
     mem::swap(listener.acquire().await?, &mut spare);
     drop(spare);
@@ -262,7 +300,7 @@ async fn discard(
 }
 
 /// A listener with a connection of `pool`, which hears nothing until it [`subscribe`]s.
-async fn connect(pool: &PgPool) -> Result<PgListener, DataError> {
+async fn new_listener(pool: &PgPool) -> Result<PgListener, DataError> {
     let mut listener = PgListener::connect_with(pool).await?;
     // `sqlx` would reconnect inside `try_recv`: a future dropped there would leave it to the next
     // call, which would not report the loss.
@@ -274,7 +312,7 @@ async fn connect(pool: &PgPool) -> Result<PgListener, DataError> {
 async fn subscribe(listener: &mut PgListener, limit: Duration) -> Result<(), DataError> {
     timeout(limit, listener.listen(CHANNEL))
         .await
-        .map_err(|_| DataError::ConnectTimeout)??;
+        .map_err(|_| DataError::ListenTimeout)??;
     Ok(())
 }
 

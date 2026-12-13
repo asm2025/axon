@@ -2,10 +2,17 @@
 
 use std::fmt;
 
+use std::str::FromStr;
+
 use sqlx::migrate::MigrateError;
 
-/// The SQLSTATE class `invalid_authorization_specification`, such as a wrong password.
-const INVALID_AUTHORIZATION: &str = "28";
+use crate::MAX_PAGE_SIZE;
+
+/// The SQLSTATE class `connection_exception`: the connection broke or could not be made.
+const CONNECTION_EXCEPTION: &str = "08";
+/// SQLSTATEs that end once the server has room or is back: `too_many_connections`,
+/// `admin_shutdown`, `crash_shutdown` and `cannot_connect_now`.
+const SERVER_BUSY_OR_RESTARTING: [&str; 4] = ["53300", "57P01", "57P02", "57P03"];
 
 /// A `sqlx` error that says nothing about row values. Postgres quotes them in the message and the
 /// detail of a database error (`Failing row contains (…)`, `Key (hash)=(…)`), so neither is ever
@@ -40,8 +47,24 @@ impl fmt::Display for SqlError {
                 sqlx::Error::Decode(_) => f.write_str("cannot decode a value"),
                 // `saslprep` quotes a character of the password it refuses.
                 sqlx::Error::Configuration(_) => f.write_str("invalid database configuration"),
-                // Pool, I/O and TLS errors carry no row data.
-                other => fmt::Display::fmt(other, f),
+                // What the pool, the socket and TLS say, and names of columns and types: no row
+                // data.
+                sqlx::Error::Io(_)
+                | sqlx::Error::Tls(_)
+                | sqlx::Error::RowNotFound
+                | sqlx::Error::TypeNotFound { .. }
+                | sqlx::Error::ColumnIndexOutOfBounds { .. }
+                | sqlx::Error::ColumnNotFound(_)
+                | sqlx::Error::PoolTimedOut
+                | sqlx::Error::PoolClosed
+                | sqlx::Error::WorkerCrashed
+                | sqlx::Error::InvalidSavePointStatement
+                | sqlx::Error::BeginFailed => fmt::Display::fmt(&self.0, f),
+                // These carry text that may hold a value: what the server sent, what failed to
+                // encode, or a database error inside a migration error.
+                sqlx::Error::Protocol(_) => f.write_str("unexpected data from the database"),
+                sqlx::Error::Encode(_) => f.write_str("cannot encode a value"),
+                _ => f.write_str("database driver error"),
             };
         };
         f.write_str("database error")?;
@@ -75,6 +98,9 @@ pub enum DataError {
     Connect(#[source] SqlError),
     #[error("timed out connecting to the database")]
     ConnectTimeout,
+    /// The connection did not answer `LISTEN` in time, so it may be half open.
+    #[error("timed out waiting for the database to answer LISTEN")]
+    ListenTimeout,
     #[error("cannot create database {name:?}; the role needs CREATEDB, or create it by hand")]
     CreateDatabase {
         name: String,
@@ -96,31 +122,49 @@ pub enum DataError {
     Query(#[source] SqlError),
     #[error("the database holds a value this build cannot read in {column}")]
     Decode { column: &'static str },
-    #[error("page must be at least 1 and page_size from 1 to 100")]
+    #[error("page must be at least 1 and page_size from 1 to {MAX_PAGE_SIZE}")]
     InvalidPagination,
     #[error("a task interval must be whole microseconds and fit a Postgres interval")]
     InvalidInterval,
+    /// The rows to lock kept changing while they were being locked, attempt after attempt.
+    #[error("the rows to lock kept changing; try again")]
+    LockContended,
 }
 
 impl DataError {
-    /// Whether the database could not be reached, so that trying again later can succeed. Refused
-    /// credentials and settings that no connection can be made from stay wrong until changed.
+    /// Whether the database could not be reached, or was too busy or restarting, so that trying
+    /// again later can succeed (F6 answers 503). Refused credentials or privileges, and settings no
+    /// connection can be made from, stay wrong until changed.
     #[must_use]
     pub fn is_unavailable(&self) -> bool {
         match self {
-            Self::Connect(error) => {
-                !matches!(error.0, sqlx::Error::Configuration(_))
-                    && !error
-                        .code()
-                        .is_some_and(|code| code.starts_with(INVALID_AUTHORIZATION))
-            }
-            Self::ConnectTimeout
-            | Self::Query(SqlError(
-                sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_),
-            )) => true,
+            Self::Connect(error) | Self::Query(error) => error.is_transient(),
+            Self::ConnectTimeout | Self::ListenTimeout => true,
             _ => false,
         }
     }
+}
+
+impl SqlError {
+    /// Whether the database was out of reach, busy or restarting, rather than refusing.
+    fn is_transient(&self) -> bool {
+        match &self.0 {
+            sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => true,
+            sqlx::Error::Database(_) => self.code().is_some_and(transient_code),
+            _ => false,
+        }
+    }
+}
+
+/// Whether the SQLSTATE `code` says the connection broke, or the server was busy or restarting.
+fn transient_code(code: &str) -> bool {
+    code.starts_with(CONNECTION_EXCEPTION) || SERVER_BUSY_OR_RESTARTING.contains(&code)
+}
+
+/// Reads an enum stored as text in `column`. The parse error quotes the stored value, so it is
+/// dropped.
+pub(crate) fn stored<T: FromStr>(text: &str, column: &'static str) -> Result<T, DataError> {
+    text.parse().map_err(|_| DataError::Decode { column })
 }
 
 impl From<MigrateError> for DataError {
@@ -158,6 +202,60 @@ mod tests {
         }
         assert!(!DataError::from(sqlx::Error::RowNotFound).is_unavailable());
         assert!(!DataError::NoDatabaseName.is_unavailable());
+    }
+
+    #[test]
+    fn only_a_broken_connection_or_a_busy_or_restarting_server_is_transient() {
+        for code in ["08000", "08006", "53300", "57P01", "57P02", "57P03"] {
+            assert!(transient_code(code), "{code}");
+        }
+        // A wrong password, a missing privilege, a missing database, a constraint.
+        for code in ["28P01", "42501", "3D000", "23505", "53100"] {
+            assert!(!transient_code(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_refused_connection_is_unavailable_only_when_it_may_work_later() {
+        let tls = || sqlx::Error::Tls(Box::from("certificate expired"));
+        assert!(!DataError::Connect(SqlError(tls())).is_unavailable());
+        assert!(
+            DataError::Connect(SqlError(sqlx::Error::Io(std::io::Error::other("reset"))))
+                .is_unavailable()
+        );
+        assert!(DataError::ListenTimeout.is_unavailable());
+        assert!(!DataError::LockContended.is_unavailable());
+    }
+
+    #[test]
+    fn text_that_may_hold_a_value_is_never_quoted() {
+        for (error, text) in [
+            (
+                sqlx::Error::Protocol("leak@example.com".to_owned()),
+                "unexpected data from the database",
+            ),
+            (
+                sqlx::Error::Encode(Box::from("leak@example.com")),
+                "cannot encode a value",
+            ),
+            (
+                sqlx::Error::InvalidArgument("leak@example.com".to_owned()),
+                "database driver error",
+            ),
+        ] {
+            let error = SqlError(error);
+
+            assert_eq!(error.to_string(), text);
+            assert_eq!(format!("{error:?}"), format!("SqlError({text})"));
+        }
+    }
+
+    #[test]
+    fn the_pagination_error_names_the_largest_page() {
+        assert_eq!(
+            DataError::InvalidPagination.to_string(),
+            "page must be at least 1 and page_size from 1 to 100"
+        );
     }
 
     #[test]

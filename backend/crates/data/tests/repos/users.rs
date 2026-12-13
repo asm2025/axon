@@ -4,10 +4,14 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axon_core::{
-    IdGenerator, SystemIdGenerator, TeamId, TeamInviteId, UserId, UserRole, UserStatus,
+    GatewayTokenId, IdGenerator, SystemIdGenerator, TeamId, TeamInviteId, TeamRole, UserId,
+    UserRole, UserStatus,
 };
+use axon_data::tokens::{self, NewToken, TokenInsert};
 use axon_data::users::{self, Profile, UserFilter, UserRow};
-use axon_data::{DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, TOMBSTONE_USER_ID, invites};
+use axon_data::{
+    DataError, LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, TOMBSTONE_USER_ID, invites, teams,
+};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::time::timeout;
@@ -207,47 +211,39 @@ async fn delete_reassigns_invites_and_cascades(pool: PgPool) {
     let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
     let bob = support::user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
     let local = support::local_admin(&pool).await;
-    let team = Uuid::now_v7();
-    sqlx::query("INSERT INTO owners (id, kind) VALUES ($1, 'team')")
-        .bind(team)
-        .execute(&pool)
+    let team = support::team(&pool, "Team", bob.id).await.id;
+    let now = OffsetDateTime::now_utc();
+    let mut tx = pool.begin().await.unwrap();
+    // Ada owns the team, so that she can invite.
+    assert!(
+        teams::add_member(&mut tx, team, ada.id, TeamRole::Owner)
+            .await
+            .unwrap()
+    );
+    let token = NewToken {
+        id: GatewayTokenId::generate(&SystemIdGenerator),
+        user_id: ada.id,
+        name: "token",
+        prefix: "axon_abcdefg",
+        hash: &[0; 32],
+        expires_at: None,
+    };
+    let inserted = tokens::insert_capped(&mut tx, &token, 50, now)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO teams (id, name) VALUES ($1, 'Team')")
-        .bind(team)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')")
-        .bind(team)
-        .bind(ada.id.as_uuid())
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO gateway_tokens (id, user_id, name, prefix, hash)
-         VALUES ($1, $2, 'token', repeat('a', 12), decode(repeat('00', 32), 'hex'))",
-    )
-    .bind(Uuid::now_v7())
-    .bind(ada.id.as_uuid())
-    .execute(&pool)
-    .await
-    .unwrap();
+    assert!(matches!(inserted, TokenInsert::Inserted(_)), "{inserted:?}");
+    tx.commit().await.unwrap();
     // Ada created the first invite and redeemed the second.
+    let expires_at = now + time::Duration::days(7);
     for (code, created_by, redeemed_by) in [(1_u8, ada.id, bob.id), (2_u8, bob.id, ada.id)] {
-        sqlx::query(
-            "INSERT INTO team_invites
-                 (id, team_id, code_hash, created_by, expires_at, redeemed_by, redeemed_at)
-             VALUES ($1, $2, $3, $4, now(), $5, now())",
-        )
-        .bind(Uuid::now_v7())
-        .bind(team)
-        .bind(vec![code; 32])
-        .bind(created_by.as_uuid())
-        .bind(redeemed_by.as_uuid())
-        .execute(&pool)
-        .await
-        .unwrap();
+        let invite = support::invite(&pool, team, created_by, code, expires_at).await;
+        let mut tx = pool.begin().await.unwrap();
+        assert!(
+            invites::redeem(&mut tx, invite.id, redeemed_by, now)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
     }
 
     // Both invites are redeemed, so none is open.
@@ -268,7 +264,7 @@ async fn delete_reassigns_invites_and_cascades(pool: PgPool) {
     let left: (i64, i64, i64) = sqlx::query_as(
         "SELECT
              (SELECT count(*) FROM owners WHERE id = $1),
-             (SELECT count(*) FROM team_members),
+             (SELECT count(*) FROM team_members WHERE user_id = $1),
              (SELECT count(*) FROM gateway_tokens)",
     )
     .bind(ada.id.as_uuid())
@@ -380,8 +376,8 @@ async fn lock_admins_serializes_transactions(pool: PgPool) {
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn list_filters_pages_and_counts(pool: PgPool) {
     let mut ada = support::new_user("ada", UserRole::Member, UserStatus::Active);
-    ada.display_name = "Lovelace".to_owned();
-    ada.email = Some("countess@example.test".to_owned());
+    ada.profile.display_name = "Lovelace".to_owned();
+    ada.profile.email = Some("countess@example.test".to_owned());
     support::insert(&pool, &ada).await;
     for (name, status) in [
         ("bob", UserStatus::Pending),
@@ -482,8 +478,8 @@ async fn search_treats_wildcards_as_text(pool: PgPool) {
 async fn errors_never_show_row_values(pool: PgPool) {
     let email = format!("leak-{}@example.test", SystemIdGenerator.next_uuid());
     let mut user = support::new_user("ada", UserRole::Member, UserStatus::Active);
-    user.display_name = String::new();
-    user.email = Some(email.clone());
+    user.profile.display_name = String::new();
+    user.profile.email = Some(email.clone());
     let mut tx = pool.begin().await.unwrap();
 
     let error = users::insert(&mut tx, &user).await.unwrap_err();

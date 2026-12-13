@@ -92,6 +92,9 @@ pub async fn create(
     if team.is_none() {
         return Ok(None);
     }
+    // The user row before the membership, as the lock order has it. The insert's foreign key
+    // would take the same lock later.
+    lock_user(tx, invite.created_by).await?;
     let owner = sqlx::query!(
         "SELECT user_id FROM team_members
          WHERE team_id = $1 AND user_id = $2 AND role = 'owner'
@@ -214,6 +217,9 @@ pub async fn redeem(
     )
     .fetch_optional(&mut **tx)
     .await?;
+    // The user row before the invite, as the lock order has it. The update's foreign key would
+    // take the same lock later.
+    lock_user(tx, user).await?;
     let redeemed = sqlx::query!(
         "UPDATE team_invites SET redeemed_by = $2, redeemed_at = $3
          WHERE id = $1 AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at > $3
@@ -283,4 +289,16 @@ pub async fn revoke_open_by_creator(
             )
         })
         .collect())
+}
+
+/// Keeps `user` from being deleted until `tx` ends, as a row that refers to it does. A missing user
+/// is left for the foreign key to refuse.
+async fn lock_user(tx: &mut PgTransaction<'_>, user: UserId) -> Result<(), DataError> {
+    sqlx::query!(
+        "SELECT id FROM users WHERE id = $1 FOR KEY SHARE",
+        user.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(())
 }

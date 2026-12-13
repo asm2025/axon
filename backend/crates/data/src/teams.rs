@@ -6,7 +6,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::DataError;
-use crate::users::stored_status;
+use crate::error::stored;
+use crate::users::STATUS;
 
 /// A team.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,12 +58,12 @@ impl From<Record> for TeamRow {
     }
 }
 
-fn team_role(stored: &str) -> Result<TeamRole, DataError> {
-    // The parse error quotes the stored value, so it is dropped.
-    stored.parse().map_err(|_| DataError::Decode {
-        column: "team_members.role",
-    })
-}
+/// How many times [`lock_for_member`] takes its locks before it gives up. Each retry follows a
+/// membership change that committed while it waited, so a user whose teams change this often is
+/// better asked to try again.
+pub const LOCK_ATTEMPTS: usize = 8;
+/// The column of a member's role, as [`DataError::Decode`] names it.
+const ROLE: &str = "team_members.role";
 
 /// Inserts a team, its `owners` row, and `creator` as its owner.
 ///
@@ -170,17 +171,18 @@ pub async fn lock(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataEr
 /// creates nor joins a team, so what [`sole_owned_by`] says of it next stays true.
 ///
 /// No team is locked while the user is held: when the user's teams change before the user is locked,
-/// every lock taken here is released and all are taken again. So this returns once no such change
-/// commits during an attempt.
+/// every lock taken here is released and all are taken again, up to [`LOCK_ATTEMPTS`] times in
+/// all.
 ///
 /// # Errors
 ///
-/// [`DataError::Query`] when the database cannot be asked.
+/// [`DataError::Query`] when the database cannot be asked, and [`DataError::LockContended`] when
+/// the user's teams changed during every attempt.
 pub async fn lock_for_member(
     tx: &mut PgTransaction<'_>,
     user: UserId,
 ) -> Result<Vec<TeamId>, DataError> {
-    loop {
+    for _ in 0..LOCK_ATTEMPTS {
         // A savepoint: rolling back to it releases the locks taken since.
         let mut attempt = tx.begin().await?;
         let locked = sqlx::query_scalar!(
@@ -213,6 +215,7 @@ pub async fn lock_for_member(
         }
         attempt.rollback().await?;
     }
+    Err(DataError::LockContended)
 }
 
 /// The role of `user` in `team`, `None` when it is not a member.
@@ -233,7 +236,7 @@ pub async fn member_role(
     )
     .fetch_optional(conn)
     .await?;
-    role.as_deref().map(team_role).transpose()
+    role.as_deref().map(|role| stored(role, ROLE)).transpose()
 }
 
 /// The members of `team`, in the order they joined.
@@ -260,8 +263,8 @@ pub async fn members(conn: &mut PgConnection, team: TeamId) -> Result<Vec<Member
                 user_id: UserId::from_uuid(record.user_id),
                 display_name: record.display_name,
                 email: record.email,
-                status: stored_status(&record.status)?,
-                role: team_role(&record.role)?,
+                status: stored(&record.status, STATUS)?,
+                role: stored(&record.role, ROLE)?,
                 joined_at: record.created_at,
             })
         })
@@ -305,7 +308,7 @@ pub async fn memberships(
                     created_at: record.created_at,
                     updated_at: record.updated_at,
                 },
-                role: team_role(&record.role)?,
+                role: stored(&record.role, ROLE)?,
                 invited_by: record.invited_by.map(UserId::from_uuid),
             })
         })

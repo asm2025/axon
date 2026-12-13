@@ -5,6 +5,7 @@ use sqlx::{PgConnection, PgTransaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::error::stored;
 use crate::page::limit_offset;
 use crate::user_changes::notify_user_changed;
 use crate::{
@@ -16,6 +17,8 @@ use crate::{
 /// `axonadmn`.
 pub const ADMIN_LOCK_KEY: i64 = 0x6178_6f6e_6164_6d6e;
 const LOCAL_DISPLAY_NAME: &str = "Local admin";
+/// The column of a user's status, as [`DataError::Decode`] names it.
+pub(crate) const STATUS: &str = "users.status";
 
 /// A user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,9 +41,7 @@ pub struct NewUser {
     pub id: UserId,
     pub issuer: String,
     pub subject: String,
-    pub email: Option<String>,
-    pub email_verified: bool,
-    pub display_name: String,
+    pub profile: Profile,
     pub role: UserRole,
     pub status: UserStatus,
 }
@@ -86,24 +87,13 @@ impl TryFrom<Record> for UserRow {
             email: record.email,
             email_verified: record.email_verified,
             display_name: record.display_name,
-            // The parse errors quote the stored value, so they are dropped.
-            role: record.role.parse().map_err(|_| DataError::Decode {
-                column: "users.role",
-            })?,
-            status: stored_status(&record.status)?,
+            role: stored(&record.role, "users.role")?,
+            status: stored(&record.status, STATUS)?,
             last_seen_at: record.last_seen_at,
             created_at: record.created_at,
             updated_at: record.updated_at,
         })
     }
-}
-
-/// Reads a stored `users.status`.
-pub(crate) fn stored_status(stored: &str) -> Result<UserStatus, DataError> {
-    // The parse error quotes the stored value, so it is dropped.
-    stored.parse().map_err(|_| DataError::Decode {
-        column: "users.status",
-    })
 }
 
 fn row(record: Option<Record>) -> Result<Option<UserRow>, DataError> {
@@ -138,9 +128,9 @@ pub async fn insert(
         user.id.as_uuid(),
         user.issuer,
         user.subject,
-        user.email.as_deref(),
-        user.email_verified,
-        user.display_name,
+        user.profile.email.as_deref(),
+        user.profile.email_verified,
+        user.profile.display_name,
         user.role.as_str(),
         user.status.as_str(),
     )
@@ -431,9 +421,11 @@ pub async fn ensure_local_admin(
         id: new_id,
         issuer: LOCAL_ISSUER.to_owned(),
         subject: LOCAL_SUBJECT.to_owned(),
-        email: None,
-        email_verified: false,
-        display_name: LOCAL_DISPLAY_NAME.to_owned(),
+        profile: Profile {
+            email: None,
+            email_verified: false,
+            display_name: LOCAL_DISPLAY_NAME.to_owned(),
+        },
         role: UserRole::Admin,
         status: UserStatus::Active,
     };

@@ -5,7 +5,7 @@ use std::error::Error;
 use axon_core::{SystemIdGenerator, TeamId, TeamInviteId, UserId, UserRole, UserStatus};
 use axon_data::invites::{self, InviteRow, NewInvite};
 use axon_data::teams::{self, TeamRow};
-use axon_data::users::{self, NewUser, UserRow};
+use axon_data::users::{self, NewUser, Profile, UserRow};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
@@ -16,9 +16,11 @@ pub fn new_user(name: &str, role: UserRole, status: UserStatus) -> NewUser {
         id: UserId::generate(&SystemIdGenerator),
         issuer: "https://issuer.test".to_owned(),
         subject: name.to_owned(),
-        email: Some(format!("{name}@example.test")),
-        email_verified: false,
-        display_name: name.to_owned(),
+        profile: Profile {
+            email: Some(format!("{name}@example.test")),
+            email_verified: false,
+            display_name: name.to_owned(),
+        },
         role,
         status,
     }

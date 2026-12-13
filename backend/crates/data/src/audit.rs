@@ -11,6 +11,7 @@ use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::error::stored;
 use crate::page::limit_offset;
 use crate::{DataError, Pagination, ResultSet};
 
@@ -276,10 +277,7 @@ impl TryFrom<Record> for AuditRecord {
         Ok(Self {
             id: AuditEventId::from_uuid(record.id),
             occurred_at: record.occurred_at,
-            // The parse error quotes the stored value, so it is dropped.
-            kind: record.kind.parse().map_err(|_| DataError::Decode {
-                column: "audit_log.kind",
-            })?,
+            kind: stored(&record.kind, "audit_log.kind")?,
             actor_id: UserId::from_uuid(record.actor_id),
             subject_user_id: record.subject_user_id.map(UserId::from_uuid),
             subject_team_id: record.subject_team_id.map(TeamId::from_uuid),
