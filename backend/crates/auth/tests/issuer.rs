@@ -12,6 +12,7 @@ use axon_auth::oidc::{JwksSource, OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{StaticJwks, TestIssuer, auth_settings};
 use axon_config::AuthMode;
 use axon_core::SystemClock;
+use axon_http::header::HeaderMap;
 use axon_http::testkit::test_client;
 use axon_http::{Method, StatusCode, Url, header, read_json};
 use base64::Engine as _;
@@ -24,6 +25,16 @@ const REDIRECT: &str = "http://127.0.0.1:8123/callback";
 
 /// A form POST to `path` of the issuer: the status and the JSON answer.
 async fn post(issuer: &TestIssuer, path: &str, form: &[(&str, &str)]) -> (StatusCode, Value) {
+    let (status, _, body) = post_with_headers(issuer, path, form).await;
+    (status, body)
+}
+
+/// [`post`], and the headers of the answer too.
+async fn post_with_headers(
+    issuer: &TestIssuer,
+    path: &str,
+    form: &[(&str, &str)],
+) -> (StatusCode, HeaderMap, Value) {
     let body = form_urlencoded::Serializer::new(String::new())
         .extend_pairs(form)
         .finish();
@@ -35,7 +46,14 @@ async fn post(issuer: &TestIssuer, path: &str, form: &[(&str, &str)]) -> (Status
         .body(body);
     let response = client.send(request).await.unwrap();
     let status = response.status();
-    (status, read_json(response).await.unwrap())
+    let headers = response.headers().clone();
+    (status, headers, read_json(response).await.unwrap())
+}
+
+/// Fails unless the answer forbids caching, as RFC 6749 section 5.1 asks of every token response.
+fn assert_not_cacheable(headers: &HeaderMap) {
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::PRAGMA], "no-cache");
 }
 
 /// The error code of a refused request, after checking that it is a 400.
@@ -116,7 +134,13 @@ async fn device_flow_goes_pending_slow_down_then_tokens() {
         "authorization_pending"
     );
 
-    issuer.approve_device(user_code, "alice");
+    // An unknown user code approves nothing.
+    assert!(!issuer.approve_device("NOSUCHCD", "alice"));
+    assert_eq!(
+        refused(&post(&issuer, "/token", &form).await),
+        "authorization_pending"
+    );
+    assert!(issuer.approve_device(user_code, "alice"));
     let tokens = granted(post(&issuer, "/token", &form).await);
     assert_access_token(&verifier, &tokens, "alice").await;
     assert_ne!(tokens["refresh_token"].as_str().unwrap(), "");
@@ -125,6 +149,45 @@ async fn device_flow_goes_pending_slow_down_then_tokens() {
         refused(&post(&issuer, "/token", &form).await),
         "invalid_grant"
     );
+    // The flow is over: its user code approves nothing any more.
+    assert!(!issuer.approve_device(user_code, "alice"));
+}
+
+#[tokio::test]
+async fn token_answers_are_not_cacheable() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let secret = "a-code-verifier-of-sufficient-length-0123456789";
+    let code = issuer.authorization_code("alice", "axon-test-app", REDIRECT, &challenge(secret));
+    let exchange = |code: &str| {
+        vec![
+            ("grant_type".to_owned(), "authorization_code".to_owned()),
+            ("code".to_owned(), code.to_owned()),
+            ("redirect_uri".to_owned(), REDIRECT.to_owned()),
+            ("client_id".to_owned(), "axon-test-app".to_owned()),
+            ("code_verifier".to_owned(), secret.to_owned()),
+        ]
+    };
+    let call = |form: Vec<(String, String)>| {
+        let issuer = &issuer;
+        async move {
+            let form: Vec<(&str, &str)> = form
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            post_with_headers(issuer, "/token", &form).await
+        }
+    };
+
+    // A success, then the refusal of the same code, and one of a request that names no grant.
+    let (status, headers, body) = call(exchange(&code)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_not_cacheable(&headers);
+    let (status, headers, body) = call(exchange(&code)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_not_cacheable(&headers);
+    let (status, headers, body) = call(Vec::new()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_not_cacheable(&headers);
 }
 
 #[tokio::test]
@@ -197,7 +260,19 @@ async fn authorization_code_checks_pkce() {
         refused(&exchange(&code, "http://127.0.0.1:1/other", secret).await),
         "invalid_grant"
     );
-    // Neither refusal used the code up.
+    // Nor did a client other than the one the code was issued to, which a code is bound to.
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", &code),
+        ("redirect_uri", REDIRECT),
+        ("client_id", "axon-test-other"),
+        ("code_verifier", secret),
+    ];
+    assert_eq!(
+        refused(&post(&issuer, "/token", &form).await),
+        "invalid_grant"
+    );
+    // None of the refusals used the code up.
     granted(exchange(&code, REDIRECT, secret).await);
 
     assert_eq!(

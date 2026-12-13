@@ -1,5 +1,6 @@
 //! The OAuth endpoints of the test issuer: the device, authorization-code (PKCE) and refresh-token
-//! grants. Client ids are not checked beyond being present.
+//! grants. A client id must be present, and an authorization code is good only for the client id it
+//! was issued to; the device and refresh grants take any.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -173,23 +174,34 @@ fn error(code: &str) -> ResponseTemplate {
     ResponseTemplate::new(400).set_body_json(json!({ "error": code }))
 }
 
+/// `response` marked as not to be stored, as RFC 6749 section 5.1 asks of every token response, the
+/// error ones included (section 5.2 refers to the same headers).
+fn no_store(response: ResponseTemplate) -> ResponseTemplate {
+    response
+        .insert_header("Cache-Control", "no-store")
+        .insert_header("Pragma", "no-cache")
+}
+
 impl TestIssuer {
     /// Lets the device flow of `user_code` (the one `/device_authorization` returned) end in tokens
-    /// for `subject`, as the user's approval at the verification page would. An unknown code is
-    /// ignored.
-    pub fn approve_device(&self, user_code: &str, subject: &str) {
+    /// for `subject`, as the user's approval at the verification page would. `false`, and nothing
+    /// happens, for a user code that is unknown or whose flow has ended in tokens.
+    #[must_use]
+    pub fn approve_device(&self, user_code: &str, subject: &str) -> bool {
         let mut state = lock(&self.state);
-        if let Some(device) = state
+        let device = state
             .oauth
             .devices
             .values_mut()
-            .find(|device| device.user_code == user_code)
-        {
+            .find(|device| device.user_code == user_code);
+        device.is_some_and(|device| {
             device.subject = Some(subject.to_owned());
-        }
+            true
+        })
     }
 
-    /// The next `times` polls of a device code (any) answer `slow_down`, whatever their state.
+    /// The next `times` polls of a device code answer `slow_down`, whatever its approval state. A
+    /// code that is unknown or has expired never gets that far: it is refused first.
     pub fn slow_down_next(&self, times: usize) {
         lock(&self.state).oauth.slow_downs = times;
     }
@@ -296,14 +308,17 @@ impl Respond for Token {
         };
         let grant = match outcome {
             Ok(grant) => grant,
-            Err(code) => return error(code),
+            Err(code) => return no_store(error(code)),
         };
+        // The grant is spent by now: the subject to sign for is known only once the grant has been
+        // accepted, so the signing cannot come first. A failure to sign (the kit's own keys could
+        // not sign, which no test provokes) therefore leaves the code or refresh token used up.
         // A responder cannot return an error, and the test kit does not panic.
         let Ok(access_token) = TokenBuilder::new(keys, self.issuer.clone(), &grant.subject)
             .at(now)
             .sign()
         else {
-            return ResponseTemplate::new(500);
+            return no_store(ResponseTemplate::new(500));
         };
         let body: Value = json!({
             "access_token": access_token,
@@ -311,7 +326,7 @@ impl Respond for Token {
             "expires_in": LIFETIME.whole_seconds(),
             "refresh_token": grant.refresh_token,
         });
-        ResponseTemplate::new(200).set_body_json(body)
+        no_store(ResponseTemplate::new(200).set_body_json(body))
     }
 }
 

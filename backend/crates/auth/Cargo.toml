@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 # A test issuer and its fixtures, for this crate's tests and those of the crates above it.
-testkit = ["dep:wiremock", "dep:base64", "axon-http/testkit"]
+testkit = ["dep:base64", "dep:url", "dep:uuid", "dep:wiremock", "axon-http/testkit"]
 
 [dependencies]
 aws-lc-rs.workspace = true
@@ -28,8 +28,8 @@ thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
 tracing.workspace = true
-url.workspace = true
-uuid.workspace = true
+url = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 wiremock = { workspace = true, optional = true }
 
 [dev-dependencies]
