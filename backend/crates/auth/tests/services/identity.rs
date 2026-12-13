@@ -26,7 +26,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::support;
 
-/// One process of a deployment: a verifier with its keys loaded, a cache and an authenticator.
 /// What the services work with, on `clock`. Its ids are unique and in order across the deployments
 /// that one test starts over the same database.
 fn context(pool: &PgPool, settings: AuthSettings, clock: &ManualClock) -> AuthContext {
@@ -37,6 +36,7 @@ fn context(pool: &PgPool, settings: AuthSettings, clock: &ManualClock) -> AuthCo
     ctx
 }
 
+/// One process of a deployment: a verifier with its keys loaded, a cache and an authenticator.
 struct Process {
     cache: Arc<PrincipalCache>,
     auth: Authenticator,
@@ -637,6 +637,52 @@ async fn a_verification_does_not_move_to_another_address(pool: PgPool) {
     assert_eq!(alice.status, UserStatus::Pending);
 }
 
+/// A token that states only `email_verified` vouches for no address that userinfo then names.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_flag_without_an_address_verifies_none(pool: PgPool) {
+    let deployment = Deployment::with(&pool, |settings| {
+        settings.bootstrap.admin_email = Some("admin@example.test".to_owned());
+    })
+    .await;
+    deployment.issuer.set_userinfo(
+        "alice",
+        json!({"sub": "alice", "email": "admin@example.test"}),
+    );
+
+    let alice = deployment
+        .sign_in(
+            deployment
+                .token("alice")
+                .claim("email_verified", json!(true)),
+        )
+        .await;
+
+    assert_eq!(alice.email.as_deref(), Some("admin@example.test"));
+    assert!(!alice.email_verified);
+    assert_eq!(
+        (alice.role, alice.status),
+        (UserRole::Member, UserStatus::Pending)
+    );
+    assert_eq!(active_admins(&pool).await, 0);
+
+    // What userinfo itself says about the address it names still counts.
+    deployment.issuer.set_userinfo(
+        "alice",
+        json!({"sub": "alice", "email": "admin@example.test", "email_verified": true}),
+    );
+    deployment.expire_the_cache();
+    let alice = deployment
+        .sign_in(
+            deployment
+                .token("alice")
+                .claim("email_verified", json!(false)),
+        )
+        .await;
+
+    assert!(alice.email_verified);
+    assert_eq!(alice.status, UserStatus::Active);
+}
+
 /// A sign-in during a userinfo outage, after one that stored a verified email and a name.
 async fn during_an_outage(deployment: &Deployment, token: TokenBuilder) -> UserRow {
     deployment.expire_the_cache();
@@ -720,6 +766,40 @@ async fn an_outage_verifies_no_address(pool: PgPool) {
     assert_eq!(row.email.as_deref(), Some("boss@example.test"));
     assert!(!row.email_verified);
     assert_eq!(row.display_name, "Alice Liddell");
+}
+
+/// A sign-in that could not ask userinfo keeps what the row holds when it writes, not what it held
+/// when it was first read.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_outage_does_not_overwrite_a_newer_profile(pool: PgPool) {
+    let deployment = Deployment::start(&pool).await;
+    stored_from_userinfo(&deployment).await;
+    let stored = deployment.row("alice").await;
+    deployment.expire_the_cache();
+    deployment.issuer.fail_userinfo(true);
+    // Another sign-in, whose userinfo answered, has written but not yet committed.
+    let mut newer = pool.begin().await.unwrap();
+    let unverified = Profile {
+        email: stored.email.clone(),
+        email_verified: false,
+        display_name: "Alice Hargreaves".to_owned(),
+    };
+    users::update_profile(&mut newer, stored.id, &unverified, deployment.clock.now())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let outage = deployment.sign_in(deployment.token("alice"));
+    let commit = async {
+        blocked(&pool).await;
+        newer.commit().await.unwrap();
+    };
+    let (principal, ()) = tokio::join!(outage, commit);
+
+    let row = deployment.row("alice").await;
+    assert!(!row.email_verified);
+    assert_eq!(row.display_name, "Alice Hargreaves");
+    assert_eq!(principal, Principal::from(&row));
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -916,7 +996,7 @@ async fn a_user_disabled_while_promotion_waits_stays_disabled(pool: PgPool) {
     let mut admin_change = pool.begin().await.unwrap();
     users::lock_admins(&mut admin_change).await.unwrap();
 
-    let promotion = deployment.sign_in(token(true));
+    let promotion = deployment.call(token(true), RouteGroup::Api);
     let disable = async {
         blocked(&pool).await;
         users::set_status(&mut admin_change, pending.user_id, UserStatus::Disabled)
@@ -925,8 +1005,10 @@ async fn a_user_disabled_while_promotion_waits_stays_disabled(pool: PgPool) {
             .unwrap();
         admin_change.commit().await.unwrap();
     };
-    tokio::join!(promotion, disable);
+    let (answer, ()) = tokio::join!(promotion, disable);
 
+    // Not the `pending` user it read before it waited.
+    assert!(matches!(answer, Err(AuthError::AccountDisabled)));
     let row = deployment.row("alice").await;
     assert_eq!(
         (row.role, row.status),
@@ -941,6 +1023,41 @@ async fn a_user_disabled_while_promotion_waits_stays_disabled(pool: PgPool) {
     assert_eq!(deployment.row("alice").await.status, UserStatus::Disabled);
     assert_eq!(active_admins(&pool).await, 0);
     assert_eq!(events(&pool).await.len(), 1);
+}
+
+/// Another request of the same user promoted them while this one waited for the admin lock.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_loser_of_a_promotion_answers_with_the_promoted_user(pool: PgPool) {
+    let deployment = Deployment::with(&pool, |settings| {
+        settings.bootstrap.admin_email = Some("admin@example.test".to_owned());
+    })
+    .await;
+    let token = |verified| deployment.complete_token("alice", "admin@example.test", verified);
+    let pending = deployment.sign_in(token(false)).await;
+    deployment.expire_the_cache();
+    let mut winner = pool.begin().await.unwrap();
+    users::lock_admins(&mut winner).await.unwrap();
+
+    let loser = deployment.call(token(true), RouteGroup::Gateway);
+    let promote = async {
+        blocked(&pool).await;
+        users::set_status(&mut winner, pending.user_id, UserStatus::Active)
+            .await
+            .unwrap()
+            .unwrap();
+        users::set_role(&mut winner, pending.user_id, UserRole::Admin)
+            .await
+            .unwrap()
+            .unwrap();
+        winner.commit().await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(loser, promote);
+
+    let principal = answer.unwrap();
+    assert_eq!(
+        (principal.role, principal.status),
+        (UserRole::Admin, UserStatus::Active)
+    );
 }
 
 /// With no userinfo endpoint the token is all the provider says, so what it drops is dropped.

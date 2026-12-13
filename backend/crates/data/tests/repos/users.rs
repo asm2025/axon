@@ -136,6 +136,31 @@ async fn find_get_and_get_visible(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn get_for_update_locks_the_row(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let lock_at_once = || {
+        sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE NOWAIT").bind(ada.id.as_uuid())
+    };
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(users::get_for_update(&mut tx, id()).await.unwrap(), None);
+    lock_at_once().fetch_one(&pool).await.unwrap();
+
+    assert_eq!(
+        users::get_for_update(&mut tx, ada.id).await.unwrap(),
+        Some(ada.clone())
+    );
+
+    let refused = lock_at_once().fetch_one(&pool).await.unwrap_err();
+    let code = refused
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code);
+    // `lock_not_available`.
+    assert_eq!(code.as_deref(), Some("55P03"));
+    tx.rollback().await.unwrap();
+    lock_at_once().fetch_one(&pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn update_profile_leaves_role_and_status(pool: PgPool) {
     let ada = support::user(&pool, "ada", UserRole::Admin, UserStatus::Disabled).await;
     let mut connection = pool.acquire().await.unwrap();

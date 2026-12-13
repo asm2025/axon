@@ -158,6 +158,29 @@ pub async fn get(conn: &mut PgConnection, id: UserId) -> Result<Option<UserRow>,
     row(record)
 }
 
+/// The user `id`, whoever it is, its row locked until `tx` ends: no one else writes or deletes it
+/// meanwhile. The row is what the last committed change left, waited for if need be. It comes third
+/// in the lock order (see the crate documentation).
+///
+/// # Errors
+///
+/// As [`get`].
+pub async fn get_for_update(
+    tx: &mut PgTransaction<'_>,
+    id: UserId,
+) -> Result<Option<UserRow>, DataError> {
+    let record = sqlx::query_as!(
+        Record,
+        "SELECT id, issuer, subject, email, email_verified, display_name, role, status,
+             last_seen_at, created_at, updated_at
+         FROM users WHERE id = $1 FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    row(record)
+}
+
 /// The user `id` as administration sees it: neither the tombstone nor the local user.
 ///
 /// # Errors

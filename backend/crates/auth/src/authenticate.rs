@@ -251,25 +251,49 @@ impl Authenticator {
     /// Writes the sign-in of the user `found`, and promotes them when they are `pending` and the
     /// bootstrap rule names them.
     async fn update_known(&self, found: UserRow, sign_in: &SignIn) -> Result<UserRow, AuthError> {
-        let profile = match &sign_in.unanswered {
-            Some(unanswered) => keeping_stored(&sign_in.profile, unanswered, &found),
-            None => copy(&sign_in.profile),
-        };
-        let updated = {
-            let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
-            users::update_profile(&mut conn, found.id, &profile, self.ctx.clock.now()).await?
-        };
-        let Some(user) = updated else {
+        let Some((user, profile)) = self.write_sign_in(found.id, sign_in).await? else {
             // Deleted since it was read: they sign in as a new user, from what the sign-in says.
             return self.provision(sign_in).await;
         };
-        if user.status == UserStatus::Pending
-            && bootstrap::matches(&self.ctx.settings.bootstrap, &user.subject, &profile)
-            && let Some(admin) = bootstrap::promote(&self.ctx, user.id).await?
+        if user.status != UserStatus::Pending
+            || !bootstrap::matches(&self.ctx.settings.bootstrap, &user.subject, &profile)
         {
+            return Ok(user);
+        }
+        if let Some(admin) = bootstrap::promote(&self.ctx, user.id).await? {
             return Ok(admin);
         }
-        Ok(user)
+        // There is an admin, or the user changed since the write: by another request's promotion,
+        // say. Answer with what they are now.
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        let current = users::get(&mut conn, user.id).await?;
+        Ok(current.unwrap_or(user))
+    }
+
+    /// Writes the profile of a sign-in to the user `id`, and returns the row with the profile that
+    /// was written. `None` when there is no such user.
+    async fn write_sign_in(
+        &self,
+        id: UserId,
+        sign_in: &SignIn,
+    ) -> Result<Option<(UserRow, Profile)>, DataError> {
+        let now = self.ctx.clock.now();
+        let Some(unanswered) = &sign_in.unanswered else {
+            let profile = copy(&sign_in.profile);
+            let mut conn = self.ctx.pool.acquire().await?;
+            let user = users::update_profile(&mut conn, id, &profile, now).await?;
+            return Ok(user.map(|user| (user, profile)));
+        };
+        // Part of what is written comes from the row, so no one else may write it in between: a
+        // sign-in that userinfo answered may just have taken the verification away.
+        let mut tx = self.ctx.pool.begin().await?;
+        let Some(stored) = users::get_for_update(&mut tx, id).await? else {
+            return Ok(None);
+        };
+        let profile = keeping_stored(&sign_in.profile, unanswered, &stored);
+        let user = users::update_profile(&mut tx, id, &profile, now).await?;
+        tx.commit().await?;
+        Ok(user.map(|user| (user, profile)))
     }
 
     /// The new user of a sign-in, or the one that another request inserted first.
@@ -350,15 +374,12 @@ fn gate(principal: Principal, group: RouteGroup) -> Result<Principal, AuthError>
 }
 
 /// Puts what userinfo answered over the token's `claims`. A verification belongs to an address: when
-/// userinfo names another one than the token, the token's `email_verified` does not apply to it.
+/// userinfo names one that the token does not state itself, the token's `email_verified` does not
+/// apply to it.
 fn merge(claims: &mut Map<String, Value>, answer: Map<String, Value>, names: &ClaimNames) {
-    let another_address = match (
-        text_claim(claims, &names.email),
-        text_claim(&answer, &names.email),
-    ) {
-        (Some(token), Some(answered)) => !emails_match(token, answered),
-        _ => false,
-    };
+    let token = text_claim(claims, &names.email);
+    let another_address = text_claim(&answer, &names.email)
+        .is_some_and(|answered| token.is_none_or(|token| !emails_match(token, answered)));
     if another_address {
         claims.remove(&names.email_verified);
     }
