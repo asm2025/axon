@@ -4,6 +4,8 @@ pub mod codes;
 mod context;
 mod error;
 mod principal;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 
 pub use context::AuthContext;
 pub use error::{AuthError, ServiceError, Unauthenticated};
