@@ -173,7 +173,7 @@ async fn a_failing_claim_keeps_the_loop_alive() {
     let text = log.text();
     let warned = text
         .lines()
-        .any(|line| line.contains("WARN") && line.contains("unreachable"));
+        .any(|line| line.contains("WARN") && line.contains("task=\"unreachable\""));
     assert!(warned, "no warning in:\n{text}");
     stop.cancel();
     timeout(Duration::from_secs(2), handle.join())
@@ -186,7 +186,7 @@ async fn audit_retention_deletes_only_old_events(pool: PgPool) {
     let audit = Arc::new(AuditLog::new(Arc::new(SequentialIdGenerator::new())));
     let now = time::OffsetDateTime::now_utc();
     let user = UserId::generate(&SystemIdGenerator);
-    let mut ages = Vec::new();
+    let mut ids = Vec::new();
     for age in [time::Duration::days(400), time::Duration::days(1)] {
         let mut connection = pool.acquire().await.unwrap();
         let id = audit
@@ -199,7 +199,7 @@ async fn audit_retention_deletes_only_old_events(pool: PgPool) {
             .execute(&mut *connection)
             .await
             .unwrap();
-        ages.push(id);
+        ids.push(id);
     }
     let task = audit_retention(
         pool.clone(),
@@ -217,5 +217,86 @@ async fn audit_retention_deletes_only_old_events(pool: PgPool) {
         .fetch_all(&pool)
         .await
         .unwrap();
-    assert_eq!(left, vec![ages[1].as_uuid()]);
+    assert_eq!(left, vec![ids[1].as_uuid()]);
+}
+
+/// Sets its flag when dropped: the future of a tick holds one, so the flag says that the tick was
+/// dropped, as an aborted task's future is.
+struct DropFlag(Arc<AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A task whose tick never ends, and the flags that say it began and that its future was dropped.
+fn never_ending(name: &'static str) -> (TaskSpec, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let started = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (began, gone) = (Arc::clone(&started), Arc::clone(&dropped));
+    let task = TaskSpec {
+        name,
+        interval: INTERVAL,
+        run: Arc::new(move || {
+            let (began, gone) = (Arc::clone(&began), Arc::clone(&gone));
+            Box::pin(async move {
+                let _flag = DropFlag(gone);
+                began.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+                Ok(TaskReport::default())
+            })
+        }),
+    };
+    (task, started, dropped)
+}
+
+/// Waits, for up to two seconds, until `flag` is set, and says whether it was.
+async fn is_set_soon(flag: &AtomicBool) -> bool {
+    timeout(Duration::from_secs(2), async {
+        while !flag.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// A running worker whose only tick never ends, once that tick has begun.
+async fn stuck_worker(
+    pool: PgPool,
+) -> (
+    axon_server::worker::WorkerHandle,
+    CancellationToken,
+    Arc<AtomicBool>,
+) {
+    let (task, started, dropped) = never_ending("stuck");
+    let worker = Worker::new(pool, vec![task], POLL);
+    worker.register().await.unwrap();
+    let stop = CancellationToken::new();
+    let handle = worker.spawn(stop.clone());
+    assert!(is_set_soon(&started).await, "the tick did not begin");
+    (handle, stop, dropped)
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_join_that_times_out_aborts_the_loops_and_their_ticks(pool: PgPool) {
+    let (handle, stop, dropped) = stuck_worker(pool).await;
+    stop.cancel();
+
+    let waited = timeout(Duration::from_millis(100), handle.join()).await;
+
+    assert!(waited.is_err(), "a tick that never ends cannot be joined");
+    assert!(is_set_soon(&dropped).await, "the tick was left running");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn abort_stops_a_running_tick(pool: PgPool) {
+    let (handle, _stop, dropped) = stuck_worker(pool).await;
+    assert!(handle.is_running());
+    assert!(!dropped.load(Ordering::SeqCst));
+
+    handle.abort();
+
+    assert!(is_set_soon(&dropped).await, "the tick was left running");
 }

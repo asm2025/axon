@@ -67,7 +67,9 @@ impl Worker {
     }
 
     /// Starts the loops. They run until `stop` is cancelled, and each finishes its running tick
-    /// first.
+    /// first. A loop's `claim` is not raced against `stop`: a database that is down can delay its
+    /// exit by the pool's acquire timeout, so the caller bounds the wait with a deadline and then
+    /// drops or aborts the handle.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "the caller hands over the token that stops the loops, as it does to other tasks"
@@ -77,29 +79,35 @@ impl Worker {
             .tasks
             .into_iter()
             .map(|task| {
-                tokio::spawn(run_loop(
+                LoopGuard(tokio::spawn(run_loop(
                     self.pool.clone(),
                     task,
                     self.poll_every,
                     stop.clone(),
-                ))
+                )))
             })
             .collect();
         WorkerHandle { loops }
     }
 }
 
-/// The running loops of a [`Worker`].
+/// The running loops of a [`Worker`]. Dropping the handle, or a [`join`](Self::join) future that
+/// has not finished, aborts the loops that still run and the ticks they are running, so a shutdown
+/// that gives up at its deadline leaves nothing behind.
 #[must_use]
 pub struct WorkerHandle {
-    loops: Vec<JoinHandle<()>>,
+    loops: Vec<LoopGuard>,
 }
 
 impl WorkerHandle {
     /// Waits until every loop has ended, each after its running tick.
+    ///
+    /// A loop's `claim` is not raced against the stop token, so a database that is down can delay
+    /// the loop's exit by the pool's acquire timeout. Bound the wait with a deadline: dropping this
+    /// future (a timeout does) aborts what still runs.
     pub async fn join(self) {
-        for handle in self.loops {
-            if let Err(error) = handle.await {
+        for mut guard in self.loops {
+            if let Err(error) = (&mut guard.0).await {
                 warn!(
                     panicked = error.is_panic(),
                     "a worker loop ended abnormally"
@@ -111,14 +119,22 @@ impl WorkerHandle {
     /// Whether every loop still runs.
     #[must_use]
     pub fn is_running(&self) -> bool {
-        self.loops.iter().all(|handle| !handle.is_finished())
+        self.loops.iter().all(|guard| !guard.0.is_finished())
     }
 
     /// Aborts the loops and the ticks they run, for a shutdown past its deadline.
     pub fn abort(self) {
-        for handle in &self.loops {
-            handle.abort();
-        }
+        drop(self);
+    }
+}
+
+/// Aborts its loop when dropped, which aborts the loop's running tick in turn ([`Tick`]). A loop
+/// that has already ended is not affected.
+struct LoopGuard(JoinHandle<()>);
+
+impl Drop for LoopGuard {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
