@@ -6,6 +6,8 @@
     reason = "the helpers of an integration test are test code, outside a `#[test]` function"
 )]
 
+mod api_key;
 mod cache_listener;
 mod identity;
 mod support;
+mod tokens;

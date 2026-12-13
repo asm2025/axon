@@ -22,6 +22,9 @@ pub enum AuthError {
     Unavailable,
     #[error("authentication failed")]
     Internal(#[source] DataError),
+    /// A gateway token could not be hashed. The message is fixed text.
+    #[error(transparent)]
+    Code(#[from] CodeError),
 }
 
 /// What was wrong with a credential. It is for the log: F6 answers them all alike.

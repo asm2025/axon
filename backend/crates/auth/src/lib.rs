@@ -11,6 +11,7 @@ pub mod oidc;
 mod principal;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
+mod tokens;
 
 pub use authenticate::{Authenticator, Credential, RouteGroup};
 pub use bootstrap::{StartupError, startup_admin_check};
@@ -19,3 +20,4 @@ pub use context::AuthContext;
 pub use error::{AuthError, ServiceError, Unauthenticated};
 pub use listener::{ListenerHandle, spawn_listener};
 pub use principal::{Principal, emails_match};
+pub use tokens::{CreatedToken, MAX_LIVE_TOKENS, Tokens};

@@ -6,14 +6,16 @@ use std::sync::Arc;
 
 use axon_config::{AuthMode, ClaimNames, UserinfoMode};
 use axon_core::{UserId, UserRole, UserStatus};
-use axon_data::DataError;
 use axon_data::audit::AuditEvent;
+use axon_data::tokens;
 use axon_data::users::{self, NewUser, Profile, UserRow};
+use axon_data::{DataError, LOCAL_ISSUER};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::{Map, Value};
+use subtle::ConstantTimeEq as _;
 use tracing::{debug, instrument, warn};
 
-use crate::codes::GATEWAY_TOKEN_PREFIX;
+use crate::codes::{GATEWAY_TOKEN_PREFIX, has_gateway_shape, hash_secret};
 use crate::oidc::{
     OidcDiscovery, OidcError, OidcVerifier, VerifiedToken, VerifyError, normalize_issuer,
 };
@@ -24,6 +26,9 @@ use crate::{
 
 /// How often a sign-in tries to provision a user that others insert and delete at the same time.
 const PROVISION_ATTEMPTS: usize = 3;
+
+/// A credential that names nothing there is.
+const UNKNOWN_TOKEN: AuthError = AuthError::Unauthenticated(Unauthenticated::UnknownToken);
 
 /// What a request presents as its bearer: an access token, a gateway token or the local key.
 pub struct Credential(SecretString);
@@ -65,10 +70,6 @@ enum Mode {
         discovery: Arc<OidcDiscovery>,
     },
     ApiKey {
-        #[expect(
-            dead_code,
-            reason = "the local key's branch of `authenticate` (F5 Task 6) reads it"
-        )]
         local_user: UserId,
     },
 }
@@ -127,30 +128,77 @@ impl Authenticator {
     ///
     /// [`AuthError::Unauthenticated`] for a credential that does not hold,
     /// [`AuthError::AccountDisabled`], [`AuthError::AccountPending`] on [`RouteGroup::Gateway`],
-    /// [`AuthError::Unavailable`] while the signing keys or the database are out of reach, and
-    /// [`AuthError::Internal`] when the database refuses.
+    /// [`AuthError::GatewayTokenNotAllowed`] for a gateway token on [`RouteGroup::Api`] in `oidc`
+    /// mode, [`AuthError::Unavailable`] while the signing keys or the database are out of reach,
+    /// [`AuthError::Internal`] when the database refuses, and [`AuthError::Code`] when a gateway
+    /// token cannot be hashed.
     #[instrument(skip_all, fields(group = ?group))]
     pub async fn authenticate(
         &self,
         credential: &Credential,
         group: RouteGroup,
     ) -> Result<Principal, AuthError> {
-        // Gateway tokens and the local key are not accepted yet (F5 Task 6).
-        if credential
-            .0
-            .expose_secret()
-            .starts_with(GATEWAY_TOKEN_PREFIX)
-        {
-            return Err(AuthError::Unauthenticated(Unauthenticated::UnknownToken));
+        let secret = credential.0.expose_secret();
+        match &self.mode {
+            Mode::ApiKey { local_user } => self.with_local_key(secret, *local_user, group).await,
+            Mode::Oidc {
+                issuer,
+                verifier,
+                discovery,
+            } => {
+                if !secret.starts_with(GATEWAY_TOKEN_PREFIX) {
+                    return self
+                        .with_access_token(issuer, verifier, discovery, credential, group)
+                        .await;
+                }
+                match group {
+                    RouteGroup::Api => Err(AuthError::GatewayTokenNotAllowed),
+                    RouteGroup::Gateway => self.with_gateway_token(secret, issuer, group).await,
+                }
+            }
         }
-        let Mode::Oidc {
-            issuer,
-            verifier,
-            discovery,
-        } = &self.mode
-        else {
-            return Err(AuthError::Unauthenticated(Unauthenticated::WrongMode));
-        };
+    }
+
+    /// `api_key` mode: the local key stands for the local user. A gateway token of the local user
+    /// is accepted on the gateway routes only.
+    async fn with_local_key(
+        &self,
+        secret: &str,
+        local_user: UserId,
+        group: RouteGroup,
+    ) -> Result<Principal, AuthError> {
+        if self.is_local_key(secret) {
+            let local = self.principal(local_user).await?;
+            return gate(local.ok_or(UNKNOWN_TOKEN)?, group);
+        }
+        match group {
+            RouteGroup::Api => Err(AuthError::Unauthenticated(Unauthenticated::WrongKey)),
+            RouteGroup::Gateway if secret.starts_with(GATEWAY_TOKEN_PREFIX) => {
+                self.with_gateway_token(secret, LOCAL_ISSUER, group).await
+            }
+            // An access token of an identity provider, which this mode does not use.
+            RouteGroup::Gateway => Err(AuthError::Unauthenticated(Unauthenticated::WrongMode)),
+        }
+    }
+
+    /// Whether `secret` is `auth.api_key`, compared in constant time.
+    fn is_local_key(&self, secret: &str) -> bool {
+        self.ctx
+            .settings
+            .api_key
+            .as_ref()
+            .is_some_and(|key| bool::from(key.expose_secret().as_bytes().ct_eq(secret.as_bytes())))
+    }
+
+    /// `oidc` mode: the access token is verified, and its user is provisioned on first sight.
+    async fn with_access_token(
+        &self,
+        issuer: &str,
+        verifier: &OidcVerifier,
+        discovery: &OidcDiscovery,
+        credential: &Credential,
+        group: RouteGroup,
+    ) -> Result<Principal, AuthError> {
         let token = verifier
             .verify(credential.0.expose_secret())
             .await
@@ -163,6 +211,56 @@ impl Authenticator {
             None => self.load(issuer, discovery, &credential.0, token).await?,
         };
         gate(principal, group)
+    }
+
+    /// A gateway token, which only the users of the current mode (`mode_issuer`) can hold. Nothing
+    /// is asked of the database unless the credential has the shape of a token.
+    async fn with_gateway_token(
+        &self,
+        secret: &str,
+        mode_issuer: &str,
+        group: RouteGroup,
+    ) -> Result<Principal, AuthError> {
+        if !has_gateway_shape(secret) {
+            return Err(AuthError::Unauthenticated(Unauthenticated::Malformed));
+        }
+        let hash = hash_secret(secret)?;
+        let now = self.ctx.clock.now();
+        let live = {
+            let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+            tokens::find_live_by_hash(&mut conn, &hash, now).await?
+        };
+        let live = live.ok_or(UNKNOWN_TOKEN)?;
+        if live.owner_issuer != mode_issuer {
+            return Err(AuthError::Unauthenticated(Unauthenticated::WrongMode));
+        }
+        let owner = self.principal(live.user_id).await?;
+        let principal = gate(owner.ok_or(UNKNOWN_TOKEN)?, group)?;
+        // Only a token that was let through counts as used.
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        tokens::touch(&mut conn, live.id, now).await?;
+        Ok(principal)
+    }
+
+    /// The principal of the user `id`, from the cache or else from the database, which it is then
+    /// cached from. The profile is not updated: only a sign-in writes it. `None` when there is no
+    /// such user.
+    async fn principal(&self, id: UserId) -> Result<Option<Principal>, AuthError> {
+        if let Some(cached) = self.cache.get(id) {
+            return Ok(Some(cached));
+        }
+        // Before anything is read: a change committed from here on keeps this load out of the cache.
+        let ticket = self.cache.ticket();
+        let found = {
+            let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+            users::get(&mut conn, id).await?
+        };
+        let Some(user) = found else {
+            return Ok(None);
+        };
+        let principal = Principal::from(&user);
+        self.cache.insert(ticket, principal.clone());
+        Ok(Some(principal))
     }
 
     /// The principal of a verified token that is not cached: the user is provisioned or brought up
