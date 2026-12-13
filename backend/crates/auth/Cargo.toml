@@ -6,5 +6,37 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# A test issuer and its fixtures, for this crate's tests and those of the crates above it.
+testkit = ["dep:wiremock", "dep:base64", "axon-http/testkit"]
+
+[dependencies]
+aws-lc-rs.workspace = true
+axon-config.workspace = true
+axon-core.workspace = true
+axon-data.workspace = true
+axon-http.workspace = true
+base64 = { workspace = true, optional = true }
+emixcrypto.workspace = true
+jsonwebtoken.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+wiremock = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The crate itself, so that its tests reach `testkit`.
+axon-auth = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true
+
 [lints]
 workspace = true

@@ -1,0 +1,272 @@
+//! Who a verified credential stands for.
+
+use axon_config::ClaimNames;
+use axon_core::{Actor, UserId, UserRole, UserStatus};
+use axon_data::users::{Profile, UserRow};
+use serde_json::{Map, Value};
+
+use crate::ServiceError;
+
+/// The user a request was authenticated as. It is a copy of the stored row, so what it may do is
+/// checked with [`Principal::require_active`] and [`Principal::require_admin`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Principal {
+    pub user_id: UserId,
+    pub issuer: String,
+    pub subject: String,
+    pub role: UserRole,
+    pub status: UserStatus,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub display_name: String,
+}
+
+impl From<&UserRow> for Principal {
+    fn from(user: &UserRow) -> Self {
+        Self {
+            user_id: user.id,
+            issuer: user.issuer.clone(),
+            subject: user.subject.clone(),
+            role: user.role,
+            status: user.status,
+            email: user.email.clone(),
+            email_verified: user.email_verified,
+            display_name: user.display_name.clone(),
+        }
+    }
+}
+
+impl Principal {
+    /// The acting user, for the owner scope of a request.
+    #[expect(clippy::disallowed_methods, reason = "a Principal is verified")]
+    #[must_use]
+    pub fn actor(&self) -> Actor {
+        Actor::new(self.user_id, self.role)
+    }
+
+    /// Lets an active user pass.
+    ///
+    /// # Errors
+    ///
+    /// [`ServiceError::AccountPending`] or [`ServiceError::AccountDisabled`].
+    pub fn require_active(&self) -> Result<(), ServiceError> {
+        match self.status {
+            UserStatus::Active => Ok(()),
+            UserStatus::Pending => Err(ServiceError::AccountPending),
+            UserStatus::Disabled => Err(ServiceError::AccountDisabled),
+        }
+    }
+
+    /// Lets an active admin pass.
+    ///
+    /// # Errors
+    ///
+    /// What [`Principal::require_active`] returns, then [`ServiceError::Forbidden`].
+    pub fn require_admin(&self) -> Result<(), ServiceError> {
+        self.require_active()?;
+        match self.role {
+            UserRole::Admin => Ok(()),
+            UserRole::Member => Err(ServiceError::Forbidden),
+        }
+    }
+}
+
+/// The profile the `claims` of a token or of userinfo describe, read under the configured `names`.
+/// A claim that is not a string, or is blank, is absent; `email_verified` counts only as `true`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the authenticator (F5 Task 5) reads profiles with it"
+    )
+)]
+pub(crate) fn profile_from_claims(
+    claims: &Map<String, Value>,
+    names: &ClaimNames,
+    subject: &str,
+) -> Profile {
+    let text = |name: &str| {
+        claims
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let email = text(&names.email);
+    let display_name = text(&names.name)
+        .or_else(|| text(&names.preferred_username))
+        .or_else(|| email.clone())
+        .unwrap_or_else(|| subject.to_owned());
+    Profile {
+        email_verified: claims.get(&names.email_verified).and_then(Value::as_bool) == Some(true),
+        email,
+        display_name,
+    }
+}
+
+/// Whether two email addresses are the same: the whole trimmed address, whatever its case.
+#[must_use]
+pub fn emails_match(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use axon_core::{SequentialIdGenerator, UserId};
+    use serde_json::json;
+    use time::OffsetDateTime;
+
+    use super::*;
+
+    fn names() -> ClaimNames {
+        ClaimNames {
+            email: "email".to_owned(),
+            email_verified: "email_verified".to_owned(),
+            name: "name".to_owned(),
+            preferred_username: "preferred_username".to_owned(),
+        }
+    }
+
+    fn profile(claims: &Value) -> Profile {
+        profile_from_claims(claims.as_object().unwrap(), &names(), "subject-1")
+    }
+
+    fn row(role: UserRole, status: UserStatus) -> UserRow {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        UserRow {
+            id: UserId::generate(&SequentialIdGenerator::new()),
+            issuer: "https://issuer.test".to_owned(),
+            subject: "subject-1".to_owned(),
+            email: Some("alice@example.test".to_owned()),
+            email_verified: true,
+            display_name: "Alice".to_owned(),
+            role,
+            status,
+            last_seen_at: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn principal(role: UserRole, status: UserStatus) -> Principal {
+        Principal::from(&row(role, status))
+    }
+
+    #[test]
+    fn a_principal_copies_its_row() {
+        let row = row(UserRole::Admin, UserStatus::Active);
+        let principal = Principal::from(&row);
+
+        assert_eq!(
+            principal,
+            Principal {
+                user_id: row.id,
+                issuer: "https://issuer.test".to_owned(),
+                subject: "subject-1".to_owned(),
+                role: UserRole::Admin,
+                status: UserStatus::Active,
+                email: Some("alice@example.test".to_owned()),
+                email_verified: true,
+                display_name: "Alice".to_owned(),
+            }
+        );
+        assert_eq!(principal.actor().user_id(), row.id);
+        assert_eq!(principal.actor().role(), UserRole::Admin);
+    }
+
+    #[test]
+    fn display_name_falls_back_in_order() {
+        let all = json!({
+            "name": " Alice Liddell ",
+            "preferred_username": "alice",
+            "email": "alice@example.test",
+        });
+        assert_eq!(profile(&all).display_name, "Alice Liddell");
+        let blank_name = json!({
+            "name": "  ",
+            "preferred_username": "alice",
+            "email": "alice@example.test",
+        });
+        assert_eq!(profile(&blank_name).display_name, "alice");
+        // A claim that is not a string is absent.
+        let email_only = json!({ "name": 7, "email": " alice@example.test " });
+        assert_eq!(profile(&email_only).display_name, "alice@example.test");
+        assert_eq!(
+            profile(&email_only).email.as_deref(),
+            Some("alice@example.test")
+        );
+        let none = profile(&json!({ "email": " " }));
+        assert_eq!(none.display_name, "subject-1");
+        assert_eq!(none.email, None);
+    }
+
+    #[test]
+    fn email_verified_counts_only_true() {
+        assert!(profile(&json!({ "email_verified": true })).email_verified);
+        for claims in [
+            json!({ "email_verified": false }),
+            json!({ "email_verified": "true" }),
+            json!({ "email_verified": 1 }),
+            json!({}),
+        ] {
+            assert!(!profile(&claims).email_verified, "{claims}");
+        }
+    }
+
+    #[test]
+    fn claims_are_read_under_the_configured_names() {
+        let names = ClaimNames {
+            email: "mail".to_owned(),
+            email_verified: "mail_checked".to_owned(),
+            name: "full_name".to_owned(),
+            preferred_username: "login".to_owned(),
+        };
+        let claims = json!({ "mail": "a@b.test", "mail_checked": true, "login": "al" });
+        let profile = profile_from_claims(claims.as_object().unwrap(), &names, "subject-1");
+
+        assert_eq!(profile.email.as_deref(), Some("a@b.test"));
+        assert!(profile.email_verified);
+        assert_eq!(profile.display_name, "al");
+    }
+
+    #[test]
+    fn emails_match_ignores_case_on_the_whole_address() {
+        assert!(emails_match("Alice@Example.TEST", "alice@example.test"));
+        assert!(emails_match(" alice@example.test ", "alice@example.test"));
+        assert!(!emails_match("alice@example.test", "alice@example.tes"));
+    }
+
+    #[test]
+    fn require_active_and_admin() {
+        let pending = principal(UserRole::Admin, UserStatus::Pending);
+        assert!(matches!(
+            pending.require_active(),
+            Err(ServiceError::AccountPending)
+        ));
+        assert!(matches!(
+            pending.require_admin(),
+            Err(ServiceError::AccountPending)
+        ));
+        let disabled = principal(UserRole::Admin, UserStatus::Disabled);
+        assert!(matches!(
+            disabled.require_active(),
+            Err(ServiceError::AccountDisabled)
+        ));
+        assert!(matches!(
+            disabled.require_admin(),
+            Err(ServiceError::AccountDisabled)
+        ));
+        let member = principal(UserRole::Member, UserStatus::Active);
+        assert!(member.require_active().is_ok());
+        assert!(matches!(
+            member.require_admin(),
+            Err(ServiceError::Forbidden)
+        ));
+        assert!(
+            principal(UserRole::Admin, UserStatus::Active)
+                .require_admin()
+                .is_ok()
+        );
+    }
+}

@@ -24,7 +24,9 @@ allow-wildcard-paths = true
 skip = [
     { crate = "base64@0.22", reason = "`sqlx` 0.9 and `wiremock` 0.6 (test kit only) need it; the rest of the tree is on 0.23" },
     { crate = "hashbrown@0.16", reason = "`sqlx` 0.9 and its `hashlink` 0.11 need it; the rest of the tree is on 0.17" },
+    { crate = "rand_core@0.6", reason = "`emixcrypto` 0.7 depends on it (unused without its `rsa` feature); the rest of the tree is on 0.10" },
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
+    { crate = "untrusted@0.7", reason = "`jsonwebtoken` 12 keeps the default features of `aws-lc-rs`, whose ring-compatible APIs need it; `rustls-webpki` is on 0.9" },
 ]
 
 # One TLS provider, `aws-lc-rs`: it offers post-quantum key exchange, which `rustls` no longer expects

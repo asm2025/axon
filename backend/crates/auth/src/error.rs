@@ -1,0 +1,143 @@
+//! The errors of authentication and of the services. Their messages are fixed text: none quotes a
+//! token, a claim or an email.
+
+use axon_core::TeamId;
+use axon_data::DataError;
+
+use crate::codes::CodeError;
+
+/// Why a request was not authenticated.
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    #[error("unauthenticated")]
+    Unauthenticated(Unauthenticated),
+    #[error("gateway tokens are not accepted here")]
+    GatewayTokenNotAllowed,
+    #[error("the account awaits approval")]
+    AccountPending,
+    #[error("the account is disabled")]
+    AccountDisabled,
+    /// The database or the identity provider cannot be reached yet.
+    #[error("authentication is not available yet")]
+    Unavailable,
+    #[error("authentication failed")]
+    Internal(#[source] DataError),
+}
+
+/// What was wrong with a credential. It is for the log: F6 answers them all alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unauthenticated {
+    Malformed,
+    AlgorithmNotAllowed,
+    MissingKid,
+    UnknownKey,
+    BadSignature,
+    WrongIssuer,
+    WrongAudience,
+    Expired,
+    NotYetValid,
+    MissingSubject,
+    WrongKey,
+    UnknownToken,
+    WrongMode,
+}
+
+/// Why a service refused or failed to do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error("the account awaits approval")]
+    AccountPending,
+    #[error("the account is disabled")]
+    AccountDisabled,
+    #[error("not allowed")]
+    Forbidden,
+    #[error("not found")]
+    NotFound,
+    #[error("the change conflicts with what exists")]
+    Conflict,
+    #[error("the deployment must keep an active admin")]
+    LastAdmin,
+    #[error("the team must keep an owner")]
+    LastTeamOwner,
+    #[error("the user is the only owner of a team")]
+    SoleTeamOwner { teams: Vec<TeamId> },
+    #[error("too many gateway tokens")]
+    TokenLimitReached,
+    /// The input was refused. The message is fixed text.
+    #[error("{0}")]
+    Validation(&'static str),
+    #[error("the invite is not valid")]
+    InviteInvalid,
+    /// What was to be locked kept changing; the same request can succeed later.
+    #[error("busy; try again")]
+    Busy,
+    #[error("the service is not available yet")]
+    Unavailable,
+    #[error("the request failed")]
+    Internal(#[source] DataError),
+    #[error(transparent)]
+    Code(#[from] CodeError),
+}
+
+impl From<DataError> for AuthError {
+    fn from(error: DataError) -> Self {
+        // Authentication locks no team, so `LockContended` is a fault like any other here.
+        if error.is_unavailable() {
+            Self::Unavailable
+        } else {
+            Self::Internal(error)
+        }
+    }
+}
+
+impl From<DataError> for ServiceError {
+    fn from(error: DataError) -> Self {
+        match error {
+            DataError::LockContended => Self::Busy,
+            error if error.is_unavailable() => Self::Unavailable,
+            error => Self::Internal(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_contended_is_busy() {
+        assert!(matches!(
+            ServiceError::from(DataError::LockContended),
+            ServiceError::Busy
+        ));
+        // The auth path never locks teams.
+        assert!(matches!(
+            AuthError::from(DataError::LockContended),
+            AuthError::Internal(DataError::LockContended)
+        ));
+    }
+
+    #[test]
+    fn an_unavailable_database_is_unavailable() {
+        assert!(matches!(
+            ServiceError::from(DataError::ConnectTimeout),
+            ServiceError::Unavailable
+        ));
+        assert!(matches!(
+            AuthError::from(DataError::ConnectTimeout),
+            AuthError::Unavailable
+        ));
+    }
+
+    #[test]
+    fn any_other_data_error_is_internal() {
+        assert!(matches!(
+            ServiceError::from(DataError::NoDatabaseName),
+            ServiceError::Internal(DataError::NoDatabaseName)
+        ));
+        assert!(matches!(
+            AuthError::from(DataError::NoDatabaseName),
+            AuthError::Internal(DataError::NoDatabaseName)
+        ));
+    }
+}

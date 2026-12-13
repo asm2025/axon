@@ -30,6 +30,8 @@ axon-http = { path = "crates/http" }
 axon-cli = { path = "crates/cli" }
 axon-config = { path = "crates/config" }
 axon-core = { path = "crates/core" }
+axon-data = { path = "crates/data" }
+axon-auth = { path = "crates/auth" }
 
 uuid = { version = "1.29", features = ["v7", "serde"] }
 httpdate = "1.0"
@@ -56,6 +58,9 @@ tracing = "0.1"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs-native-roots", "macros", "migrate", "uuid", "time", "json"] }
 emixdb = "0.7"
 percent-encoding = "2.3"
+jsonwebtoken = { version = "12.0", default-features = false, features = ["aws_lc_rs"] }
+emixcrypto = { version = "0.7", default-features = false, features = ["sha2"] }
+subtle = "2.6"
 
 # Tests only.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
