@@ -202,6 +202,7 @@ impl Users {
         if was_active_admin && !stays_active_admin {
             self.ensure_another_admin(&mut tx).await?;
         }
+        Self::ensure_acting_admin(&mut tx, p.user_id).await?;
 
         let mut after = before;
         if status != after.status {
@@ -269,6 +270,23 @@ impl Users {
         }
     }
 
+    /// Fails unless `actor` is an active admin in the committed state. The principal behind a request
+    /// is a copy cached up to a TTL, and the request may have queued on the admin lock behind the
+    /// change that disabled or demoted its admin; the caller holds the lock, so the row read here is
+    /// what everything after it in the transaction depends on. The caller runs it after the
+    /// last-admin guard, so two admins who change each other at once still get
+    /// [`ServiceError::LastAdmin`]. In `api_key` mode the actor is the local admin, who always passes.
+    async fn ensure_acting_admin(
+        tx: &mut PgTransaction<'_>,
+        actor: UserId,
+    ) -> Result<(), ServiceError> {
+        // A row that is gone is not an admin.
+        let row = users::get(tx, actor)
+            .await?
+            .ok_or(ServiceError::Forbidden)?;
+        Principal::from(&row).require_admin()
+    }
+
     /// The deletion of `target` by `actor`, in one transaction. `confirm` is the display name the
     /// deleted user must have given, compared with the row read under the locks.
     async fn delete_user(
@@ -300,6 +318,10 @@ impl Users {
         }
         if user.role == UserRole::Admin && user.status == UserStatus::Active {
             self.ensure_another_admin(&mut tx).await?;
+        }
+        if confirm.is_none() {
+            // An admin's deletion of another user: the admin is the one the row says now.
+            Self::ensure_acting_admin(&mut tx, actor).await?;
         }
         let sole: Vec<TeamId> = teams::sole_owned_by(&mut tx, target).await?;
         if !sole.is_empty() {

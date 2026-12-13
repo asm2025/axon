@@ -393,6 +393,61 @@ async fn a_demoted_owner_is_refused_after_the_lock(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_disabled_user_is_refused_after_the_lock(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let mut ctx = started.ctx.clone();
+    ctx.pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let teams = std::sync::Arc::new(Teams::new(ctx));
+    let (a, a_p) = member(&pool, "a").await;
+    let team = new_team(&teams, &a_p, "Crew").await;
+    let audit_before = audit_rows(&pool).await;
+
+    // A transaction takes the team lock and disables A, and stays open.
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, team).await.unwrap());
+    users::set_status(&mut holder, a.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    // A is the sole owner of the team, and still an active user as far as the cached principal
+    // says.
+    let call = {
+        let (teams, p) = (teams.clone(), a_p.clone());
+        tokio::spawn(async move { teams.rename(&p, team, "Hijacked").await.map(|_| ()) })
+    };
+    let waiting = timeout(Duration::from_secs(20), async {
+        loop {
+            if lock_waiters(&pool).await == 1 {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(waiting.is_ok(), "the call does not wait for the lock");
+    assert!(!call.is_finished());
+
+    holder.commit().await.unwrap();
+
+    let result = timeout(Duration::from_secs(20), call)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(result, Err(ServiceError::AccountDisabled)),
+        "{result:?}"
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    let row = teams::get(&mut conn, team).await.unwrap().unwrap();
+    assert_eq!(row.name, "Crew");
+    assert_eq!(audit_rows(&pool).await, audit_before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn invites_expire_and_are_single_use(pool: PgPool) {
     let (started, teams) = service(&pool).await;
     let (_, owner) = member(&pool, "alice").await;
@@ -475,6 +530,15 @@ async fn email_restriction(pool: PgPool) {
     for bad in ["", "bob", "@example.test", "bob@", "a@b@c"] {
         let result = teams.create_invite(&owner, team, Some(bad)).await;
         assert!(is_validation(&result), "{bad:?}: {result:?}");
+    }
+    // Someone who is no member learns nothing from the shape of the request: not found, whatever
+    // the email.
+    for email in [None, Some(""), Some("bob"), Some("bob@example.test")] {
+        let result = teams.create_invite(&carol, team, email).await;
+        assert!(
+            matches!(result, Err(ServiceError::NotFound)),
+            "{email:?}: {result:?}"
+        );
     }
     let created = teams
         .create_invite(&owner, team, Some("  Bob@Example.TEST "))

@@ -13,7 +13,7 @@
 use axon_core::{TeamId, TeamInviteId, TeamRole, UserId, UserStatus};
 use axon_data::DataError;
 use axon_data::audit::AuditEvent;
-use axon_data::invites::{self, InviteRow, NewInvite};
+use axon_data::invites::{self, InviteRow, NewInvite, OpenInvite};
 use axon_data::teams::{self, MemberRow, Membership, TeamRow};
 use axon_data::users;
 use secrecy::{ExposeSecret, SecretString};
@@ -105,7 +105,7 @@ impl Teams {
         Ok(row)
     }
 
-    /// The team `team` with its members.
+    /// The team `team` with its members. Its three reads are not one snapshot.
     ///
     /// # Errors
     ///
@@ -224,6 +224,15 @@ impl Teams {
         email: Option<&str>,
     ) -> Result<CreatedInvite, ServiceError> {
         p.require_active()?;
+        // Before anything is validated: someone who is no member learns nothing about the team, not
+        // even from the shape of their request. `invites::create` checks again under its locks.
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        match teams::member_role(&mut conn, team, p.user_id).await? {
+            None => return Err(ServiceError::NotFound),
+            Some(TeamRole::Member) => return Err(ServiceError::Forbidden),
+            Some(TeamRole::Owner) => {}
+        }
+        drop(conn);
         let email = email.map(clean_email).transpose()?;
         let (code, hash) = generate_invite_code()?;
         let new = NewInvite {
@@ -329,10 +338,12 @@ impl Teams {
             .await
             .map_err(missing_user)?;
         if !redeemed {
+            tx.rollback().await.map_err(DataError::from)?;
             return Err(ServiceError::InviteInvalid);
         }
-        // Not added: `p` is a member already. Dropping the transaction leaves the code unused.
+        // Not added: `p` is a member already. Rolling back leaves the code unused.
         if !teams::add_member(&mut tx, team, p.user_id, TeamRole::Member).await? {
+            tx.rollback().await.map_err(DataError::from)?;
             return Err(ServiceError::Conflict);
         }
         let row = teams::get(&mut tx, team)
@@ -459,7 +470,9 @@ impl Teams {
     }
 
     /// Takes the lock of `team` and returns the role `user` has in it, as it stands once the lock is
-    /// held. [`ServiceError::NotFound`] when there is no such team or `user` is not a member.
+    /// held. [`ServiceError::NotFound`] when there is no such team or `user` is not a member, and
+    /// [`ServiceError::AccountPending`] or [`ServiceError::AccountDisabled`] when `user` is not
+    /// active now.
     async fn lock_member(
         &self,
         tx: &mut PgTransaction<'_>,
@@ -469,6 +482,11 @@ impl Teams {
         if !teams::lock(tx, team).await? {
             return Err(ServiceError::NotFound);
         }
+        // The user as the committed state has them now, after the wait: an account disabled or
+        // deleted while the call queued for the lock must not act. A plain read, so the lock order
+        // (team, then user row) is kept.
+        let row = users::get(tx, user).await?.ok_or(ServiceError::NotFound)?;
+        Principal::from(&row).require_active()?;
         teams::member_role(tx, team, user)
             .await?
             .ok_or(ServiceError::NotFound)
@@ -515,7 +533,7 @@ impl Teams {
         &self,
         p: &Principal,
         code: &SecretString,
-    ) -> Result<axon_data::invites::OpenInvite, ServiceError> {
+    ) -> Result<OpenInvite, ServiceError> {
         if p.status == UserStatus::Disabled {
             return Err(ServiceError::AccountDisabled);
         }

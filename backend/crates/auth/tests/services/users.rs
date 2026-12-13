@@ -1,6 +1,7 @@
 //! The user service: a user's own profile and deletion, and administration. The deployments are in
 //! `oidc` mode on `https://issuer.test` unless a test starts `api_key` mode.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axon_auth::testkit::t0;
@@ -14,8 +15,9 @@ use axon_data::user_changes::{UserChange, UserChanges};
 use axon_data::users::{self, Profile, UserFilter, UserRow};
 use axon_data::{LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, TOMBSTONE_USER_ID, teams};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use time::Duration as TimeDuration;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::support::{self, Started, start_api_key, start_oidc};
@@ -355,14 +357,14 @@ async fn the_last_admin_is_guarded(pool: PgPool) {
     assert_eq!(audit_rows(&pool).await, before);
 
     // Another active admin lifts the guard.
-    let (third, _) = admin(&pool, "third").await;
+    let (third, third_p) = admin(&pool, "third").await;
     users
-        .update(&second_p, only.id, &role_patch(UserRole::Member))
+        .update(&third_p, only.id, &role_patch(UserRole::Member))
         .await
         .unwrap();
     // `third` is now the last one.
     let result = users
-        .update(&second_p, third.id, &status_patch(UserStatus::Disabled))
+        .update(&third_p, third.id, &status_patch(UserStatus::Disabled))
         .await;
     assert!(matches!(result, Err(ServiceError::LastAdmin)), "{result:?}");
     // A disabled admin is not counted, and a pending one is no admin to count: only `third` is.
@@ -424,6 +426,174 @@ async fn mutual_demotion_leaves_one_admin(pool: PgPool) {
         drop(conn);
         set_role(&pool, a.id, UserRole::Admin).await;
         set_role(&pool, b.id, UserRole::Admin).await;
+    }
+}
+
+/// How many backends wait for a lock in this test's database.
+async fn lock_waiters(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Waits until `count` backends wait for a lock.
+async fn wait_for_lock_waiters(pool: &PgPool, count: i64) {
+    let waiting = timeout(Duration::from_secs(20), async {
+        loop {
+            if lock_waiters(pool).await == count {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(waiting.is_ok(), "{count} calls do not wait for a lock");
+}
+
+/// A user service on a pool of its own, wide enough for every call to hold a connection while it
+/// waits; the test's pool serves the lock holder and the questions.
+async fn wide_service(pool: &PgPool, started: &Started) -> Arc<Users> {
+    let mut ctx = started.ctx.clone();
+    ctx.pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    Arc::new(Users::new(ctx))
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_disabled_while_their_request_waits_is_refused(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let users = wide_service(&pool, &started).await;
+    let (_, _) = admin(&pool, "a").await;
+    let (b, b_p) = admin(&pool, "b").await;
+    let (pending, _) = make(&pool, "newcomer", UserRole::Member, UserStatus::Pending).await;
+    let (victim, _) = member(&pool, "victim").await;
+    let audit_before = audit_rows(&pool).await;
+
+    // A disables B inside a transaction that stays open.
+    let mut holder = pool.begin().await.unwrap();
+    users::lock_admins(&mut holder).await.unwrap();
+    users::set_status(&mut holder, b.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // B, who is still an active admin as far as the cached principal says, queues behind it with an
+    // update and with a deletion.
+    let update = {
+        let (users, p, id) = (users.clone(), b_p.clone(), pending.id);
+        tokio::spawn(async move {
+            users
+                .update(&p, id, &status_patch(UserStatus::Active))
+                .await
+        })
+    };
+    let delete = {
+        let (users, p, id) = (users.clone(), b_p.clone(), victim.id);
+        tokio::spawn(async move { users.delete(&p, id).await })
+    };
+    wait_for_lock_waiters(&pool, 2).await;
+    assert!(!update.is_finished() && !delete.is_finished());
+
+    holder.commit().await.unwrap();
+
+    let updated = timeout(Duration::from_secs(20), update)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(updated, Err(ServiceError::AccountDisabled)),
+        "{updated:?}"
+    );
+    let deleted = timeout(Duration::from_secs(20), delete)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(deleted, Err(ServiceError::AccountDisabled)),
+        "{deleted:?}"
+    );
+    // Nothing they asked for happened.
+    assert_eq!(
+        fetch(&pool, pending.id).await.unwrap().status,
+        UserStatus::Pending
+    );
+    assert!(fetch(&pool, victim.id).await.is_some());
+    assert_eq!(audit_rows(&pool).await, audit_before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_demoted_while_their_request_waits_is_refused(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let users = wide_service(&pool, &started).await;
+    let (_, _) = admin(&pool, "a").await;
+    let (b, b_p) = admin(&pool, "b").await;
+    let (target, _) = member(&pool, "target").await;
+
+    let mut holder = pool.begin().await.unwrap();
+    users::lock_admins(&mut holder).await.unwrap();
+    users::set_role(&mut holder, b.id, UserRole::Member)
+        .await
+        .unwrap()
+        .unwrap();
+    let call = {
+        let (users, p, id) = (users.clone(), b_p.clone(), target.id);
+        tokio::spawn(async move { users.update(&p, id, &role_patch(UserRole::Admin)).await })
+    };
+    wait_for_lock_waiters(&pool, 1).await;
+    holder.commit().await.unwrap();
+
+    let result = timeout(Duration::from_secs(20), call)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(ServiceError::Forbidden)), "{result:?}");
+    assert_eq!(
+        fetch(&pool, target.id).await.unwrap().role,
+        UserRole::Member
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_deleting_another_and_themselves_leaves_one(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let users = wide_service(&pool, &started).await;
+
+    // Rounds, because one interleaving of two requests proves little. A's two calls name different
+    // users, so only the admin lock keeps one admin. A survivor is disabled so that it does not
+    // count in the next round.
+    for round in 0..6 {
+        let (a, a_p) = admin(&pool, &format!("a{round}")).await;
+        let (b, _) = admin(&pool, &format!("b{round}")).await;
+        let name = format!("a{round}");
+        let (deleted_other, deleted_self) =
+            tokio::join!(users.delete(&a_p, b.id), users.delete_me(&a_p, &name));
+        let ok = u8::from(deleted_other.is_ok()) + u8::from(deleted_self.is_ok());
+        let last = u8::from(matches!(deleted_other, Err(ServiceError::LastAdmin)))
+            + u8::from(matches!(deleted_self, Err(ServiceError::LastAdmin)));
+        assert_eq!(
+            (ok, last),
+            (1, 1),
+            "round {round}: {deleted_other:?} {deleted_self:?}"
+        );
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            users::count_active_admins(&mut conn, false).await.unwrap(),
+            1,
+            "round {round}"
+        );
+        drop(conn);
+        for survivor in [a.id, b.id] {
+            if fetch(&pool, survivor).await.is_some() {
+                set_status(&pool, survivor, UserStatus::Disabled).await;
+            }
+        }
     }
 }
 
