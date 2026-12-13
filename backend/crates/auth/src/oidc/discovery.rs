@@ -79,8 +79,9 @@ impl OidcDiscovery {
     ///
     /// # Errors
     ///
-    /// [`OidcError::Http`] or [`OidcError::Document`] when it cannot be fetched or read, and
-    /// [`OidcError::IssuerMismatch`] when it names another issuer.
+    /// [`OidcError::Http`] or [`OidcError::Document`] when it cannot be fetched or read,
+    /// [`OidcError::IssuerMismatch`] when it names another issuer, and [`OidcError::Document`]
+    /// when the issuer is `https` and the keys or userinfo are not.
     pub async fn document(&self) -> Result<&DiscoveryDocument, OidcError> {
         self.document.get_or_try_init(|| self.load()).await
     }
@@ -109,10 +110,8 @@ impl OidcDiscovery {
     async fn load(&self) -> Result<DiscoveryDocument, OidcError> {
         let url = format!("{}/.well-known/openid-configuration", self.issuer);
         let url = Url::parse(&url).map_err(|_| OidcError::Document)?;
-        let document: DiscoveryDocument = self.read(self.get(url)).await?;
-        if normalize_issuer(&document.issuer) != self.issuer {
-            return Err(OidcError::IssuerMismatch);
-        }
+        let document = self.read(self.get(url)).await?;
+        check_document(&self.issuer, &document)?;
         Ok(document)
     }
 
@@ -132,5 +131,78 @@ impl JwksSource for OidcDiscovery {
             let url = self.document().await?.jwks_uri.clone();
             self.read(self.get(url)).await
         })
+    }
+}
+
+/// Whether `document` may be used for the provider at `issuer`: it names that issuer, and one
+/// reached over `https` names no endpoint that this process would call without it.
+fn check_document(issuer: &str, document: &DiscoveryDocument) -> Result<(), OidcError> {
+    if normalize_issuer(&document.issuer) != issuer {
+        return Err(OidcError::IssuerMismatch);
+    }
+    let secure = Url::parse(issuer).is_ok_and(|url| url.scheme() == "https");
+    let called = [
+        Some(&document.jwks_uri),
+        document.userinfo_endpoint.as_ref(),
+    ];
+    if secure
+        && called
+            .into_iter()
+            .flatten()
+            .any(|url| url.scheme() != "https")
+    {
+        return Err(OidcError::Document);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn document(issuer: &str, jwks_uri: &str, userinfo: Option<&str>) -> DiscoveryDocument {
+        serde_json::from_value(json!({
+            "issuer": issuer,
+            "jwks_uri": jwks_uri,
+            "userinfo_endpoint": userinfo,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_https_issuer_names_only_https_endpoints() {
+        let issuer = "https://idp.test";
+        let keys = "https://idp.test/jwks";
+        let userinfo = "https://api.idp.test/userinfo";
+
+        for good in [Some(userinfo), None] {
+            check_document(issuer, &document(issuer, keys, good)).unwrap();
+        }
+        for (jwks_uri, userinfo) in [
+            ("http://idp.test/jwks", Some(userinfo)),
+            ("http://idp.test/jwks", None),
+            (keys, Some("http://idp.test/userinfo")),
+            ("ftp://idp.test/jwks", None),
+        ] {
+            let refused = check_document(issuer, &document(issuer, jwks_uri, userinfo));
+            assert!(
+                matches!(refused, Err(OidcError::Document)),
+                "{jwks_uri} {userinfo:?}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_http_issuer_may_name_http_endpoints() {
+        let issuer = "http://localhost:8080";
+        let document = document(
+            issuer,
+            "http://localhost:8080/jwks",
+            Some("http://localhost:8080/userinfo"),
+        );
+
+        check_document(issuer, &document).unwrap();
     }
 }

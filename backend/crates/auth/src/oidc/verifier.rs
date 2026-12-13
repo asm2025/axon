@@ -12,7 +12,8 @@ use jsonwebtoken::jwk::{JwkSet, KeyAlgorithm, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
-use tracing::{instrument, warn};
+use tokio::sync::OwnedMutexGuard;
+use tracing::{Instrument as _, instrument, warn};
 
 use super::{JwksSource, OidcError, VerifierConfig, normalize_issuer};
 use crate::Unauthenticated;
@@ -98,6 +99,12 @@ fn algorithm_of(algorithm: JwtAlgorithm) -> Algorithm {
 pub struct OidcVerifier {
     config: VerifierConfig,
     algorithms: Vec<Algorithm>,
+    /// Shared with the task a request fetches in, which may outlive that request.
+    cache: Arc<KeyCache>,
+}
+
+/// The keys, and what fetching them takes.
+struct KeyCache {
     source: Arc<dyn JwksSource>,
     clock: Arc<dyn Clock>,
     /// `None` until a key set has been fetched.
@@ -105,7 +112,7 @@ pub struct OidcVerifier {
     /// When the last fetch was started, whether or not it succeeded.
     attempted: Mutex<Option<OffsetDateTime>>,
     /// Held over every fetch, so that only one runs at a time.
-    fetching: tokio::sync::Mutex<()>,
+    fetching: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl OidcVerifier {
@@ -119,21 +126,24 @@ impl OidcVerifier {
             .copied()
             .map(algorithm_of)
             .collect();
-        Self {
-            config,
-            algorithms,
+        let cache = KeyCache {
             source,
             clock,
             keys: RwLock::new(None),
             attempted: Mutex::new(None),
-            fetching: tokio::sync::Mutex::new(()),
+            fetching: Arc::default(),
+        };
+        Self {
+            config,
+            algorithms,
+            cache: Arc::new(cache),
         }
     }
 
     /// Whether a key set has been loaded.
     #[must_use]
     pub fn is_ready(&self) -> bool {
-        self.keys().is_some()
+        self.cache.keys().is_some()
     }
 
     /// Fetches the keys now.
@@ -142,8 +152,9 @@ impl OidcVerifier {
     ///
     /// The source's error. The keys loaded before, if any, stay.
     pub async fn refresh(&self) -> Result<(), OidcError> {
-        let _fetching = self.fetching.lock().await;
-        self.fetch().await
+        let _fetching = self.cache.fetching.lock().await;
+        self.cache.stamp();
+        self.cache.load().await
     }
 
     /// Loads the keys and then refreshes them `every` so often. A failure is retried after one
@@ -207,7 +218,8 @@ impl OidcVerifier {
         validation.validate_exp = false;
         validation.validate_nbf = false;
         validation.set_audience(&self.config.audiences);
-        validation.set_required_spec_claims(&["aud", "exp", "iss"]);
+        // Not `iss`: a number there counts as missing, and it is the wrong issuer.
+        validation.set_required_spec_claims(&["aud", "exp"]);
         decode::<Map<String, Value>>(token, key, &validation)
             .map(|token| token.claims)
             .map_err(|error| match error.kind() {
@@ -219,13 +231,14 @@ impl OidcVerifier {
 
     /// The subject, once the issuer and the times hold.
     fn check_claims(&self, claims: &Map<String, Value>) -> Result<String, Unauthenticated> {
-        let issuer = claims.get("iss").and_then(Value::as_str);
-        if issuer.map(normalize_issuer) != Some(self.config.issuer.as_str()) {
-            return Err(Unauthenticated::WrongIssuer);
+        match claims.get("iss") {
+            None | Some(Value::Null) => return Err(Unauthenticated::Malformed),
+            Some(Value::String(issuer)) if normalize_issuer(issuer) == self.config.issuer => {}
+            Some(_) => return Err(Unauthenticated::WrongIssuer),
         }
 
         // A NumericDate is seconds since the epoch and may have a fraction.
-        let now = (self.clock.now() - OffsetDateTime::UNIX_EPOCH).as_seconds_f64();
+        let now = (self.cache.clock.now() - OffsetDateTime::UNIX_EPOCH).as_seconds_f64();
         let leeway = self.config.leeway.as_secs_f64();
         let expires = claims
             .get("exp")
@@ -252,23 +265,44 @@ impl OidcVerifier {
     /// The keys to look `kid` up in, refetched first when it is not among them and the last attempt
     /// is old enough. `None` while no key set has been loaded.
     async fn keys_for(&self, kid: &str) -> Option<Arc<KeyMap>> {
-        let keys = self.keys()?;
+        let cache = &self.cache;
+        let keys = cache.keys()?;
         // The attempt time is read before the mutex is taken: while a fetch hangs, an unknown
         // `kid` is answered at once instead of queueing behind it.
-        if keys.contains_key(kid) || !self.may_refetch() {
+        if keys.contains_key(kid) || !cache.may_refetch() {
             return Some(keys);
         }
-        let _fetching = self.fetching.lock().await;
+        let fetching = Arc::clone(&cache.fetching).lock_owned().await;
         // Another request may have fetched while this one waited.
-        if !self.keys()?.contains_key(kid)
-            && self.may_refetch()
-            && let Err(error) = self.fetch().await
-        {
-            warn_not_fetched(&error);
+        if !cache.keys()?.contains_key(kid) && cache.may_refetch() {
+            self.refetch(fetching).await;
         }
-        self.keys()
+        cache.keys()
     }
 
+    /// Fetches in a task of its own, which holds `fetching`, and waits for it. A request that is
+    /// dropped meanwhile, by a client that disconnects, leaves the fetch running: otherwise its
+    /// attempt would count and bring nothing, and anyone could keep new keys out that way.
+    async fn refetch(&self, fetching: OwnedMutexGuard<()>) {
+        // Stamped here, not in the task, which may not have run when the next unknown `kid` looks.
+        self.cache.stamp();
+        let cache = Arc::clone(&self.cache);
+        let task = async move {
+            let _fetching = fetching;
+            if let Err(error) = cache.load().await {
+                warn_not_fetched(&error);
+            }
+        };
+        if let Err(error) = tokio::spawn(task.in_current_span()).await {
+            warn!(
+                error = &error as &dyn std::error::Error,
+                "the task fetching the signing keys did not finish"
+            );
+        }
+    }
+}
+
+impl KeyCache {
     fn keys(&self) -> Option<Arc<KeyMap>> {
         self.keys
             .read()
@@ -284,13 +318,16 @@ impl OidcVerifier {
         attempted.is_none_or(|at| self.clock.now() - at >= KID_REFETCH_INTERVAL)
     }
 
-    /// Fetches the keys and keeps them. The caller holds `fetching`.
-    async fn fetch(&self) -> Result<(), OidcError> {
-        // Stamped before the fetch, so that failed and unfinished attempts count.
+    /// Records an attempt. Called before the fetch, so that failed and unfinished ones count.
+    fn stamp(&self) {
         *self
             .attempted
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(self.clock.now());
+    }
+
+    /// Fetches the keys and keeps them. The caller holds `fetching` and has stamped the attempt.
+    async fn load(&self) -> Result<(), OidcError> {
         let keys = Arc::new(key_map(&self.source.fetch().await?));
         *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Some(keys);
         Ok(())

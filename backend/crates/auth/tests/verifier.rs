@@ -173,12 +173,8 @@ async fn refuses_wrong_issuer_audience_and_times() {
             token().issuer("https://elsewhere.test"),
             WrongIssuer,
         ),
-        (
-            "iss in an array",
-            token().claim("iss", json!([setup.issuer.issuer()])),
-            WrongIssuer,
-        ),
         ("no iss", token().without("iss"), Malformed),
+        ("a null iss", token().claim("iss", Value::Null), Malformed),
         (
             "another aud",
             token().audience(json!("other")),
@@ -231,6 +227,17 @@ async fn refuses_wrong_issuer_audience_and_times() {
     ] {
         let token = builder.sign().unwrap();
         assert_eq!(setup.refusal(&token).await, reason, "{case}");
+    }
+
+    // An `iss` that is there but is no string names the wrong issuer.
+    for iss in [
+        json!([setup.issuer.issuer()]),
+        json!(7),
+        json!(true),
+        json!({}),
+    ] {
+        let signed = token().claim("iss", iss.clone()).sign().unwrap();
+        assert_eq!(setup.refusal(&signed).await, WrongIssuer, "{iss}");
     }
 
     for (case, builder) in [
@@ -381,12 +388,18 @@ async fn a_hanging_refetch_does_not_hold_up_unknown_kids() {
     setup.source.hang_from_now();
     setup.clock.set(t0() + time::Duration::seconds(61));
 
-    let first = unknown_kid_token(&setup.issuer);
-    let verifier = Arc::clone(&setup.verifier);
-    let hanging = tokio::spawn(async move { verifier.verify(&first).await });
+    let spawn = |token: String| {
+        let verifier = Arc::clone(&setup.verifier);
+        tokio::spawn(async move { verifier.verify(&token).await })
+    };
+    let hanging = spawn(unknown_kid_token(&setup.issuer));
+    let within = Duration::from_secs(1);
+    // Sent right behind it, before the fetch itself has run: the attempt already counts.
+    let right_behind = spawn(unknown_kid_token(&setup.issuer));
+    let refused = timeout(within, right_behind).await.unwrap().unwrap();
+    assert_eq!(refusal(refused), Unauthenticated::UnknownKey);
     until(|| setup.source.fetches() == 2).await;
 
-    let within = Duration::from_secs(1);
     for _ in 0..3 {
         let token = unknown_kid_token(&setup.issuer);
         let refused = timeout(within, setup.refusal(&token)).await.unwrap();
@@ -417,17 +430,57 @@ impl JwksSource for GatedJwks {
     }
 }
 
-#[tokio::test]
-async fn requests_waiting_for_a_refetch_do_not_fetch_again() {
-    let issuer = TestIssuer::start().await.unwrap();
+/// A verifier that has loaded `issuer`'s keys once from a source whose gate is now shut.
+async fn gated(issuer: &TestIssuer) -> (Arc<GatedJwks>, ManualClock, Arc<OidcVerifier>) {
     let source = Arc::new(GatedJwks {
-        keys: Mutex::new(served_keys(&issuer).await),
+        keys: Mutex::new(served_keys(issuer).await),
         gate: Semaphore::new(1),
         fetches: AtomicUsize::new(0),
     });
     let clock = ManualClock::new(t0());
     let verifier = Arc::new(verifier(config(&issuer.issuer()), source.clone(), &clock));
     verifier.refresh().await.unwrap();
+    (source, clock, verifier)
+}
+
+#[tokio::test]
+async fn a_dropped_request_does_not_cancel_its_refetch() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let (source, clock, verifier) = gated(&issuer).await;
+    issuer.rotate_keys().unwrap();
+    *source.keys.lock().unwrap() = served_keys(&issuer).await;
+    let rotated = issuer.token("alice").sign().unwrap();
+    clock.advance(time::Duration::seconds(61));
+
+    let request = tokio::spawn({
+        let verifier = Arc::clone(&verifier);
+        let token = unknown_kid_token(&issuer);
+        async move { verifier.verify(&token).await }
+    });
+    until(|| source.fetches.load(Ordering::SeqCst) == 2).await;
+    // The client goes away while the keys are on their way.
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    source.gate.add_permits(10);
+
+    let accepted = timeout(Duration::from_secs(5), async {
+        loop {
+            match verifier.verify(&rotated).await {
+                Ok(found) => break found,
+                Err(_) => yield_now().await,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(accepted.subject, "alice");
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn requests_waiting_for_a_refetch_do_not_fetch_again() {
+    let issuer = TestIssuer::start().await.unwrap();
+    let (source, clock, verifier) = gated(&issuer).await;
     let spawn = |token: String| -> JoinHandle<Result<VerifiedToken, VerifyError>> {
         let verifier = Arc::clone(&verifier);
         tokio::spawn(async move { verifier.verify(&token).await })

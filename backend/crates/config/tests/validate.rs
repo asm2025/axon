@@ -236,6 +236,23 @@ fn oidc_mode_requires_issuer_audience_and_client() {
 }
 
 #[test]
+fn the_jwks_refresh_interval_is_at_least_a_minute() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    let variable = "AXON__AUTH__OIDC__JWKS_REFRESH_INTERVAL";
+    for short in ["0s", "1ms", "59s", "59999ms"] {
+        set(&mut vars, variable, short);
+        let (issue, _) = issue_for(&vars, "auth.oidc.jwks_refresh_interval");
+        assert_eq!(issue.message, "must be at least 1m", "{short}");
+    }
+
+    for long_enough in ["1m", "60s", "1h"] {
+        set(&mut vars, variable, long_enough);
+        loaded(&vars);
+    }
+}
+
+#[test]
 fn api_key_mode_checks_the_key_shape_without_echoing_it() {
     let dir = config_dir();
     let mut vars = base_vars(&dir);

@@ -1,11 +1,16 @@
 //! The rules the merged settings must meet. Every rule runs, so one start names every fault. A
 //! message is fixed text and at most a path: it never repeats a value that could hold a secret.
 
+use std::time::Duration;
+
 use axon_http::redact_url;
 use secrecy::ExposeSecret;
 use url::Url;
 
 use crate::{AuthMode, ConfigPath, Environment, LogFormat, Settings};
+
+/// The shortest wait between two loads of the identity provider's keys; zero would not wait at all.
+const MIN_JWKS_REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 
 /// What is wrong: the key and the message.
 pub(crate) type Fault = (&'static str, String);
@@ -116,6 +121,12 @@ fn oidc(settings: &Settings, environment: Environment, faults: &mut Vec<Fault>) 
             ));
         }
         Some(_) => {}
+    }
+    if oidc.jwks_refresh_interval < MIN_JWKS_REFRESH_INTERVAL {
+        faults.push(fault(
+            "auth.oidc.jwks_refresh_interval",
+            "must be at least 1m",
+        ));
     }
     // The development stack's audiences and client ids are written by a task, not by hand.
     let hint = if environment.is_development() {
