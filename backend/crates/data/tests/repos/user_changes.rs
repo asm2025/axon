@@ -324,6 +324,16 @@ impl Proxy {
         drop(self.accepting.await);
     }
 
+    /// The options of a connection to `server` through this proxy. Without TLS, so that the proxy
+    /// can read the statements.
+    fn through(&self, server: &PgConnectOptions) -> PgConnectOptions {
+        server
+            .clone()
+            .host("127.0.0.1")
+            .port(self.port)
+            .ssl_mode(PgSslMode::Disable)
+    }
+
     fn freeze_open_connections(&self) {
         self.frozen
             .store(self.opened.load(Ordering::SeqCst), Ordering::SeqCst);
@@ -403,15 +413,9 @@ async fn a_reconnection_whose_listen_goes_unanswered_is_retried(pool: PgPool) {
     let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
     let options = pool.connect_options();
     let proxy = Proxy::to(&options).await;
-    // Without TLS, so that the proxy can read the statements.
-    let through_proxy = (*options)
-        .clone()
-        .host("127.0.0.1")
-        .port(proxy.port)
-        .ssl_mode(PgSslMode::Disable);
     let listening = PgPoolOptions::new()
         .max_connections(2)
-        .connect_with(through_proxy)
+        .connect_with(proxy.through(&options))
         .await
         .unwrap();
     let mut changes = UserChanges::listen(&listening)
@@ -446,17 +450,80 @@ async fn a_reconnection_whose_listen_goes_unanswered_is_retried(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_replacement_abandoned_while_its_spare_opens_is_not_asked_again(pool: PgPool) {
+    let options = pool.connect_options();
+    let proxy = Proxy::to(&options).await;
+    let through_proxy = proxy.through(&options);
+    let listening = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(through_proxy.clone())
+        .await
+        .unwrap();
+    let mut changes = UserChanges::listen(&listening)
+        .await
+        .unwrap()
+        .with_probe(Duration::from_secs(60), Duration::from_secs(1));
+    let no_database = through_proxy.clone().database("axon_no_such_database");
+    // Three failures in a row, so that the pause after a fourth is far longer than a connection
+    // attempt takes.
+    listening.set_connect_options(no_database.clone());
+    terminate_listener(&pool).await;
+    for _ in 0..3 {
+        receive(&mut changes).await.unwrap_err();
+    }
+    listening.set_connect_options(through_proxy.clone());
+    // An idle connection for the replacement to take, while anything opened from here on goes to a
+    // server that never answers: the spare.
+    drop(listening.acquire().await.unwrap());
+    while listening.num_idle() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    listening.set_connect_options(through_proxy.clone().port(port));
+    proxy.deaf_to_listen.store(true, Ordering::SeqCst);
+
+    // `LISTEN` goes unanswered, and `next` is dropped once the spare is being opened.
+    let spare = async {
+        tokio::select! {
+            outcome = changes.next() => panic!("no spare was opened: {outcome:?}"),
+            accepted = silent.accept() => accepted.unwrap(),
+        }
+    };
+    timeout(Duration::from_secs(10), spare)
+        .await
+        .expect("no spare was opened");
+
+    // The next call discards the connection, without sending `LISTEN` on it again. No spare can
+    // open yet.
+    listening.set_connect_options(no_database);
+    let started = Instant::now();
+    let error = receive(&mut changes).await.unwrap_err();
+    let waited = started.elapsed();
+    assert!(matches!(error, DataError::Query(_)), "{error:?}");
+    // The abandoned call counted its failure, the fourth, so a pause of 800 ms came first.
+    assert!(waited >= Duration::from_millis(600), "{waited:?}");
+
+    proxy.deaf_to_listen.store(false, Ordering::SeqCst);
+    listening.set_connect_options(through_proxy);
+    assert_eq!(
+        receive(&mut changes).await.unwrap(),
+        UserChange::Reconnected
+    );
+    drop(changes);
+    timeout(Duration::from_secs(5), listening.close())
+        .await
+        .expect("the pool cannot close");
+    proxy.close().await;
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn listening_gives_up_when_listen_goes_unanswered(pool: PgPool) {
     let options = pool.connect_options();
     let proxy = Proxy::to(&options).await;
-    let through_proxy = (*options)
-        .clone()
-        .host("127.0.0.1")
-        .port(proxy.port)
-        .ssl_mode(PgSslMode::Disable);
     let listening = PgPoolOptions::new()
         .max_connections(2)
-        .connect_with(through_proxy)
+        .connect_with(proxy.through(&options))
         .await
         .unwrap();
     proxy.deaf_to_listen.store(true, Ordering::SeqCst);

@@ -23,6 +23,11 @@ const CREATED_BY_ANOTHER: [&str; 2] = ["42P04", "23505"];
 /// Opens the pool of the database `settings.url` names, creating that database first when the
 /// server does not have it.
 ///
+/// Every connection asks for READ COMMITTED with the startup parameter `options`, so a connection
+/// pooler in front of Postgres must pass that parameter on. One that refuses it, as `PgBouncer` does
+/// unless configured otherwise, makes this fail. One set to ignore it silently leaves the default of
+/// the server, the database or the role in force, which must then be `read committed`.
+///
 /// # Errors
 ///
 /// [`DataError::NoDatabaseName`] when the URL has no database, [`DataError::Connect`] or

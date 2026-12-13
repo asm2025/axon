@@ -185,15 +185,20 @@ impl UserChanges {
                             return Ok(UserChange::Reconnected);
                         }
                         Err(error @ DataError::ConnectTimeout) => {
-                            // The spare at once, as after a probe, so that dropping `self` now
-                            // holds no slot. Should none open, a later call sees to it.
-                            let limit = self.probe_timeout;
-                            if discard(listener, &self.pool, limit).await.is_ok() {
+                            // Counted and marked first: should this future be dropped while the
+                            // spare opens, the next call pauses and does not ask this one again.
+                            let error = self.failed(error);
+                            self.move_listener(State::Unanswered);
+                            // The spare at once, as after a probe, so that dropping `self` after
+                            // this holds no slot. Should none open, a later call sees to it.
+                            if let State::Unanswered(listener) = &mut self.state
+                                && discard(listener, &self.pool, self.probe_timeout)
+                                    .await
+                                    .is_ok()
+                            {
                                 self.state = State::Lost;
-                            } else {
-                                self.move_listener(State::Unanswered);
                             }
-                            return Err(self.failed(error));
+                            return Err(error);
                         }
                         Err(error) => {
                             self.state = State::Lost;
