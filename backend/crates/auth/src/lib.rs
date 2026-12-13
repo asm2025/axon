@@ -1,4 +1,53 @@
 //! Auth: token verification, principals, bootstrap and the gateway-token and team services.
+//!
+//! # Credentials
+//!
+//! A request carries one bearer credential, and [`Authenticator::authenticate`] turns it into a
+//! [`Principal`] for a [`RouteGroup`]:
+//!
+//! | Mode      | Credential                       | `/api/v1` ([`RouteGroup::Api`])        | Gateway routes ([`RouteGroup::Gateway`])    |
+//! |-----------|----------------------------------|----------------------------------------|---------------------------------------------|
+//! | `oidc`    | access token (a JWT) of the provider | verified; the user is provisioned      | verified; the user is provisioned           |
+//! | `oidc`    | gateway token (`axk_` and 43)    | [`AuthError::GatewayTokenNotAllowed`]  | accepted when its owner is of the issuer    |
+//! | `api_key` | the local key (`auth.api_key`)   | accepted: the local admin              | accepted: the local admin                   |
+//! | `api_key` | gateway token of the local admin | refused                                | accepted                                    |
+//! | `api_key` | anything else                    | refused                                | refused                                     |
+//!
+//! A disabled account is refused on both groups ([`AuthError::AccountDisabled`]); a pending one
+//! only on the gateway routes ([`AuthError::AccountPending`]), because on `/api/v1` it may read its
+//! own profile and use an invite. The reasons inside [`AuthError::Unauthenticated`] are for the log:
+//! the HTTP layer (F6) answers every one alike.
+//!
+//! # What F6 wires at boot
+//!
+//! - **One principal cache.** Build one `Arc<PrincipalCache>` with `auth.principal_cache_ttl` and
+//!   the same `Clock` as the [`AuthContext`], and give that same `Arc` to [`Authenticator::start`]
+//!   and to [`spawn_listener`], whose [`UserChanges`](axon_data::user_changes::UserChanges) comes
+//!   from `UserChanges::listen(pool)`. A second cache would never hear an eviction.
+//! - **Signing keys.** Spawn `OidcVerifier::keep_fresh(settings.oidc.jwks_refresh_interval)` as a
+//!   task on an `Arc<OidcVerifier>`, and report readiness from `OidcVerifier::is_ready`. Nothing
+//!   loads the keys on demand: until the task has fetched them, `verify` answers
+//!   `NotLoaded`, which [`Authenticator`] turns into [`AuthError::Unavailable`].
+//! - **The admin check.** Call [`startup_admin_check`] once at boot. It looks at the environment
+//!   itself: only `qa` and `production`, only in `oidc` mode and only without a bootstrap rule, can
+//!   fail it.
+//! - **The authenticator.** Call [`Authenticator::start`] at boot. In `api_key` mode it makes sure
+//!   the local admin exists and is active, and fails for a missing or malformed key.
+//! - **The pool.** `database.max_connections` must count the connection the listener holds for the
+//!   life of the process, and one spare while it replaces a connection that went silent.
+//! - **Shutdown.** `ListenerHandle::stop` comes before `PgPool::close`: the pool waits for every
+//!   connection to come back, and the listener's would not.
+//! - **Statuses.** [`ServiceError::Busy`] (a lock that kept changing; the same request can succeed
+//!   later) has no status of its own here: F6 chooses it.
+//!
+//! # How stale a principal can be
+//!
+//! A [`Principal`] is a copy of the user row, held up to `auth.principal_cache_ttl`. A changed role
+//! or status is seen by the other processes on the next `LISTEN` notification, which evicts the
+//! user from their caches; when the listener is down (or has lost its connection, which clears the
+//! cache) that is at most `principal_cache_ttl` later. Nothing that changes users or teams trusts
+//! the copy: the services re-read the acting user under their locks, so a request that queued
+//! behind the change that disabled or demoted its caller is refused.
 
 mod authenticate;
 mod bootstrap;
