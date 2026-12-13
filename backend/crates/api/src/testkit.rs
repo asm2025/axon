@@ -1,0 +1,394 @@
+//! The test kit of this crate, behind feature `testkit`: a complete API over a database, a test
+//! identity provider that signs its tokens, and a way to send it requests in process. The tests of
+//! this crate and of the crates above it (the client, the server) use it.
+//!
+//! The feature also mounts two test routes, as plain axum routes outside the `OpenAPI` document:
+//! `GET /v1/testkit/whoami` and `GET /api/v1/testkit/teams/{id}/scope`.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
+use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings, t0, test_client};
+use axon_auth::{
+    AuthContext, AuthError, Authenticator, ListenerHandle, PrincipalCache, Teams, Tokens, Users,
+    spawn_listener,
+};
+use axon_config::{
+    AuthMode, BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load,
+};
+use axon_core::wire::User;
+use axon_core::{Clock as _, ManualClock, SystemIdGenerator};
+use axon_data::DataError;
+use axon_data::audit::AuditLog;
+use axon_data::user_changes::UserChanges;
+use axum::Json;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::routing::get;
+use ipnet::IpNet;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt as _;
+use url::Url;
+
+use crate::error::ApiError;
+use crate::state::ApiState;
+use crate::{ApiBuildError, ApiParts, GatewayAuth, RateLimiters, TeamOwner, TeamScope, router};
+
+pub use axum::http::HeaderMap;
+
+/// The committed config directory.
+const CONFIG_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config");
+
+/// A limit that no test reaches: a million a minute, and a burst as large.
+const HIGH: NonZeroU32 = match NonZeroU32::new(1_000_000) {
+    Some(limit) => limit,
+    None => NonZeroU32::MIN,
+};
+
+/// The address and port a request comes from unless the test names a peer.
+const DEFAULT_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+
+/// How long [`TestApp::call_until`] waits for a status, and how often it asks.
+const UNTIL_TIMEOUT: Duration = Duration::from_secs(2);
+const UNTIL_STEP: Duration = Duration::from_millis(20);
+
+/// Why the test kit could not start an API.
+#[derive(Debug, thiserror::Error)]
+pub enum TestkitError {
+    #[error("the test identity provider failed")]
+    Issuer(#[from] axon_auth::testkit::TestkitError),
+    #[error("the test settings are not valid")]
+    Settings,
+    #[error("cannot build the test HTTP client")]
+    HttpClient,
+    #[error("the verifier cannot load the signing keys of the test issuer")]
+    Keys,
+    #[error("authentication cannot start")]
+    Auth(#[from] AuthError),
+    #[error("cannot listen to user changes")]
+    Listen(#[source] DataError),
+    #[error("the router cannot be built")]
+    Router(#[from] ApiBuildError),
+}
+
+/// What a test chooses about the API it starts.
+#[derive(Clone, Debug)]
+pub struct TestOptions {
+    pub mode: AuthMode,
+    pub environment: Environment,
+    pub rate_limit: RateLimitSettings,
+    /// The `auth.bootstrap.admin_email` rule.
+    pub bootstrap_email: Option<String>,
+    pub trusted_proxies: Vec<IpNet>,
+    pub web_url: Option<Url>,
+    pub public_url: Option<Url>,
+}
+
+impl Default for TestOptions {
+    /// `oidc` mode in `development`, limits too high to trip, `https://web.test` as the web URL.
+    fn default() -> Self {
+        let high = RateLimit {
+            per_minute: HIGH,
+            burst: HIGH,
+        };
+        Self {
+            mode: AuthMode::Oidc,
+            environment: Environment::Development,
+            rate_limit: RateLimitSettings {
+                ip: high.clone(),
+                provisioning: high.clone(),
+                user: high,
+            },
+            bootstrap_email: None,
+            trusted_proxies: Vec::new(),
+            web_url: Url::parse("https://web.test").ok(),
+            public_url: None,
+        }
+    }
+}
+
+/// What the API answered.
+#[derive(Clone, Debug)]
+pub struct TestResponse {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    /// The JSON body; `Null` for an empty one, and the text for a body that is not JSON.
+    pub body: Value,
+}
+
+/// A running API: its router, the database it works on, the test issuer that signs its tokens and
+/// the clock it reads.
+pub struct TestApp {
+    pub router: Router,
+    pub pool: PgPool,
+    pub issuer: TestIssuer,
+    pub clock: Arc<ManualClock>,
+    pub limiters: RateLimiters,
+    pub cache: Arc<axon_auth::PrincipalCache>,
+    mode: AuthMode,
+    /// The `LISTEN` task, which ends with the app.
+    listener: Option<ListenerHandle>,
+}
+
+impl TestApp {
+    /// An API over `pool` (which holds the migrated schema): the verifier has loaded the keys of
+    /// the issuer, the clock stands at [`t0`] and the user-change listener runs. In `api_key` mode
+    /// the local key is the one `axon_auth::testkit::auth_settings` gives.
+    ///
+    /// # Errors
+    ///
+    /// [`TestkitError`] when a part cannot start.
+    pub async fn start(pool: PgPool, options: TestOptions) -> Result<Self, TestkitError> {
+        let issuer = TestIssuer::start().await?;
+        let mut settings = development_settings()?;
+        settings.auth = auth_settings(&issuer.issuer(), options.mode)?;
+        settings.auth.bootstrap.admin_email = options.bootstrap_email;
+        settings.rate_limit = options.rate_limit;
+        settings.server.trusted_proxies = options.trusted_proxies;
+        settings.server.web_url = options.web_url;
+        settings.server.public_url = options.public_url;
+
+        let clock = Arc::new(ManualClock::new(t0()));
+        let ids = Arc::new(SystemIdGenerator);
+        let ctx = AuthContext {
+            pool: pool.clone(),
+            clock: clock.clone(),
+            ids: ids.clone(),
+            audit: Arc::new(AuditLog::new(ids)),
+            settings: Arc::new(settings.auth.clone()),
+        };
+        let cache = Arc::new(PrincipalCache::new(
+            settings.auth.principal_cache_ttl,
+            clock.clone(),
+        ));
+        let oidc = match options.mode {
+            AuthMode::Oidc => {
+                let config = VerifierConfig::from_settings(&settings.auth.oidc)
+                    .ok_or(TestkitError::Settings)?;
+                let http = test_client().map_err(|_| TestkitError::HttpClient)?;
+                let discovery = Arc::new(OidcDiscovery::new(http, &issuer.issuer()));
+                let verifier =
+                    Arc::new(OidcVerifier::new(config, discovery.clone(), clock.clone()));
+                verifier.refresh().await.map_err(|_| TestkitError::Keys)?;
+                Some((verifier, discovery))
+            }
+            AuthMode::ApiKey => None,
+        };
+        let authenticator = Authenticator::start(ctx.clone(), cache.clone(), oidc.clone()).await?;
+        let changes = UserChanges::listen(&pool)
+            .await
+            .map_err(TestkitError::Listen)?;
+        let listener = spawn_listener(changes, cache.clone());
+        let (verifier, discovery) = oidc.unzip();
+        let parts = ApiParts {
+            settings: Arc::new(settings),
+            environment: options.environment,
+            pool: pool.clone(),
+            authenticator: Arc::new(authenticator),
+            users: Users::new(ctx.clone()),
+            teams: Teams::new(ctx.clone()),
+            tokens: Tokens::new(ctx),
+            verifier,
+            discovery,
+            listener: Some(listener.watch()),
+        };
+        let api = router(parts)?;
+        Ok(Self {
+            router: api.router,
+            pool,
+            issuer,
+            clock,
+            limiters: api.limiters,
+            cache,
+            mode: options.mode,
+            listener: Some(listener),
+        })
+    }
+
+    /// The local key in `api_key` mode, `None` in `oidc` mode.
+    #[must_use]
+    pub fn local_key(&self) -> Option<&str> {
+        match self.mode {
+            AuthMode::ApiKey => Some(LOCAL_KEY),
+            AuthMode::Oidc => None,
+        }
+    }
+
+    /// An access token of the test issuer for `subject`, issued at the time of the app's clock, so
+    /// that a test that moves the clock still signs in. With an `email` it states it, with the
+    /// verification flag `verified`. It always states a name, so that a sign-in asks no userinfo.
+    ///
+    /// # Errors
+    ///
+    /// [`TestkitError::Issuer`] when the token cannot be signed.
+    pub fn token(
+        &self,
+        subject: &str,
+        email: Option<&str>,
+        verified: bool,
+    ) -> Result<String, TestkitError> {
+        let mut token = self
+            .issuer
+            .token(subject)
+            .at(self.clock.now())
+            .claim("name", json!(subject));
+        if let Some(email) = email {
+            token = token
+                .claim("email", json!(email))
+                .claim("email_verified", json!(verified));
+        }
+        Ok(token.sign()?)
+    }
+
+    /// Stops the user-change listener and waits for it, as the server does before it closes the
+    /// pool.
+    pub async fn stop_listener(&mut self) {
+        if let Some(listener) = self.listener.take() {
+            listener.stop().await;
+        }
+    }
+
+    /// Sends `method path` from `127.0.0.1:40000`, with `bearer` as `Authorization: Bearer` and
+    /// `body` as JSON.
+    pub async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> TestResponse {
+        let mut builder = Request::builder().method(method).uri(path);
+        if let Some(token) = bearer {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let request = match body {
+            Some(body) => builder
+                .header(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                )
+                .body(Body::from(body.to_string())),
+            None => builder.body(Body::empty()),
+        };
+        match request {
+            Ok(request) => self.send(DEFAULT_PEER, request).await,
+            Err(_) => TestResponse {
+                status: StatusCode::BAD_REQUEST,
+                headers: HeaderMap::new(),
+                body: json!("the test built an invalid request"),
+            },
+        }
+    }
+
+    /// Sends `request` as if it came from `peer`.
+    pub async fn call_from(&self, peer: IpAddr, request: Request<Body>) -> TestResponse {
+        self.send(SocketAddr::new(peer, DEFAULT_PEER.port()), request)
+            .await
+    }
+
+    /// Repeats [`TestApp::call`] every 20 ms until the status is `expected`, for up to 2 s, and
+    /// returns the last answer, so that the assertion that follows reports what came back. The
+    /// services evict a changed user from the principal cache through a notification, so a request
+    /// right after an approval, a disabling or a deletion may still see the cached principal.
+    pub async fn call_until(
+        &self,
+        expected: StatusCode,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> TestResponse {
+        let started = Instant::now();
+        loop {
+            let response = self.call(method.clone(), path, bearer, body.clone()).await;
+            if response.status == expected || started.elapsed() >= UNTIL_TIMEOUT {
+                return response;
+            }
+            tokio::time::sleep(UNTIL_STEP).await;
+        }
+    }
+
+    async fn send(&self, peer: SocketAddr, mut request: Request<Body>) -> TestResponse {
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let response = match self.router.clone().oneshot(request).await {
+            Ok(response) => response,
+            Err(never) => match never {},
+        };
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .unwrap_or_default();
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        TestResponse {
+            status: parts.status,
+            headers: parts.headers,
+            body,
+        }
+    }
+}
+
+/// `router` under the same layers as the real ones, for the tests of the crates above to add
+/// routes of their own to.
+pub fn with_outer_layers(router: Router) -> Router {
+    crate::layers::common_layers(router)
+}
+
+/// The development settings of the committed config directory, with test credentials.
+fn development_settings() -> Result<Settings, TestkitError> {
+    let vars: BTreeMap<String, String> = [
+        ("AXON_ENV", "development"),
+        ("AXON_CONFIG_DIR", CONFIG_DIR),
+        ("AXON__DATABASE__USERNAME", "axon"),
+        ("AXON__DATABASE__PASSWORD", "test-password"),
+        (
+            "AXON__CRYPTO__KEYS",
+            "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ),
+        ("AXON__SERVER__TLS__ENABLED", "false"),
+        ("AXON__HTTP__EXTRA_CA_FILES", ""),
+        ("AXON__AUTH__OIDC__AUDIENCES", "axon-api"),
+        ("AXON__AUTH__OIDC__WEB_CLIENT_ID", "axon-web"),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .collect();
+    load(&vars, BuildProfile::Debug)
+        .map(|loaded| loaded.settings)
+        .map_err(|_| TestkitError::Settings)
+}
+
+/// The test routes of `/api/v1`, behind authentication.
+pub(crate) fn api_routes() -> Router<ApiState> {
+    Router::new().route("/testkit/teams/{id}/scope", get(team_scope))
+}
+
+/// The test routes of `/v1`, behind authentication.
+pub(crate) fn gateway_routes() -> Router<ApiState> {
+    Router::new().route("/testkit/whoami", get(whoami))
+}
+
+/// The owner of a team scope: the route needs the owner role.
+async fn team_scope(team: TeamScope<TeamOwner>) -> Json<Value> {
+    Json(json!({ "owner": team.0.owner() }))
+}
+
+/// The user a gateway request was authenticated as.
+async fn whoami(
+    State(state): State<ApiState>,
+    GatewayAuth(principal): GatewayAuth,
+) -> Result<Json<User>, ApiError> {
+    let found = state.parts().users.me(&principal).await?;
+    Ok(Json(crate::convert::user(&found.user)))
+}

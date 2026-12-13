@@ -11,6 +11,7 @@ use axum::extract::FromRef;
 use sqlx::{Connection as _, PgPool};
 
 use crate::error::ApiError;
+use crate::layers::RateLimiters;
 
 /// How long a database that does not answer a ping may take before the service is not ready.
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
@@ -35,22 +36,37 @@ pub struct ApiParts {
     pub listener: Option<ListenerWatch>,
 }
 
-/// The state of the API router. Cloning it shares the parts.
+/// The state of the API router: the parts, and the rate limiters that authentication asks for the
+/// sign-ins of new subjects. Cloning it shares both.
 #[derive(Clone)]
-pub(crate) struct ApiState(Arc<ApiParts>);
+pub(crate) struct ApiState {
+    parts: Arc<ApiParts>,
+    limiters: RateLimiters,
+}
 
 impl ApiState {
-    pub(crate) fn new(parts: ApiParts) -> Self {
-        Self(Arc::new(parts))
+    pub(crate) fn new(parts: ApiParts, limiters: RateLimiters) -> Self {
+        Self {
+            parts: Arc::new(parts),
+            limiters,
+        }
+    }
+
+    pub(crate) fn parts(&self) -> &ApiParts {
+        &self.parts
+    }
+
+    pub(crate) const fn limiters(&self) -> &RateLimiters {
+        &self.limiters
     }
 }
 
 impl FromRef<ApiState> for Readiness {
     fn from_ref(state: &ApiState) -> Self {
         Self::new(
-            state.0.pool.clone(),
-            state.0.verifier.clone(),
-            state.0.listener.clone(),
+            state.parts.pool.clone(),
+            state.parts.verifier.clone(),
+            state.parts.listener.clone(),
         )
     }
 }

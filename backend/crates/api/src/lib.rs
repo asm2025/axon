@@ -5,19 +5,28 @@
 //! makes sure that whatever else fails (an unknown path, a method the route does not take, a
 //! panic) answers in the same shape.
 
+mod auth;
 mod convert;
 mod error;
 mod input;
 mod layers;
 mod routes;
 mod state;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 use std::sync::Arc;
 
+use axon_auth::RouteGroup;
 use axum::Router;
+use axum::middleware;
 use axum::routing::get;
 use sqlx::PgPool;
 
+pub use auth::{
+    ActiveUser, Auth, GatewayAuth, NeededTeamRole, RequireAdmin, Scope, TeamMemberRole, TeamOwner,
+    TeamScope,
+};
 pub use error::ApiError;
 pub use layers::{Limits, RateLimiters};
 pub use state::{ApiParts, Readiness};
@@ -47,19 +56,57 @@ pub enum ApiBuildError {
 pub fn router(parts: ApiParts) -> Result<Api, ApiBuildError> {
     let settings = Arc::clone(&parts.settings);
     let limiters = RateLimiters::new(&settings.rate_limit)?;
-    let (router, _spec) = routes::router().split_for_parts();
-    // `/health` and `/ready` are for container probes and are not limited. The IP limit wraps the
+    let state = ApiState::new(parts, limiters.clone());
+    let (probes, _spec) = routes::probes().split_for_parts();
+    // `/health` and `/ready` are for container probes and are not limited. The IP limit wraps each
     // group, its 404 included.
-    let router = router.nest(
-        "/api/v1",
-        Router::new()
-            .fallback(layers::not_found)
-            .layer(limiters.ip_layer()),
-    );
+    let router = probes
+        .nest("/api/v1", api_group(&state))
+        .nest("/v1", gateway_group(&state));
     Ok(Api {
-        router: layers::outer_layers(router.with_state(ApiState::new(parts)), &settings)?,
+        router: layers::outer_layers(router.with_state(state), &settings)?,
         limiters,
     })
+}
+
+/// `/api/v1`: the public routes, and the others behind authentication, under the limits of the
+/// group. Outermost is the IP limit, outside authentication and after the fallback is set, so the
+/// 404 of an unknown path is limited too.
+fn api_group(state: &ApiState) -> Router<ApiState> {
+    let (public, _spec) = routes::public().split_for_parts();
+    let (authenticated, _spec) = routes::authenticated().split_for_parts();
+    #[cfg(feature = "testkit")]
+    let authenticated = authenticated.merge(testkit::api_routes());
+    let group = public
+        .merge(behind_authentication(authenticated, RouteGroup::Api, state))
+        .fallback(layers::not_found);
+    layers::apply_limits(group, Limits::API).layer(state.limiters().ip_layer())
+}
+
+/// `/v1`: the gateway routes, behind authentication for the gateway group. The front doors of
+/// contract 05 bring their own limits.
+fn gateway_group(state: &ApiState) -> Router<ApiState> {
+    let routes = Router::new();
+    #[cfg(feature = "testkit")]
+    let routes = routes.merge(testkit::gateway_routes());
+    behind_authentication(routes, RouteGroup::Gateway, state)
+        .fallback(layers::not_found)
+        .layer(state.limiters().ip_layer())
+}
+
+/// `routes` behind the authentication of `group`, with the user rate limit inside it (it keys on
+/// the principal that authentication stores). Only a request that matches a route is authenticated.
+fn behind_authentication(
+    routes: Router<ApiState>,
+    group: RouteGroup,
+    state: &ApiState,
+) -> Router<ApiState> {
+    routes
+        .route_layer(state.limiters().user_layer())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            move |state, request, next| auth::authenticate(group, state, request, next),
+        ))
 }
 
 /// The router of the worker listener: `/health`, and `/ready` with the database ping only, under
@@ -69,13 +116,5 @@ pub fn worker_router(pool: PgPool) -> Router {
         .route("/health", get(routes::health::health))
         .route("/ready", get(routes::health::ready))
         .with_state(Readiness::new(pool, None, None));
-    layers::common_layers(router)
-}
-
-/// `router` under the same layers as the real ones, for the tests of the crates above to add routes
-/// of their own to.
-#[cfg(feature = "testkit")]
-#[doc(hidden)]
-pub fn with_outer_layers(router: Router) -> Router {
     layers::common_layers(router)
 }

@@ -53,13 +53,6 @@ where
 }
 
 /// The path parameters. A value that does not parse is 400 `bad_request`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the handlers with a path parameter come with Task 6"
-    )
-)]
 pub(crate) struct ApiPath<T>(pub T);
 
 impl<S, T> FromRequestParts<S> for ApiPath<T>
@@ -89,7 +82,7 @@ where
 /// The query string. A value that does not parse is 400 `bad_request`.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the handlers with a query come with Task 6")
+    expect(dead_code, reason = "the handlers with a query come with Task 8")
 )]
 pub(crate) struct ApiQuery<T>(pub T);
 

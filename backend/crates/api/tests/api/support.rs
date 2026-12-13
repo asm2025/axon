@@ -1,21 +1,27 @@
-//! What the tests of this binary share. Until the test kit of Task 6, it builds `ApiParts` by hand
+//! What the tests of this binary share: `TestApp` helpers for the tests that run on a database,
+//! and, for those that need no database or a settings value of their own, `ApiParts` built by hand
 //! from `axon_auth::testkit` and a `PgPool`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use std::num::NonZeroU32;
+
 use axon_api::ApiParts;
+use axon_api::testkit::{TestApp, TestOptions};
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{StaticJwks, auth_settings};
-use axon_auth::{AuthContext, Authenticator, PrincipalCache, Teams, Tokens, Users};
-use axon_config::{AuthMode, BuildProfile, Settings, load};
-use axon_core::{SystemClock, SystemIdGenerator};
+use axon_auth::{AuthContext, Authenticator, Principal, PrincipalCache, Teams, Tokens, Users};
+use axon_config::{AuthMode, BuildProfile, RateLimit, Settings, load};
+use axon_core::{SystemClock, SystemIdGenerator, UserStatus};
 use axon_data::audit::AuditLog;
+use axon_data::users::{self, UserRow};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt as _;
+use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -80,7 +86,7 @@ pub async fn parts(pool: PgPool, keys_loaded: bool) -> ApiParts {
         verifier.refresh().await.unwrap();
     }
     let discovery = Arc::new(OidcDiscovery::new(
-        axon_http::testkit::test_client().unwrap(),
+        axon_auth::testkit::test_client().unwrap(),
         ISSUER,
     ));
     let cache = Arc::new(PrincipalCache::new(
@@ -150,4 +156,94 @@ pub fn request(method: &str, uri: &str) -> Request<Body> {
         .header("x-request-id", "test-request")
         .body(Body::empty())
         .unwrap()
+}
+
+/// An API over `pool` with `options`.
+pub async fn start(pool: PgPool, options: TestOptions) -> TestApp {
+    TestApp::start(pool, options).await.unwrap()
+}
+
+/// A limit of `per_minute` requests a minute with room for `burst` at once.
+pub fn limit(per_minute: u32, burst: u32) -> RateLimit {
+    RateLimit {
+        per_minute: NonZeroU32::new(per_minute).unwrap(),
+        burst: NonZeroU32::new(burst).unwrap(),
+    }
+}
+
+/// The stored user of `subject` at the test issuer.
+pub async fn row(app: &TestApp, subject: &str) -> Option<UserRow> {
+    let mut connection = app.pool.acquire().await.unwrap();
+    users::find_by_subject(&mut connection, &app.issuer.issuer(), subject)
+        .await
+        .unwrap()
+}
+
+/// Signs `subject` in, which makes it a pending user, and returns its access token.
+pub async fn sign_in(app: &TestApp, subject: &str) -> String {
+    let email = format!("{subject}@example.test");
+    let token = app.token(subject, Some(&email), true).unwrap();
+    let answer = app
+        .call(axum::http::Method::GET, "/api/v1/me", Some(&token), None)
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    token
+}
+
+/// Makes the user of `subject` active, for a user that signed in already, and forgets the cached
+/// principal at once, rather than waiting for the notification.
+pub async fn activate(app: &TestApp, subject: &str) -> UserRow {
+    let found = row(app, subject).await.unwrap();
+    let mut tx = app.pool.begin().await.unwrap();
+    let active = users::set_status(&mut tx, found.id, UserStatus::Active)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    app.cache.evict(active.id);
+    active
+}
+
+/// A user that signed in and is active, with its access token.
+pub async fn active_user(app: &TestApp, subject: &str) -> (UserRow, String) {
+    let token = sign_in(app, subject).await;
+    (activate(app, subject).await, token)
+}
+
+/// The services' context over the app's database and clock.
+pub fn context(app: &TestApp) -> AuthContext {
+    let mode = if app.local_key().is_some() {
+        AuthMode::ApiKey
+    } else {
+        AuthMode::Oidc
+    };
+    let ids = Arc::new(SystemIdGenerator);
+    AuthContext {
+        pool: app.pool.clone(),
+        clock: app.clock.clone(),
+        ids: ids.clone(),
+        audit: Arc::new(AuditLog::new(ids)),
+        settings: Arc::new(auth_settings(&app.issuer.issuer(), mode).unwrap()),
+    }
+}
+
+/// A gateway token of `user`, made by the service.
+pub async fn gateway_token(app: &TestApp, user: &UserRow) -> String {
+    let created = Tokens::new(context(app))
+        .create(&Principal::from(user), "test", None)
+        .await
+        .unwrap();
+    created.token.expose_secret().to_owned()
+}
+
+/// A `method` request for `uri` with the given headers.
+pub fn with_headers(method: &str, uri: &str, headers: &[(&str, &str)]) -> Request<Body> {
+    let mut request = request(method, uri);
+    for (name, value) in headers {
+        request.headers_mut().insert(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            value.parse().unwrap(),
+        );
+    }
+    request
 }

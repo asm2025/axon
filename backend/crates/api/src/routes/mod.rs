@@ -1,16 +1,32 @@
-//! The routes. Each handler's `#[utoipa::path]` is collected by [`router`] into the `OpenAPI`
-//! document.
+//! The routes. Each handler's `#[utoipa::path]` is collected by the routers below into the
+//! `OpenAPI` document.
+//!
+//! The routes of `/api/v1` carry paths relative to it (`/me`): [`router`](crate::router) nests them
+//! there, and whoever builds the document nests their description the same way. They come in two
+//! groups, because only the second sits behind authentication.
 
+pub(crate) mod auth_config;
 pub(crate) mod health;
+pub(crate) mod me;
 
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::state::ApiState;
 
-/// Every route of the API, with its description.
-pub(crate) fn router() -> OpenApiRouter<ApiState> {
+/// `/health` and `/ready`, for the probes of a container.
+pub(crate) fn probes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(health::health))
         .routes(routes!(health::ready))
+}
+
+/// The routes of `/api/v1` that need no credential.
+pub(crate) fn public() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new().routes(routes!(auth_config::auth_config))
+}
+
+/// The routes of `/api/v1` that sit behind authentication.
+pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new().routes(routes!(me::me))
 }

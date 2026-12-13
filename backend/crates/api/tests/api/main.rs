@@ -5,6 +5,7 @@
     reason = "the helpers of an integration test are test code, outside a `#[test]` function"
 )]
 
+mod auth;
 mod basics;
 mod layers;
 mod limits;

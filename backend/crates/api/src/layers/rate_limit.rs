@@ -137,31 +137,37 @@ impl RateLimiters {
     }
 
     /// The user limit, to sit inside authentication.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the `/api/v1` group of Task 6 mounts it")
-    )]
     pub(crate) fn user_layer(&self) -> LimitLayer<UserKey> {
         layer(&self.user)
     }
 
-    /// Charges the provisioning limit for the client `ip`: how long to wait when it is spent. The
-    /// same counters as [`RateLimiters::provisioning_layer`], for the check that authentication
-    /// makes when a token names a subject that has no user yet.
+    /// Charges the provisioning limit for the client `ip`. The same counters as
+    /// [`RateLimiters::provisioning_layer`], for the check that authentication makes when a token
+    /// names a subject that has no user yet.
     ///
     /// # Errors
     ///
-    /// The time until the limit lets `ip` through again.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "authentication of Task 6 asks it")
-    )]
+    /// What the client should wait, by the rule of every refusal (see [`retry_after`]), until the
+    /// limit lets `ip` through again.
     pub(crate) fn provisioning_gate(&self, ip: IpAddr) -> Result<(), Duration> {
         self.provisioning
             .limiter()
             .check_key(&rate_key(ip))
-            .map_err(|refused| refused.wait_time_from(DefaultClock::default().now()))
+            .map_err(|refused| {
+                retry_after(
+                    refused
+                        .wait_time_from(DefaultClock::default().now())
+                        .as_secs(),
+                )
+            })
     }
+}
+
+/// What a refusal tells the client to wait: the limiter reports whole seconds, rounded down, so one
+/// more makes sure the client does not come back a fraction of a second early. The problem renderer
+/// floors it at one second. Every limit of the API (the layers and the gate) answers by this rule.
+fn retry_after(whole_seconds: u64) -> Duration {
+    Duration::from_secs(whole_seconds.saturating_add(1))
 }
 
 fn build<K: KeyExtractor>(limit: &RateLimit, key: K) -> Result<Config<K>, ApiBuildError> {
@@ -178,12 +184,11 @@ fn layer<K: KeyExtractor>(config: &Config<K>) -> LimitLayer<K> {
     GovernorLayer::new(Arc::clone(config)).error_handler(|error| refused(&error))
 }
 
-/// The problem `rate_limited`. The limiter reports whole seconds, rounded down, so one more makes
-/// sure the client does not come back a fraction of a second early.
+/// The problem `rate_limited`, with the `Retry-After` of [`retry_after`].
 fn refused(error: &GovernorError) -> Response<Body> {
     match error {
         GovernorError::TooManyRequests { wait_time, .. } => ApiError::new(ErrorCode::RateLimited)
-            .with_retry_after(Duration::from_secs(wait_time.saturating_add(1)))
+            .with_retry_after(retry_after(*wait_time))
             .into_response(),
         GovernorError::UnableToExtractKey | GovernorError::Other { .. } => {
             ApiError::new(ErrorCode::Internal).into_response()
@@ -318,9 +323,11 @@ mod tests {
 
         assert_eq!(status_of(&router, from("192.0.2.1")).await.0, 200);
         assert_eq!(limiters.provisioning_gate(client), Ok(()));
+        // One every 10 s: the wait is just under that, so the whole seconds rounded down plus one
+        // are 10 (11 only at the exact boundary).
         let wait = limiters.provisioning_gate(client).unwrap_err();
         assert!(
-            wait > Duration::ZERO && wait <= Duration::from_secs(10),
+            wait >= Duration::from_secs(1) && wait <= Duration::from_secs(11),
             "{wait:?}"
         );
         assert_eq!(status_of(&router, from("192.0.2.1")).await.0, 429);
@@ -386,6 +393,15 @@ mod tests {
         // Without a principal the client address is the key.
         assert_eq!(status_of(&router, request(None, "192.0.2.9")).await.0, 200);
         assert_eq!(status_of(&router, request(None, "192.0.2.9")).await.0, 429);
+    }
+
+    #[test]
+    fn a_refusal_waits_the_whole_seconds_plus_one() {
+        // The layers and the gate answer by one rule: the limiter's whole seconds, rounded down,
+        // and one more, which the problem renderer shows as `Retry-After`.
+        assert_eq!(retry_after(0), Duration::from_secs(1));
+        assert_eq!(retry_after(9), Duration::from_secs(10));
+        assert_eq!(retry_after(u64::MAX), Duration::from_secs(u64::MAX));
     }
 
     #[test]

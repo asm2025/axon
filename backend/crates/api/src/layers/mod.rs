@@ -69,13 +69,6 @@ impl Limits {
 
 /// `router` under `limits`. Apply it after the authentication `route_layer`, so the timeout wraps
 /// it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the `/api/v1` group that uses it comes with Task 6"
-    )
-)]
 pub(crate) fn apply_limits<S>(router: Router<S>, limits: Limits) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,

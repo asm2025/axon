@@ -25,21 +25,20 @@ sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["time"] }
-tower.workspace = true
+tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["cors", "request-id", "trace", "timeout", "limit", "set-header", "catch-panic", "util"] }
 tower_governor.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 # The crate itself, so that its tests reach `testkit`.
 axon-api = { workspace = true, features = ["testkit"] }
-axon-http = { workspace = true, features = ["testkit"] }
 http-body-util.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
-tower = { workspace = true, features = ["util"] }
 tracing-subscriber.workspace = true
 
 [lints]

@@ -100,7 +100,7 @@ async fn boom() -> &'static str {
 
 #[tokio::test]
 async fn panics_become_internal() {
-    let app = axon_api::with_outer_layers(Router::new().route("/boom", route(boom)));
+    let app = axon_api::testkit::with_outer_layers(Router::new().route("/boom", route(boom)));
     let answer = send(&app, get("/boom")).await;
 
     assert_eq!(answer.status, 500);

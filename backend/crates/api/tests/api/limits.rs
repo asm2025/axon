@@ -6,12 +6,15 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use axon_api::router;
+use axon_api::testkit::TestOptions;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 
-use crate::support::{Answer, parts, send, settings, unreachable_pool};
+use sqlx::PgPool;
+
+use crate::support::{Answer, limit, parts, send, settings, start, unreachable_pool};
 
 const PROBLEM_JSON: &str = "application/problem+json";
 
@@ -187,4 +190,33 @@ async fn an_ipv6_client_is_limited_by_its_64() {
             .status,
         404
     );
+}
+
+/// A credential of the shape of a gateway token: `axk_` and 43 characters.
+const GATEWAY_SHAPED: &str = "axk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn ip_limit_applies_before_credentials(pool: PgPool) {
+    let mut options = TestOptions::default();
+    options.rate_limit.ip = limit(1, 1);
+    let app = start(pool, options).await;
+    // `close` marks the pool closed when it is called; awaiting it would wait for the connection
+    // that the `LISTEN` task holds. So the future is dropped, and the database is out of reach.
+    drop(app.pool.close());
+    let request = || {
+        from(
+            "192.0.2.1",
+            "/v1/testkit/whoami",
+            &[("authorization", &format!("Bearer {GATEWAY_SHAPED}"))],
+        )
+    };
+
+    // The first request is let through by the IP limit, reads its credential and reaches the database.
+    let first = send(&app.router, request()).await;
+    assert_eq!(first.status, 503, "{:?}", first.json());
+    assert!(first.header("retry-after").is_some());
+
+    // The next is refused by the limit alone: no credential is read, no database is asked.
+    let second = send(&app.router, request()).await;
+    assert_limited(&second);
 }

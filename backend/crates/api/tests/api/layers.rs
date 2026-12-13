@@ -107,7 +107,7 @@ async fn security_headers_and_ids_are_on_every_kind_of_answer() {
     async fn public() -> ([(&'static str, &'static str); 1], &'static str) {
         ([("cache-control", "public, max-age=60")], "cached")
     }
-    let app = axon_api::with_outer_layers(
+    let app = axon_api::testkit::with_outer_layers(
         Router::new()
             .route("/boom", route(boom))
             .route("/public", route(public)),
@@ -302,8 +302,9 @@ async fn unauthenticated() -> axon_api::ApiError {
 async fn logs_never_hold_credentials() {
     let (buffer, _guard) = capture();
     // `/me` and the authentication come with a later task: a stand-in route that answers 401.
-    let app =
-        axon_api::with_outer_layers(Router::new().route("/api/v1/me", route(unauthenticated)));
+    let app = axon_api::testkit::with_outer_layers(
+        Router::new().route("/api/v1/me", route(unauthenticated)),
+    );
     let (s1, s2, s3) = ("s1-bearer-secret", "s2-api-key-secret", "s3-query-secret");
 
     for (uri, id) in [
@@ -343,7 +344,7 @@ async fn boom() -> &'static str {
 #[tokio::test]
 async fn a_panic_is_logged_with_the_request_id_and_not_its_payload() {
     let (buffer, _guard) = capture();
-    let app = axon_api::with_outer_layers(Router::new().route("/boom", route(boom)));
+    let app = axon_api::testkit::with_outer_layers(Router::new().route("/boom", route(boom)));
     let answer = send(&app, with("GET", "/boom", &[("x-request-id", "id-panic")])).await;
 
     assert_eq!(answer.status, 500);

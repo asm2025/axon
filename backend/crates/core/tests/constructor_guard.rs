@@ -9,9 +9,10 @@
 //! appear, so this test does, together with what keeps the lint itself in force:
 //!
 //! - `clippy::disallowed_methods` is named only in `axon-auth` (it builds an `Actor` from a verified
-//!   `Principal`, F5, and holds the team services), `axon-api` (the `Scope` extractor, F6) and the
-//!   two files of `axon-http` that wrap `reqwest`: one builds its client and sends through it, the
-//!   other reads response bodies.
+//!   `Principal`, F5, and holds the team services), `crates/api/src/auth/scope.rs` (the `TeamScope`
+//!   extractor, F6, the one place that builds a team `OwnerScope` outside `axon-auth`) and the two
+//!   files of `axon-http` that wrap `reqwest`: one builds its client and sends through it, the other
+//!   reads response bodies.
 //! - `Actor::new` is written only in `axon-auth`, so `axon-api` cannot use its expect to build actors.
 //! - No production code names `clippy::all` or `clippy::style`, the groups `disallowed_methods`
 //!   belongs to, so no group-level allow switches it off.
@@ -49,7 +50,7 @@ const RULES: &[Rule] = &[
         needle: "clippy::disallowed_methods",
         allowed: &[
             "crates/auth/src/",
-            "crates/api/src/",
+            "crates/api/src/auth/scope.rs",
             "crates/http/src/body.rs",
             "crates/http/src/client.rs",
         ],
@@ -380,6 +381,12 @@ let actor = axon_core::Actor::new(user, role);
         violations_in("crates/api/src/scope.rs", "Actor::new(user, role)"),
         ["crates/api/src/scope.rs:1: `Actor::new`"]
     );
+    // Only the scope file of `axon-api` may name the lint, not its other files.
+    let api = "#[expect(clippy::disallowed_methods, reason = \"membership checked\")]";
+    assert_eq!(
+        violations_in("crates/api/src/auth/extract.rs", api),
+        ["crates/api/src/auth/extract.rs:1: `clippy::disallowed_methods`"]
+    );
     assert_eq!(
         violations_in("crates/auth/src/lib.rs", "#![allow(clippy::all)]"),
         ["crates/auth/src/lib.rs:1: `clippy::all`"]
@@ -407,7 +414,7 @@ let actor = Actor::new(user, role);
     );
     let api = "#[expect(clippy::disallowed_methods, reason = \"membership checked\")]";
     assert_eq!(
-        violations_in("crates/api/src/extract.rs", api),
+        violations_in("crates/api/src/auth/scope.rs", api),
         Vec::<String>::new()
     );
     let text = "\
