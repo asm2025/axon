@@ -29,7 +29,7 @@ const FALLBACK_BODY: &str = r#"{"type":"urn:axon:problem:internal","title":"Inte
 
 /// A failed request. It answers with an `application/problem+json` document.
 ///
-/// The `request_id` of the document is filled in by [`normalize`], which knows the request.
+/// The `request_id` of the document is filled in by `normalize`, which knows the request.
 #[derive(Clone, Debug)]
 pub struct ApiError {
     status: StatusCode,

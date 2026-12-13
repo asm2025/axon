@@ -328,3 +328,23 @@ async fn a_panic_is_logged_with_the_request_id_and_not_its_payload() {
     assert!(line.contains("id-panic"), "{line}");
     assert!(!log.contains("secret-panic-payload"), "{log}");
 }
+
+fn probe() {
+    tracing::info!("callsite-probe");
+}
+
+/// A callsite that a thread without a subscriber reaches first is still logged to a capture on
+/// another thread (see `ALWAYS_REGISTERED` in `support`): run alone, this fails without it.
+#[test]
+fn a_capture_hears_a_callsite_that_a_thread_without_a_subscriber_reached_first() {
+    let (buffer, _guard) = capture();
+
+    std::thread::spawn(probe).join().unwrap();
+    probe();
+
+    assert!(
+        buffer.text().contains("callsite-probe"),
+        "{}",
+        buffer.text()
+    );
+}
