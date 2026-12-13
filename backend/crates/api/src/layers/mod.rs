@@ -1,5 +1,5 @@
 //! The layers around the routes: request ids, the trace span, the problem normalizer, the panic
-//! catcher, the security headers, CORS and the limits.
+//! catcher, the security headers, CORS, the client address, the rate limits and the limits.
 //!
 //! Outermost first, `common_layers` is: the request id (sanitized and set on the request, echoed on
 //! the response), the security headers, the trace span, the normalizer, the panic catcher. The headers sit
@@ -7,8 +7,14 @@
 //! has to carry them too. The same goes for CORS, which only the API has: `outer_layers` puts it
 //! right outside the normalizer (inside the trace span and the headers), so a browser can read
 //! the problem of a failed cross-origin request and its `x-request-id` and `retry-after`.
+//!
+//! The rate limits are applied to groups of routes by whoever builds the group, inside the
+//! normalizer: a `429` is an [`ApiError`], so the normalizer gives it its request id, and CORS and
+//! the security headers, which are outside it, reach it. `outer_layers` sets the client address
+//! innermost, for the whole API router, so every limit and the authentication gate find it.
 
 use std::any::Any;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axon_config::Settings;
@@ -18,6 +24,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use ipnet::IpNet;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -28,6 +35,11 @@ use uuid::Uuid;
 
 use crate::ApiBuildError;
 use crate::error::{ApiError, REQUEST_ID, normalize};
+
+pub(crate) mod client_ip;
+pub(crate) mod rate_limit;
+
+pub use rate_limit::RateLimiters;
 
 /// The longest request id a client may send.
 const MAX_REQUEST_ID_LEN: usize = 64;
@@ -81,19 +93,42 @@ pub(crate) fn common_layers(router: Router) -> Router {
     stack(router, None)
 }
 
-/// [`common_layers`] and CORS, just outside the normalizer, for the origins of `settings`.
+/// What only the API router has.
+struct ApiOnly {
+    cors: CorsLayer,
+    trusted_proxies: Arc<[IpNet]>,
+}
+
+/// [`common_layers`], CORS just outside the normalizer for the origins of `settings`, and the
+/// client address (see [`ClientIp`]) innermost, resolved behind `server.trusted_proxies`.
 ///
 /// # Errors
 ///
 /// [`ApiBuildError::Cors`] when an origin cannot be a header value.
 pub(crate) fn outer_layers(router: Router, settings: &Settings) -> Result<Router, ApiBuildError> {
-    Ok(stack(router, Some(cors(settings)?)))
+    Ok(stack(
+        router,
+        Some(ApiOnly {
+            cors: cors(settings)?,
+            trusted_proxies: settings.server.trusted_proxies.clone().into(),
+        }),
+    ))
 }
 
-fn stack(router: Router, cors: Option<CorsLayer>) -> Router {
+fn stack(router: Router, api: Option<ApiOnly>) -> Router {
     let router = router
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed);
+    let (router, cors) = match api {
+        Some(api) => (
+            router.layer(middleware::from_fn_with_state(
+                api.trusted_proxies,
+                client_ip::resolve_layer,
+            )),
+            Some(api.cors),
+        ),
+        None => (router, None),
+    };
     let router = router
         .layer(CatchPanicLayer::custom(panicked))
         .layer(middleware::from_fn(normalize));
@@ -202,7 +237,7 @@ fn record_response<B>(response: &Response<B>, latency: Duration, span: &Span) {
     tracing::info!("request finished");
 }
 
-async fn not_found() -> ApiError {
+pub(crate) async fn not_found() -> ApiError {
     ApiError::new(ErrorCode::NotFound)
 }
 

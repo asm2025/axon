@@ -67,6 +67,8 @@ utoipa-axum = "0.3"
 axum = "0.8"
 tower = "0.5"
 tower-http = "0.7"
+tower_governor = { version = "0.8", default-features = false, features = ["axum"] }
+governor = "0.10"
 
 # Tests only.
 http-body-util = "0.1"

@@ -23,9 +23,17 @@ allow-wildcard-paths = true
 # uses (`cargo update -p <crate> --precise <version>`), so they need no skip.
 skip = [
     { crate = "base64@0.22", reason = "`sqlx` 0.9 and `wiremock` 0.6 (test kit only) need it; the rest of the tree is on 0.23" },
+    { crate = "getrandom@0.3", reason = "`rand` 0.9 of `governor` 0.10 (through `tower_governor`) needs it; the rest of the tree is on 0.4" },
+    { crate = "hashbrown@0.14", reason = "`dashmap` 6, the keyed state store of `governor` 0.10, needs it" },
     { crate = "hashbrown@0.16", reason = "`sqlx` 0.9 and its `hashlink` 0.11 need it; the rest of the tree is on 0.17" },
+    { crate = "r-efi@5", reason = "`getrandom` 0.3 needs it on UEFI targets; the rest of the tree is on 7" },
+    { crate = "rand@0.9", reason = "the jitter of `governor` 0.10 (through `tower_governor`) needs it; the rest of the tree is on 0.10" },
+    { crate = "rand_chacha@0.9", reason = "`rand` 0.9 needs it; the rest of the tree is on 0.10" },
     { crate = "rand_core@0.6", reason = "`emixcrypto` 0.7 depends on it (unused without its `rsa` feature); the rest of the tree is on 0.10" },
+    { crate = "rand_core@0.9", reason = "`rand` 0.9 and `rand_chacha` 0.9 need it; the rest of the tree is on 0.10" },
     { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
+    { crate = "thiserror-impl@1", reason = "the derive of `thiserror` 1" },
+    { crate = "thiserror@1", reason = "`forwarded-header-value` 0.1, which `tower_governor` 0.8 needs for its own key extractors, needs it; the rest of the tree is on 2" },
     { crate = "tower-http@0.6", reason = "`reqwest` 0.13 needs it; `axon-api` is on 0.7" },
     { crate = "untrusted@0.7", reason = "`jsonwebtoken` 12 keeps the default features of `aws-lc-rs`, whose ring-compatible APIs need it; `rustls-webpki` is on 0.9" },
 ]

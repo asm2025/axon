@@ -19,14 +19,10 @@ use axum::routing::get;
 use sqlx::PgPool;
 
 pub use error::ApiError;
-pub use layers::Limits;
+pub use layers::{Limits, RateLimiters};
 pub use state::{ApiParts, Readiness};
 
 use state::ApiState;
-
-/// The limiters of the API. Task 5 fills it.
-#[derive(Clone, Debug, Default)]
-pub struct RateLimiters;
 
 /// The API router and what the server keeps beside it.
 pub struct Api {
@@ -50,10 +46,19 @@ pub enum ApiBuildError {
 /// [`ApiBuildError`] when a CORS origin or a rate limit cannot be built.
 pub fn router(parts: ApiParts) -> Result<Api, ApiBuildError> {
     let settings = Arc::clone(&parts.settings);
+    let limiters = RateLimiters::new(&settings.rate_limit)?;
     let (router, _spec) = routes::router().split_for_parts();
+    // `/health` and `/ready` are for container probes and are not limited. The IP limit wraps the
+    // group, its 404 included.
+    let router = router.nest(
+        "/api/v1",
+        Router::new()
+            .fallback(layers::not_found)
+            .layer(limiters.ip_layer()),
+    );
     Ok(Api {
         router: layers::outer_layers(router.with_state(ApiState::new(parts)), &settings)?,
-        limiters: RateLimiters,
+        limiters,
     })
 }
 

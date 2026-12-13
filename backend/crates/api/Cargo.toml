@@ -16,6 +16,8 @@ axon-config.workspace = true
 axon-core = { workspace = true, features = ["openapi"] }
 axon-data.workspace = true
 axum.workspace = true
+governor.workspace = true
+ipnet.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,6 +27,7 @@ time.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tower.workspace = true
 tower-http = { workspace = true, features = ["cors", "request-id", "trace", "timeout", "limit", "set-header", "catch-panic", "util"] }
+tower_governor.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
