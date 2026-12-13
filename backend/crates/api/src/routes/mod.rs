@@ -8,6 +8,7 @@
 pub(crate) mod auth_config;
 pub(crate) mod health;
 pub(crate) mod me;
+pub(crate) mod tokens;
 
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -28,5 +29,8 @@ pub(crate) fn public() -> OpenApiRouter<ApiState> {
 
 /// The routes of `/api/v1` that sit behind authentication.
 pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
-    OpenApiRouter::new().routes(routes!(me::me))
+    OpenApiRouter::new()
+        .routes(routes!(me::me, me::delete_me))
+        .routes(routes!(tokens::list_tokens, tokens::create_token))
+        .routes(routes!(tokens::revoke_token))
 }

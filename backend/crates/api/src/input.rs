@@ -21,10 +21,6 @@ const DEFAULT_PAGE_SIZE: u64 = 50;
 
 /// A JSON body. A body that is not JSON is 400 `bad_request`, one of the wrong shape 422
 /// `validation_failed`, one without a JSON content type 415 and one over the limit 413.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the handlers that read a body come with Task 7")
-)]
 pub(crate) struct ApiJson<T>(pub T);
 
 impl<S, T> FromRequest<S> for ApiJson<T>

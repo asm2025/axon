@@ -6,6 +6,7 @@ use axon_auth::{AuthError, ServiceError};
 use axon_config::AuthMode;
 use axon_core::wire::{self, ErrorCode};
 use axon_data::teams::{Membership, TeamRow};
+use axon_data::tokens::TokenRow;
 use axon_data::users::UserRow;
 use url::Url;
 
@@ -105,6 +106,18 @@ pub(crate) fn membership(membership: &Membership) -> wire::TeamMembership {
         team: team(&membership.team),
         role: membership.role.into(),
         invited_by: membership.invited_by,
+    }
+}
+
+/// A gateway token as it is listed: no secret, only its prefix.
+pub(crate) fn token(row: &TokenRow) -> wire::Token {
+    wire::Token {
+        id: row.id,
+        name: row.name.clone(),
+        prefix: row.prefix.clone(),
+        expires_at: row.expires_at,
+        last_used_at: row.last_used_at,
+        created_at: row.created_at,
     }
 }
 
