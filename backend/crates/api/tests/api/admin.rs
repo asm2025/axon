@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 
-use crate::support::{active_user, row, sign_in, start};
+use crate::support::{active_user, gateway_token, row, sign_in, start};
 
 async fn get(app: &TestApp, path: &str, bearer: &str) -> TestResponse {
     app.call(Method::GET, path, Some(bearer), None).await
@@ -286,9 +286,48 @@ async fn the_last_admin_is_guarded(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deleting_the_last_admin_through_the_admin_route_is_409(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (alice, alice_jwt) = admin_user(&app, "alice").await;
+    let (bob, _) = admin_user(&app, "bob").await;
+
+    // Alice's principal is cached as an admin; she then steps down in the database with a plain
+    // statement, which sends no notification (`users::set_role` would, and the eviction would race
+    // the request), so the route still lets her in: the guard is the service's, which reads the
+    // database.
+    // A load that overlaps a notification still on its way is not cached, so ask until it is.
+    for _ in 0..100 {
+        let me = get(&app, "/api/v1/me", &alice_jwt).await;
+        assert_eq!(me.body["user"]["role"], "admin", "{:?}", me.body);
+        if app.cache.get(alice.id).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(app.cache.get(alice.id).is_some(), "alice is not cached");
+    sqlx::query("UPDATE users SET role = 'member' WHERE id = $1")
+        .bind(alice.id.as_uuid())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let refused = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/users/{}", bob.id),
+            Some(&alice_jwt),
+            None,
+        )
+        .await;
+    assert_eq!(refused.status, 409, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "last_admin");
+    assert_eq!(stored(&app, "bob").await.role, UserRole::Admin);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn tombstone_and_local_user_are_404(pool: PgPool) {
-    // An `api_key` start makes the local user in this database; the app that follows reads it
-    // as an `oidc` deployment would never see it.
+    // An `api_key` start makes the local user in this database; the second app runs in `oidc` mode
+    // on the same database, which contains the local user.
     let local = start(
         pool.clone(),
         TestOptions {
@@ -328,7 +367,7 @@ async fn a_disabled_users_tokens_fail_at_once(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (_, admin) = admin_user(&app, "alice").await;
     let (bob, _) = active_user(&app, "bob").await;
-    let secret = crate::support::gateway_token(&app, &bob).await;
+    let secret = gateway_token(&app, &bob).await;
     let whoami = |status| {
         app.call_until(
             status,
@@ -352,7 +391,7 @@ async fn a_disabled_users_tokens_fail_at_once(pool: PgPool) {
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn members_get_403_on_admin_routes(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
-    let (_, _) = admin_user(&app, "alice").await;
+    admin_user(&app, "alice").await;
     let (bob, jwt) = active_user(&app, "bob").await;
     let user_path = format!("/api/v1/admin/users/{}", bob.id);
 

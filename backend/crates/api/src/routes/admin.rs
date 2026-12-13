@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use crate::auth::RequireAdmin;
 use crate::convert::{audit_event, audit_filter, known, membership, user, user_filter};
 use crate::error::ApiError;
-use crate::input::{ApiJson, ApiPath, ApiQuery, PageParams};
+use crate::input::{ApiJson, ApiPath, ApiQuery, pagination};
 use crate::state::ApiState;
 
 /// One page of the users, filtered by status and by text in the name or the email.
@@ -67,7 +67,7 @@ pub(crate) async fn list_users(
     RequireAdmin(principal): RequireAdmin,
     ApiQuery(query): ApiQuery<UserListQuery>,
 ) -> Result<Json<UserPage>, ApiError> {
-    let page = PageParams::from_query(query.page, query.page_size)?;
+    let page = pagination(query.page, query.page_size)?;
     let filter = user_filter(&query)?;
     let found = state.parts().users.list(&principal, &filter, page).await?;
     Ok(Json(UserPage {
@@ -343,7 +343,7 @@ pub(crate) async fn audit_log(
     RequireAdmin(principal): RequireAdmin,
     ApiQuery(query): ApiQuery<AuditQuery>,
 ) -> Result<Json<AuditPage>, ApiError> {
-    let page = PageParams::from_query(query.page, query.page_size)?;
+    let page = pagination(query.page, query.page_size)?;
     let filter = audit_filter(&query)?;
     let found = state.parts().users.audit(&principal, &filter, page).await?;
     Ok(Json(AuditPage {

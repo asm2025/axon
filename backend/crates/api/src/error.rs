@@ -495,13 +495,30 @@ mod tests {
 
     #[tokio::test]
     async fn bare_error_statuses_become_problems() {
-        for (status, expected, code) in [
-            (StatusCode::REQUEST_TIMEOUT, 504, "request_timeout"),
-            (StatusCode::GATEWAY_TIMEOUT, 504, "request_timeout"),
-            (StatusCode::PAYLOAD_TOO_LARGE, 413, "payload_too_large"),
-            (StatusCode::IM_A_TEAPOT, 400, "bad_request"),
-            (StatusCode::BAD_GATEWAY, 500, "internal"),
-            (StatusCode::TOO_MANY_REQUESTS, 429, "rate_limited"),
+        for (status, expected, code, retry_after) in [
+            (StatusCode::REQUEST_TIMEOUT, 504, "request_timeout", None),
+            (StatusCode::GATEWAY_TIMEOUT, 504, "request_timeout", None),
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                413,
+                "payload_too_large",
+                None,
+            ),
+            (StatusCode::IM_A_TEAPOT, 400, "bad_request", None),
+            (StatusCode::BAD_GATEWAY, 500, "internal", None),
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                429,
+                "rate_limited",
+                Some("1"),
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                503,
+                "service_unavailable",
+                Some("5"),
+            ),
+            (StatusCode::UNAUTHORIZED, 401, "unauthenticated", None),
         ] {
             let router = Router::new()
                 .route("/", get(move || std::future::ready(status)))
@@ -512,7 +529,37 @@ mod tests {
             assert_eq!(body["status"], expected, "{status}");
             assert_eq!(body["code"], code, "{status}");
             assert_eq!(body["request_id"], "abc", "{status}");
+            assert_eq!(
+                headers
+                    .get(header::RETRY_AFTER)
+                    .map(|value| value.to_str().unwrap()),
+                retry_after,
+                "{status}"
+            );
+            assert_eq!(
+                headers
+                    .get(header::WWW_AUTHENTICATE)
+                    .map(|value| value.to_str().unwrap()),
+                (expected == 401).then_some(BEARER_CHALLENGE),
+                "{status}"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn a_bare_status_keeps_its_own_retry_after() {
+        let router = Router::new()
+            .route(
+                "/",
+                get(|| {
+                    std::future::ready((StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "7")]))
+                }),
+            )
+            .layer(middleware::from_fn(normalize));
+        let (headers, body) = call(router, None).await;
+
+        assert_eq!(body["code"], "service_unavailable");
+        assert_eq!(headers[header::RETRY_AFTER], "7");
     }
 
     #[tokio::test]

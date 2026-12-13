@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn retain_recent_runs_on_every_limiter() {
+    fn retain_recent_keeps_a_key_that_is_not_replenished() {
         let limiters = limiters(2, 2, 2);
         let client: IpAddr = "192.0.2.1".parse().unwrap();
         assert_eq!(limiters.provisioning_gate(client), Ok(()));
@@ -409,5 +409,35 @@ mod tests {
         // Still counted: the quota is not replenished yet.
         assert_eq!(limiters.provisioning_gate(client), Ok(()));
         assert!(limiters.provisioning_gate(client).is_err());
+    }
+
+    #[test]
+    fn retain_recent_drops_the_replenished_keys_of_every_limiter() {
+        // One every millisecond, with a burst of one: a key is replenished a few milliseconds on.
+        let limiters = RateLimiters::new(&RateLimitSettings {
+            ip: limit(60_000, 1),
+            provisioning: limit(60_000, 1),
+            user: limit(60_000, 1),
+        })
+        .unwrap();
+        let client: IpAddr = "192.0.2.1".parse().unwrap();
+        let user = UserLimitKey::User(UserId::from_uuid(uuid::Uuid::now_v7()));
+        assert!(limiters.ip.limiter().check_key(&client).is_ok());
+        assert_eq!(limiters.provisioning_gate(client), Ok(()));
+        assert!(limiters.user.limiter().check_key(&user).is_ok());
+        for len in [
+            limiters.ip.limiter().len(),
+            limiters.provisioning.limiter().len(),
+            limiters.user.limiter().len(),
+        ] {
+            assert_eq!(len, 1);
+        }
+
+        std::thread::sleep(Duration::from_millis(50));
+        limiters.retain_recent();
+
+        assert_eq!(limiters.ip.limiter().len(), 0, "ip");
+        assert_eq!(limiters.provisioning.limiter().len(), 0, "provisioning");
+        assert_eq!(limiters.user.limiter().len(), 0, "user");
     }
 }

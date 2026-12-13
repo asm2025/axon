@@ -311,10 +311,31 @@ impl TestApp {
         bearer: Option<&str>,
         body: Option<Value>,
     ) -> TestResponse {
+        self.call_until_body(
+            |response| response.status == expected,
+            method,
+            path,
+            bearer,
+            body,
+        )
+        .await
+    }
+
+    /// Like [`TestApp::call_until`], and waits for `done` to hold of the answer instead of for a
+    /// status: for a change that the status alone cannot tell, such as the user a 200 names once the
+    /// cached principal of a deleted user has gone and the same token has signed in again.
+    pub async fn call_until_body(
+        &self,
+        done: impl Fn(&TestResponse) -> bool,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> TestResponse {
         let started = Instant::now();
         loop {
             let response = self.call(method.clone(), path, bearer, body.clone()).await;
-            if response.status == expected || started.elapsed() >= UNTIL_TIMEOUT {
+            if done(&response) || started.elapsed() >= UNTIL_TIMEOUT {
                 return response;
             }
             tokio::time::sleep(UNTIL_STEP).await;

@@ -3,26 +3,16 @@
 use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_config::AuthMode;
 use axon_core::Clock as _;
-use axum::http::{Method, StatusCode};
+use axum::http::Method;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
-use crate::support::{active_user, sign_in, start};
-
-async fn send(
-    app: &TestApp,
-    method: Method,
-    path: &str,
-    bearer: &str,
-    body: Option<Value>,
-) -> TestResponse {
-    app.call(method, path, Some(bearer), body).await
-}
+use crate::support::{active_user, call_as, sign_in, start};
 
 async fn create(app: &TestApp, jwt: &str, body: Value) -> TestResponse {
-    send(app, Method::POST, "/api/v1/tokens", jwt, Some(body)).await
+    call_as(app, Method::POST, "/api/v1/tokens", jwt, Some(body)).await
 }
 
 fn at(time: OffsetDateTime) -> String {
@@ -39,11 +29,11 @@ async fn tokens_are_shown_once_and_listed_without_secret(pool: PgPool) {
     assert_eq!(created.status, 201, "{:?}", created.body);
     let secret = created.body["secret"].as_str().unwrap().to_owned();
     assert_eq!(secret.len(), 47);
-    assert!(secret.starts_with("axk_"), "{}", secret.len());
+    assert!(secret.starts_with("axk_"), "the secret has the axk_ prefix");
     assert_eq!(created.body["token"]["name"], "laptop");
     assert_eq!(created.body["token"]["prefix"], &secret[..12]);
 
-    let listed = send(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
+    let listed = call_as(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
     assert_eq!(listed.status, 200, "{:?}", listed.body);
     let tokens = listed.body.as_array().unwrap();
     assert_eq!(tokens.len(), 1);
@@ -97,7 +87,9 @@ async fn revoked_and_expired_tokens_fail_at_once(pool: PgPool) {
 
     let path = format!("/api/v1/tokens/{id}");
     assert_eq!(
-        send(&app, Method::DELETE, &path, &jwt, None).await.status,
+        call_as(&app, Method::DELETE, &path, &jwt, None)
+            .await
+            .status,
         204
     );
     // The token is looked up in the database on every request, so there is nothing to wait for.
@@ -105,9 +97,9 @@ async fn revoked_and_expired_tokens_fail_at_once(pool: PgPool) {
     assert_eq!(refused.status, 401, "{:?}", refused.body);
     assert_eq!(refused.body["code"], "unauthenticated");
     // A revoked token is gone from the list, and revoking it again finds nothing.
-    let listed = send(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
+    let listed = call_as(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
     assert_eq!(listed.body, json!([]));
-    let again = send(&app, Method::DELETE, &path, &jwt, None).await;
+    let again = call_as(&app, Method::DELETE, &path, &jwt, None).await;
     assert_eq!(again.status, 404);
     assert_eq!(again.body["code"], "not_found");
 
@@ -127,6 +119,32 @@ async fn revoked_and_expired_tokens_fail_at_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_user_cannot_revoke_the_token_of_another(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, alice_jwt) = active_user(&app, "alice").await;
+    let (_, bob_jwt) = active_user(&app, "bob").await;
+    let created = create(&app, &alice_jwt, json!({ "name": "alice's" })).await;
+    let secret = created.body["secret"].as_str().unwrap().to_owned();
+    let id = created.body["token"]["id"].as_str().unwrap().to_owned();
+
+    let path = format!("/api/v1/tokens/{id}");
+    let refused = call_as(&app, Method::DELETE, &path, &bob_jwt, None).await;
+    assert_eq!(refused.status, 404, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "not_found");
+
+    // Alice's token still works, and only she lists it.
+    let whoami = app
+        .call(Method::GET, "/v1/testkit/whoami", Some(&secret), None)
+        .await;
+    assert_eq!(whoami.status, 200, "{:?}", whoami.body);
+    let hers = call_as(&app, Method::GET, "/api/v1/tokens", &alice_jwt, None).await;
+    assert_eq!(hers.body.as_array().unwrap().len(), 1, "{:?}", hers.body);
+    assert_eq!(hers.body[0]["id"], json!(id));
+    let his = call_as(&app, Method::GET, "/api/v1/tokens", &bob_jwt, None).await;
+    assert_eq!(his.body, json!([]));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_past_expiry_is_422(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (_, jwt) = active_user(&app, "alice").await;
@@ -140,7 +158,7 @@ async fn a_past_expiry_is_422(pool: PgPool) {
 
     assert_eq!(refused.status, 422, "{:?}", refused.body);
     assert_eq!(refused.body["code"], "validation_failed");
-    let listed = send(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
+    let listed = call_as(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
     assert_eq!(listed.body, json!([]));
 }
 
@@ -149,15 +167,25 @@ async fn token_routes_refuse_a_pending_user_and_a_bad_id(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let jwt = sign_in(&app, "alice").await;
 
-    let listed = send(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
+    let listed = call_as(&app, Method::GET, "/api/v1/tokens", &jwt, None).await;
     assert_eq!(listed.status, 403);
     assert_eq!(listed.body["code"], "account_pending");
     let created = create(&app, &jwt, json!({ "name": "early" })).await;
     assert_eq!(created.status, 403);
     assert_eq!(created.body["code"], "account_pending");
+    let revoked = call_as(
+        &app,
+        Method::DELETE,
+        "/api/v1/tokens/018f0000-0000-7000-8000-000000000000",
+        &jwt,
+        None,
+    )
+    .await;
+    assert_eq!(revoked.status, 403, "{:?}", revoked.body);
+    assert_eq!(revoked.body["code"], "account_pending");
 
     let (_, jwt) = active_user(&app, "bob").await;
-    let bad = send(&app, Method::DELETE, "/api/v1/tokens/not-an-id", &jwt, None).await;
+    let bad = call_as(&app, Method::DELETE, "/api/v1/tokens/not-an-id", &jwt, None).await;
     assert_eq!(bad.status, 400);
     assert_eq!(bad.body["code"], "bad_request");
 }
@@ -167,24 +195,24 @@ async fn delete_me_requires_the_display_name(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (alice, jwt) = active_user(&app, "alice").await;
 
-    let wrong = send(
+    let wrong = call_as(
         &app,
         Method::DELETE,
         "/api/v1/me",
         &jwt,
-        Some(json!({ "confirm_display_name": "Alice" })),
+        Some(json!({ "confirm_display_name": "zzz-typed" })),
     )
     .await;
     assert_eq!(wrong.status, 422, "{:?}", wrong.body);
     assert_eq!(wrong.body["code"], "validation_failed");
     // The refused text is not echoed.
     assert!(
-        !wrong.body.to_string().contains("Alice"),
+        !wrong.body.to_string().contains("zzz-typed"),
         "{:?}",
         wrong.body
     );
 
-    let deleted = send(
+    let deleted = call_as(
         &app,
         Method::DELETE,
         "/api/v1/me",
@@ -194,10 +222,17 @@ async fn delete_me_requires_the_display_name(pool: PgPool) {
     .await;
     assert_eq!(deleted.status, 204, "{:?}", deleted.body);
 
-    // The deleted principal leaves the cache through `LISTEN`; the same JWT then signs in again as
-    // a new, pending user.
+    // The deleted principal leaves the cache through `LISTEN`; until then the stale one answers
+    // `/me` (with a 404, as its row is gone), so wait for a 200 with a user that is not hers. The
+    // same JWT then signs in again as a new, pending user.
     let again = app
-        .call_until(StatusCode::OK, Method::GET, "/api/v1/me", Some(&jwt), None)
+        .call_until_body(
+            |answer| answer.status == 200 && answer.body["user"]["id"] != json!(alice.id),
+            Method::GET,
+            "/api/v1/me",
+            Some(&jwt),
+            None,
+        )
         .await;
     assert_eq!(again.status, 200, "{:?}", again.body);
     assert_eq!(again.body["user"]["status"], "pending");
@@ -215,10 +250,10 @@ async fn delete_me_is_refused_in_api_key_mode(pool: PgPool) {
     )
     .await;
     let key = app.local_key().unwrap().to_owned();
-    let me = send(&app, Method::GET, "/api/v1/me", &key, None).await;
+    let me = call_as(&app, Method::GET, "/api/v1/me", &key, None).await;
     let name = me.body["user"]["display_name"].as_str().unwrap().to_owned();
 
-    let refused = send(
+    let refused = call_as(
         &app,
         Method::DELETE,
         "/api/v1/me",
@@ -229,7 +264,7 @@ async fn delete_me_is_refused_in_api_key_mode(pool: PgPool) {
 
     assert_eq!(refused.status, 403, "{:?}", refused.body);
     assert_eq!(refused.body["code"], "forbidden");
-    let still = send(&app, Method::GET, "/api/v1/me", &key, None).await;
+    let still = call_as(&app, Method::GET, "/api/v1/me", &key, None).await;
     assert_eq!(still.status, 200);
 }
 
@@ -238,7 +273,7 @@ async fn delete_me_is_refused_for_a_pending_user(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let jwt = sign_in(&app, "alice").await;
 
-    let refused = send(
+    let refused = call_as(
         &app,
         Method::DELETE,
         "/api/v1/me",
@@ -255,7 +290,7 @@ async fn delete_me_is_refused_for_a_pending_user(pool: PgPool) {
 async fn a_sole_team_owner_cannot_delete_themselves(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (alice, jwt) = active_user(&app, "alice").await;
-    let team = send(
+    let team = call_as(
         &app,
         Method::POST,
         "/api/v1/teams",
@@ -265,7 +300,7 @@ async fn a_sole_team_owner_cannot_delete_themselves(pool: PgPool) {
     .await;
     assert_eq!(team.status, 201, "{:?}", team.body);
 
-    let refused = send(
+    let refused = call_as(
         &app,
         Method::DELETE,
         "/api/v1/me",

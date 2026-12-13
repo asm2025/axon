@@ -100,35 +100,23 @@ where
     }
 }
 
-/// The `page` and `page_size` of a list request.
-pub(crate) struct PageParams {
-    page: u64,
-    page_size: u64,
-}
-
-impl PageParams {
-    /// The page `page` and `page_size` name, with 1 and 50 for what is missing.
-    ///
-    /// # Errors
-    ///
-    /// 422 `validation_failed` whenever `axon-data` would refuse the page: `page` 0, `page_size`
-    /// outside 1 to 100, or an offset past what the database counts. The services would turn that
-    /// refusal into a 500.
-    pub(crate) fn from_query(
-        page: Option<u64>,
-        page_size: Option<u64>,
-    ) -> Result<Pagination, ApiError> {
-        let params = Self {
-            page: page.unwrap_or(DEFAULT_PAGE),
-            page_size: page_size.unwrap_or(DEFAULT_PAGE_SIZE),
-        };
-        let pagination = Pagination {
-            page: params.page,
-            page_size: params.page_size,
-        };
-        page_bounds(pagination).map_err(|_| ApiError::new(ErrorCode::ValidationFailed))?;
-        Ok(pagination)
-    }
+/// The page `page` and `page_size` of a list request name, with 1 and 50 for what is missing.
+///
+/// # Errors
+///
+/// 422 `validation_failed` whenever `axon-data` would refuse the page: `page` 0, `page_size`
+/// outside 1 to 100, or an offset past what the database counts. The services would turn that
+/// refusal into a 500.
+pub(crate) fn pagination(
+    page: Option<u64>,
+    page_size: Option<u64>,
+) -> Result<Pagination, ApiError> {
+    let pagination = Pagination {
+        page: page.unwrap_or(DEFAULT_PAGE),
+        page_size: page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    };
+    page_bounds(pagination).map_err(|_| ApiError::new(ErrorCode::ValidationFailed))?;
+    Ok(pagination)
 }
 
 #[cfg(test)]
@@ -278,13 +266,13 @@ mod tests {
     }
 
     #[test]
-    fn page_params_default_and_bound() {
-        let page = PageParams::from_query(None, None).unwrap();
+    fn pagination_defaults_and_bounds() {
+        let page = pagination(None, None).unwrap();
         assert_eq!((page.page, page.page_size), (1, 50));
-        let page = PageParams::from_query(Some(3), Some(100)).unwrap();
+        let page = pagination(Some(3), Some(100)).unwrap();
         assert_eq!((page.page, page.page_size), (3, 100));
         let last = i64::MAX.unsigned_abs();
-        assert!(PageParams::from_query(Some(last), Some(1)).is_ok());
+        assert!(pagination(Some(last), Some(1)).is_ok());
 
         for (page, page_size) in [
             (Some(0), None),
@@ -295,7 +283,7 @@ mod tests {
             (Some(last), Some(2)),
             (Some(last + 1), Some(1)),
         ] {
-            let error = PageParams::from_query(page, page_size).unwrap_err();
+            let error = pagination(page, page_size).unwrap_err();
             assert_eq!(
                 error.status(),
                 StatusCode::UNPROCESSABLE_ENTITY,

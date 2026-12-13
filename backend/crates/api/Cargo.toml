@@ -26,7 +26,7 @@ thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tower = { workspace = true, features = ["util"] }
-tower-http = { workspace = true, features = ["cors", "request-id", "trace", "timeout", "limit", "set-header", "catch-panic", "util"] }
+tower-http = { workspace = true, features = ["cors", "trace", "timeout", "limit", "set-header", "catch-panic", "util"] }
 tower_governor.workspace = true
 tracing.workspace = true
 utoipa.workspace = true

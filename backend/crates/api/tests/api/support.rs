@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::num::NonZeroU32;
 
 use axon_api::ApiParts;
-use axon_api::testkit::{TestApp, TestOptions};
+use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{StaticJwks, auth_settings};
 use axon_auth::{AuthContext, Authenticator, Principal, PrincipalCache, Teams, Tokens, Users};
@@ -20,7 +20,7 @@ use axon_data::audit::AuditLog;
 use axon_data::users::{self, UserRow};
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
@@ -163,6 +163,18 @@ pub fn request(method: &str, uri: &str) -> Request<Body> {
 /// An API over `pool` with `options`.
 pub async fn start(pool: PgPool, options: TestOptions) -> TestApp {
     TestApp::start(pool, options).await.unwrap()
+}
+
+/// `method path` as `bearer`, with `body` as JSON: [`TestApp::call`] with a bearer that is always
+/// there.
+pub async fn call_as(
+    app: &TestApp,
+    method: Method,
+    path: &str,
+    bearer: &str,
+    body: Option<Value>,
+) -> TestResponse {
+    app.call(method, path, Some(bearer), body).await
 }
 
 /// A limit of `per_minute` requests a minute with room for `burst` at once.

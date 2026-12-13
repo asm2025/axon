@@ -292,7 +292,15 @@ async fn logs_never_hold_credentials() {
     }
 
     let log = buffer.text();
-    for expected in ["/api/v1/me", "unmatched", "id-matched", "id-unmatched"] {
+    for expected in [
+        "/api/v1/me",
+        "unmatched",
+        "id-matched",
+        "id-unmatched",
+        "status=401",
+        "status=404",
+        "latency_ms=",
+    ] {
         assert!(log.contains(expected), "{expected} is missing from:\n{log}");
     }
     for forbidden in [s1, s2, s3, "/api/v1/nope", "access_token"] {

@@ -8,21 +8,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::Duration;
 
-use crate::support::{active_user, capture, limit, row, sign_in, start};
-
-async fn send(
-    app: &TestApp,
-    method: Method,
-    path: &str,
-    bearer: &str,
-    body: Option<Value>,
-) -> TestResponse {
-    app.call(method, path, Some(bearer), body).await
-}
+use crate::support::{active_user, call_as, capture, limit, row, sign_in, start};
 
 /// Makes a team as `jwt`'s user and returns its id.
 async fn make_team(app: &TestApp, jwt: &str, name: &str) -> String {
-    let created = send(
+    let created = call_as(
         app,
         Method::POST,
         "/api/v1/teams",
@@ -42,7 +32,7 @@ async fn make_invite(
     email: Option<&str>,
 ) -> (String, String) {
     let body = email.map_or_else(|| json!({}), |email| json!({ "email": email }));
-    let created = send(
+    let created = call_as(
         app,
         Method::POST,
         &format!("/api/v1/teams/{team}/invites"),
@@ -58,7 +48,7 @@ async fn make_invite(
 }
 
 async fn redeem(app: &TestApp, jwt: &str, code: &str) -> TestResponse {
-    send(
+    call_as(
         app,
         Method::POST,
         "/api/v1/invites/redeem",
@@ -69,7 +59,7 @@ async fn redeem(app: &TestApp, jwt: &str, code: &str) -> TestResponse {
 }
 
 async fn inspect(app: &TestApp, jwt: &str, code: &str) -> TestResponse {
-    send(
+    call_as(
         app,
         Method::POST,
         "/api/v1/invites/inspect",
@@ -112,7 +102,7 @@ async fn team_lifecycle(pool: PgPool) {
     let (alice, alice_jwt) = active_user(&app, "alice").await;
     let (bob, bob_jwt) = active_user(&app, "bob").await;
 
-    let created = send(
+    let created = call_as(
         &app,
         Method::POST,
         "/api/v1/teams",
@@ -125,7 +115,7 @@ async fn team_lifecycle(pool: PgPool) {
     let team = created.body["id"].as_str().unwrap().to_owned();
     let path = team_path(&team);
 
-    let listed = send(&app, Method::GET, "/api/v1/teams", &alice_jwt, None).await;
+    let listed = call_as(&app, Method::GET, "/api/v1/teams", &alice_jwt, None).await;
     assert_eq!(listed.status, 200, "{:?}", listed.body);
     let teams = listed.body.as_array().unwrap();
     assert_eq!(teams.len(), 1);
@@ -133,7 +123,7 @@ async fn team_lifecycle(pool: PgPool) {
     assert_eq!(teams[0]["role"], "owner");
     assert!(teams[0]["invited_by"].is_null());
 
-    let detail = send(&app, Method::GET, &path, &alice_jwt, None).await;
+    let detail = call_as(&app, Method::GET, &path, &alice_jwt, None).await;
     assert_eq!(detail.status, 200, "{:?}", detail.body);
     assert_eq!(detail.body["role"], "owner");
     let members = detail.body["members"].as_array().unwrap();
@@ -141,7 +131,7 @@ async fn team_lifecycle(pool: PgPool) {
     assert_eq!(members[0]["user_id"], json!(alice.id));
     assert_eq!(members[0]["status"], "active");
 
-    let renamed = send(
+    let renamed = call_as(
         &app,
         Method::PATCH,
         &path,
@@ -152,7 +142,7 @@ async fn team_lifecycle(pool: PgPool) {
     assert_eq!(renamed.status, 200, "{:?}", renamed.body);
     assert_eq!(renamed.body["name"], "Platform");
     assert_eq!(renamed.body["id"], json!(team));
-    let blank = send(
+    let blank = call_as(
         &app,
         Method::PATCH,
         &path,
@@ -173,13 +163,13 @@ async fn team_lifecycle(pool: PgPool) {
     assert_eq!(joined.body["role"], "member");
     assert_eq!(joined.body["team"]["id"], json!(team));
     assert_eq!(joined.body["invited_by"], json!(alice.id));
-    let as_member = send(&app, Method::GET, &path, &bob_jwt, None).await;
+    let as_member = call_as(&app, Method::GET, &path, &bob_jwt, None).await;
     assert_eq!(as_member.body["role"], "member");
     assert_eq!(as_member.body["members"].as_array().unwrap().len(), 2);
 
     // Owner, then member again, then out.
     let member_path = format!("{path}/members/{}", bob.id);
-    let promoted = send(
+    let promoted = call_as(
         &app,
         Method::PATCH,
         &member_path,
@@ -188,7 +178,7 @@ async fn team_lifecycle(pool: PgPool) {
     )
     .await;
     assert_eq!(promoted.status, 204, "{:?}", promoted.body);
-    let detail = send(&app, Method::GET, &path, &alice_jwt, None).await;
+    let detail = call_as(&app, Method::GET, &path, &alice_jwt, None).await;
     let bob_entry = detail.body["members"]
         .as_array()
         .unwrap()
@@ -196,7 +186,7 @@ async fn team_lifecycle(pool: PgPool) {
         .find(|member| member["user_id"] == json!(bob.id))
         .unwrap();
     assert_eq!(bob_entry["role"], "owner");
-    let demoted = send(
+    let demoted = call_as(
         &app,
         Method::PATCH,
         &member_path,
@@ -205,7 +195,7 @@ async fn team_lifecycle(pool: PgPool) {
     )
     .await;
     assert_eq!(demoted.status, 204, "{:?}", demoted.body);
-    let unknown = send(
+    let unknown = call_as(
         &app,
         Method::PATCH,
         &member_path,
@@ -214,13 +204,13 @@ async fn team_lifecycle(pool: PgPool) {
     )
     .await;
     assert_problem(&unknown, 422, "validation_failed");
-    let removed = send(&app, Method::DELETE, &member_path, &alice_jwt, None).await;
+    let removed = call_as(&app, Method::DELETE, &member_path, &alice_jwt, None).await;
     assert_eq!(removed.status, 204, "{:?}", removed.body);
-    let gone = send(&app, Method::GET, &path, &bob_jwt, None).await;
+    let gone = call_as(&app, Method::GET, &path, &bob_jwt, None).await;
     assert_problem(&gone, 404, "not_found");
 
     // The team is deleted only under its current name.
-    let mismatch = send(
+    let mismatch = call_as(
         &app,
         Method::DELETE,
         &path,
@@ -230,7 +220,7 @@ async fn team_lifecycle(pool: PgPool) {
     .await;
     assert_problem(&mismatch, 422, "validation_failed");
     assert!(!mismatch.body.to_string().contains("Core"));
-    let deleted = send(
+    let deleted = call_as(
         &app,
         Method::DELETE,
         &path,
@@ -239,9 +229,9 @@ async fn team_lifecycle(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, 204, "{:?}", deleted.body);
-    let after = send(&app, Method::GET, &path, &alice_jwt, None).await;
+    let after = call_as(&app, Method::GET, &path, &alice_jwt, None).await;
     assert_problem(&after, 404, "not_found");
-    let listed = send(&app, Method::GET, "/api/v1/teams", &alice_jwt, None).await;
+    let listed = call_as(&app, Method::GET, "/api/v1/teams", &alice_jwt, None).await;
     assert_eq!(listed.body, json!([]));
 }
 
@@ -277,13 +267,13 @@ async fn outsiders_get_404_and_members_403(pool: PgPool) {
 
     // Someone who is no member learns nothing about the team.
     for (method, uri, body) in &routes {
-        let answer = send(&app, method.clone(), uri, &bob_jwt, body.clone()).await;
+        let answer = call_as(&app, method.clone(), uri, &bob_jwt, body.clone()).await;
         assert_eq!(answer.status, 404, "{method} {uri}: {:?}", answer.body);
         assert_eq!(answer.body["code"], "not_found", "{method} {uri}");
     }
     // A member may read the team, and the rest is for owners.
     for (method, uri, body) in &routes {
-        let answer = send(&app, method.clone(), uri, &carol_jwt, body.clone()).await;
+        let answer = call_as(&app, method.clone(), uri, &carol_jwt, body.clone()).await;
         if *method == Method::GET && *uri == path {
             assert_eq!(answer.status, 200, "{:?}", answer.body);
         } else {
@@ -292,7 +282,7 @@ async fn outsiders_get_404_and_members_403(pool: PgPool) {
         }
     }
     // Nothing changed.
-    let detail = send(&app, Method::GET, &path, &alice_jwt, None).await;
+    let detail = call_as(&app, Method::GET, &path, &alice_jwt, None).await;
     assert_eq!(detail.body["team"]["name"], "Core");
     assert_eq!(detail.body["members"].as_array().unwrap().len(), 2);
 }
@@ -303,7 +293,7 @@ async fn invite_codes_are_shown_once(pool: PgPool) {
     let (alice, jwt) = active_user(&app, "alice").await;
     let team = make_team(&app, &jwt, "Core").await;
 
-    let created = send(
+    let created = call_as(
         &app,
         Method::POST,
         &format!("/api/v1/teams/{team}/invites"),
@@ -320,7 +310,7 @@ async fn invite_codes_are_shown_once(pool: PgPool) {
     assert_eq!(created.body["invite"]["team_id"], json!(team));
     assert_eq!(created.body["invite"]["created_by"], json!(alice.id));
 
-    let listed = send(
+    let listed = call_as(
         &app,
         Method::GET,
         &format!("/api/v1/teams/{team}/invites"),
@@ -334,7 +324,7 @@ async fn invite_codes_are_shown_once(pool: PgPool) {
     assert_eq!(invites[0]["id"], created.body["invite"]["id"]);
     assert!(invites[0].get("code").is_none() && invites[0].get("code_hash").is_none());
     assert!(!listed.body.to_string().contains(&code));
-    let bad = send(
+    let bad = call_as(
         &app,
         Method::POST,
         &format!("/api/v1/teams/{team}/invites"),
@@ -358,7 +348,7 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     let (_, used) = make_invite(&app, &alice_jwt, &team, None).await;
     assert_eq!(redeem(&app, &bob_jwt, &used).await.status, 200);
     let (revoked_id, revoked) = make_invite(&app, &alice_jwt, &team, None).await;
-    let revoke = send(
+    let revoke = call_as(
         &app,
         Method::DELETE,
         &format!("/api/v1/teams/{team}/invites/{revoked_id}"),
@@ -390,14 +380,14 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     let dave_jwt = app.token("dave", Some("dave@example.test"), true).unwrap();
     assert_invalid(&app, "expired", &expiring, &dave_jwt).await;
 
-    let me = send(&app, Method::GET, "/api/v1/me", &dave_jwt, None).await;
+    let me = call_as(&app, Method::GET, "/api/v1/me", &dave_jwt, None).await;
     assert_eq!(me.body["teams"], json!([]));
 }
 
 /// `code` is refused by `inspect` and by `redeem` alike, as `invite_invalid` and nothing more.
 async fn assert_invalid(app: &TestApp, what: &str, code: &str, jwt: &str) {
     for route in ["inspect", "redeem"] {
-        let answer = send(
+        let answer = call_as(
             app,
             Method::POST,
             &format!("/api/v1/invites/{route}"),
@@ -437,7 +427,7 @@ async fn redeeming_as_a_member_is_409_and_keeps_the_code(pool: PgPool) {
     assert_problem(&own, 409, "conflict");
 
     // The code is still good for someone else, and listed.
-    let listed = send(
+    let listed = call_as(
         &app,
         Method::GET,
         &format!("/api/v1/teams/{team}/invites"),
@@ -467,13 +457,13 @@ async fn a_pending_redeemer_joins_but_stays_pending(pool: PgPool) {
     assert_eq!(joined.status, 200, "{:?}", joined.body);
     assert_eq!(joined.body["role"], "member");
 
-    let me = send(&app, Method::GET, "/api/v1/me", &carol_jwt, None).await;
+    let me = call_as(&app, Method::GET, "/api/v1/me", &carol_jwt, None).await;
     assert_eq!(me.body["user"]["status"], "pending");
     assert_eq!(me.body["teams"][0]["team"]["id"], json!(team));
-    let refused = send(&app, Method::GET, &team_path(&team), &carol_jwt, None).await;
+    let refused = call_as(&app, Method::GET, &team_path(&team), &carol_jwt, None).await;
     assert_problem(&refused, 403, "account_pending");
 
-    let approved = send(
+    let approved = call_as(
         &app,
         Method::PATCH,
         &format!("/api/v1/admin/users/{}", carol.id),
@@ -504,7 +494,7 @@ async fn a_pending_member_cannot_be_made_owner(pool: PgPool) {
     let team = make_team(&app, &alice_jwt, "Core").await;
     join(&app, &alice_jwt, &team, &carol_jwt).await;
 
-    let refused = send(
+    let refused = call_as(
         &app,
         Method::PATCH,
         &format!("/api/v1/teams/{team}/members/{}", carol.id),
@@ -546,7 +536,7 @@ async fn leaving_revokes_the_leavers_invites(pool: PgPool) {
     let (_, dave_jwt) = active_user(&app, "dave").await;
     let team = make_team(&app, &alice_jwt, "Core").await;
     join(&app, &alice_jwt, &team, &bob_jwt).await;
-    let promoted = send(
+    let promoted = call_as(
         &app,
         Method::PATCH,
         &format!("/api/v1/teams/{team}/members/{}", bob.id),
@@ -557,7 +547,7 @@ async fn leaving_revokes_the_leavers_invites(pool: PgPool) {
     assert_eq!(promoted.status, 204, "{:?}", promoted.body);
     let (_, bobs_code) = make_invite(&app, &bob_jwt, &team, None).await;
     let (alices_id, _) = make_invite(&app, &alice_jwt, &team, None).await;
-    let listed = send(
+    let listed = call_as(
         &app,
         Method::GET,
         &format!("/api/v1/teams/{team}/invites"),
@@ -567,7 +557,7 @@ async fn leaving_revokes_the_leavers_invites(pool: PgPool) {
     .await;
     assert_eq!(listed.body.as_array().unwrap().len(), 2);
 
-    let left = send(
+    let left = call_as(
         &app,
         Method::DELETE,
         &format!("/api/v1/teams/{team}/members/{}", bob.id),
@@ -577,7 +567,7 @@ async fn leaving_revokes_the_leavers_invites(pool: PgPool) {
     .await;
     assert_eq!(left.status, 204, "{:?}", left.body);
 
-    let listed = send(
+    let listed = call_as(
         &app,
         Method::GET,
         &format!("/api/v1/teams/{team}/invites"),
@@ -599,9 +589,9 @@ async fn the_last_owner_cannot_leave(pool: PgPool) {
     let team = make_team(&app, &jwt, "Core").await;
     let member_path = format!("/api/v1/teams/{team}/members/{}", alice.id);
 
-    let leave = send(&app, Method::DELETE, &member_path, &jwt, None).await;
+    let leave = call_as(&app, Method::DELETE, &member_path, &jwt, None).await;
     assert_problem(&leave, 409, "last_team_owner");
-    let demote = send(
+    let demote = call_as(
         &app,
         Method::PATCH,
         &member_path,
@@ -633,7 +623,7 @@ async fn invite_routes_are_limited_like_provisioning(pool: PgPool) {
         .unwrap();
     assert!((1..=60).contains(&wait), "{wait}");
     // The route after it is not the invite routes' business.
-    let me = send(&app, Method::GET, "/api/v1/me", &token, None).await;
+    let me = call_as(&app, Method::GET, "/api/v1/me", &token, None).await;
     assert_eq!(me.status, 200, "{:?}", me.body);
 }
 
@@ -659,7 +649,7 @@ async fn refused_bodies_are_not_echoed(pool: PgPool) {
         ),
     ];
     for (uri, body) in cases {
-        let refused = send(&app, Method::POST, uri, &jwt, Some(body)).await;
+        let refused = call_as(&app, Method::POST, uri, &jwt, Some(body)).await;
         assert_problem(&refused, 422, "validation_failed");
         assert!(
             refused.body.get("detail").is_none(),

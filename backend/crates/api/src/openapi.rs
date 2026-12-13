@@ -197,13 +197,14 @@ fn swagger_ui(state: &ApiState) -> Router<ApiState> {
         sign_in = sign_in.client_id(client_id);
     }
     let mut config = Config::with_oauth_config([SPEC_PATH], sign_in);
-    if let Some(redirect) = settings
-        .server
-        .public_url
-        .as_ref()
-        .and_then(|url| swagger_redirect(url).ok())
-    {
-        config = config.oauth2_redirect_url(redirect);
+    if let Some(public_url) = &settings.server.public_url {
+        match swagger_redirect(public_url) {
+            Ok(redirect) => config = config.oauth2_redirect_url(redirect),
+            Err(error) => tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "server.public_url cannot take the Swagger UI redirect file; Swagger UI sign-in is left unconfigured"
+            ),
+        }
     }
     SwaggerUi::new(DOCS_PATH).config(config).into()
 }

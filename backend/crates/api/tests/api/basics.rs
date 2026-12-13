@@ -1,12 +1,13 @@
 //! `/health`, `/ready`, the fallback, the 405 answer and the panic catcher.
 
+use axon_api::testkit::TestOptions;
 use axon_api::{ApiParts, router, worker_router};
 use axum::Router;
 use axum::routing::get as route;
 use serde_json::json;
 use sqlx::PgPool;
 
-use crate::support::{get, parts, request, send, unreachable_pool};
+use crate::support::{get, parts, request, send, start, unreachable_pool};
 
 const PROBLEM_JSON: &str = "application/problem+json";
 
@@ -60,6 +61,30 @@ async fn ready_is_ok_when_everything_is_up(pool: PgPool) {
     let answer = send(&worker, get("/ready")).await;
     assert_eq!(answer.status, 200);
     assert_eq!(answer.json(), json!({ "status": "ok" }));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn ready_is_503_once_the_user_change_listener_has_stopped(pool: PgPool) {
+    let mut app = start(pool, TestOptions::default()).await;
+    let ready = app
+        .call(axum::http::Method::GET, "/ready", None, None)
+        .await;
+    assert_eq!(ready.status, 200, "{:?}", ready.body);
+
+    app.stop_listener().await;
+
+    let answer = app
+        .call(axum::http::Method::GET, "/ready", None, None)
+        .await;
+    assert_eq!(answer.status, 503, "{:?}", answer.body);
+    assert_eq!(
+        answer
+            .headers
+            .get("retry-after")
+            .map(|v| v.to_str().unwrap()),
+        Some("5")
+    );
+    assert_eq!(answer.body["code"], "service_unavailable");
 }
 
 #[tokio::test]

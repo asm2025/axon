@@ -32,9 +32,9 @@ pub use tokens::{CreateTokenRequest, CreatedToken, Token};
 
 /// A secret sent as a plain string on the wire: the one-time value of a gateway token or an invite
 /// code. Its `Debug` never prints the value, so a logged request or response cannot leak it.
-///
-/// It compares with `PartialEq` only because the response types that hold it derive `PartialEq`;
-/// never use that comparison to authenticate (it is not constant time).
+// It compares with `PartialEq` only because the response types that hold it derive `PartialEq`;
+// never use that comparison to authenticate (it is not constant time). A plain comment, not a doc
+// line, which would end up in the OpenAPI description of `Secret`.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
