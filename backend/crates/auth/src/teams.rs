@@ -1,0 +1,597 @@
+//! The teams: their members and roles, and the invites that bring people in.
+//!
+//! The access rule of a method on a team: someone who is not a member gets
+//! [`ServiceError::NotFound`], so a team id reveals nothing, and a member without the role the
+//! method needs gets [`ServiceError::Forbidden`].
+//!
+//! `axon-data` checks no role when it renames or deletes a team, changes or removes a member, or
+//! revokes an invite. Each method that does one of these as an owner therefore takes the team lock
+//! first and reads the caller's role afterwards, in the same transaction: an owner demoted or
+//! removed while the call waited for the lock is refused. The lock order is the one of `axon-data`:
+//! team rows, then the user row, then the other rows.
+
+use axon_core::{TeamId, TeamInviteId, TeamRole, UserId, UserStatus};
+use axon_data::DataError;
+use axon_data::audit::AuditEvent;
+use axon_data::invites::{self, InviteRow, NewInvite};
+use axon_data::teams::{self, MemberRow, Membership, TeamRow};
+use axon_data::users;
+use secrecy::{ExposeSecret, SecretString};
+use sqlx::PgTransaction;
+use time::{Duration, OffsetDateTime};
+use tracing::instrument;
+
+use crate::codes::{generate_invite_code, has_invite_shape, hash_secret};
+use crate::names::clean_name;
+use crate::{AuthContext, Principal, ServiceError, emails_match};
+
+/// How long an invite stays open.
+pub const INVITE_LIFETIME: Duration = Duration::days(7);
+
+/// The longest email an invite is restricted to, in characters.
+const MAX_EMAIL_CHARS: usize = 320;
+
+/// The SQLSTATE `foreign_key_violation`.
+const FOREIGN_KEY_VIOLATION: &str = "23503";
+
+/// A team as one of its members sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TeamDetail {
+    pub team: TeamRow,
+    /// The role of the caller.
+    pub role: TeamRole,
+    pub members: Vec<MemberRow>,
+}
+
+/// An invite as it was just made: its row, and the code, which is not stored.
+#[derive(Debug)]
+pub struct CreatedInvite {
+    pub invite: InviteRow,
+    pub code: SecretString,
+}
+
+/// What a holder of an invite code may see before joining.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitePreview {
+    pub team_id: TeamId,
+    pub team_name: String,
+    pub expires_at: OffsetDateTime,
+}
+
+/// The team service.
+pub struct Teams {
+    ctx: AuthContext,
+}
+
+impl Teams {
+    #[must_use]
+    pub fn new(ctx: AuthContext) -> Self {
+        Self { ctx }
+    }
+
+    /// The teams `p` belongs to, by name.
+    ///
+    /// # Errors
+    ///
+    /// [`ServiceError::AccountPending`] or [`ServiceError::AccountDisabled`] for an account that is
+    /// not active, and [`ServiceError::Unavailable`] or [`ServiceError::Internal`] when the database
+    /// fails.
+    pub async fn list(&self, p: &Principal) -> Result<Vec<Membership>, ServiceError> {
+        p.require_active()?;
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        Ok(teams::memberships(&mut conn, p.user_id).await?)
+    }
+
+    /// Makes a team named `name` (trimmed) with `p` as its owner.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::list`]; [`ServiceError::Validation`] for a bad name; [`ServiceError::NotFound`]
+    /// when the user was deleted since they authenticated.
+    pub async fn create(&self, p: &Principal, name: &str) -> Result<TeamRow, ServiceError> {
+        p.require_active()?;
+        let name = clean_name(name)?;
+        let id = TeamId::generate(&*self.ctx.ids);
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        let row = teams::create(&mut tx, id, name, p.user_id)
+            .await
+            .map_err(missing_user)?;
+        let event = AuditEvent::TeamCreated {
+            actor: p.user_id,
+            team: id,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(row)
+    }
+
+    /// The team `team` with its members.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::list`]; [`ServiceError::NotFound`] unless `p` is a member.
+    pub async fn get(&self, p: &Principal, team: TeamId) -> Result<TeamDetail, ServiceError> {
+        p.require_active()?;
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        let role = teams::member_role(&mut conn, team, p.user_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let row = teams::get(&mut conn, team)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let members = teams::members(&mut conn, team).await?;
+        Ok(TeamDetail {
+            team: row,
+            role,
+            members,
+        })
+    }
+
+    /// Gives `team` another name, trimmed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::list`]; [`ServiceError::Validation`] for a bad name; [`ServiceError::NotFound`]
+    /// unless `p` is a member; [`ServiceError::Forbidden`] unless `p` is an owner.
+    pub async fn rename(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        name: &str,
+    ) -> Result<TeamRow, ServiceError> {
+        p.require_active()?;
+        let name = clean_name(name)?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_owner(&mut tx, team, p.user_id).await?;
+        let row = teams::rename(&mut tx, team, name)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let event = AuditEvent::TeamRenamed {
+            actor: p.user_id,
+            team,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(row)
+    }
+
+    /// Deletes `team` with everything it owns, if `confirm_name` is exactly its name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::rename`]; [`ServiceError::Validation`] for a wrong confirmation.
+    pub async fn delete(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        confirm_name: &str,
+    ) -> Result<(), ServiceError> {
+        p.require_active()?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_owner(&mut tx, team, p.user_id).await?;
+        let row = teams::get(&mut tx, team)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        if confirm_name != row.name {
+            return Err(ServiceError::Validation(
+                "the confirmation is not the team name",
+            ));
+        }
+        if !teams::delete(&mut tx, team).await? {
+            return Err(ServiceError::NotFound);
+        }
+        let event = AuditEvent::TeamDeleted {
+            actor: p.user_id,
+            team,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// The invites of `team` that are open, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::rename`], without the name.
+    pub async fn list_invites(
+        &self,
+        p: &Principal,
+        team: TeamId,
+    ) -> Result<Vec<InviteRow>, ServiceError> {
+        p.require_active()?;
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        match teams::member_role(&mut conn, team, p.user_id).await? {
+            None => return Err(ServiceError::NotFound),
+            Some(TeamRole::Member) => return Err(ServiceError::Forbidden),
+            Some(TeamRole::Owner) => {}
+        }
+        Ok(invites::list_open(&mut conn, team, self.ctx.clock.now()).await?)
+    }
+
+    /// Makes an invite into `team`, open for [`INVITE_LIFETIME`], and restricted to `email` (trimmed)
+    /// when one is given.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::rename`], with [`ServiceError::Validation`] for an email that is too long or has
+    /// no `@` with text on both sides, and [`ServiceError::Code`] when the code cannot be made.
+    #[instrument(skip_all)]
+    pub async fn create_invite(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        email: Option<&str>,
+    ) -> Result<CreatedInvite, ServiceError> {
+        p.require_active()?;
+        let email = email.map(clean_email).transpose()?;
+        let (code, hash) = generate_invite_code()?;
+        let new = NewInvite {
+            id: TeamInviteId::generate(&*self.ctx.ids),
+            team_id: team,
+            code_hash: &hash,
+            email: email.map(str::to_owned),
+            created_by: p.user_id,
+            expires_at: self.ctx.clock.now() + INVITE_LIFETIME,
+        };
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        let Some(invite) = invites::create(&mut tx, &new).await? else {
+            // The team is gone, or the caller is not its owner (any more). Nothing was written.
+            tx.rollback().await.map_err(DataError::from)?;
+            let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+            return Err(
+                match teams::member_role(&mut conn, team, p.user_id).await? {
+                    None => ServiceError::NotFound,
+                    Some(_) => ServiceError::Forbidden,
+                },
+            );
+        };
+        let event = AuditEvent::TeamInviteCreated {
+            actor: p.user_id,
+            team,
+            invite: invite.id,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(CreatedInvite { invite, code })
+    }
+
+    /// Revokes the open invite `invite` of `team`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::rename`], without the name; [`ServiceError::NotFound`] too when the team has no
+    /// such open invite.
+    pub async fn revoke_invite(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        invite: TeamInviteId,
+    ) -> Result<(), ServiceError> {
+        p.require_active()?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_owner(&mut tx, team, p.user_id).await?;
+        if !invites::revoke(&mut tx, team, invite, self.ctx.clock.now()).await? {
+            return Err(ServiceError::NotFound);
+        }
+        let event = AuditEvent::TeamInviteRevoked {
+            actor: p.user_id,
+            team,
+            invite,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// What the invite `code` leads into, for someone who has not joined yet. A pending user may
+    /// ask.
+    ///
+    /// # Errors
+    ///
+    /// [`ServiceError::AccountDisabled`] for a disabled account; [`ServiceError::InviteInvalid`]
+    /// for a code that is malformed, unknown, expired, used or revoked, or restricted to an email
+    /// that `p` does not have verified; and [`ServiceError::Unavailable`] or
+    /// [`ServiceError::Internal`] when the database fails.
+    #[instrument(skip_all)]
+    pub async fn inspect_invite(
+        &self,
+        p: &Principal,
+        code: &SecretString,
+    ) -> Result<InvitePreview, ServiceError> {
+        let open = self.open_invite(p, code).await?;
+        Ok(InvitePreview {
+            team_id: open.invite.team_id,
+            team_name: open.team_name,
+            expires_at: open.invite.expires_at,
+        })
+    }
+
+    /// Joins the team the invite `code` leads into, as a member. A pending user joins and stays
+    /// pending.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::inspect_invite`]; [`ServiceError::Conflict`] when `p` is a member already, in
+    /// which case the code stays unused; [`ServiceError::NotFound`] when the user was deleted since
+    /// they authenticated.
+    #[instrument(skip_all)]
+    pub async fn redeem_invite(
+        &self,
+        p: &Principal,
+        code: &SecretString,
+    ) -> Result<Membership, ServiceError> {
+        let open = self.open_invite(p, code).await?;
+        let invite = open.invite.id;
+        let team = open.invite.team_id;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        let redeemed = invites::redeem(&mut tx, invite, p.user_id, self.ctx.clock.now())
+            .await
+            .map_err(missing_user)?;
+        if !redeemed {
+            return Err(ServiceError::InviteInvalid);
+        }
+        // Not added: `p` is a member already. Dropping the transaction leaves the code unused.
+        if !teams::add_member(&mut tx, team, p.user_id, TeamRole::Member).await? {
+            return Err(ServiceError::Conflict);
+        }
+        let row = teams::get(&mut tx, team)
+            .await?
+            .ok_or(ServiceError::InviteInvalid)?;
+        let event = AuditEvent::TeamMemberJoined {
+            user: p.user_id,
+            team,
+            invite,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(Membership {
+            team: row,
+            role: TeamRole::Member,
+            invited_by: Some(open.invite.created_by),
+        })
+    }
+
+    /// Gives the member `user` of `team` the role `role`. The role they have already is no change
+    /// and records nothing. An owner made a member loses the open invites they made for the team.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::rename`], without the name; [`ServiceError::NotFound`] too when `user` is not a
+    /// member; [`ServiceError::Validation`] for a pending user made an owner;
+    /// [`ServiceError::LastTeamOwner`] for the only owner made a member.
+    pub async fn set_member_role(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        user: UserId,
+        role: TeamRole,
+    ) -> Result<(), ServiceError> {
+        p.require_active()?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_owner(&mut tx, team, p.user_id).await?;
+        let from = teams::member_role(&mut tx, team, user)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        if from == role {
+            return Ok(());
+        }
+        match role {
+            TeamRole::Owner => {
+                let target = users::get(&mut tx, user)
+                    .await?
+                    .ok_or(ServiceError::NotFound)?;
+                if target.status == UserStatus::Pending {
+                    return Err(ServiceError::Validation(
+                        "a user who awaits approval cannot own a team",
+                    ));
+                }
+            }
+            TeamRole::Member => {
+                // `user` is an owner, and so is counted.
+                if teams::count_owners(&mut tx, team).await? <= 1 {
+                    return Err(ServiceError::LastTeamOwner);
+                }
+            }
+        }
+        if !teams::set_member_role(&mut tx, team, user, role).await? {
+            return Err(ServiceError::NotFound);
+        }
+        if role == TeamRole::Member {
+            self.revoke_invites_of(&mut tx, p.user_id, team, user)
+                .await?;
+        }
+        let event = AuditEvent::TeamRoleChanged {
+            actor: p.user_id,
+            team,
+            user,
+            from,
+            to: role,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// Removes the member `user` from `team`: `p` leaving when `user` is `p`, any member may, and
+    /// otherwise an owner removing someone. The open invites `user` made for the team are revoked.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::set_member_role`], with [`ServiceError::LastTeamOwner`] for the only owner
+    /// removed, or leaving.
+    pub async fn remove_member(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<(), ServiceError> {
+        p.require_active()?;
+        let leaving = user == p.user_id;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        let caller = self.lock_member(&mut tx, team, p.user_id).await?;
+        if !leaving && caller != TeamRole::Owner {
+            return Err(ServiceError::Forbidden);
+        }
+        let role = teams::member_role(&mut tx, team, user)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        if role == TeamRole::Owner && teams::count_owners(&mut tx, team).await? <= 1 {
+            return Err(ServiceError::LastTeamOwner);
+        }
+        if !teams::remove_member(&mut tx, team, user).await? {
+            return Err(ServiceError::NotFound);
+        }
+        self.revoke_invites_of(&mut tx, p.user_id, team, user)
+            .await?;
+        let event = if leaving {
+            AuditEvent::TeamMemberLeft { user, team }
+        } else {
+            AuditEvent::TeamMemberRemoved {
+                actor: p.user_id,
+                team,
+                user,
+            }
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// Takes the lock of `team` and returns the role `user` has in it, as it stands once the lock is
+    /// held. [`ServiceError::NotFound`] when there is no such team or `user` is not a member.
+    async fn lock_member(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<TeamRole, ServiceError> {
+        if !teams::lock(tx, team).await? {
+            return Err(ServiceError::NotFound);
+        }
+        teams::member_role(tx, team, user)
+            .await?
+            .ok_or(ServiceError::NotFound)
+    }
+
+    /// [`Teams::lock_member`], and [`ServiceError::Forbidden`] unless the role is owner.
+    async fn lock_owner(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<(), ServiceError> {
+        match self.lock_member(tx, team, user).await? {
+            TeamRole::Owner => Ok(()),
+            TeamRole::Member => Err(ServiceError::Forbidden),
+        }
+    }
+
+    /// Revokes the open invites `creator` made for `team`, each with an event by `actor`. The
+    /// caller holds the team lock.
+    async fn revoke_invites_of(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        actor: UserId,
+        team: TeamId,
+        creator: UserId,
+    ) -> Result<(), ServiceError> {
+        let revoked =
+            invites::revoke_open_by_creator(tx, creator, Some(team), self.ctx.clock.now()).await?;
+        for (invite, _) in revoked {
+            let event = AuditEvent::TeamInviteRevoked {
+                actor,
+                team,
+                invite,
+            };
+            self.ctx.audit.record(tx, &event).await?;
+        }
+        Ok(())
+    }
+
+    /// The invite `code` names, if it is open and `p` may use it. Every way of not being let in
+    /// but a disabled account is [`ServiceError::InviteInvalid`], so the answer does not say which.
+    async fn open_invite(
+        &self,
+        p: &Principal,
+        code: &SecretString,
+    ) -> Result<axon_data::invites::OpenInvite, ServiceError> {
+        if p.status == UserStatus::Disabled {
+            return Err(ServiceError::AccountDisabled);
+        }
+        let code = code.expose_secret();
+        if !has_invite_shape(code) {
+            return Err(ServiceError::InviteInvalid);
+        }
+        let hash = hash_secret(code)?;
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        let open = invites::find_open_by_hash(&mut conn, &hash, self.ctx.clock.now())
+            .await?
+            .ok_or(ServiceError::InviteInvalid)?;
+        if let Some(restricted_to) = &open.invite.email {
+            let allowed = p.email_verified
+                && p.email
+                    .as_deref()
+                    .is_some_and(|email| emails_match(email, restricted_to));
+            if !allowed {
+                return Err(ServiceError::InviteInvalid);
+            }
+        }
+        Ok(open)
+    }
+}
+
+/// `email` trimmed, if it is at most 320 characters and has one `@` with text on both sides.
+fn clean_email(email: &str) -> Result<&str, ServiceError> {
+    let email = email.trim();
+    if email.chars().count() > MAX_EMAIL_CHARS {
+        return Err(ServiceError::Validation("the email is too long"));
+    }
+    match email.split_once('@') {
+        Some((local, domain))
+            if !local.is_empty() && !domain.is_empty() && !domain.contains('@') =>
+        {
+            Ok(email)
+        }
+        _ => Err(ServiceError::Validation("the email is not an address")),
+    }
+}
+
+/// Turns the refusal of a row that refers to a user who is gone, for a principal cached before the
+/// deletion, into [`ServiceError::NotFound`]. Any other error stays what it is.
+fn missing_user(error: DataError) -> ServiceError {
+    match &error {
+        DataError::Query(source) if source.code() == Some(FOREIGN_KEY_VIOLATION) => {
+            ServiceError::NotFound
+        }
+        _ => error.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emails_are_trimmed_and_need_text_around_one_at() {
+        assert_eq!(clean_email("  a@b.test ").unwrap(), "a@b.test");
+        let long = format!("{}@b.test", "a".repeat(313));
+        assert_eq!(long.chars().count(), 320);
+        assert!(clean_email(&long).is_ok());
+        for bad in [
+            "",
+            "   ",
+            "a",
+            "@b.test",
+            "a@",
+            "a@@b.test",
+            "a@b@c",
+            &format!("{}@b.test", "a".repeat(314)),
+        ] {
+            assert!(
+                matches!(clean_email(bad), Err(ServiceError::Validation(_))),
+                "{bad:?}"
+            );
+        }
+    }
+}

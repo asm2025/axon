@@ -10,13 +10,11 @@ use time::OffsetDateTime;
 use tracing::instrument;
 
 use crate::codes::generate_gateway_token;
+use crate::names::clean_name;
 use crate::{AuthContext, Principal, ServiceError};
 
 /// How many live tokens a user may hold.
 pub const MAX_LIVE_TOKENS: i64 = 50;
-
-/// The longest name of a token or a team, in characters.
-const MAX_NAME_CHARS: usize = 100;
 
 /// A token as it was just made: its row, and the token itself, which is not stored.
 #[derive(Debug)]
@@ -116,39 +114,5 @@ impl Tokens {
         self.ctx.audit.record(&mut tx, &event).await?;
         tx.commit().await.map_err(DataError::from)?;
         Ok(())
-    }
-}
-
-/// `name` trimmed, if it is 1 to 100 characters with no control character.
-fn clean_name(name: &str) -> Result<&str, ServiceError> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(ServiceError::Validation("the name must not be blank"));
-    }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(ServiceError::Validation("the name is too long"));
-    }
-    if name.chars().any(char::is_control) {
-        return Err(ServiceError::Validation(
-            "the name must not hold control characters",
-        ));
-    }
-    Ok(name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_are_trimmed_and_bounded() {
-        assert_eq!(clean_name("  team ci  ").unwrap(), "team ci");
-        assert_eq!(clean_name(&"é".repeat(100)).unwrap().chars().count(), 100);
-        for bad in ["", "   ", "\t", "a\nb", "a\u{7f}", &"x".repeat(101)] {
-            assert!(
-                matches!(clean_name(bad), Err(ServiceError::Validation(_))),
-                "{bad:?}"
-            );
-        }
     }
 }

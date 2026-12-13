@@ -9,6 +9,8 @@
 mod api_key;
 mod cache_listener;
 mod identity;
+mod redaction;
 mod support;
+mod teams;
 mod tokens;
 mod users;
