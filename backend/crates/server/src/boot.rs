@@ -1,0 +1,447 @@
+//! The composition root: builds the services the way `axon-auth`'s crate doc says, serves the roles
+//! and shuts them down inside one deadline.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use axon_api::{ApiParts, RateLimiters};
+use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
+use axon_auth::{
+    AuthContext, Authenticator, ListenerHandle, PrincipalCache, Teams, Tokens, Users,
+    spawn_listener, startup_admin_check,
+};
+use axon_config::{AuthMode, BuildProfile, Environment, Settings, load};
+use axon_core::{Clock, IdGenerator, SystemClock, SystemIdGenerator};
+use axon_data::audit::AuditLog;
+use axon_data::user_changes::UserChanges;
+use axon_data::{connect, migrate};
+use axon_http::HttpClient;
+use axum_server::Control;
+use axum_server::tls_rustls::RustlsConfig;
+use sqlx::PgPool;
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout_at};
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+
+use crate::audit_retention::audit_retention;
+use crate::listen::{Listener, Task, tls_config};
+use crate::logging::init_tracing;
+use crate::role::Role;
+use crate::worker::{TaskSpec, Worker, WorkerHandle};
+
+/// How often a worker tries to claim each of its tasks.
+const WORKER_POLL: Duration = Duration::from_secs(15);
+
+/// How often the rate limiters forget the clients whose quota has replenished.
+const PRUNE_EVERY: Duration = Duration::from_mins(1);
+
+/// What `start` needs besides the pool.
+pub struct ServerConfig {
+    pub environment: Environment,
+    pub settings: Settings,
+    pub role: Role,
+}
+
+/// A running server. [`Running::shutdown`] stops it; dropping it aborts what runs.
+#[must_use]
+pub struct Running {
+    api_addr: Option<SocketAddr>,
+    worker_addr: Option<SocketAddr>,
+    shutdown_timeout: Duration,
+    /// Stops the worker loops from claiming.
+    stop: CancellationToken,
+    /// Stops the HTTP listeners.
+    control: Control,
+    listeners: Vec<Listener>,
+    worker: Option<WorkerHandle>,
+    /// The JWKS refresh and the pruning of the limiters.
+    background: Vec<Task<()>>,
+    changes: Option<ListenerHandle>,
+    pool: PgPool,
+}
+
+impl Running {
+    /// The address the API listens on, for a role that serves it.
+    #[must_use]
+    pub const fn api_addr(&self) -> Option<SocketAddr> {
+        self.api_addr
+    }
+
+    /// The address the worker's health endpoints listen on, for a role that runs the worker.
+    #[must_use]
+    pub const fn worker_addr(&self) -> Option<SocketAddr> {
+        self.worker_addr
+    }
+
+    /// Stops everything inside `server.shutdown_timeout`, which is one deadline for all of it, in
+    /// this order: the HTTP listeners stop accepting and the worker loops stop claiming; the
+    /// requests in flight and the running ticks finish; the JWKS refresh and the pruning of the
+    /// limiters are aborted; the user-change listener stops; the pool closes (it waits for every
+    /// connection to come back, so the listener goes first). A step that would pass the deadline is
+    /// abandoned with a warning, and what it left running is aborted: a tick that never ends does
+    /// not hold the process.
+    pub async fn shutdown(self) {
+        let Self {
+            shutdown_timeout,
+            stop,
+            control,
+            listeners,
+            worker,
+            background,
+            changes,
+            pool,
+            ..
+        } = self;
+        let deadline = Instant::now() + shutdown_timeout;
+        info!("shutting down");
+
+        stop.cancel();
+        control.graceful_shutdown(Some(shutdown_timeout));
+        let listening = async {
+            for mut listener in listeners {
+                let ended = within(deadline, "an HTTP listener", &mut listener.task.0).await;
+                if ended.is_none() {
+                    // Connections that still run are cut; the task is aborted as it drops.
+                    control.shutdown();
+                }
+            }
+        };
+        let working = async {
+            if let Some(worker) = worker {
+                // A join that is dropped at the deadline aborts the loops and their ticks.
+                within(deadline, "the worker", worker.join()).await;
+            }
+        };
+        tokio::join!(listening, working);
+
+        drop(background);
+        if let Some(changes) = changes {
+            within(deadline, "the user-change listener", changes.stop()).await;
+        }
+        within(deadline, "closing the database pool", pool.close()).await;
+        info!("stopped");
+    }
+}
+
+/// Waits for `step` until `deadline`. A step that is not done by then is dropped and logged.
+async fn within<T>(
+    deadline: Instant,
+    what: &'static str,
+    step: impl Future<Output = T>,
+) -> Option<T> {
+    if let Ok(done) = timeout_at(deadline, step).await {
+        Some(done)
+    } else {
+        warn!(
+            step = what,
+            "not finished before server.shutdown_timeout; abandoned"
+        );
+        None
+    }
+}
+
+/// What the parts of a role are built from.
+struct Parts {
+    settings: Arc<Settings>,
+    environment: Environment,
+    pool: PgPool,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdGenerator>,
+    audit: Arc<AuditLog>,
+    tls: Option<RustlsConfig>,
+}
+
+/// Builds the services and starts the role's listeners, worker and background tasks, as `axon-auth`'s
+/// crate doc says ("What F6 wires at boot"). `pool` is migrated; `extra_tasks` join the worker's.
+///
+/// # Errors
+///
+/// When the bootstrap check refuses this deployment, a TLS file or an address is unusable, or a
+/// service cannot start. What was started before the failure is stopped. An identity provider
+/// that cannot be reached is not one of them: its keys load in the background.
+pub async fn start(
+    config: ServerConfig,
+    pool: PgPool,
+    extra_tasks: Vec<TaskSpec>,
+) -> anyhow::Result<Running> {
+    let ServerConfig {
+        environment,
+        settings,
+        role,
+    } = config;
+    let settings = Arc::new(settings);
+    startup_admin_check(&pool, &settings.auth, environment)
+        .await
+        .context("the bootstrap check refuses this deployment")?;
+    let tls = settings
+        .server
+        .tls
+        .enabled
+        .then(|| tls_config(&settings.server.tls))
+        .transpose()?;
+    let ids: Arc<dyn IdGenerator> = Arc::new(SystemIdGenerator);
+    let parts = Parts {
+        environment,
+        pool: pool.clone(),
+        clock: Arc::new(SystemClock),
+        audit: Arc::new(AuditLog::new(Arc::clone(&ids))),
+        ids,
+        tls,
+        settings: Arc::clone(&settings),
+    };
+    // From here the guards of what is started drop with `running` when a step fails.
+    let mut running = Running {
+        api_addr: None,
+        worker_addr: None,
+        shutdown_timeout: settings.server.shutdown_timeout,
+        stop: CancellationToken::new(),
+        control: Control::new(),
+        listeners: Vec::new(),
+        worker: None,
+        background: Vec::new(),
+        changes: None,
+        pool,
+    };
+    if role.runs_api() {
+        start_api(&mut running, &parts).await?;
+    }
+    if role.runs_worker() {
+        start_worker(&mut running, &parts, extra_tasks).await?;
+    }
+    info!(
+        role = %role,
+        api = ?running.api_addr,
+        worker = ?running.worker_addr,
+        tls = settings.server.tls.enabled,
+        "serving"
+    );
+    Ok(running)
+}
+
+/// The API role: authentication, the services, the router, the `LISTEN` task and the limiter pruning.
+async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
+    let settings = &parts.settings;
+    let ctx = AuthContext {
+        pool: parts.pool.clone(),
+        clock: Arc::clone(&parts.clock),
+        ids: Arc::clone(&parts.ids),
+        audit: Arc::clone(&parts.audit),
+        settings: Arc::new(settings.auth.clone()),
+    };
+    // One cache, for the authenticator and for the listener that evicts from it.
+    let cache = Arc::new(PrincipalCache::new(
+        settings.auth.principal_cache_ttl,
+        Arc::clone(&parts.clock),
+    ));
+
+    let oidc = match settings.auth.mode {
+        AuthMode::Oidc => {
+            let config = VerifierConfig::from_settings(&settings.auth.oidc)
+                .context("auth.oidc.issuer is not set")?;
+            let http = HttpClient::new(&settings.http.to_options())
+                .context("cannot build the HTTP client of the identity provider")?;
+            let discovery = Arc::new(OidcDiscovery::new(http, &config.issuer));
+            let verifier = Arc::new(OidcVerifier::new(
+                config,
+                discovery.clone(),
+                Arc::clone(&parts.clock),
+            ));
+            // Nothing loads the keys on demand: until this task has, requests with an access
+            // token answer 503 and `/ready` is not ready.
+            let refresh = Arc::clone(&verifier);
+            let every = settings.auth.oidc.jwks_refresh_interval;
+            running
+                .background
+                .push(Task::spawn(async move { refresh.keep_fresh(every).await }));
+            Some((verifier, discovery))
+        }
+        AuthMode::ApiKey => None,
+    };
+
+    let authenticator = Authenticator::start(ctx.clone(), Arc::clone(&cache), oidc.clone())
+        .await
+        .context("cannot start authentication")?;
+    let changes = UserChanges::listen(&parts.pool)
+        .await
+        .context("cannot listen to user changes")?;
+    let changes = spawn_listener(changes, cache);
+    let watch = changes.watch();
+    running.changes = Some(changes);
+
+    let (verifier, discovery) = oidc.unzip();
+    let api = axon_api::router(ApiParts {
+        settings: Arc::clone(settings),
+        environment: parts.environment,
+        pool: parts.pool.clone(),
+        authenticator: Arc::new(authenticator),
+        users: Users::new(ctx.clone()),
+        teams: Teams::new(ctx.clone()),
+        tokens: Tokens::new(ctx),
+        verifier,
+        discovery,
+        listener: Some(watch),
+    })
+    .context("cannot build the API router")?;
+    running
+        .background
+        .push(Task::spawn(prune_limiters(api.limiters)));
+
+    let listener = Listener::serve(
+        "API",
+        api.router,
+        settings.server.api_bind,
+        parts.tls.clone(),
+        &running.control,
+    )?;
+    running.api_addr = Some(listener.addr);
+    running.listeners.push(listener);
+    Ok(())
+}
+
+/// The worker role: its tasks, the loops and the health endpoints.
+async fn start_worker(
+    running: &mut Running,
+    parts: &Parts,
+    extra_tasks: Vec<TaskSpec>,
+) -> anyhow::Result<()> {
+    let settings = &parts.settings;
+    let mut tasks = vec![audit_retention(
+        parts.pool.clone(),
+        Arc::clone(&parts.audit),
+        Arc::clone(&parts.clock),
+        settings.audit.retention,
+        settings.worker.audit_retention,
+    )];
+    tasks.extend(extra_tasks);
+
+    let listener = Listener::serve(
+        "worker",
+        axon_api::worker_router(parts.pool.clone()),
+        settings.server.worker_bind,
+        parts.tls.clone(),
+        &running.control,
+    )?;
+    running.worker_addr = Some(listener.addr);
+    running.listeners.push(listener);
+
+    let worker = Worker::new(parts.pool.clone(), tasks, WORKER_POLL);
+    worker
+        .register()
+        .await
+        .context("cannot register the periodic tasks")?;
+    running.worker = Some(worker.spawn(running.stop.clone()));
+    Ok(())
+}
+
+/// Once a minute, drops the clients the limiters no longer count.
+async fn prune_limiters(limiters: RateLimiters) {
+    let mut tick = interval(PRUNE_EVERY);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    // The first tick is at once.
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        limiters.retain_recent();
+    }
+}
+
+/// `axon serve`: loads the configuration from `vars`, starts logging, connects, migrates, runs the
+/// role `AXON_ROLE` names until SIGTERM or Ctrl-C, and shuts down.
+///
+/// The warnings of the configuration and its settings, secrets redacted, are logged once.
+///
+/// # Errors
+///
+/// When the configuration or `AXON_ROLE` is invalid, logging cannot start, the database cannot be
+/// reached or migrated, or the server cannot start.
+pub async fn serve(vars: BTreeMap<String, String>) -> anyhow::Result<()> {
+    let loaded = load(&vars, BuildProfile::current())?;
+    let role = Role::from_vars(&vars)?;
+    init_tracing(&loaded.settings.log)?;
+    for warning in &loaded.warnings {
+        warn!(%warning, "configuration warning");
+    }
+    info!(
+        role = %role,
+        environment = %loaded.environment,
+        settings = %loaded.settings.redacted(),
+        "starting"
+    );
+
+    let mut signals = Signals::install()?;
+    let boot = async {
+        let pool = connect(&loaded.settings.database)
+            .await
+            .context("cannot connect to the database")?;
+        migrate(&pool)
+            .await
+            .context("cannot migrate the database")?;
+        start(
+            ServerConfig {
+                environment: loaded.environment,
+                settings: loaded.settings.clone(),
+                role,
+            },
+            pool,
+            Vec::new(),
+        )
+        .await
+    };
+    let running = tokio::select! {
+        started = boot => started?,
+        () = signals.recv() => {
+            info!("stopped while starting");
+            return Ok(());
+        }
+    };
+    signals.recv().await;
+    running.shutdown().await;
+    Ok(())
+}
+
+/// The signals that stop the server, installed before the boot so that none is lost during it.
+struct Signals {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    ctrl_c: tokio::signal::windows::CtrlC,
+}
+
+impl Signals {
+    #[cfg(unix)]
+    fn install() -> anyhow::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt()).context("cannot listen for SIGINT")?,
+            terminate: signal(SignalKind::terminate()).context("cannot listen for SIGTERM")?,
+        })
+    }
+
+    #[cfg(windows)]
+    fn install() -> anyhow::Result<Self> {
+        Ok(Self {
+            ctrl_c: tokio::signal::windows::ctrl_c().context("cannot listen for Ctrl-C")?,
+        })
+    }
+
+    /// Waits for SIGTERM or Ctrl-C.
+    #[cfg(unix)]
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+
+    /// Waits for Ctrl-C.
+    #[cfg(windows)]
+    async fn recv(&mut self) {
+        self.ctrl_c.recv().await;
+    }
+}

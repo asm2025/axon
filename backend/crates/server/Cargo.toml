@@ -8,17 +8,31 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# Without `testkit`: the server builds the router a release ships.
+axon-api.workspace = true
+axon-auth.workspace = true
 axon-config.workspace = true
 axon-core.workspace = true
 axon-data.workspace = true
+axon-http.workspace = true
+axum.workspace = true
+axum-server.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
 sqlx.workspace = true
+thiserror.workspace = true
 time.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "signal", "net"] }
 tokio-util.workspace = true
 tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter", "json", "ansi"] }
 
 [dev-dependencies]
-tracing-subscriber.workspace = true
+axon-auth = { workspace = true, features = ["testkit"] }
+axon-http = { workspace = true, features = ["testkit"] }
+rcgen.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 uuid.workspace = true
 
 [lints]

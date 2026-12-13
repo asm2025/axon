@@ -14,7 +14,7 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::support::{capture, last_outcome};
+use crate::support::{capture, is_set_soon, last_outcome, never_ending};
 
 const POLL: Duration = Duration::from_millis(50);
 const INTERVAL: Duration = Duration::from_millis(500);
@@ -220,48 +220,6 @@ async fn audit_retention_deletes_only_old_events(pool: PgPool) {
     assert_eq!(left, vec![ids[1].as_uuid()]);
 }
 
-/// Sets its flag when dropped: the future of a tick holds one, so the flag says that the tick was
-/// dropped, as an aborted task's future is.
-struct DropFlag(Arc<AtomicBool>);
-
-impl Drop for DropFlag {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-}
-
-/// A task whose tick never ends, and the flags that say it began and that its future was dropped.
-fn never_ending(name: &'static str) -> (TaskSpec, Arc<AtomicBool>, Arc<AtomicBool>) {
-    let started = Arc::new(AtomicBool::new(false));
-    let dropped = Arc::new(AtomicBool::new(false));
-    let (began, gone) = (Arc::clone(&started), Arc::clone(&dropped));
-    let task = TaskSpec {
-        name,
-        interval: INTERVAL,
-        run: Arc::new(move || {
-            let (began, gone) = (Arc::clone(&began), Arc::clone(&gone));
-            Box::pin(async move {
-                let _flag = DropFlag(gone);
-                began.store(true, Ordering::SeqCst);
-                std::future::pending::<()>().await;
-                Ok(TaskReport::default())
-            })
-        }),
-    };
-    (task, started, dropped)
-}
-
-/// Waits, for up to two seconds, until `flag` is set, and says whether it was.
-async fn is_set_soon(flag: &AtomicBool) -> bool {
-    timeout(Duration::from_secs(2), async {
-        while !flag.load(Ordering::SeqCst) {
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .is_ok()
-}
-
 /// A running worker whose only tick never ends, once that tick has begun.
 async fn stuck_worker(
     pool: PgPool,
@@ -270,7 +228,7 @@ async fn stuck_worker(
     CancellationToken,
     Arc<AtomicBool>,
 ) {
-    let (task, started, dropped) = never_ending("stuck");
+    let (task, started, dropped) = never_ending("stuck", INTERVAL);
     let worker = Worker::new(pool, vec![task], POLL);
     worker.register().await.unwrap();
     let stop = CancellationToken::new();
