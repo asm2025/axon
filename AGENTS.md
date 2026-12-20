@@ -7,7 +7,7 @@ axon is a self-hosted AI gateway and agent-CLI manager: one server speaks the Op
 - `backend/`: the Rust workspace, its SQLx offline cache, configuration, and the generated `openapi.json`.
 - `docs/`: the contracts, plans, design system and other documentation.
 - `assets/`: the logo SVGs copied from the design system.
-- `!ref/`: the extracted vault layout; its contents are git-ignored except `.gitkeep` files.
+- `!ref/`: the vault; the extracted `!ref/vault/<env>/` folders are git-ignored and created by unpacking the vault.
 - `!tmp/`: scratch space; git-ignored except `.gitkeep`.
 - `docker/`: the container and proxy layout.
 

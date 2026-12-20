@@ -25,9 +25,7 @@ docker/shared/nginx/certs/*
 docker/zitadel/machinekey/
 
 # Extracted vault, backups and scratch. A leading `!` is gitignore's negation operator, so the literal is escaped.
-\!ref/vault/**
-!\!ref/vault/*/
-!\!ref/vault/*/.gitkeep
+\!ref/vault/
 \!ref/backups/
 \!tmp/*
 !\!tmp/.gitkeep
