@@ -10,6 +10,8 @@ use axon_core::wire::{ErrorCode, Problem};
 use axon_http::header::CONTENT_TYPE;
 use axon_http::{BuildError, HttpError, RedactedUrl, Response, StatusCode, read_json, retry_after};
 
+use crate::store::StoreError;
+
 /// The media type of a problem document (RFC 9457), without parameters.
 const PROBLEM_JSON: &str = "application/problem+json";
 
@@ -68,30 +70,6 @@ pub struct OAuthError {
     pub code: String,
     /// The provider's own description, when it gave one.
     pub description: Option<String>,
-}
-
-/// The failure of a token store operation. Its message is fixed text; the cause is a source.
-#[derive(Debug)]
-pub struct StoreError(Box<dyn StdError + Send + Sync>);
-
-impl StoreError {
-    /// Wraps `error` as the cause.
-    #[must_use]
-    pub fn new(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
-        Self(error.into())
-    }
-}
-
-impl fmt::Display for StoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the token store failed")
-    }
-}
-
-impl StdError for StoreError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(self.0.as_ref())
-    }
 }
 
 /// Why a client call or a sign-in failed.

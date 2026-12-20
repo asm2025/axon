@@ -23,8 +23,10 @@
 
 mod client;
 mod error;
+mod store;
 mod url_rule;
 
 pub use client::AxonClient;
-pub use error::{ApiError, ClientError, ClientKind, OAuthError, StoreError};
+pub use error::{ApiError, ClientError, ClientKind, OAuthError};
+pub use store::{MemoryStore, StoredSession, StoreError, TokenStore};
 pub use url_rule::check_url;
