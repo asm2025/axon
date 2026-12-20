@@ -85,7 +85,7 @@ fn read_credential(headers: &HeaderMap, group: RouteGroup) -> Option<Credential>
     let from_authorization = headers.get(AUTHORIZATION).and_then(bearer);
     let value = match group {
         RouteGroup::Api => from_authorization,
-        RouteGroup::Gateway => from_authorization.or_else(|| headers.get(API_KEY)?.to_str().ok()),
+        RouteGroup::Gateway => from_authorization.or_else(|| text(headers.get(API_KEY)?)),
     }?;
     let value = value.trim();
     if value.is_empty() {
@@ -94,11 +94,17 @@ fn read_credential(headers: &HeaderMap, group: RouteGroup) -> Option<Credential>
     Some(Credential::new(SecretString::from(value.to_owned())))
 }
 
+/// A credential header's value as UTF-8 text; `None` for bytes that are not. Both credential
+/// headers read it the same way, so a token outside ASCII gets the same answer from either.
+fn text(value: &HeaderValue) -> Option<&str> {
+    std::str::from_utf8(value.as_bytes()).ok()
+}
+
 /// The token of an `Authorization: Bearer <token>` value; `None` for another scheme or an empty
 /// token, so that on `/v1` an empty `Bearer` falls through to `x-api-key` like any other header that
 /// is not a usable bearer.
 fn bearer(value: &HeaderValue) -> Option<&str> {
-    let value = std::str::from_utf8(value.as_bytes()).ok()?;
+    let value = text(value)?;
     let (scheme, token) = value.split_once(' ')?;
     let token = token.trim();
     (scheme.eq_ignore_ascii_case(BEARER) && !token.is_empty()).then_some(token)
@@ -196,6 +202,22 @@ mod tests {
         let value = HeaderValue::from_bytes(token.as_bytes()).unwrap();
 
         assert_eq!(bearer(&value), Some("axk_中中"));
+    }
+
+    #[test]
+    fn a_utf8_api_key_is_read_like_a_utf8_bearer() {
+        let mut key = HeaderMap::new();
+        key.insert(
+            API_KEY,
+            HeaderValue::from_bytes("axk_中中".as_bytes()).unwrap(),
+        );
+
+        assert!(present(&key, RouteGroup::Gateway));
+        assert!(!present(&key, RouteGroup::Api));
+
+        let mut binary = HeaderMap::new();
+        binary.insert(API_KEY, HeaderValue::from_bytes(b"\xff\xfe").unwrap());
+        assert!(!present(&binary, RouteGroup::Gateway));
     }
 
     #[test]
