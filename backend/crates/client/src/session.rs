@@ -1,0 +1,1909 @@
+//! The signed-in session: the stored credential, the single-flight refresh and the 401 retry.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axon_core::wire::{AuthMode, ErrorCode, OidcConfig};
+use axon_core::{Clock, SystemClock};
+use axon_http::{HttpError, Response, StatusCode};
+use secrecy::{ExposeSecret, SecretString};
+use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
+use tokio::sync::{Mutex, RwLock};
+use tracing::debug;
+
+use crate::client::{AxonClient, Call, decode};
+use crate::error::{ClientError, ClientKind, OAuthError};
+use crate::oidc::{OidcClient, TokenSet};
+use crate::store::{StoredSession, TokenStore};
+
+/// How close to its expiry an access token is refreshed before a request is sent.
+pub const REFRESH_SKEW: Duration = Duration::from_secs(30);
+
+/// The signed-in session over a token [`TokenStore`]: it attaches the stored credential to each
+/// request, refreshes it when it is about to expire or the server answers 401, and keeps the
+/// refresh single flight across tasks and across processes.
+pub struct Session<S: TokenStore> {
+    client: AxonClient,
+    store: S,
+    kind: ClientKind,
+    clock: Arc<dyn Clock>,
+    cached: Mutex<Option<StoredSession>>,
+    gate: Mutex<RefreshState>,
+    attempts: AtomicU64,
+    oidc: RwLock<Option<OidcClient>>,
+}
+
+/// What the in-process refresh gate remembers about the last grant.
+struct RefreshState {
+    last_failure: Option<Arc<ClientError>>,
+}
+
+/// Why a refresh runs: before a request whose token is not fresh, or after a 401.
+#[derive(Clone, Copy)]
+enum Cause {
+    Early,
+    Unauthorized,
+}
+
+/// How a refresh ended.
+enum RefreshResult {
+    /// This call ran the grant and saved what it returned.
+    Rotated,
+    /// Another task or process had already refreshed or signed in again.
+    Adopted,
+    /// The refresh was refused; the store and the cache are cleared.
+    Refused,
+    /// This call ran the grant and it failed.
+    Failed(ClientError),
+    /// A grant another call ran while this call waited failed; the error is shared.
+    SharedFailure(Arc<ClientError>),
+}
+
+impl RefreshResult {
+    const fn outcome(&self) -> &'static str {
+        match self {
+            Self::Rotated => "rotated",
+            Self::Adopted => "adopted",
+            Self::Refused => "refused",
+            Self::Failed(_) => "failed",
+            Self::SharedFailure(_) => "shared_failure",
+        }
+    }
+}
+
+impl<S: TokenStore> Session<S> {
+    /// Builds a session over `client` and `store`, reading the system clock.
+    #[must_use]
+    pub fn new(client: AxonClient, store: S, kind: ClientKind) -> Self {
+        Self {
+            client,
+            store,
+            kind,
+            clock: Arc::new(SystemClock),
+            cached: Mutex::new(None),
+            gate: Mutex::new(RefreshState { last_failure: None }),
+            attempts: AtomicU64::new(0),
+            oidc: RwLock::new(None),
+        }
+    }
+
+    /// Replaces the clock the session reads, for tests.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// The client the session sends through.
+    #[must_use]
+    pub fn client(&self) -> &AxonClient {
+        &self.client
+    }
+
+    /// The store the session keeps its credential in.
+    #[must_use]
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
+    /// Saves OIDC `tokens` and caches them. Their expiry is the current time plus
+    /// `tokens.expires_in`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Store`] when the store cannot save the session.
+    pub async fn sign_in_with_tokens(&self, tokens: TokenSet) -> Result<(), ClientError> {
+        let TokenSet {
+            issuer,
+            access_token,
+            expires_in,
+            refresh_token,
+        } = tokens;
+        let expires_at = self.deadline(expires_in);
+        let session = StoredSession::Oidc {
+            issuer: issuer.clone(),
+            access_token,
+            expires_at,
+            refresh_token,
+        };
+        self.store.save(&session).await?;
+        *self.cached.lock().await = Some(session);
+        // A cached OIDC client for another issuer must not drive this session's refresh.
+        let cached_for_other_issuer = {
+            let oidc = self.oidc.read().await;
+            oidc.as_ref().is_some_and(|client| {
+                without_trailing_slash(client.issuer()) != without_trailing_slash(&issuer)
+            })
+        };
+        if cached_for_other_issuer {
+            *self.oidc.write().await = None;
+        }
+        Ok(())
+    }
+
+    /// Saves a local API `key` and caches it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Store`] when the store cannot save the session.
+    pub async fn sign_in_with_api_key(&self, key: SecretString) -> Result<(), ClientError> {
+        let session = StoredSession::ApiKey { key };
+        self.store.save(&session).await?;
+        *self.cached.lock().await = Some(session);
+        Ok(())
+    }
+
+    /// Clears the stored session and the cached one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Store`] when the store cannot be cleared.
+    pub async fn sign_out(&self) -> Result<(), ClientError> {
+        self.store.clear().await?;
+        *self.cached.lock().await = None;
+        Ok(())
+    }
+
+    /// Whether a session is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Store`] when the store cannot be read.
+    pub async fn is_signed_in(&self) -> Result<bool, ClientError> {
+        Ok(self.current_session().await?.is_some())
+    }
+
+    /// Sends `call` with the session's credential, refreshing when needed, and decodes the JSON
+    /// body.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of loading the session, of refreshing it, of sending the request and of
+    /// decoding its body.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the typed API methods that call it arrive in a later task"
+        )
+    )]
+    pub(crate) async fn call<T: DeserializeOwned>(&self, call: Call) -> Result<T, ClientError> {
+        let response = self.send_with_refresh(&call).await?;
+        decode(response).await
+    }
+
+    /// Sends `call` with the session's credential and drops the empty answer of a 204.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of loading the session, of refreshing it and of sending the request.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the typed API methods that call it arrive in a later task"
+        )
+    )]
+    pub(crate) async fn call_empty(&self, call: Call) -> Result<(), ClientError> {
+        self.send_with_refresh(&call).await?;
+        Ok(())
+    }
+
+    /// The cached session, loaded from the store on first use.
+    async fn current_session(&self) -> Result<Option<StoredSession>, ClientError> {
+        let mut cached = self.cached.lock().await;
+        if cached.is_none() {
+            *cached = self.store.load().await?;
+        }
+        Ok(cached.clone())
+    }
+
+    /// The expiry time for an access token issued now with `expires_in`.
+    fn deadline(&self, expires_in: Option<Duration>) -> Option<OffsetDateTime> {
+        let expires_in = expires_in?;
+        let seconds = i64::try_from(expires_in.as_secs()).unwrap_or(i64::MAX);
+        self.clock
+            .now()
+            .checked_add(time::Duration::seconds(seconds))
+    }
+
+    /// Sends `call`, refreshing early when the stored token is not fresh.
+    async fn send_with_refresh(&self, call: &Call) -> Result<Response, ClientError> {
+        let mut session = self
+            .current_session()
+            .await?
+            .ok_or(ClientError::NotSignedIn)?;
+
+        if self.needs_early_refresh(&session) {
+            match self.refresh(&session, Cause::Early).await {
+                RefreshResult::Rotated | RefreshResult::Adopted => {
+                    session = self
+                        .current_session()
+                        .await?
+                        .ok_or(ClientError::NotSignedIn)?;
+                }
+                RefreshResult::Refused => return Err(ClientError::NotSignedIn),
+                // An early refresh whose token has not yet expired sends the request with the
+                // token it has; once it has expired, the failure is returned.
+                RefreshResult::Failed(error) => {
+                    if self.has_expired(&session) {
+                        return Err(error);
+                    }
+                }
+                RefreshResult::SharedFailure(error) => {
+                    if self.has_expired(&session) {
+                        return Err(ClientError::RefreshFailed(error));
+                    }
+                }
+            }
+        }
+
+        match self.send_with_session(call, &session).await {
+            Ok(response) => Ok(response),
+            Err(error) => self.retry_after_unauthorized(call, &session, error).await,
+        }
+    }
+
+    /// Sends `call` with `session`'s credential. A local key refused by a server now in `oidc`
+    /// mode clears the session and reports [`ClientError::NotSignedIn`].
+    async fn send_with_session(
+        &self,
+        call: &Call,
+        session: &StoredSession,
+    ) -> Result<Response, ClientError> {
+        match session {
+            StoredSession::ApiKey { key } => match self.client.send(call, Some(key)).await {
+                Err(error) if is_gateway_token_not_allowed(&error) => {
+                    let config = self.client.auth_config().await?;
+                    if matches!(config.mode, AuthMode::Oidc) {
+                        self.clear_session().await?;
+                        Err(ClientError::NotSignedIn)
+                    } else {
+                        Err(error)
+                    }
+                }
+                other => other,
+            },
+            StoredSession::Oidc { access_token, .. } => {
+                self.client.send(call, Some(access_token)).await
+            }
+        }
+    }
+
+    /// After a 401 from an OIDC session, refreshes once and retries the request with the new
+    /// credential. Every other error is returned as it is.
+    async fn retry_after_unauthorized(
+        &self,
+        call: &Call,
+        session: &StoredSession,
+        error: ClientError,
+    ) -> Result<Response, ClientError> {
+        if !matches!(session, StoredSession::Oidc { .. }) || !is_unauthorized(&error) {
+            return Err(error);
+        }
+        match self.refresh(session, Cause::Unauthorized).await {
+            RefreshResult::Rotated | RefreshResult::Adopted => {
+                let current = self
+                    .current_session()
+                    .await?
+                    .ok_or(ClientError::NotSignedIn)?;
+                self.send_with_session(call, &current).await
+            }
+            RefreshResult::Refused => Err(error),
+            RefreshResult::Failed(failure) => Err(failure),
+            RefreshResult::SharedFailure(failure) => Err(ClientError::RefreshFailed(failure)),
+        }
+    }
+
+    async fn clear_session(&self) -> Result<(), ClientError> {
+        self.store.clear().await?;
+        *self.cached.lock().await = None;
+        Ok(())
+    }
+
+    /// Whether `session` should refresh before a request: it is OIDC with a refresh token and its
+    /// access token is not fresh.
+    fn needs_early_refresh(&self, session: &StoredSession) -> bool {
+        matches!(
+            session,
+            StoredSession::Oidc {
+                refresh_token: Some(_),
+                ..
+            }
+        ) && !self.is_fresh(session)
+    }
+
+    /// Whether `session` can be used without refreshing: a local key, or an access token with no
+    /// expiry or with more than [`REFRESH_SKEW`] left.
+    fn is_fresh(&self, session: &StoredSession) -> bool {
+        match session {
+            StoredSession::ApiKey { .. } => true,
+            StoredSession::Oidc { expires_at, .. } => expires_at.is_none_or(|expires_at| {
+                self.clock
+                    .now()
+                    .checked_add(skew())
+                    .is_some_and(|deadline| expires_at > deadline)
+            }),
+        }
+    }
+
+    /// Whether `session`'s access token has reached or passed its expiry.
+    fn has_expired(&self, session: &StoredSession) -> bool {
+        match session {
+            StoredSession::ApiKey { .. } => false,
+            StoredSession::Oidc { expires_at, .. } => {
+                expires_at.is_some_and(|expires_at| self.clock.now() >= expires_at)
+            }
+        }
+    }
+
+    /// Runs the refresh algorithm and logs its outcome once.
+    async fn refresh(&self, stale: &StoredSession, cause: Cause) -> RefreshResult {
+        let started = self.attempts.load(Ordering::SeqCst);
+        let mut gate = self.gate.lock().await;
+        let result = self.refresh_locked(&mut gate, started, stale, cause).await;
+        debug!(outcome = result.outcome(), "token refresh");
+        result
+    }
+
+    /// The refresh algorithm of the plan (Decisions, "Refresh algorithm"). The gate is held
+    /// throughout, and the store lock from the reload through the save.
+    async fn refresh_locked(
+        &self,
+        gate: &mut RefreshState,
+        started: u64,
+        stale: &StoredSession,
+        cause: Cause,
+    ) -> RefreshResult {
+        // Step 2: another task may already have refreshed or signed in again.
+        let cached = self.cached.lock().await.clone();
+        let Some(cached) = cached else {
+            // A refresh that ran while this call waited was refused and cleared the cache.
+            return RefreshResult::Refused;
+        };
+        if !same_session(&cached, stale) && self.is_fresh(&cached) {
+            return RefreshResult::Adopted;
+        }
+
+        // Step 3: a grant that ran while this call waited failed; share its error.
+        if self.attempts.load(Ordering::SeqCst) != started
+            && let Some(failure) = gate.last_failure.clone()
+        {
+            return RefreshResult::SharedFailure(failure);
+        }
+
+        // Step 4: under the store lock, reload to see what another process saved.
+        let _store_guard = match self.store.lock().await {
+            Ok(guard) => guard,
+            Err(error) => return RefreshResult::Failed(error.into()),
+        };
+        let stored = match self.store.load().await {
+            Ok(stored) => stored,
+            Err(error) => return RefreshResult::Failed(error.into()),
+        };
+        let Some(stored) = stored else {
+            return self.refuse().await;
+        };
+        if !same_session(&stored, stale) && self.is_fresh(&stored) {
+            *self.cached.lock().await = Some(stored);
+            return RefreshResult::Adopted;
+        }
+        let StoredSession::Oidc {
+            issuer,
+            refresh_token: Some(refresh_token),
+            ..
+        } = &stored
+        else {
+            return self.refuse().await;
+        };
+
+        // Steps 5 and 6: resolve the OIDC client and bind the refresh token to its issuer.
+        let oidc = match self.resolve_oidc(cause).await {
+            Ok(oidc) => oidc,
+            Err(result) => return result,
+        };
+        if without_trailing_slash(oidc.issuer()) != without_trailing_slash(issuer) {
+            return self.refuse().await;
+        }
+
+        // Step 7: the grant. The counter moves once the grant ends, so every call that waited
+        // while it ran sees it move and shares the outcome.
+        let result = oidc.refresh(refresh_token).await;
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        match result {
+            Ok(tokens) => {
+                let new_session = StoredSession::Oidc {
+                    issuer: tokens.issuer,
+                    access_token: tokens.access_token,
+                    expires_at: self.deadline(tokens.expires_in),
+                    refresh_token: tokens.refresh_token.or_else(|| Some(refresh_token.clone())),
+                };
+                if let Err(error) = self.store.save(&new_session).await {
+                    let error = ClientError::from(error);
+                    record_failure(gate, &error);
+                    return RefreshResult::Failed(error);
+                }
+                *self.cached.lock().await = Some(new_session);
+                gate.last_failure = None;
+                RefreshResult::Rotated
+            }
+            Err(error) if is_refusal(&error) => {
+                gate.last_failure = None;
+                self.refuse().await
+            }
+            Err(error) => {
+                record_failure(gate, &error);
+                RefreshResult::Failed(error)
+            }
+        }
+    }
+
+    /// The OIDC client for the refresh. After a 401 it re-reads the auth config, applies the
+    /// mode-switch rule and replaces the cached client when the issuer or client id changed. An
+    /// early refresh uses the cached client and discovers one from the auth config when none is
+    /// cached.
+    async fn resolve_oidc(&self, cause: Cause) -> Result<OidcClient, RefreshResult> {
+        match cause {
+            Cause::Early => {
+                if let Some(client) = self.oidc.read().await.clone() {
+                    return Ok(client);
+                }
+                let config = match self.client.auth_config().await {
+                    Ok(config) => config,
+                    Err(error) => return Err(RefreshResult::Failed(error)),
+                };
+                self.store_oidc_client(&config).await
+            }
+            Cause::Unauthorized => {
+                let config = match self.client.auth_config().await {
+                    Ok(config) => config,
+                    Err(error) => return Err(RefreshResult::Failed(error)),
+                };
+                if !matches!(config.mode, AuthMode::Oidc) {
+                    return Err(self.refuse().await);
+                }
+                let cached = self.oidc.read().await.clone();
+                let still_configured = cached.as_ref().is_some_and(|client| {
+                    config.oidc.as_ref().is_some_and(|oidc| {
+                        without_trailing_slash(&oidc.issuer) == client.issuer()
+                            && configured_client_id(oidc, self.kind) == Some(client.client_id())
+                    })
+                });
+                if let Some(client) = cached
+                    && still_configured
+                {
+                    return Ok(client);
+                }
+                self.store_oidc_client(&config).await
+            }
+        }
+    }
+
+    /// Discovers the OIDC client of `config` and replaces the cached one.
+    async fn store_oidc_client(
+        &self,
+        config: &axon_core::wire::AuthConfig,
+    ) -> Result<OidcClient, RefreshResult> {
+        match OidcClient::from_config(self.client.http(), config, self.kind).await {
+            Ok(client) => {
+                *self.oidc.write().await = Some(client.clone());
+                Ok(client)
+            }
+            Err(error) => Err(RefreshResult::Failed(error)),
+        }
+    }
+
+    /// A refused refresh: clears the store and the cached session.
+    async fn refuse(&self) -> RefreshResult {
+        match self.store.clear().await {
+            Ok(()) => {
+                *self.cached.lock().await = None;
+                RefreshResult::Refused
+            }
+            Err(error) => RefreshResult::Failed(error.into()),
+        }
+    }
+}
+
+/// The refresh skew as a `time::Duration`.
+fn skew() -> time::Duration {
+    let seconds = i64::try_from(REFRESH_SKEW.as_secs()).unwrap_or(i64::MAX);
+    time::Duration::seconds(seconds)
+}
+
+/// Whether two stored sessions hold the same session. A refresh that returns the same access token
+/// but rotates the refresh token, or moves its expiry, still makes a new session.
+fn same_session(a: &StoredSession, b: &StoredSession) -> bool {
+    match (a, b) {
+        (StoredSession::ApiKey { key: a }, StoredSession::ApiKey { key: b }) => {
+            a.expose_secret() == b.expose_secret()
+        }
+        (
+            StoredSession::Oidc {
+                issuer: a_issuer,
+                access_token: a_access,
+                expires_at: a_expires,
+                refresh_token: a_refresh,
+            },
+            StoredSession::Oidc {
+                issuer: b_issuer,
+                access_token: b_access,
+                expires_at: b_expires,
+                refresh_token: b_refresh,
+            },
+        ) => {
+            a_issuer == b_issuer
+                && a_access.expose_secret() == b_access.expose_secret()
+                && a_expires == b_expires
+                && same_option_secret(a_refresh.as_ref(), b_refresh.as_ref())
+        }
+        _ => false,
+    }
+}
+
+/// Whether two optional secrets are both absent or both hold the same text.
+fn same_option_secret(a: Option<&SecretString>, b: Option<&SecretString>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.expose_secret() == b.expose_secret(),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether `error` is the API's own 401, a problem document; a proxy's HTML 401 is not.
+fn is_unauthorized(error: &ClientError) -> bool {
+    matches!(error, ClientError::Api(api) if api.status == StatusCode::UNAUTHORIZED)
+}
+
+/// Whether `error` is the server's refusal of a local key under a server in `oidc` mode.
+fn is_gateway_token_not_allowed(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Api(api)
+            if api.status == StatusCode::FORBIDDEN
+                && api.problem.code == ErrorCode::GatewayTokenNotAllowed
+    )
+}
+
+/// Whether an OAuth error ends the refresh token for good.
+fn is_refusal(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::OAuth(OAuthError { code, .. })
+            if matches!(
+                code.as_str(),
+                "invalid_grant" | "invalid_client" | "unauthorized_client"
+            )
+    )
+}
+
+/// The client id `oidc` configures for `kind`.
+fn configured_client_id(oidc: &OidcConfig, kind: ClientKind) -> Option<&str> {
+    match kind {
+        ClientKind::Cli => oidc.cli_client_id.as_deref(),
+        ClientKind::App => oidc.app_client_id.as_deref(),
+    }
+}
+
+/// `issuer` without one trailing `/`, the form issuers are compared in.
+fn without_trailing_slash(issuer: &str) -> &str {
+    issuer.strip_suffix('/').unwrap_or(issuer)
+}
+
+/// Records `error` as the last grant's failure for the calls that waited for it.
+fn record_failure(gate: &mut RefreshState, error: &ClientError) {
+    gate.last_failure = duplicate_error(error).map(Arc::new);
+}
+
+/// A copy of `error` that the calls which waited on a failed grant can share. Transport errors
+/// own a `reqwest::Error`, and store errors a boxed cause, that cannot be copied; a grant that
+/// fails that way is not shared, and the waiting calls try again.
+fn duplicate_error(error: &ClientError) -> Option<ClientError> {
+    Some(match error {
+        ClientError::Api(api) => ClientError::Api(api.clone()),
+        ClientError::UnexpectedStatus { status } => {
+            ClientError::UnexpectedStatus { status: *status }
+        }
+        ClientError::OAuth(oauth) => ClientError::OAuth(oauth.clone()),
+        ClientError::InsecureUrl { url } => ClientError::InsecureUrl { url: url.clone() },
+        ClientError::NotSignedIn => ClientError::NotSignedIn,
+        ClientError::UnsupportedAuthMode => ClientError::UnsupportedAuthMode,
+        ClientError::ClientNotConfigured { kind } => {
+            ClientError::ClientNotConfigured { kind: *kind }
+        }
+        ClientError::IssuerMismatch => ClientError::IssuerMismatch,
+        ClientError::MissingEndpoint { name } => ClientError::MissingEndpoint { name },
+        ClientError::DeviceDenied => ClientError::DeviceDenied,
+        ClientError::DeviceExpired => ClientError::DeviceExpired,
+        ClientError::StateMismatch => ClientError::StateMismatch,
+        ClientError::Random => ClientError::Random,
+        ClientError::Encode => ClientError::Encode,
+        ClientError::RefreshFailed(inner) => ClientError::RefreshFailed(Arc::clone(inner)),
+        ClientError::Http(HttpError::Status {
+            url,
+            status,
+            retry_after,
+        }) => ClientError::Http(HttpError::Status {
+            url: url.clone(),
+            status: *status,
+            retry_after: *retry_after,
+        }),
+        ClientError::Http(HttpError::Decode { url, line, column }) => {
+            ClientError::Http(HttpError::Decode {
+                url: url.clone(),
+                line: *line,
+                column: *column,
+            })
+        }
+        ClientError::Http(HttpError::RetryNotAllowed { method }) => {
+            ClientError::Http(HttpError::RetryNotAllowed {
+                method: method.clone(),
+            })
+        }
+        ClientError::Http(_) | ClientError::Build(_) | ClientError::Store(_) => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use axon_api::testkit::TestIssuer;
+    use axon_core::ManualClock;
+    use axon_core::wire::{ErrorCode, Me};
+    use axon_http::Url;
+    use axon_http::testkit::{bridge_log_records, capture_logs_at, test_options};
+    use axon_http::{HttpError, StatusCode};
+    use secrecy::{ExposeSecret, SecretString};
+    use serde_json::{Value, json};
+    use time::OffsetDateTime;
+    use tracing::Level;
+    use url::form_urlencoded;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    use super::{REFRESH_SKEW, Session};
+    use crate::client::{AxonClient, Call};
+    use crate::error::{ClientError, ClientKind};
+    use crate::oidc::TokenSet;
+    use crate::oidc::test_support;
+    use crate::store::{MemoryStore, StoredSession, TokenStore};
+
+    const START_UNIX: i64 = 1_765_000_000;
+    const USER_ID: &str = "0190e8a0-0000-7000-8000-000000000001";
+
+    fn start_time() -> OffsetDateTime {
+        OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(START_UNIX)
+    }
+
+    fn me_body() -> Value {
+        json!({
+            "user": {
+                "id": USER_ID,
+                "display_name": "alice",
+                "email": null,
+                "email_verified": false,
+                "role": "member",
+                "status": "active",
+                "last_seen_at": null,
+                "created_at": "2026-01-01T00:00:00Z",
+            },
+            "teams": [],
+            "account_url": null,
+        })
+    }
+
+    fn client_for(base: &str) -> AxonClient {
+        AxonClient::new(Url::parse(base).unwrap(), &test_options()).unwrap()
+    }
+
+    fn session_for(
+        api: &MockServer,
+        store: MemoryStore,
+        clock: &ManualClock,
+    ) -> Session<MemoryStore> {
+        Session::new(client_for(&api.uri()), store, ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()))
+    }
+
+    fn tokens(
+        issuer: &str,
+        access: &str,
+        refresh: Option<&str>,
+        expires_in: Option<Duration>,
+    ) -> TokenSet {
+        TokenSet {
+            issuer: issuer.to_owned(),
+            access_token: SecretString::from(access),
+            expires_in,
+            refresh_token: refresh.map(SecretString::from),
+        }
+    }
+
+    fn problem_response(status: u16, title: &str, code: &str) -> ResponseTemplate {
+        let body = json!({
+            "type": format!("urn:axon:problem:{code}"),
+            "title": title,
+            "status": status,
+            "code": code,
+        });
+        ResponseTemplate::new(status).set_body_raw(body.to_string(), "application/problem+json")
+    }
+
+    fn unauthorized() -> ResponseTemplate {
+        problem_response(401, "Authentication required", "unauthenticated")
+    }
+
+    fn me_ok() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(me_body())
+    }
+
+    fn oidc_config_response(issuer: &str) -> ResponseTemplate {
+        let body = json!({
+            "mode": "oidc",
+            "web_url": "https://web.example",
+            "oidc": {
+                "issuer": issuer,
+                "audiences": ["axon-test"],
+                "scopes": ["openid", "profile", "email", "offline_access"],
+                "web_client_id": "axon-test-web",
+                "app_client_id": "axon-test-app",
+                "cli_client_id": "axon-test-cli",
+            },
+        });
+        ResponseTemplate::new(200).set_body_json(body)
+    }
+
+    async fn mount_oidc_config(api: &MockServer, issuer: &str) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/auth/config"))
+            .respond_with(oidc_config_response(issuer))
+            .mount(api)
+            .await;
+    }
+
+    async fn mount_api_key_config(api: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/auth/config"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"mode": "api_key"})))
+            .mount(api)
+            .await;
+    }
+
+    async fn mount_me_for(api: &MockServer, token: &str) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .and(header("authorization", format!("Bearer {token}")))
+            .respond_with(me_ok())
+            .mount(api)
+            .await;
+    }
+
+    async fn mount_me_any_ok(api: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(me_ok())
+            .mount(api)
+            .await;
+    }
+
+    async fn mount_me_unauthorized(api: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(unauthorized())
+            .mount(api)
+            .await;
+    }
+
+    async fn mount_me_unauthorized_for(api: &MockServer, token: &str) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .and(header("authorization", format!("Bearer {token}")))
+            .respond_with(unauthorized())
+            .mount(api)
+            .await;
+    }
+
+    async fn requests(
+        server: &MockServer,
+        request_method: wiremock::http::Method,
+        request_path: &str,
+    ) -> Vec<Request> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| {
+                request.method == request_method && request.url.path() == request_path
+            })
+            .collect()
+    }
+
+    async fn auth_config_reads(api: &MockServer) -> usize {
+        requests(api, wiremock::http::Method::GET, "/api/v1/auth/config")
+            .await
+            .len()
+    }
+
+    async fn me_requests(api: &MockServer) -> Vec<Request> {
+        requests(api, wiremock::http::Method::GET, "/api/v1/me").await
+    }
+
+    async fn token_requests(idp: &MockServer) -> Vec<Request> {
+        requests(idp, wiremock::http::Method::POST, "/token").await
+    }
+
+    fn bearer(request: &Request) -> Option<&str> {
+        request
+            .headers
+            .get("authorization")?
+            .to_str()
+            .ok()?
+            .strip_prefix("Bearer ")
+    }
+
+    fn form(request: &Request) -> BTreeMap<String, String> {
+        form_urlencoded::parse(&request.body).into_owned().collect()
+    }
+
+    struct StoredOidc {
+        issuer: String,
+        access_token: String,
+        expires_at: Option<OffsetDateTime>,
+        refresh_token: Option<String>,
+    }
+
+    async fn stored_oidc(store: &MemoryStore) -> StoredOidc {
+        let Some(StoredSession::Oidc {
+            issuer,
+            access_token,
+            expires_at,
+            refresh_token,
+        }) = store.load().await.unwrap()
+        else {
+            panic!("no OIDC session stored");
+        };
+        StoredOidc {
+            issuer,
+            access_token: access_token.expose_secret().to_owned(),
+            expires_at,
+            refresh_token: refresh_token
+                .as_ref()
+                .map(|token| token.expose_secret().to_owned()),
+        }
+    }
+
+    async fn device_tokens(issuer: &TestIssuer) -> TokenSet {
+        let client = test_support::client_for(&issuer.issuer())
+            .await
+            .with_sleep(test_support::no_sleep());
+        client
+            .device(|code| {
+                assert!(issuer.approve_device(&code.user_code, "alice"));
+            })
+            .await
+            .unwrap()
+    }
+
+    /// A live refresh token of `issuer`, with `access` as the access token, so that a refresh
+    /// returns an access token visibly different from it.
+    async fn live_tokens(issuer: &TestIssuer, access: &str) -> TokenSet {
+        let mut granted = device_tokens(issuer).await;
+        granted.access_token = SecretString::from(access);
+        granted
+    }
+
+    #[test]
+    fn session_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Session<MemoryStore>>();
+    }
+
+    #[tokio::test]
+    async fn not_signed_in() {
+        let api = MockServer::start().await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, MemoryStore::default(), &clock);
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ClientError::NotSignedIn), "{error:?}");
+        assert!(api.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_fresh_token_is_reused() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_me_for(&api, "access-1").await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, MemoryStore::default(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &issuer.issuer(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+
+        assert_eq!(issuer.refresh_tokens_accepted(), Vec::<String>::new());
+        assert_eq!(auth_config_reads(&api).await, 0);
+        let me = me_requests(&api).await;
+        assert_eq!(me.len(), 2);
+        assert!(me.iter().all(|request| bearer(request) == Some("access-1")));
+    }
+
+    #[tokio::test]
+    async fn an_expiring_token_refreshes_first() {
+        assert_eq!(REFRESH_SKEW, Duration::from_secs(30));
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let original = live_tokens(&issuer, "old-access").await;
+        let old_access = original.access_token.expose_secret().to_owned();
+        let old_refresh = original
+            .refresh_token
+            .as_ref()
+            .expect("a refresh token")
+            .expose_secret()
+            .to_owned();
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session.sign_in_with_tokens(original).await.unwrap();
+
+        // At expires_at - 10 s the token is inside the refresh skew.
+        clock.set(start_time() + time::Duration::seconds(290));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+
+        let me = me_requests(&api).await;
+        assert_eq!(me.len(), 1);
+        let carried = bearer(&me[0]).expect("a bearer").to_owned();
+        assert_ne!(carried, old_access);
+        let stored = stored_oidc(&store).await;
+        assert_eq!(stored.access_token, carried);
+        let new_refresh = stored.refresh_token.expect("a rotated refresh token");
+        assert_ne!(new_refresh, old_refresh);
+        assert_eq!(issuer.refresh_tokens_accepted(), [old_refresh]);
+        assert_eq!(
+            stored.expires_at,
+            Some(start_time() + time::Duration::seconds(290 + 300))
+        );
+    }
+
+    #[tokio::test]
+    async fn no_early_refresh_without_a_refresh_token() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_me_for(&api, "access-1").await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &issuer.issuer(),
+                "access-1",
+                None,
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        clock.set(start_time() + time::Duration::seconds(290));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+
+        assert_eq!(issuer.refresh_tokens_accepted(), Vec::<String>::new());
+        assert_eq!(auth_config_reads(&api).await, 0);
+        let stored = stored_oidc(&store).await;
+        assert_eq!(stored.access_token, "access-1");
+        assert!(stored.refresh_token.is_none());
+        assert_eq!(
+            stored.expires_at,
+            Some(start_time() + time::Duration::seconds(300))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_early_refresh_uses_the_current_token() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&idp)
+            .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_for(&api, "access-current").await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-current",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        // 20 s before expiry, the failed refresh falls back to the current token.
+        clock.set(start_time() + time::Duration::seconds(280));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        assert_eq!(me_requests(&api).await.len(), 1);
+        let kept = stored_oidc(&store).await;
+        assert_eq!(kept.access_token, "access-current");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+        assert_eq!(
+            kept.expires_at,
+            Some(start_time() + time::Duration::seconds(300))
+        );
+
+        // Once the token has passed its expiry, the same failure is returned.
+        clock.set(start_time() + time::Duration::seconds(301));
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ClientError::UnexpectedStatus { status }
+                    if status == StatusCode::SERVICE_UNAVAILABLE
+            ),
+            "{error:?}"
+        );
+        assert_eq!(me_requests(&api).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_early_refresh_is_not_signed_in() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        test_support::mount_token_response(&idp, 400, json!({"error": "invalid_grant"})).await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("unknown-rt"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        clock.set(start_time() + time::Duration::seconds(290));
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ClientError::NotSignedIn), "{error:?}");
+        assert!(me_requests(&api).await.is_empty());
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_401_refreshes_once_then_retries() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        let original = live_tokens(&issuer, "old-access").await;
+        let old_access = original.access_token.expose_secret().to_owned();
+        let old_refresh = original
+            .refresh_token
+            .as_ref()
+            .expect("a refresh token")
+            .expose_secret()
+            .to_owned();
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .and(header("authorization", format!("Bearer {old_access}")))
+            .respond_with(unauthorized())
+            .mount(&api)
+            .await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session.sign_in_with_tokens(original).await.unwrap();
+
+        let me = session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+
+        assert_eq!(me.user.id.to_string(), USER_ID);
+        let requests = me_requests(&api).await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(bearer(&requests[0]), Some(old_access.as_str()));
+        let stored = stored_oidc(&store).await;
+        assert_eq!(stored.issuer, issuer.issuer());
+        assert_ne!(stored.access_token, old_access);
+        assert_eq!(bearer(&requests[1]), Some(stored.access_token.as_str()));
+        assert_ne!(stored.refresh_token.as_deref(), Some(old_refresh.as_str()));
+        assert_eq!(issuer.refresh_tokens_accepted(), [old_refresh]);
+    }
+
+    #[tokio::test]
+    async fn a_second_401_is_reported() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_unauthorized(&api).await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, MemoryStore::default(), &clock);
+        session
+            .sign_in_with_tokens(device_tokens(&issuer).await)
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), Some(ErrorCode::Unauthenticated));
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 1);
+        assert_eq!(me_requests(&api).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_refused_refresh_clears_the_store() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_unauthorized(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &issuer.issuer(),
+                "access-1",
+                Some("rt-unknown"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), Some(ErrorCode::Unauthenticated));
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_refresh_keeps_the_session() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&idp)
+            .await;
+        test_support::mount_token_response(
+            &idp,
+            200,
+            test_support::tokens_body("access-2", "rt-2"),
+        )
+        .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_unauthorized_for(&api, "access-1").await;
+        mount_me_for(&api, "access-2").await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ClientError::UnexpectedStatus { status }
+                    if status == StatusCode::SERVICE_UNAVAILABLE
+            ),
+            "{error:?}"
+        );
+        let kept = stored_oidc(&store).await;
+        assert_eq!(kept.access_token, "access-1");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+
+        let refreshed = stored_oidc(&store).await;
+        assert_eq!(refreshed.issuer, idp.uri());
+        assert_eq!(refreshed.access_token, "access-2");
+        assert_eq!(refreshed.refresh_token.as_deref(), Some("rt-2"));
+        let forms: Vec<_> = token_requests(&idp).await.iter().map(form).collect();
+        assert_eq!(forms.len(), 2);
+        for form in &forms {
+            assert_eq!(form.get("refresh_token").map(String::as_str), Some("rt-1"));
+            assert_eq!(
+                form.get("grant_type").map(String::as_str),
+                Some("refresh_token")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_idp_keeps_the_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let idp = MockServer::start().await;
+        let base = idp.uri();
+        let document = json!({
+            "issuer": &base,
+            "token_endpoint": format!("http://127.0.0.1:{port}/token"),
+        });
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(document))
+            .mount(&idp)
+            .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &base).await;
+        mount_me_unauthorized(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        // A closed loopback port refuses the connection only after about 2 s on Windows, so the
+        // connect timeout is raised above the test options' 2 s to see the refused connection.
+        let mut options = test_options();
+        options.connect_timeout = Duration::from_secs(10);
+        let session = Session::new(
+            AxonClient::new(Url::parse(&api.uri()).unwrap(), &options).unwrap(),
+            store.clone(),
+            ClientKind::Cli,
+        )
+        .with_clock(Arc::new(clock));
+        session
+            .sign_in_with_tokens(tokens(
+                &base,
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Http(HttpError::Connect { .. })),
+            "{error:?}"
+        );
+        let kept = stored_oidc(&store).await;
+        assert_eq!(kept.access_token, "access-1");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+        assert_eq!(
+            kept.expires_at,
+            Some(start_time() + time::Duration::seconds(300))
+        );
+    }
+
+    #[tokio::test]
+    async fn refusal_codes_clear_the_store() {
+        for code in ["invalid_grant", "invalid_client", "unauthorized_client"] {
+            let idp = MockServer::start().await;
+            test_support::mount_discovery(&idp).await;
+            test_support::mount_token_response(&idp, 400, json!({"error": code})).await;
+            let api = MockServer::start().await;
+            mount_oidc_config(&api, &idp.uri()).await;
+            mount_me_unauthorized(&api).await;
+            let clock = ManualClock::new(start_time());
+            let store = MemoryStore::default();
+            let session = session_for(&api, store.clone(), &clock);
+            session
+                .sign_in_with_tokens(tokens(
+                    &idp.uri(),
+                    "access-1",
+                    Some("rt-1"),
+                    Some(Duration::from_secs(300)),
+                ))
+                .await
+                .unwrap();
+
+            let error = session
+                .call::<Me>(Call::get("api/v1/me"))
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+                "{code}: {error:?}"
+            );
+            assert_eq!(error.code(), Some(ErrorCode::Unauthenticated), "{code}");
+            assert!(store.load().await.unwrap().is_none(), "{code}");
+        }
+
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        test_support::mount_token_response(&idp, 400, json!({"error": "invalid_scope"})).await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_unauthorized(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        let ClientError::OAuth(oauth) = &error else {
+            panic!("expected an OAuth error, got {error:?}");
+        };
+        assert_eq!(oauth.code, "invalid_scope");
+        assert!(store.load().await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_refresh_token_never_leaves_its_issuer() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let signed_in = device_tokens(&issuer).await;
+        let issuer_uri = issuer.issuer();
+
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        test_support::mount_token_response(
+            &idp,
+            200,
+            test_support::tokens_body("access-other", "rt-other"),
+        )
+        .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_unauthorized(&api).await;
+
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(signed_in.clone())
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert!(store.load().await.unwrap().is_none());
+        assert!(token_requests(&idp).await.is_empty());
+        assert_eq!(issuer.refresh_tokens_accepted(), Vec::<String>::new());
+
+        // A new process with nothing cached names the same new issuer and must refuse the same way.
+        let store = MemoryStore::default();
+        let saved = StoredSession::Oidc {
+            issuer: issuer_uri,
+            access_token: signed_in.access_token.clone(),
+            expires_at: Some(start_time() + time::Duration::seconds(300)),
+            refresh_token: signed_in.refresh_token.clone(),
+        };
+        store.save(&saved).await.unwrap();
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, store.clone(), &clock);
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert!(store.load().await.unwrap().is_none());
+        assert!(token_requests(&idp).await.is_empty());
+        assert_eq!(issuer.refresh_tokens_accepted(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn concurrent_calls_share_one_refresh() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = Arc::new(session_for(&api, store.clone(), &clock));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(301));
+
+        let mut handles = Vec::new();
+        for _ in 0..10 {
+            let session = Arc::clone(&session);
+            handles.push(tokio::spawn(async move {
+                session.call::<Me>(Call::get("api/v1/me")).await
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap().unwrap();
+        }
+
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 1);
+        let requests = me_requests(&api).await;
+        assert_eq!(requests.len(), 10);
+        let carried: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| bearer(request))
+            .collect();
+        assert_eq!(carried.len(), 10);
+        let refreshed = carried[0];
+        assert!(carried.iter().all(|token| *token == refreshed));
+        assert_eq!(stored_oidc(&store).await.access_token, refreshed);
+    }
+
+    #[tokio::test]
+    async fn concurrent_calls_share_one_failed_refresh() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_millis(200)))
+            .mount(&idp)
+            .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = Arc::new(session_for(&api, store.clone(), &clock));
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(301));
+
+        let mut handles = Vec::new();
+        for _ in 0..10 {
+            let session = Arc::clone(&session);
+            handles.push(tokio::spawn(async move {
+                session.call::<Me>(Call::get("api/v1/me")).await
+            }));
+        }
+        let mut raw = 0;
+        let mut shared = 0;
+        for handle in handles {
+            match handle.await.unwrap() {
+                Err(ClientError::UnexpectedStatus { status })
+                    if status == StatusCode::SERVICE_UNAVAILABLE =>
+                {
+                    raw += 1;
+                }
+                Err(ClientError::RefreshFailed(inner)) => {
+                    assert!(
+                        matches!(
+                            inner.as_ref(),
+                            ClientError::UnexpectedStatus { status }
+                                if *status == StatusCode::SERVICE_UNAVAILABLE
+                        ),
+                        "{inner:?}"
+                    );
+                    shared += 1;
+                }
+                other => panic!("unexpected result: {other:?}"),
+            }
+        }
+        assert_eq!((raw, shared), (1, 9));
+        assert_eq!(token_requests(&idp).await.len(), 1);
+        let kept = stored_oidc(&store).await;
+        assert_eq!(kept.access_token, "access-1");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+        assert_eq!(
+            kept.expires_at,
+            Some(start_time() + time::Duration::seconds(300))
+        );
+
+        // A call that starts after the failed grant tries again.
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ClientError::UnexpectedStatus { status }
+                    if status == StatusCode::SERVICE_UNAVAILABLE
+            ),
+            "{error:?}"
+        );
+        assert_eq!(token_requests(&idp).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_session_saved_by_another_process_is_adopted() {
+        let api = MockServer::start().await;
+        mount_me_any_ok(&api).await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let session_a = session_for(&api, store.clone(), &clock);
+        let session_b = session_for(&api, store.clone(), &clock);
+        session_a
+            .sign_in_with_tokens(tokens(
+                "https://idp.example",
+                "old-access",
+                Some("rt-1"),
+                Some(Duration::from_secs(10)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(20));
+        session_b
+            .sign_in_with_api_key(SecretString::from("api-key-1"))
+            .await
+            .unwrap();
+
+        session_a.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+
+        let requests = me_requests(&api).await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(bearer(&requests[0]), Some("api-key-1"));
+        assert_eq!(auth_config_reads(&api).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_401_starts_no_refresh() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_raw("<html>Unauthorized</html>", "text/html"),
+            )
+            .mount(&api)
+            .await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                "https://idp.example",
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, ClientError::UnexpectedStatus { status } if status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert_eq!(auth_config_reads(&api).await, 0);
+        let kept = stored_oidc(&store).await;
+        assert_eq!(kept.access_token, "access-1");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+    }
+
+    #[tokio::test]
+    async fn two_sessions_share_one_rotation() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let first = session_for(&api, store.clone(), &clock);
+        let second = session_for(&api, store.clone(), &clock);
+        first
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(301));
+        assert!(second.is_signed_in().await.unwrap());
+
+        let (a, b) = tokio::join!(
+            first.call::<Me>(Call::get("api/v1/me")),
+            second.call::<Me>(Call::get("api/v1/me")),
+        );
+        a.unwrap();
+        b.unwrap();
+
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 1);
+        assert_eq!(issuer.refresh_reuse_attempts(), 0);
+        let requests = me_requests(&api).await;
+        assert_eq!(requests.len(), 2);
+        let first_token = bearer(&requests[0]).expect("a bearer");
+        let second_token = bearer(&requests[1]).expect("a bearer");
+        assert_eq!(first_token, second_token);
+        assert_eq!(stored_oidc(&store).await.access_token, first_token);
+    }
+
+    #[tokio::test]
+    async fn an_api_key_401_is_reported_without_refresh() {
+        let api = MockServer::start().await;
+        mount_me_unauthorized(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_api_key(SecretString::from("api-key-1"))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), Some(ErrorCode::Unauthenticated));
+        assert_eq!(auth_config_reads(&api).await, 0);
+        assert!(matches!(
+            store.load().await.unwrap(),
+            Some(StoredSession::ApiKey { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_api_key_session_after_a_switch_to_oidc_is_signed_out() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(problem_response(
+                403,
+                "Gateway token not allowed",
+                "gateway_token_not_allowed",
+            ))
+            .mount(&api)
+            .await;
+        mount_oidc_config(&api, "https://idp.example").await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_api_key(SecretString::from("api-key-1"))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ClientError::NotSignedIn), "{error:?}");
+        assert!(store.load().await.unwrap().is_none());
+        assert_eq!(auth_config_reads(&api).await, 1);
+
+        // While the server is still in api_key mode the 403 is reported as is.
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(problem_response(
+                403,
+                "Gateway token not allowed",
+                "gateway_token_not_allowed",
+            ))
+            .mount(&api)
+            .await;
+        mount_api_key_config(&api).await;
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_api_key(SecretString::from("api-key-1"))
+            .await
+            .unwrap();
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::FORBIDDEN),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), Some(ErrorCode::GatewayTokenNotAllowed));
+        assert_eq!(auth_config_reads(&api).await, 1);
+        assert!(matches!(
+            store.load().await.unwrap(),
+            Some(StoredSession::ApiKey { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_mode_switch_reads_as_unauthenticated() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/auth/config"))
+            .respond_with(oidc_config_response(&issuer.issuer()))
+            .up_to_n_times(1)
+            .mount(&api)
+            .await;
+        mount_api_key_config(&api).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(unauthorized())
+            .up_to_n_times(1)
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(me_ok())
+            .up_to_n_times(1)
+            .mount(&api)
+            .await;
+        mount_me_unauthorized(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(device_tokens(&issuer).await)
+            .await
+            .unwrap();
+
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 1);
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ClientError::Api(api_error) if api_error.status == StatusCode::UNAUTHORIZED),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), Some(ErrorCode::Unauthenticated));
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 1);
+        assert!(store.load().await.unwrap().is_none());
+        assert_eq!(auth_config_reads(&api).await, 2);
+    }
+
+    #[tokio::test]
+    async fn call_empty_accepts_a_204() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&api)
+            .await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, MemoryStore::default(), &clock);
+        session
+            .sign_in_with_api_key(SecretString::from("api-key-1"))
+            .await
+            .unwrap();
+
+        session.call_empty(Call::get("api/v1/me")).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn logs_hold_no_tokens() {
+        bridge_log_records();
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        test_support::mount_token_response(
+            &idp,
+            200,
+            test_support::tokens_body("access-new-secret", "refresh-new-secret"),
+        )
+        .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_for(&api, "access-new-secret").await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, MemoryStore::default(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-old-secret",
+                Some("refresh-old-secret"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(301));
+
+        let (logs, _guard) = capture_logs_at(Level::TRACE);
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        let text = logs.text();
+
+        assert!(text.contains("rotated"), "{text}");
+        for secret in [
+            "access-old-secret",
+            "refresh-old-secret",
+            "access-new-secret",
+            "refresh-new-secret",
+        ] {
+            assert!(!text.contains(secret), "{secret} reached the logs: {text}");
+        }
+    }
+}
