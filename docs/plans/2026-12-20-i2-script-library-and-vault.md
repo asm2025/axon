@@ -16,7 +16,7 @@
 
 **Phase-start check (done while planning, 2026-12-20):** 7-Zip reads the password from a pipe, with one rule that the scripts must keep:
 
-- For `t`, `x` and `l`, the `-p` switch is **left out**: 7-Zip then prompts and reads the password from standard input. A bare `-p` on these commands means an *empty* password and fails with "Wrong password?".
+- For `t`, `x` and `l`, the `-p` switch is **left out**: 7-Zip then prompts and reads the password from standard input. A bare `-p` on these commands means an _empty_ password and fails with "Wrong password?".
 - For `a`, a **bare** `-p` turns encryption on and reads the password once from standard input (no second "verify" read from a pipe).
 - With standard input at EOF, `t` exits 255 (Linux) or 2 (Windows) without hanging.
 - Confirmed with Windows `7z.exe` 26.02, Debian trixie `7z` (7-Zip 25.01) and Debian bookworm `7z` (26.02). `7zz` (the upstream Linux and macOS binary, same source) was not run: downloading it was blocked here. It goes to the `-verification-deferred.md` of Task 5 together with stock macOS Bash 3.2.
@@ -81,6 +81,7 @@ tests/scripts/test_vault_archive.sh                             # pack, check, u
 ### Task 0: Commit this plan
 
 **Files:**
+
 - Create: `docs/plans/2026-12-20-i2-script-library-and-vault.md`
 
 - [x] **Step 1: Commit**
@@ -97,9 +98,11 @@ Expected: `git status --short` prints nothing.
 ### Task 1: Test harness and fakes
 
 **Files:**
+
 - Create: `tests/scripts/run.sh`, `tests/scripts/lib.sh`, `tests/scripts/fakes/_core.sh`, the seven fakes and their `.ps1` shims, `tests/scripts/fixtures/calls-tools.{sh,ps1}`, `tests/scripts/fixtures/mismatch.{sh,ps1}`, `tests/scripts/test_harness.sh`, `tests/scripts/test_bash32.sh`
 
 **Interfaces:**
+
 - Produces (`tests/scripts/lib.sh`, sourced by every test file; all names below are what Tasks 2 to 4 use):
   - `REPO`: absolute path of the repository. `T_TMP`: a per-file temp dir (`mktemp -d`), removed on exit. `HAVE_PWSH`: `1` when `pwsh` is on `PATH`. `AXON_TEST_BASH`: exported; the running Bash as a native path (`cygpath -w "$BASH"` when `cygpath` exists, else `$BASH`).
   - `t_case <name> <function>`: runs the function in a subshell, prints `ok <name>` or `FAIL <name>` plus the messages its assertions printed. A case fails when any assertion inside it failed (assertions append to `$T_TMP/failures`; they do not stop the case).
@@ -173,22 +176,24 @@ git commit -m "test(scripts): add the twin test harness and the fake tools" -m "
 ### Task 2: The shared script library
 
 **Files:**
+
 - Create: `scripts/lib/common.sh`, `scripts/lib/common.ps1`, `tests/scripts/fixtures/call-common.{sh,ps1}`, `tests/scripts/test_common.sh`
 
 **Interfaces:**
+
 - Consumes: `lib.sh` (Task 1).
 - Produces (Bash / PowerShell; Bash functions print results on stdout and return a status, PowerShell functions return values):
 
-| Purpose | Bash | PowerShell |
-| --- | --- | --- |
-| Paths | `AXON_ROOT`, `AXON_VAULT_DIR` (`$AXON_ROOT/!ref/vault`), `AXON_VAULT_ARCHIVE` (`$AXON_ROOT/!ref/vault.7z`), `AXON_TMP_DIR` (`$AXON_ROOT/!tmp`), `AXON_ENVIRONMENTS` (`"development qa production"`) | `$AxonRoot`, `$AxonVaultDir`, `$AxonVaultArchive`, `$AxonTmpDir`, `$AxonEnvironments` (array) |
-| Messages | `axon_err <msg>`: stderr `error: <msg>`. `axon_usage_error <script> <msg>`: stderr `error: <msg>` and `Run '<script> help' for usage.`, returns 2 | `Write-AxonError`, `Exit-AxonUsage -Script -Message` (exits 2) |
-| Environment | `axon_parse_env <value>`: prints it when it is one of the three, else usage error naming them (`unknown environment 'x'; expected development, qa or production`), status 2 | `Resolve-AxonEnvironment -Value` |
-| Vault value | `axon_vault_get <file> <key>`: value after the first `=` of the first line starting `<key>=`, a UTF-8 BOM at the start of the file and a trailing `\r` removed, the last line read even without a final newline; status 1 when the file or key is missing | `Get-AxonVaultValue -Path -Key` (`$null` when missing) |
-| Random | `axon_random_base62 <n>`, `axon_random_base64 <bytes>` | `New-AxonRandomBase62 -Length`, `New-AxonRandomBase64 -Bytes` |
-| SHA-256 | `axon_sha256 <file>`: lowercase hex; `sha256sum`, else `shasum -a 256` | `Get-AxonSha256 -Path` |
-| 7-Zip | `axon_find_7z`: first of `$AXON_7Z`, `7z` on `PATH`, `7zz` on `PATH`, `$PROGRAMFILES/7-Zip/7z.exe` (via `cygpath -u`, Windows only); else stderr `7-Zip not found: install it (winget install 7zip.7zip, brew install sevenzip, apt install 7zip) or set AXON_7Z` and status 1 | `Find-Axon7Zip` (`$env:ProgramFiles\7-Zip\7z.exe`; same message) |
-| Password | `axon_read_password <prompt>`: prompt on stderr; reads one line from stdin with `IFS= read -r` (plus `-s` when stdin is a terminal, then a newline on stderr), so leading and trailing spaces are kept; strips one trailing `\r`. On EOF or an empty line: stderr `error: no password given`, status 1. On a character outside `0x20`–`0x7E`: stderr `error: the password must be printable ASCII`, status 1 | `Read-AxonPassword -Prompt`: `[Console]::In.ReadLine()` with the prompt on stderr when input is redirected, else `Read-Host -AsSecureString`; same checks and messages; `$null` on any of them |
+| Purpose     | Bash                                                                                                                                                                                                                                                                                                                                                                                                         | PowerShell                                                                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Paths       | `AXON_ROOT`, `AXON_VAULT_DIR` (`$AXON_ROOT/!ref/vault`), `AXON_VAULT_ARCHIVE` (`$AXON_ROOT/!ref/vault.7z`), `AXON_TMP_DIR` (`$AXON_ROOT/!tmp`), `AXON_ENVIRONMENTS` (`"development qa production"`)                                                                                                                                                                                                          | `$AxonRoot`, `$AxonVaultDir`, `$AxonVaultArchive`, `$AxonTmpDir`, `$AxonEnvironments` (array)                                                                                                  |
+| Messages    | `axon_err <msg>`: stderr `error: <msg>`. `axon_usage_error <script> <msg>`: stderr `error: <msg>` and `Run '<script> help' for usage.`, returns 2                                                                                                                                                                                                                                                            | `Write-AxonError`, `Exit-AxonUsage -Script -Message` (exits 2)                                                                                                                                 |
+| Environment | `axon_parse_env <value>`: prints it when it is one of the three, else usage error naming them (`unknown environment 'x'; expected development, qa or production`), status 2                                                                                                                                                                                                                                  | `Resolve-AxonEnvironment -Value`                                                                                                                                                               |
+| Vault value | `axon_vault_get <file> <key>`: value after the first `=` of the first line starting `<key>=`, a UTF-8 BOM at the start of the file and a trailing `\r` removed, the last line read even without a final newline; status 1 when the file or key is missing                                                                                                                                                    | `Get-AxonVaultValue -Path -Key` (`$null` when missing)                                                                                                                                         |
+| Random      | `axon_random_base62 <n>`, `axon_random_base64 <bytes>`                                                                                                                                                                                                                                                                                                                                                       | `New-AxonRandomBase62 -Length`, `New-AxonRandomBase64 -Bytes`                                                                                                                                  |
+| SHA-256     | `axon_sha256 <file>`: lowercase hex; `sha256sum`, else `shasum -a 256`                                                                                                                                                                                                                                                                                                                                       | `Get-AxonSha256 -Path`                                                                                                                                                                         |
+| 7-Zip       | `axon_find_7z`: first of `$AXON_7Z`, `7z` on `PATH`, `7zz` on `PATH`, `$PROGRAMFILES/7-Zip/7z.exe` (via `cygpath -u`, Windows only); else stderr `7-Zip not found: install it (winget install 7zip.7zip, brew install sevenzip, apt install 7zip) or set AXON_7Z` and status 1                                                                                                                               | `Find-Axon7Zip` (`$env:ProgramFiles\7-Zip\7z.exe`; same message)                                                                                                                               |
+| Password    | `axon_read_password <prompt>`: prompt on stderr; reads one line from stdin with `IFS= read -r` (plus `-s` when stdin is a terminal, then a newline on stderr), so leading and trailing spaces are kept; strips one trailing `\r`. On EOF or an empty line: stderr `error: no password given`, status 1. On a character outside `0x20`–`0x7E`: stderr `error: the password must be printable ASCII`, status 1 | `Read-AxonPassword -Prompt`: `[Console]::In.ReadLine()` with the prompt on stderr when input is redirected, else `Read-Host -AsSecureString`; same checks and messages; `$null` on any of them |
 
 Root: `common.sh` sets `AXON_ROOT` from `${BASH_SOURCE[0]}/../..`; `common.ps1` from `$PSScriptRoot/../..`. Nothing reads a root override from the environment.
 
@@ -243,9 +248,11 @@ git commit -m "feat(scripts): add the shared script library" -m "Co-Authored-By:
 ### Task 3: `vault` help, usage and `init`
 
 **Files:**
+
 - Create: `vault.sh`, `vault.ps1`, `tests/scripts/test_vault_cli.sh`
 
 **Interfaces:**
+
 - Consumes: `common.{sh,ps1}` (Task 2).
 - Produces: the `vault` command parser used by Task 4 (`vault <command> [args]`; PowerShell: `[CmdletBinding(PositionalBinding = $false)]` with `[Parameter(ValueFromRemainingArguments)] [string[]]$Rest`, `[switch]$Force`, `[switch]$NewPassword`, so `--help` and `-h` arrive in `$Rest`, as checked while planning).
 
@@ -291,19 +298,19 @@ MORE
 
 `init [env]` writes, per environment in the order `development`, `qa`, `production`, the files `postgres.env`, `axon.env` and (development only) `zitadel.env`, with keys in this order:
 
-| File | Key | Value |
-| --- | --- | --- |
-| `postgres.env` | `POSTGRES_USER` | `postgres` |
-| | `POSTGRES_PASSWORD` | 43 base62 |
-| `axon.env` | `AXON__DATABASE__USERNAME` | copy of `POSTGRES_USER` |
-| | `AXON__DATABASE__PASSWORD` | copy of `POSTGRES_PASSWORD` |
-| | `AXON__CRYPTO__KEYS` | `v1:` + base64 of 32 bytes |
-| | `AXON__AUTH__API_KEY` | `axk_` + 43 base62 |
-| `zitadel.env` | `ZITADEL_MASTERKEY` | 32 base62 |
-| | `ZITADEL_DATABASE_POSTGRES_USER_USERNAME` | `zitadel` |
-| | `ZITADEL_DATABASE_POSTGRES_USER_PASSWORD` | 43 base62 |
-| | `ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME` | copy of `POSTGRES_USER` |
-| | `ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD` | copy of `POSTGRES_PASSWORD` |
+| File           | Key                                        | Value                       |
+| -------------- | ------------------------------------------ | --------------------------- |
+| `postgres.env` | `POSTGRES_USER`                            | `postgres`                  |
+|                | `POSTGRES_PASSWORD`                        | 43 base62                   |
+| `axon.env`     | `AXON__DATABASE__USERNAME`                 | copy of `POSTGRES_USER`     |
+|                | `AXON__DATABASE__PASSWORD`                 | copy of `POSTGRES_PASSWORD` |
+|                | `AXON__CRYPTO__KEYS`                       | `v1:` + base64 of 32 bytes  |
+|                | `AXON__AUTH__API_KEY`                      | `axk_` + 43 base62          |
+| `zitadel.env`  | `ZITADEL_MASTERKEY`                        | 32 base62                   |
+|                | `ZITADEL_DATABASE_POSTGRES_USER_USERNAME`  | `zitadel`                   |
+|                | `ZITADEL_DATABASE_POSTGRES_USER_PASSWORD`  | 43 base62                   |
+|                | `ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME` | copy of `POSTGRES_USER`     |
+|                | `ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD` | copy of `POSTGRES_PASSWORD` |
 
 Copies are read from `postgres.env` after it is complete, so an existing custom value is what gets copied. A key that is present with a non-empty value is never changed; a key that is missing or present with an empty value is filled. A file that gains a key is rewritten in full: same lines and order, LF endings, no BOM, final newline, the filled empty keys in place and the missing keys appended in table order. It is written to a temporary file in the same folder and then moved over the old one, so an interrupted `init` never leaves half a file. A complete file is never rewritten. Output, one line per change, never a value: `created development/postgres.env`, `updated development/axon.env: AXON__AUTH__API_KEY`, and `development: complete` for an environment that needed nothing.
 
@@ -377,19 +384,21 @@ git commit -m "feat(scripts): add vault init" -m "Co-Authored-By: Claude Opus 5.
 ### Task 4: `vault pack`, `check` and `unpack`
 
 **Files:**
+
 - Modify: `vault.sh`, `vault.ps1`
 - Create: `tests/scripts/test_vault_archive.sh`
 
 **Interfaces:**
+
 - Consumes: `axon_find_7z`, `axon_read_password`, `axon_sha256` and their PowerShell twins (Task 2); the parser (Task 3).
 
 7-Zip calls, exactly (paths relative, forward slashes, so both halves log the same arguments and no path crosses MSYS conversion; stdout and stderr of 7-Zip discarded, the script prints its own message):
 
-| Step | Working directory | Command | Standard input |
-| --- | --- | --- | --- |
-| Extract the current archive (`check`, `unpack`, and `pack` when an archive exists; for `pack` this is also the password check, so no separate `7z t` runs) | `$AXON_ROOT` | `7z x -y -o!tmp/vault-work/archive !ref/vault.7z` | password + newline |
-| Pack | `$AXON_VAULT_DIR` | `7z a -t7z -mhe=on -p ../../!tmp/vault-work/vault.7z <env folders that exist, in order>` | password + newline |
-| Test the new archive | `$AXON_ROOT` | `7z t !tmp/vault-work/vault.7z` | password + newline |
+| Step                                                                                                                                                       | Working directory | Command                                                                                  | Standard input     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------- | ------------------ |
+| Extract the current archive (`check`, `unpack`, and `pack` when an archive exists; for `pack` this is also the password check, so no separate `7z t` runs) | `$AXON_ROOT`      | `7z x -y -o!tmp/vault-work/archive !ref/vault.7z`                                        | password + newline |
+| Pack                                                                                                                                                       | `$AXON_VAULT_DIR` | `7z a -t7z -mhe=on -p ../../!tmp/vault-work/vault.7z <env folders that exist, in order>` | password + newline |
+| Test the new archive                                                                                                                                       | `$AXON_ROOT`      | `7z t !tmp/vault-work/vault.7z`                                                          | password + newline |
 
 (`7z` stands for the path `axon_find_7z` returned.) Bash pipes with `printf '%s\n' "$password" |` and reads 7-Zip's status from `${PIPESTATUS[1]}`; PowerShell pipes to `& $sevenZip …` inside `Push-Location -LiteralPath`/`Pop-Location` (see the password rule in Global Constraints for the line ending). Any nonzero 7-Zip exit on `t` or `x` of `!ref/vault.7z` is `error: wrong password or damaged archive: !ref/vault.7z`, exit 1.
 
@@ -397,8 +406,8 @@ Every archive command first removes `!tmp/vault-work/` (creating `!tmp/` if miss
 
 Comparison (used by `check`, `unpack` and `pack`): the files under `development/`, `qa/` and `production/` on each side, dotfiles included (PowerShell `Get-ChildItem -LiteralPath … -Recurse -File -Force`), as relative paths with `/`; by SHA-256. One line per file, `differs: <path>`, `only in archive: <path>` or `only on disk: <path>`, and the lines are sorted by `<path>` alone with a byte-order (ordinal) sort (Bash `LC_ALL=C sort` on a `<path><TAB><line>` key, then the key dropped; PowerShell `Sort-Object` with `[StringComparer]::Ordinal`), not by the whole line.
 
-- **`pack [--new-password] [--force]`**: refuse (exit 1, `nothing to pack: run vault init`) when no environment folder exists. With an archive and no `--new-password`: read `Vault password: ` once, extract the current archive with it (the password check), compare, pack, test the new archive, move it over `!ref/vault.7z`. With `--new-password` and an archive: read `Current vault password: `, extract and compare with it, then `New vault password: ` and `Repeat the new password: `. Without an archive (flag or not): `New vault password: ` and `Repeat the new password: `, no comparison. The comparison guard: lines `only in archive:` without `--force` are printed, then `error: refusing to drop files that are only in the archive; run vault unpack first or pass --force` (PowerShell `-Force`), exit 1, archive untouched; `differs:` and `only on disk:` lines are the changes being packed and are printed as information. Different repeats: `error: the passwords differ`, exit 1. Any prompt that `axon_read_password` rejects: its message, exit 1. On success: `packed <n> files into !ref/vault.7z`.
-- **`check`**: no archive: `error: no archive at !ref/vault.7z`, exit 1. Read `Vault password: `, extract, compare. No difference: `the vault matches !ref/vault.7z`, exit 0; else the lines, exit 3.
+- **`pack [--new-password] [--force]`**: refuse (exit 1, `nothing to pack: run vault init`) when no environment folder exists. With an archive and no `--new-password`: read `Vault password` once, extract the current archive with it (the password check), compare, pack, test the new archive, move it over `!ref/vault.7z`. With `--new-password` and an archive: read `Current Vault password`, extract and compare with it, then `New Vault password` and `Repeat the new password: `. Without an archive (flag or not): `New Vault password` and `Repeat the new password: `, no comparison. The comparison guard: lines `only in archive:` without `--force` are printed, then `error: refusing to drop files that are only in the archive; run vault unpack first or pass --force` (PowerShell `-Force`), exit 1, archive untouched; `differs:` and `only on disk:` lines are the changes being packed and are printed as information. Different repeats: `error: the passwords differ`, exit 1. Any prompt that `axon_read_password` rejects: its message, exit 1. On success: `packed <n> files into !ref/vault.7z`.
+- **`check`**: no archive: `error: no archive at !ref/vault.7z`, exit 1. Read `Vault password`, extract, compare. No difference: `the vault matches !ref/vault.7z`, exit 0; else the lines, exit 3.
 - **`unpack [--force]`**: no archive: exit 1 as above. Read the password, extract, compare, print every comparison line. Lines `differs:` or `only on disk:` without `--force`: then `error: refusing to overwrite; pack these changes first or pass --force` (PowerShell `-Force`), exit 1, disk untouched. Otherwise replace each of the three environment folders with the extracted one (removing it when the archive has none), so the disk matches the archive exactly; other content of `!ref/vault/` is left alone. On Linux and macOS the replaced folders get mode `700` and their files `600`. `unpacked <n> files into !ref/vault/`.
 
 - [x] **Step 1: Write `test_vault_archive.sh`**
@@ -468,13 +477,14 @@ git commit -m "feat(scripts): add vault pack, check and unpack" -m "Co-Authored-
 ### Task 5: Contract, agent guide and the human checks
 
 **Files:**
+
 - Modify: `docs/contracts/03. Infrastructure and tooling.md`, `AGENTS.md`
 - Create: `docs/plans/2026-12-20-i2-script-library-and-vault-verification.md`, `docs/plans/2026-12-20-i2-script-library-and-vault-verification-deferred.md`
 
 - [x] **Step 1: Align contract 03 with the decisions of this plan**
 
 1. `vault` table, `unpack` row: after `unless \`--force\``, add `, which makes the extracted folders match the archive exactly (a file only on disk is removed)`.
-2. `vault` table, `pack` row: replace `(\`7z t\`)` with `(by extracting it, which also yields the comparison below)`; after `never as an argument.`, add `Passwords are printable ASCII, because Bash and PowerShell would otherwise hand 7-Zip different bytes for the same text. Like \`check\`, it compares the archive with the disk first and refuses to drop a file that is only in the archive unless \`--force\`, so packing before unpacking cannot lose an environment. Work files live in \`!tmp/vault-work/\`, removed on every exit; on Linux and macOS vault files are mode 600 and their folders 700.` Change the command cell to `pack [--new-password] [--force]`.
+2. `vault` table, `pack` row: replace `(\`7z t\`)`with`(by extracting it, which also yields the comparison below)`; after `never as an argument.`, add `Passwords are printable ASCII, because Bash and PowerShell would otherwise hand 7-Zip different bytes for the same text. Like \`check\`, it compares the archive with the disk first and refuses to drop a file that is only in the archive unless \`--force\`, so packing before unpacking cannot lose an environment. Work files live in \`!tmp/vault-work/\`, removed on every exit; on Linux and macOS vault files are mode 600 and their folders 700.`Change the command cell to`pack [--new-password] [--force]`.
 3. `vault` table, `init` row: change the command cell to `init [env] [--force]`; replace `Never overwrites an existing value.` with `Never overwrites a non-empty value; a key present with an empty value is filled. Refuses an environment whose folder is missing while \`!ref/vault.7z\` exists, unless \`--force\`, because new values packed over the archive would replace the shared secrets: unpack first.`
 4. If the cross-half `z7` checks of Task 4 showed that Windows `7z.exe` keeps a `\r` from PowerShell's pipe, add that finding and the chosen way of writing the password to the 7-Zip bullet of [Risks](../contracts/03.%20Infrastructure%20and%20tooling.md#risks-and-checks-at-phase-start) (item 6 below).
 5. [Shared library and tests](../contracts/03.%20Infrastructure%20and%20tooling.md#shared-library-and-tests), first bullet: after `the \`docker\` command (\`AXON_DOCKER\` overrides it)`, add `, and finding 7-Zip (\`AXON_7Z\`, then \`7z\` and \`7zz\` on \`PATH\`, then the default Windows install folder)`.
@@ -510,6 +520,7 @@ git commit -m "docs: record the vault script in the contract and the agent guide
 ### Task 6: Exit gate
 
 **Files:**
+
 - Modify: `docs/plans/2026-12-20-i2-script-library-and-vault.md` (tick the steps, add the result under this task)
 
 No Rust changes in I2, so no `cargo` run.

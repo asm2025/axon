@@ -409,7 +409,7 @@ function Invoke-VaultUnpack {
         if ($null -eq $sevenZip) {
             return 1
         }
-        $password = Read-AxonPassword -Prompt 'Vault password: '
+        $password = Read-AxonPassword -Prompt 'Vault password'
         if ($null -eq $password) {
             return 1
         }
@@ -489,10 +489,10 @@ function Invoke-VaultPack {
         $currentPassword = $null
         if ([System.IO.File]::Exists($AxonVaultArchive)) {
             if ($NewPassword) {
-                $currentPassword = Read-AxonPassword -Prompt 'Current vault password: '
+                $currentPassword = Read-AxonPassword -Prompt 'Current Vault password'
             }
             else {
-                $currentPassword = Read-AxonPassword -Prompt 'Vault password: '
+                $currentPassword = Read-AxonPassword -Prompt 'Vault password'
             }
             if ($null -eq $currentPassword) {
                 return 1
@@ -514,7 +514,7 @@ function Invoke-VaultPack {
                 }
             }
             if ($NewPassword) {
-                $password = Read-AxonPassword -Prompt 'New vault password: '
+                $password = Read-AxonPassword -Prompt 'New Vault password'
                 if ($null -eq $password) {
                     return 1
                 }
@@ -532,7 +532,7 @@ function Invoke-VaultPack {
             }
         }
         else {
-            $password = Read-AxonPassword -Prompt 'New vault password: '
+            $password = Read-AxonPassword -Prompt 'New Vault password'
             if ($null -eq $password) {
                 return 1
             }
@@ -586,7 +586,7 @@ function Invoke-VaultCheck {
         if ($null -eq $sevenZip) {
             return 1
         }
-        $password = Read-AxonPassword -Prompt 'Vault password: '
+        $password = Read-AxonPassword -Prompt 'Vault password'
         if ($null -eq $password) {
             return 1
         }

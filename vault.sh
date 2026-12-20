@@ -362,7 +362,7 @@ vault_unpack_command() {
   fi
   VAULT_7Z=$(axon_find_7z)
   local password
-  if ! password=$(axon_read_password "Vault password: "); then
+  if ! password=$(axon_read_password "Vault password"); then
     exit 1
   fi
   vault_extract_current "$password"
@@ -432,11 +432,11 @@ vault_pack_command() {
   local password current_password repeat
   if [ -f "$AXON_VAULT_ARCHIVE" ]; then
     if [ "$new_password" = 1 ]; then
-      if ! current_password=$(axon_read_password "Current vault password: "); then
+      if ! current_password=$(axon_read_password "Current Vault password"); then
         exit 1
       fi
     else
-      if ! current_password=$(axon_read_password "Vault password: "); then
+      if ! current_password=$(axon_read_password "Vault password"); then
         exit 1
       fi
     fi
@@ -456,7 +456,7 @@ vault_pack_command() {
       esac
     fi
     if [ "$new_password" = 1 ]; then
-      if ! password=$(axon_read_password "New vault password: "); then
+      if ! password=$(axon_read_password "New Vault password"); then
         exit 1
       fi
       if ! repeat=$(axon_read_password "Repeat the new password: "); then
@@ -470,7 +470,7 @@ vault_pack_command() {
       password=$current_password
     fi
   else
-    if ! password=$(axon_read_password "New vault password: "); then
+    if ! password=$(axon_read_password "New Vault password"); then
       exit 1
     fi
     if ! repeat=$(axon_read_password "Repeat the new password: "); then
@@ -510,7 +510,7 @@ vault_check_command() {
   fi
   VAULT_7Z=$(axon_find_7z)
   local password
-  if ! password=$(axon_read_password "Vault password: "); then
+  if ! password=$(axon_read_password "Vault password"); then
     exit 1
   fi
   vault_extract_current "$password"
