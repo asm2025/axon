@@ -10,6 +10,7 @@
 - **Issue:** two items the plan already names as out of scope, tracked here so they are not lost. (1) DELETE requests with a body through the reverse proxy: some proxies drop or refuse them, and `DELETE /api/v1/me` (`confirm_display_name`) and `DELETE /api/v1/teams/{id}` (`confirm_name`) carry a confirmation body, so the proxy must pass it. (2) The redirect URL to register with the identity provider for `/docs` sign-in: `<server.public_url>/docs/oauth2-redirect.html`.
 - **Why not now:** same as above, `docs/deployment.md` is owned by 03 I8 and F8.
 - **Trigger:** 03 I8 / F8, when `docs/deployment.md` is written.
+- **Resolved:** F8 Task 7 (docs/plans/2026-12-20-f8-hardening.md): docs/deployment.md, sections "Reverse proxy" and "Identity provider redirects".
 
 ## CI: run the `axon-server` tests in their own `cargo test` invocation
 

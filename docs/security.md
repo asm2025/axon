@@ -1,0 +1,138 @@
+# Security
+
+This guide describes the trust boundary, how every credential is handled, the limits that protect the service, and the risks the foundation accepts. Where a rule is defined by a contract, the section links to it.
+
+## Trust boundary
+
+axon trusts these inputs:
+
+- The configured identity provider and the discovery document and JWKS it serves, after the checks in [02. Foundation](contracts/02.%20Foundation.md#axon-auth): the issuer must match the configured one, a provider reached over `https` may name only `https` endpoints, and every verification key must fit an allowed algorithm. Discovery answers are not trusted before those checks.
+- The addresses listed in `server.trusted_proxies`. Only a connection whose peer is in that list may supply the client address through `X-Forwarded-For`.
+- The database and the role axon connects as. The database owner creates or migrates the database at startup and holds the application data.
+- The operator who holds the vault password and the secrets it protects.
+
+axon never trusts:
+
+- Request headers as authorization or identity. `Authorization`, `x-api-key`, `X-Forwarded-For` and every other header are parsed and checked on each request; a header value is never echoed into a response or a log.
+- The client address before the trusted-proxy walk. A peer outside `server.trusted_proxies` is the client whatever `X-Forwarded-For` says.
+- An identity provider answer until the issuer and endpoint checks in [02. Foundation](contracts/02.%20Foundation.md#axon-auth) have passed, or a userinfo answer whose `sub` differs from the verified token's.
+
+## Credentials
+
+### OIDC access tokens
+
+Access tokens are signed JWTs minted by the configured identity provider. axon verifies each token against the cached JWKS and the rules of [02. Foundation](contracts/02.%20Foundation.md#axon-auth): the allowed asymmetric algorithms only (`alg: none` and HMAC are refused), the issuer after one-trailing-slash normalization, the audience from `auth.oidc.audiences`, `exp` and `nbf` with the configured leeway, and a non-empty subject. A token from the right issuer for another client is refused. An unknown `kid` triggers at most one JWKS refetch a minute, even under concurrent requests, so a hostile `kid` cannot force fetches or grow the key cache.
+
+The server does not store access tokens. It keeps the verified principal in the in-memory principal cache for at most `auth.principal_cache_ttl`. Profile claims are copied to the user row on a cache miss; userinfo is asked only according to `auth.oidc.userinfo`, from the discovered endpoint, and its answer is used only when its `sub` equals the token's. Tokens are never logged, and a rejected bearer is logged only by its fixed reason, never its value.
+
+### Gateway tokens
+
+A gateway token is `axk_` followed by 43 base62 characters drawn uniformly from the operating system's CSPRNG by rejection sampling, giving every token the same length and about 256 bits of entropy. The plain token is shown once, at creation. The server stores only its SHA-256 hash, its visible prefix (`axk_` and the next 8 characters), its owner, name, optional expiry and last-use time, and a revocation time. A user may hold at most 50 live tokens.
+
+Every request looks the token up by its hash in the database. Nothing caches a token itself, so a revoked or expired token fails on its next use and a disabled owner's tokens fail once the principal changes reach the process (see [Principal cache window](#principal-cache-window)). Gateway tokens work on `/v1` through `Authorization: Bearer` or `x-api-key`; on `/api/v1` they answer 403 `gateway_token_not_allowed` in `oidc` mode and 401 `unauthenticated` in `api_key` mode. A token whose owner belongs to the other authentication mode is refused. Tokens and their hashes never reach logs, errors, audit rows or `Debug` output.
+
+### Local key
+
+In `api_key` mode the local key is `auth.api_key`, a secret of the gateway-token shape (`axk_` plus 43 base62 characters). Configuration validation refuses a malformed key, and the server refuses to start without a valid one.
+
+The key is compared in constant time against the presented credential after trimming, and only when the setting itself has the gateway-token shape, so an empty or malformed setting matches nothing, not even an empty bearer. A match acts as the synthetic local user (`issuer = "axon:api_key"`, `subject = "local"`), which startup upserts as an active admin. That issuer cannot be configured for a real identity provider: configuration validation accepts only `http` or `https` issuer URLs. The key is kept in the vault or a secret environment variable, never in a source file, and is redacted in configuration dumps, logs, errors and `Debug` output.
+
+After `oidc` to `api_key`, no earlier user's access token or gateway token works. After `api_key` to `oidc`, the local user's gateway tokens are refused and bootstrap can grant a real admin. Admin counts never include the tombstone user, and include the local user only in `api_key` mode.
+
+### Invite codes
+
+An invite code is `axi_` followed by 33 base62 characters drawn like a gateway token's, about 196 bits of entropy. Only its SHA-256 hash is stored; the plain code appears once in the creation response and is accepted only by its hash. An invite is open for 7 days, single use, and optionally restricted to one email address. A restricted invite requires the redeemer's stored email to match, case-insensitively on the whole address, with `email_verified = true`.
+
+Every refusal of invalid input (unknown, malformed, expired, used, revoked, another email or an unverified email) answers the same 422 `invite_invalid` problem, and both `inspect` and `redeem` are rate-limited like provisioning. A pending user who redeems a code joins the team and stays pending; a disabled user cannot redeem. An invite never grants approval. When an owner leaves, is removed, is demoted or is deleted, the open invites that owner created for the team are revoked in the same transaction. Codes and their hashes never reach logs, errors or `Debug` output.
+
+### Refresh tokens in `axon-client`
+
+`axon-client` stores a signed-in session in the caller's `TokenStore`. A stored OIDC session holds the issuer, the access token, its expiry and the refresh token; it holds no ID token and no client secret. A local session holds only the local key. Implementations must keep the stored session, including the refresh token, in the operating system's secret store (the CLI's keyring, the app's platform secure storage) and keep the refresh lock outside it (a file lock for the CLI and desktop, an in-process lock on mobile).
+
+Each refresh token is presented once. The session serializes refreshes inside the process and takes the store's exclusive lock across processes, reloads the store under the lock, and adopts a session another process already rotated when its access token is still fresh. Sign-in and sign-out take the same lock, so a refresh in flight cannot overwrite either. A refresh token is sent only to the token endpoint of the issuer that minted it. The access token is sent only to the base URL's origin, and no request follows a redirect to another origin. A refused refresh clears the store; a refresh that fails without a refusal keeps the session for the next call.
+
+`axon-client` accepts `https` URLs, or `http` only for `localhost` and loopback IP addresses, and refuses credentials, a query or a fragment in a base URL. Every issuer and endpoint from discovery and every device-flow verification URI passes the same check. Token values never reach logs or errors, and error bodies are never quoted by decoders.
+
+### Master keys
+
+`crypto.keys` holds versioned envelope master keys: `v<N>:<base64 of 32 bytes>` entries, one of which is required in every environment. The highest version seals new values; every listed version can open existing ones. Each sealed value gets a fresh 256-bit data key, encrypted under the master key with AES-256-GCM; the value itself is encrypted with the data key. The stored blob carries the format and key version, and associated data binds it to its table, column and row id, so a sealed value copied to another row fails to open.
+
+Rotation order: add the new key version, let the re-wrap task finish sealing existing values under it, then remove the old version. Removing a version before its values are re-wrapped makes them unreadable. Master keys are `SecretString` values, opened plaintext is zeroized on drop, and neither the keys nor opened values appear in logs, errors, configuration dumps or `Debug` output.
+
+### Database credentials
+
+`database.url` is configuration and must not carry credentials. `database.username` and `database.password` are secrets, supplied from the vault through secret environment variables or `_FILE` variants and deserialized as `SecretString`. The connection pool is built inside `axon-data`; the password is never logged, included in an error message or printed in a configuration dump. The database owner role creates or migrates the database at startup, so it holds the privileges of the application data.
+
+## Limits
+
+Three token-bucket rate limits, configured under `rate_limit`, protect the API. Each is per process (see [Rate limits are per process](#rate-limits-are-per-process)).
+
+- The per-IP limit wraps `/api/v1`, `/v1`, `/api/openapi.json` and `/docs` before any credential is checked, so invalid credentials cannot force database lookups at will. IPv4 clients are keyed by address; IPv6 clients by their `/64`. Limiter state is pruned once a minute so keys whose quota replenished are forgotten.
+- The provisioning limit is keyed by client address and wraps both invite routes and the sign-in path that would provision a new user. It runs before any insert; an invite request admitted by the layer is not charged a second time. Known users whose principal merely left the cache are not gated.
+- The per-user limit runs after authentication, keyed by user id, so an authenticated client cannot spread work across IP addresses.
+
+A refusal is 429 `rate_limited` with `Retry-After`. It carries the CORS and security headers a browser needs, and `Retry-After` and `x-request-id` are exposed to browser scripts.
+
+`/health` and `/ready` are not rate limited: container probes share one address, and limiting them would make every replica fail its probes together. `/ready` keeps its answer for about one second and runs one check at a time, so a flood of probes takes at most one pool connection a second and reports readiness, not a hidden fault.
+
+Request size and time are bounded as follows:
+
+- `/api/v1` bodies are limited to 64 KiB; a larger body is 413 `payload_too_large`. `/v1` front doors bring their own limits in contract 05.
+- `/api/v1` handlers and body reads are limited to 30 seconds; a slower request is 504 `request_timeout`.
+- Request headers are limited to 30 seconds to arrive. HTTP/1 request heads stay within hyper's default 100 header fields and 8 KiB + 4,096 × 100 byte read buffer; HTTP/2 header lists are limited to 64 KiB.
+- During shutdown, in-flight requests and slow body reads are given at most `server.shutdown_timeout`, then the connections are cut.
+- The number of concurrent connections is not capped by hyper or axum. The operating system's descriptor limit and, in deployment, the reverse proxy bound it; the API relies on the reverse proxy for connection limits and rate limiting in front of the process.
+- Outbound HTTP reads bodies up to 1 MiB; a larger response, from an identity provider or the API, is a typed permanent error.
+- CORS allows only the configured origins (or the origin of `server.web_url`), sends no `Access-Control-Allow-Credentials`, and never echoes a wildcard or `null` origin. Configuration validation refuses a wildcard origin.
+
+## Accepted risks
+
+### Principal cache window
+
+**Risk:** a disabled user can keep access on an API process whose `LISTEN` connection for user changes has dropped, for up to `auth.principal_cache_ttl` (default 5 minutes), because the principal cache on that process has not heard the eviction.
+
+**Why it is accepted:** contract 02 deliberately keeps the principal cache in memory and evicts it through PostgreSQL notifications; checking the database on every authenticated request would defeat the cache. The cache clears on a lost connection, on a failed reconnection and on reconnect, and entries never outlive the TTL.
+
+**Mitigation:** every status, role and deletion change sends `pg_notify` in its transaction; the listener evicts the user from both cache views on every process; a lost or failed connection clears the whole cache; `/ready` reports the listener as down once its task stops; services that write on behalf of a principal re-read the acting user inside their transaction.
+
+**Contract that would change it:** [02. Foundation](contracts/02.%20Foundation.md#axon-auth), by requiring a synchronous database check per request or a shared cache.
+
+### IdP outage
+
+**Risk:** while the identity provider is unreachable, nobody can sign in, and the JWKS refreshes fail. Access tokens issued before the outage continue to work until they expire, because the verifier keeps the last loaded keys.
+
+**Why it is accepted:** contract 02 accepts cached keys and a bounded outage window so that already-issued access tokens keep working; refusing all tokens as soon as the provider is unreachable would fail closed for every user. `api_key` mode does not use the identity provider and is unaffected.
+
+**Mitigation:** the verifier retries background refreshes with backoff up to one minute and keeps the old keys; a sign-in or userinfo call during the outage fails with a typed error and does not clear a stored profile; `/ready` reports readiness from the database and loaded keys.
+
+**Contract that would change it:** [02. Foundation](contracts/02.%20Foundation.md#risks-and-checks-at-phase-start), by requiring a token introspection call or a short hard token lifetime.
+
+### A JWT outlives a deleted account
+
+**Risk:** an access token issued before an account is deleted continues to verify after deletion. If the deleted user signs in again with that still-valid token, axon provisions a new user for the same `(issuer, subject)`, starting as `pending`.
+
+**Why it is accepted:** access tokens are stateless JWTs verified locally against the issuer's keys; axon cannot revoke them at the identity provider, and contract 01 defines deleting as not banning. The deleted account's gateway tokens are deleted and its rows move to the tombstone user, but the subject may return as a new pending user.
+
+**Mitigation:** a returning deleted user starts `pending`, can reach only `/me` and the invite routes, and must be approved by an admin; disabling is what keeps someone out. Deleting a user evicts them from the principal cache.
+
+**Contract that would change it:** [01. Vision and architecture](contracts/01.%20Vision%20and%20architecture.md#user-deletion), by introducing token revocation or IdP-side session termination.
+
+### Rate limits are per process
+
+**Risk:** the three rate limits are in-memory token buckets in each API process. Running several API replicas multiplies every limit by the number of replicas, and a restart resets the counters.
+
+**Why it is accepted:** the foundation runs one API process per deployment, and contract 02 defines in-process `tower_governor` limiters. A shared limiter would add a datastore dependency outside contract 02.
+
+**Mitigation:** the reverse proxy in front of the API can enforce its own per-client limits; the provisioning gate and invite routes share one limiter within a process, and per-user limits still key on the authenticated user.
+
+**Contract that would change it:** a contract that introduces multi-replica API deployments or a shared rate-limit store (03/05).
+
+### One vault password for every environment
+
+**Risk:** one 7-Zip archive and one password hold the secrets of `development`, `qa` and `production`, so whoever can unpack the archive for one environment also holds the others' secrets and every environment's files are extracted together.
+
+**Why it is accepted:** contract 03 records this as an accepted risk for a personal-first project; the vault is organized by environment, and the password is shared out of band, never committed and never in CI.
+
+**Mitigation:** the archive is AES-256 with encrypted file names; scripts never print secret values and never pass passwords on a command line; a deployment that needs the environments separated keeps production's secrets outside the archive.
+
+**Contract that would change it:** [03. Infrastructure and tooling](contracts/03.%20Infrastructure%20and%20tooling.md), by requiring one vault and password per environment.
