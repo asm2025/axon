@@ -35,9 +35,19 @@ pub struct Session<S: TokenStore> {
     oidc: RwLock<Option<OidcClient>>,
 }
 
-/// What the in-process refresh gate remembers about the last grant.
+/// What the in-process refresh gate remembers about the last attempt.
 struct RefreshState {
     last_failure: Option<Arc<ClientError>>,
+    /// Whether `last_failure` came after the grant rotated the session and it could not be saved;
+    /// the rotated session is cached in memory.
+    last_failure_after_grant: bool,
+}
+
+impl RefreshState {
+    fn clear_failure(&mut self) {
+        self.last_failure = None;
+        self.last_failure_after_grant = false;
+    }
 }
 
 /// Why a refresh runs: before a request whose token is not fresh, or after a 401.
@@ -57,8 +67,14 @@ enum RefreshResult {
     Refused,
     /// This call ran the grant and it failed.
     Failed(ClientError),
-    /// A grant another call ran while this call waited failed; the error is shared.
+    /// This call ran the grant, got new tokens, but could not save them; the rotated session is
+    /// cached in memory.
+    SaveFailed(ClientError),
+    /// An attempt another call ran while this call waited failed; the error is shared.
     SharedFailure(Arc<ClientError>),
+    /// Another call's grant rotated the session but could not save it; the error is shared and
+    /// the rotated session is cached in memory.
+    SharedSaveFailure(Arc<ClientError>),
 }
 
 impl RefreshResult {
@@ -68,7 +84,9 @@ impl RefreshResult {
             Self::Adopted => "adopted",
             Self::Refused => "refused",
             Self::Failed(_) => "failed",
+            Self::SaveFailed(_) => "save_failed",
             Self::SharedFailure(_) => "shared_failure",
+            Self::SharedSaveFailure(_) => "shared_save_failure",
         }
     }
 }
@@ -83,7 +101,10 @@ impl<S: TokenStore> Session<S> {
             kind,
             clock: Arc::new(SystemClock),
             cached: Mutex::new(None),
-            gate: Mutex::new(RefreshState { last_failure: None }),
+            gate: Mutex::new(RefreshState {
+                last_failure: None,
+                last_failure_after_grant: false,
+            }),
             attempts: AtomicU64::new(0),
             oidc: RwLock::new(None),
         }
@@ -231,11 +252,16 @@ impl<S: TokenStore> Session<S> {
                         .ok_or(ClientError::NotSignedIn)?;
                 }
                 RefreshResult::Refused => return Err(ClientError::NotSignedIn),
+                // A rotated session that could not be saved is always an error: the old refresh
+                // token is spent, so the old access token must not be sent in its place.
+                RefreshResult::SaveFailed(error) => return Err(error),
+                RefreshResult::SharedSaveFailure(error) => {
+                    return Err(ClientError::RefreshFailed(error));
+                }
                 // An early refresh whose token has not yet expired sends the request with the
-                // token it has; once it has expired, or a rotated session could not be saved,
-                // the failure is returned.
+                // token it has; once it has expired, the failure is returned.
                 RefreshResult::Failed(error) => {
-                    if matches!(error, ClientError::Store(_)) || self.has_expired(&session) {
+                    if self.has_expired(&session) {
                         return Err(error);
                     }
                 }
@@ -299,8 +325,10 @@ impl<S: TokenStore> Session<S> {
                 self.send_with_session(call, &current).await
             }
             RefreshResult::Refused => Err(error),
-            RefreshResult::Failed(failure) => Err(failure),
-            RefreshResult::SharedFailure(failure) => Err(ClientError::RefreshFailed(failure)),
+            RefreshResult::Failed(failure) | RefreshResult::SaveFailed(failure) => Err(failure),
+            RefreshResult::SharedFailure(failure) | RefreshResult::SharedSaveFailure(failure) => {
+                Err(ClientError::RefreshFailed(failure))
+            }
         }
     }
 
@@ -374,11 +402,15 @@ impl<S: TokenStore> Session<S> {
             return RefreshResult::Adopted;
         }
 
-        // Step 3: a grant that ran while this call waited failed; share its error.
+        // Step 3: an attempt that ran while this call waited failed; share its error.
         if self.attempts.load(Ordering::SeqCst) != started
             && let Some(failure) = gate.last_failure.clone()
         {
-            return RefreshResult::SharedFailure(failure);
+            return if gate.last_failure_after_grant {
+                RefreshResult::SharedSaveFailure(failure)
+            } else {
+                RefreshResult::SharedFailure(failure)
+            };
         }
 
         // Step 4: under the store lock, reload to see what another process saved.
@@ -432,16 +464,15 @@ impl<S: TokenStore> Session<S> {
                 *self.cached.lock().await = Some(new_session);
                 match saved {
                     Ok(()) => {
-                        gate.last_failure = None;
+                        gate.clear_failure();
                         self.attempts.fetch_add(1, Ordering::SeqCst);
                         RefreshResult::Rotated
                     }
-                    Err(error) => self.failed_attempt(gate, error.into()),
+                    Err(error) => self.save_failed_attempt(gate, error.into()),
                 }
             }
             Err(error) if is_refusal(&error) => {
-                gate.last_failure = None;
-                self.attempts.fetch_add(1, Ordering::SeqCst);
+                gate.clear_failure();
                 self.refuse_locked(gate).await
             }
             Err(error) => self.failed_attempt(gate, error),
@@ -471,7 +502,7 @@ impl<S: TokenStore> Session<S> {
                 };
                 if !matches!(config.mode, AuthMode::Oidc) {
                     return Err(match self.refuse().await {
-                        Ok(()) => RefreshResult::Refused,
+                        Ok(()) => self.refused_attempt(),
                         Err(error) => RefreshResult::Failed(error),
                     });
                 }
@@ -508,16 +539,40 @@ impl<S: TokenStore> Session<S> {
 
     /// Records a failed refresh attempt for the calls that waited on it and returns its error.
     fn failed_attempt(&self, gate: &mut RefreshState, error: ClientError) -> RefreshResult {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
-        record_failure(gate, &error);
+        self.record_failed_attempt(gate, &error, false);
         RefreshResult::Failed(error)
+    }
+
+    /// Records a failed save of a rotated session for the calls that waited on it and returns its
+    /// error.
+    fn save_failed_attempt(&self, gate: &mut RefreshState, error: ClientError) -> RefreshResult {
+        self.record_failed_attempt(gate, &error, true);
+        RefreshResult::SaveFailed(error)
+    }
+
+    /// Moves the attempt counter and records `error` for the calls that waited on this attempt.
+    fn record_failed_attempt(
+        &self,
+        gate: &mut RefreshState,
+        error: &ClientError,
+        after_grant: bool,
+    ) {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        gate.last_failure = Some(Arc::new(error.clone()));
+        gate.last_failure_after_grant = after_grant;
+    }
+
+    /// Moves the attempt counter for a finished refusal and returns it.
+    fn refused_attempt(&self) -> RefreshResult {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        RefreshResult::Refused
     }
 
     /// Refuses the refresh inside the gate; a store error that keeps the refusal from clearing
     /// the session is a failed attempt, shared like any other.
     async fn refuse_locked(&self, gate: &mut RefreshState) -> RefreshResult {
         match self.refuse().await {
-            Ok(()) => RefreshResult::Refused,
+            Ok(()) => self.refused_attempt(),
             Err(error) => self.failed_attempt(gate, error),
         }
     }
@@ -613,11 +668,6 @@ fn configured_client_id(oidc: &OidcConfig, kind: ClientKind) -> Option<&str> {
 /// `issuer` without one trailing `/`, the form issuers are compared in.
 fn without_trailing_slash(issuer: &str) -> &str {
     issuer.strip_suffix('/').unwrap_or(issuer)
-}
-
-/// Records `error` as the last attempt's failure for the calls that waited for it.
-fn record_failure(gate: &mut RefreshState, error: &ClientError) {
-    gate.last_failure = Some(Arc::new(error.clone()));
 }
 
 #[cfg(test)]
@@ -878,14 +928,28 @@ mod tests {
         granted
     }
 
-    /// A store over a [`MemoryStore`] whose saves fail while `fail_saves` is set.
+    /// A store over a [`MemoryStore`] whose saves, clears or locks fail while the matching flag is
+    /// set.
     #[derive(Clone)]
-    struct FailingSaveStore {
+    struct FaultyStore {
         inner: MemoryStore,
         fail_saves: Arc<AtomicBool>,
+        fail_clears: Arc<AtomicBool>,
+        fail_locks: Arc<AtomicBool>,
     }
 
-    impl TokenStore for FailingSaveStore {
+    impl FaultyStore {
+        fn new() -> Self {
+            Self {
+                inner: MemoryStore::default(),
+                fail_saves: Arc::new(AtomicBool::new(false)),
+                fail_clears: Arc::new(AtomicBool::new(false)),
+                fail_locks: Arc::new(AtomicBool::new(false)),
+            }
+        }
+    }
+
+    impl TokenStore for FaultyStore {
         type Lock = <MemoryStore as TokenStore>::Lock;
 
         async fn load(&self) -> Result<Option<StoredSession>, StoreError> {
@@ -902,10 +966,20 @@ mod tests {
         }
 
         async fn clear(&self) -> Result<(), StoreError> {
+            if self.fail_clears.load(Ordering::SeqCst) {
+                return Err(StoreError::new(std::io::Error::other(
+                    "the test store refuses clears",
+                )));
+            }
             self.inner.clear().await
         }
 
         async fn lock(&self) -> Result<Self::Lock, StoreError> {
+            if self.fail_locks.load(Ordering::SeqCst) {
+                return Err(StoreError::new(std::io::Error::other(
+                    "the test store refuses locks",
+                )));
+            }
             self.inner.lock().await
         }
     }
@@ -1286,20 +1360,17 @@ mod tests {
         mount_oidc_config(&api, &issuer.issuer()).await;
         mount_me_any_ok(&api).await;
         let clock = ManualClock::new(start_time());
-        let fail_saves = Arc::new(AtomicBool::new(false));
-        let store = FailingSaveStore {
-            inner: MemoryStore::default(),
-            fail_saves: Arc::clone(&fail_saves),
-        };
+        let store = FaultyStore::new();
         let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
             .with_clock(Arc::new(clock.clone()));
         session
             .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
             .await
             .unwrap();
-        clock.set(start_time() + time::Duration::seconds(PAST_EXPIRY_SECS));
+        // 20 s before expiry: inside the 30 s skew, but the old access token has not expired.
+        clock.set(start_time() + time::Duration::seconds(280));
 
-        fail_saves.store(true, Ordering::SeqCst);
+        store.fail_saves.store(true, Ordering::SeqCst);
         let error = session
             .call::<Me>(Call::get("api/v1/me"))
             .await
@@ -1319,6 +1390,72 @@ mod tests {
         let carried = bearer(&requests[0]).expect("a bearer");
         assert_ne!(carried, "old-access");
         assert_eq!(stored_oidc(&store.inner).await.access_token, "old-access");
+    }
+
+    #[tokio::test]
+    async fn a_pre_rotation_store_failure_uses_the_current_token() {
+        let idp = MockServer::start().await;
+        let api = MockServer::start().await;
+        mount_me_for(&api, "access-current").await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        store.fail_locks.store(true, Ordering::SeqCst);
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-current",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        // 20 s before expiry: inside the 30 s skew, so the refresh fails at the store lock before
+        // any grant; the still-valid access token is used.
+        clock.set(start_time() + time::Duration::seconds(280));
+        let me = session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        assert_eq!(me.user.id.to_string(), USER_ID);
+        let requests = me_requests(&api).await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(bearer(&requests[0]), Some("access-current"));
+        assert!(idp.received_requests().await.unwrap().is_empty());
+        let kept = stored_oidc(&store.inner).await;
+        assert_eq!(kept.access_token, "access-current");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_refusal_clear_advances_the_attempt_once() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        test_support::mount_token_response(&idp, 400, json!({"error": "invalid_grant"})).await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        store.fail_clears.store(true, Ordering::SeqCst);
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("unknown-rt"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(PAST_EXPIRY_SECS));
+
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)), "{error:?}");
+        assert_eq!(session.attempts.load(Ordering::SeqCst), 1);
+        assert!(store.load().await.unwrap().is_some());
     }
 
     #[tokio::test]
