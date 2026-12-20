@@ -683,6 +683,26 @@ async fn userinfo_fills_missing_claims(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn userinfo_comes_only_from_the_discovered_endpoint(pool: PgPool) {
+    let deployment = Deployment::start(&pool).await;
+    deployment.issuer.set_userinfo(
+        "alice",
+        json!({"sub": "alice", "email": "alice@example.test", "email_verified": true}),
+    );
+    let token = deployment
+        .token("alice")
+        .claim("name", json!("Alice"))
+        .claim("userinfo_endpoint", json!("http://127.0.0.1:1/elsewhere"))
+        .claim("jku", json!("http://127.0.0.1:1/jwks"));
+
+    let alice = deployment.sign_in(token).await;
+
+    assert_eq!(alice.email.as_deref(), Some("alice@example.test"));
+    assert!(alice.email_verified);
+    assert_eq!(deployment.issuer.userinfo_requests(), 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn userinfo_modes_never_and_always(pool: PgPool) {
     let never = Deployment::with(&pool, |settings| {
         settings.oidc.userinfo = UserinfoMode::Never;

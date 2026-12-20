@@ -124,6 +124,8 @@ fn http_urls_need_an_http_scheme_and_a_host() {
             "ws://h.example",
             "file:///srv/axon",
             "mailto:axon@h.example",
+            // The synthetic `api_key` user's issuer, which no real provider may claim.
+            "axon:api_key",
         ] {
             set(&mut vars, variable, url);
             let (issue, _) = issue_for(&vars, key);

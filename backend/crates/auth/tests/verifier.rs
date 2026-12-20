@@ -266,6 +266,34 @@ async fn refuses_wrong_issuer_audience_and_times() {
 }
 
 #[tokio::test]
+async fn a_token_for_another_client_is_refused() {
+    let setup = Setup::new().await;
+    let settings = auth_settings(&setup.issuer.issuer(), AuthMode::Oidc).unwrap();
+    let oidc = settings.oidc;
+
+    for client in [
+        oidc.web_client_id,
+        oidc.app_client_id,
+        oidc.cli_client_id,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let token = setup
+            .issuer
+            .token("alice")
+            .audience(json!(client))
+            .sign()
+            .unwrap();
+        assert_eq!(
+            setup.refusal(&token).await,
+            Unauthenticated::WrongAudience,
+            "{client}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn refuses_subjects_that_cannot_be_stored() {
     let setup = Setup::new().await;
     let token = || setup.issuer.token("alice");

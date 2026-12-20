@@ -2,11 +2,11 @@
 
 use std::net::IpAddr;
 
-use axon_api::testkit::{TestApp, TestOptions};
+use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_auth::{Principal, Teams};
 use axon_config::AuthMode;
 use axon_core::TeamRole;
-use axon_data::teams;
+use axon_data::{LOCAL_ISSUER, LOCAL_SUBJECT, teams, users};
 use axum::http::Method;
 use serde_json::json;
 use sqlx::PgPool;
@@ -25,8 +25,13 @@ pub(crate) fn api_key_options() -> TestOptions {
     }
 }
 
-async fn get(app: &TestApp, path: &str, bearer: Option<&str>) -> axon_api::testkit::TestResponse {
+async fn get(app: &TestApp, path: &str, bearer: Option<&str>) -> TestResponse {
     app.call(Method::GET, path, bearer, None).await
+}
+
+async fn call_with(app: &TestApp, path: &str, headers: &[(&str, &str)]) -> TestResponse {
+    app.call_from(loopback(), with_headers("GET", path, headers))
+        .await
 }
 
 pub(crate) fn loopback() -> IpAddr {
@@ -209,6 +214,108 @@ async fn gateway_tokens_work_on_v1_from_either_header(pool: PgPool) {
         .await;
     assert_eq!(key.status, 200, "{:?}", key.body);
     assert_eq!(key.body["id"], alice.id.to_string());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn credential_table_through_the_router(pool: PgPool) {
+    let mut oidc = start(pool.clone(), TestOptions::default()).await;
+    let (alice, jwt) = active_user(&oidc, "alice").await;
+    let gateway = gateway_token(&oidc, &alice).await;
+
+    // `oidc` mode: the JWT is accepted on both route groups, the gateway token on `/v1` only.
+    for path in ["/api/v1/me", "/v1/testkit/whoami"] {
+        let answer = get(&oidc, path, Some(&jwt)).await;
+        assert_eq!(answer.status, 200, "jwt on {path}: {:?}", answer.body);
+    }
+    let jwt_on_v1_key = call_with(&oidc, "/v1/testkit/whoami", &[("x-api-key", &jwt)]).await;
+    assert_eq!(jwt_on_v1_key.status, 200, "{:?}", jwt_on_v1_key.body);
+
+    let refused = get(&oidc, "/api/v1/me", Some(&gateway)).await;
+    assert_eq!(refused.status, 403, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "gateway_token_not_allowed");
+    let bearer = get(&oidc, "/v1/testkit/whoami", Some(&gateway)).await;
+    assert_eq!(bearer.status, 200, "{:?}", bearer.body);
+    let keyed = call_with(&oidc, "/v1/testkit/whoami", &[("x-api-key", &gateway)]).await;
+    assert_eq!(keyed.status, 200, "{:?}", keyed.body);
+    // `x-api-key` is never read on `/api/v1`, in `oidc` mode too.
+    for token in [&jwt, &gateway] {
+        let ignored = call_with(&oidc, "/api/v1/me", &[("x-api-key", token)]).await;
+        assert_eq!(ignored.status, 401, "{:?}", ignored.body);
+        assert_eq!(ignored.body["code"], "unauthenticated");
+    }
+    oidc.stop_listener().await;
+    drop(oidc);
+
+    let app = start(pool, api_key_options()).await;
+    let key = app.local_key().unwrap();
+    let local = {
+        let mut connection = app.pool.acquire().await.unwrap();
+        users::find_by_subject(&mut connection, LOCAL_ISSUER, LOCAL_SUBJECT)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let local_gateway = gateway_token(&app, &local).await;
+
+    // The local key works on both route groups, through either header on `/v1` and only as a
+    // bearer on `/api/v1`.
+    assert_eq!(get(&app, "/api/v1/me", Some(key)).await.status, 200);
+    let refused = call_with(&app, "/api/v1/me", &[("x-api-key", key)]).await;
+    assert_eq!(refused.status, 401, "{:?}", refused.body);
+    assert_eq!(get(&app, "/v1/testkit/whoami", Some(key)).await.status, 200);
+    let keyed = call_with(&app, "/v1/testkit/whoami", &[("x-api-key", key)]).await;
+    assert_eq!(keyed.status, 200, "{:?}", keyed.body);
+
+    // Every credential of the earlier `oidc` mode is refused, in both route groups and headers.
+    for token in [&jwt, &gateway] {
+        for path in ["/api/v1/me", "/v1/testkit/whoami"] {
+            let bearer = get(&app, path, Some(token)).await;
+            assert_eq!(bearer.status, 401, "oidc token on {path}: {:?}", bearer.body);
+            assert_eq!(bearer.body["code"], "unauthenticated");
+            let keyed = call_with(&app, path, &[("x-api-key", token)]).await;
+            assert_eq!(keyed.status, 401, "oidc token as key on {path}: {:?}", keyed.body);
+        }
+    }
+
+    // Only the local user's gateway token works in `api_key` mode, and only on `/v1`.
+    let refused = get(&app, "/api/v1/me", Some(&local_gateway)).await;
+    assert_eq!(refused.status, 401, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "unauthenticated");
+    let bearer = get(&app, "/v1/testkit/whoami", Some(&local_gateway)).await;
+    assert_eq!(bearer.status, 200, "{:?}", bearer.body);
+    let keyed = call_with(&app, "/v1/testkit/whoami", &[("x-api-key", &local_gateway)]).await;
+    assert_eq!(keyed.status, 200, "{:?}", keyed.body);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn extra_spaces_around_a_credential_do_not_change_the_answer(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (alice, _) = active_user(&app, "alice").await;
+    let token = gateway_token(&app, &alice).await;
+
+    let exact = get(&app, "/v1/testkit/whoami", Some(&token)).await;
+    assert_eq!(exact.status, 200, "{:?}", exact.body);
+    let spaced_header = format!("Bearer   {token}  ");
+    let spaced = call_with(
+        &app,
+        "/v1/testkit/whoami",
+        &[("authorization", &spaced_header)],
+    )
+    .await;
+    assert_eq!(spaced.status, exact.status);
+    assert_eq!(spaced.body, exact.body);
+
+    // The same token on `/api/v1` is the same refusal, before and after the shape check's trim.
+    let exact = get(&app, "/api/v1/me", Some(&token)).await;
+    assert_eq!(exact.status, 403, "{:?}", exact.body);
+    let spaced_api = call_with(
+        &app,
+        "/api/v1/me",
+        &[("authorization", &spaced_header)],
+    )
+    .await;
+    assert_eq!(spaced_api.status, exact.status);
+    assert_eq!(spaced_api.body["code"], exact.body["code"]);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

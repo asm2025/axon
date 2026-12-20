@@ -280,16 +280,16 @@ States: **holds** (test path and name), **fixed** (test name and commit), **acce
 
 | Id | Item | State | Evidence |
 | --- | --- | --- | --- |
-| P1 | Code shapes and hashing under any input (Task 1) | | |
-| P2 | Verifier under malformed tokens (Task 1) | | |
-| P3 | Auth path answers one shape per class, provisions nobody (Task 2) | | |
-| A1 | Algorithms | | |
-| A2 | Claims | | |
-| A3 | JWKS refresh | | |
-| A4 | The credential table | | |
-| A5 | Local key | | |
-| A6 | Mode switches | | |
-| A7 | Userinfo | | |
+| P1 | Code shapes and hashing under any input (Task 1) | holds | `backend/crates/auth/src/codes.rs`: `gateway_shape_is_exact`, `invite_shape_is_exact`, `hash_secret_accepts_any_text` |
+| P2 | Verifier under malformed tokens (Task 1) | holds | `backend/crates/auth/tests/verifier.rs`: `malformed_tokens_never_panic` |
+| P3 | Auth path answers one shape per class, provisions nobody (Task 2) | holds | `backend/crates/api/tests/api/properties.rs`: `hostile_bearers_share_one_answer`, `near_gateway_tokens_share_one_answer`, `odd_authorization_values_share_one_answer`; `backend/crates/api/tests/api/auth.rs`: `x_api_key_is_read_only_on_v1` |
+| A1 | Algorithms | holds | `backend/crates/auth/tests/verifier.rs`: `accepts_rs256_and_es256`, `refuses_bad_signatures_and_algorithms` |
+| A2 | Claims | holds | `backend/crates/auth/tests/verifier.rs`: `refuses_wrong_issuer_audience_and_times`, `a_host_only_issuer_matches_with_or_without_slash`, `refuses_subjects_that_cannot_be_stored`, `a_token_for_another_client_is_refused` |
+| A3 | JWKS refresh | holds | `backend/crates/auth/tests/verifier.rs`: `unknown_kids_refetch_at_most_once_a_minute`, `failed_refetches_are_limited_too`, `a_hanging_refetch_does_not_hold_up_unknown_kids`, `requests_waiting_for_a_refetch_do_not_fetch_again`, `a_dropped_request_does_not_cancel_its_refetch`, `discovery_refuses_another_issuer`, `malformed_tokens_never_panic`; `backend/crates/auth/src/oidc/discovery.rs`: `an_https_issuer_names_only_https_endpoints`, `an_https_issuer_names_only_https_oauth_endpoints`, `an_http_issuer_may_name_http_endpoints` |
+| A4 | The credential table | fixed | commit `f564ccc`: UTF-8 obs-text bearer values were unreadable via `HeaderValue::to_str` and answered 401 instead of 403 `gateway_token_not_allowed` for an `axk_` prefix on `/api/v1` in `oidc` mode; `backend/crates/api/src/auth/mod.rs`: `a_utf8_bearer_token_is_read` and `backend/crates/api/tests/api/properties.rs`: `near_gateway_tokens_share_one_answer`. Also holds: `backend/crates/api/tests/api/auth.rs`: `credential_table_through_the_router`, `extra_spaces_around_a_credential_do_not_change_the_answer`, `gateway_tokens_are_refused_on_api_v1`, `gateway_tokens_work_on_v1_from_either_header`, `x_api_key_is_read_only_on_v1`; `backend/crates/auth/tests/services/tokens.rs`: `refused_on_api_accepted_on_gateway`, `an_oidc_users_token_is_refused_in_api_key_mode`, `the_local_users_token_is_refused_in_oidc_mode`, `revoked_and_expired_tokens_fail_at_once`, `malformed_credentials_get_one_answer` |
+| A5 | Local key | holds | `backend/crates/auth/tests/services/api_key.rs`: `the_local_key_works_on_both_groups`, `a_wrong_key_of_the_same_length_is_refused`, `start_needs_a_gateway_shaped_key`, `only_the_local_users_gateway_tokens_work`, `start_restores_the_local_admin`; `backend/crates/auth/src/authenticate.rs`: `only_a_gateway_shaped_key_is_a_key`; `backend/crates/config/tests/validate.rs`: `http_urls_need_an_http_scheme_and_a_host` (refuses `axon:api_key` as issuer), `api_key_mode_checks_the_key_shape_without_echoing_it` |
+| A6 | Mode switches | holds | `backend/crates/auth/tests/services/tokens.rs`: `an_oidc_users_token_is_refused_in_api_key_mode`, `the_local_users_token_is_refused_in_oidc_mode`; `backend/crates/auth/tests/services/identity.rs`: `bootstrap_applies_after_a_switch_from_api_key_mode`, `startup_check_refuses_production_without_admin_or_rule`; `backend/crates/auth/tests/services/users.rs`: `the_local_admin_counts_in_api_key_mode`, `hidden_users_answer_not_found`; `backend/crates/api/tests/api/auth.rs`: `credential_table_through_the_router` |
+| A7 | Userinfo | holds | `backend/crates/auth/tests/services/identity.rs`: `userinfo_fills_missing_claims`, `a_failed_userinfo_keeps_the_stored_profile`, `userinfo_comes_only_from_the_discovered_endpoint`; `backend/crates/auth/tests/verifier.rs`: `userinfo_reads_the_claims` |
 | B1 | Invite codes | | |
 | B2 | Invites never approve | | |
 | B3 | Team authorization | | |
