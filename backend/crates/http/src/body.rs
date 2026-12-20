@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use crate::header::CONTENT_TYPE;
 use crate::{HttpError, Response, redact_url};
 
-/// The largest response body [`read_bytes`] and [`read_json`] accept, in bytes.
+/// The largest response body [`read_bytes`], [`read_json`] and [`read_text`] accept, in bytes.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 /// The whole body of `response`.
