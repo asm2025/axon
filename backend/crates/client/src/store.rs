@@ -115,9 +115,10 @@ pub trait TokenStore: Send + Sync + 'static {
 
     /// Waits for the exclusive refresh lock; it is released when the guard drops. The session
     /// holds it from the reload through the refresh grant to the save, so no other process
-    /// refreshes at the same time, and drops it before it sends or retries the API request.
-    /// `save` and `clear` are called while the caller holds the lock and must not acquire it
-    /// again (would self-deadlock).
+    /// refreshes at the same time, and drops it before it sends or retries the API request. A
+    /// sign-in and a sign-out hold it too, so a refresh in flight cannot save its tokens over them.
+    /// `load`, `save` and `clear` are called while the caller holds the lock and must not acquire
+    /// it again (would self-deadlock).
     ///
     /// # Errors
     ///

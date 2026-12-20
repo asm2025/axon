@@ -46,7 +46,8 @@ pub struct ApiError {
 
 impl ApiError {
     /// The stable, machine-readable code of the problem.
-    fn code(&self) -> ErrorCode {
+    #[must_use]
+    pub fn code(&self) -> ErrorCode {
         self.problem.code
     }
 }

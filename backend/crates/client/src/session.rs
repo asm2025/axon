@@ -1,7 +1,7 @@
 //! The signed-in session: the stored credential, the single-flight refresh and the 401 retry.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use axon_core::wire::{AuthMode, ErrorCode, OidcConfig};
@@ -18,7 +18,9 @@ use crate::error::{ClientError, ClientKind, OAuthError};
 use crate::oidc::{OidcClient, TokenSet};
 use crate::store::{StoredSession, TokenStore};
 
-/// How close to its expiry an access token is refreshed before a request is sent.
+/// How close to its expiry an access token is refreshed before a request is sent. For an access
+/// token this session obtained itself with a lifetime under twice this skew, half its lifetime is
+/// used instead, so a short-lived token is not refreshed before every request.
 pub const REFRESH_SKEW: Duration = Duration::from_secs(30);
 
 /// The signed-in session over a token [`TokenStore`]: it attaches the stored credential to each
@@ -33,6 +35,9 @@ pub struct Session<S: TokenStore> {
     gate: Mutex<RefreshState>,
     attempts: AtomicU64,
     oidc: RwLock<Option<OidcClient>>,
+    /// The last access token this session obtained, with the skew its lifetime calls for. A
+    /// `std` mutex: it is never held across an `await`.
+    issued: StdMutex<Option<Issued>>,
 }
 
 /// What the in-process refresh gate remembers about the last attempt.
@@ -41,6 +46,24 @@ struct RefreshState {
     /// Whether `last_failure` came after the grant rotated the session and it could not be saved;
     /// the rotated session is cached in memory.
     last_failure_after_grant: bool,
+    /// A rotated session the store could not save, while the store may still hold the spent
+    /// refresh token it replaced.
+    unsaved: Option<Unsaved>,
+}
+
+/// A rotated session that is held in memory only.
+struct Unsaved {
+    /// The refresh token the store holds: the identity provider has already spent it, so it must
+    /// never be presented again.
+    spent_refresh_token: SecretString,
+    /// The session the grant returned.
+    rotated: StoredSession,
+}
+
+/// An access token this session obtained, and how close to its expiry it is refreshed.
+struct Issued {
+    access_token: SecretString,
+    skew: time::Duration,
 }
 
 impl RefreshState {
@@ -104,9 +127,11 @@ impl<S: TokenStore> Session<S> {
             gate: Mutex::new(RefreshState {
                 last_failure: None,
                 last_failure_after_grant: false,
+                unsaved: None,
             }),
             attempts: AtomicU64::new(0),
             oidc: RwLock::new(None),
+            issued: StdMutex::new(None),
         }
     }
 
@@ -130,11 +155,11 @@ impl<S: TokenStore> Session<S> {
     }
 
     /// Saves OIDC `tokens` and caches them. Their expiry is the current time plus
-    /// `tokens.expires_in`.
+    /// `tokens.expires_in`. A refresh in flight finishes first (see [`Session::sign_out`]).
     ///
     /// # Errors
     ///
-    /// Returns [`ClientError::Store`] when the store cannot save the session.
+    /// Returns [`ClientError::Store`] when the store cannot be locked or save the session.
     pub async fn sign_in_with_tokens(&self, tokens: TokenSet) -> Result<(), ClientError> {
         let TokenSet {
             issuer,
@@ -143,14 +168,14 @@ impl<S: TokenStore> Session<S> {
             refresh_token,
         } = tokens;
         let expires_at = self.deadline(expires_in);
+        self.record_issued(&access_token, expires_in);
         let session = StoredSession::Oidc {
             issuer: issuer.clone(),
             access_token,
             expires_at,
             refresh_token,
         };
-        self.store.save(&session).await?;
-        *self.cached.lock().await = Some(session);
+        self.replace_session(Some(session)).await?;
         // A cached OIDC client for another issuer must not drive this session's refresh.
         let cached_for_other_issuer = {
             let oidc = self.oidc.read().await;
@@ -164,26 +189,41 @@ impl<S: TokenStore> Session<S> {
         Ok(())
     }
 
-    /// Saves a local API `key` and caches it.
+    /// Saves a local API `key` and caches it. A refresh in flight finishes first (see
+    /// [`Session::sign_out`]).
     ///
     /// # Errors
     ///
-    /// Returns [`ClientError::Store`] when the store cannot save the session.
+    /// Returns [`ClientError::Store`] when the store cannot be locked or save the session.
     pub async fn sign_in_with_api_key(&self, key: SecretString) -> Result<(), ClientError> {
-        let session = StoredSession::ApiKey { key };
-        self.store.save(&session).await?;
-        *self.cached.lock().await = Some(session);
-        Ok(())
+        self.replace_session(Some(StoredSession::ApiKey { key }))
+            .await
     }
 
-    /// Clears the stored session and the cached one.
+    /// Clears the stored session and the cached one. A refresh in flight, in this process or in
+    /// another sharing the store, finishes first, so its tokens cannot be saved over the sign-out.
     ///
     /// # Errors
     ///
-    /// Returns [`ClientError::Store`] when the store cannot be cleared.
+    /// Returns [`ClientError::Store`] when the store cannot be locked or cleared.
     pub async fn sign_out(&self) -> Result<(), ClientError> {
-        self.store.clear().await?;
-        *self.cached.lock().await = None;
+        self.replace_session(None).await
+    }
+
+    /// Saves `session`, or clears the store when it is `None`, and caches the result. It holds
+    /// the refresh gate and the store lock, as a refresh does from its reload to its save, so a
+    /// refresh in flight here or in another process finishes first and cannot write its tokens
+    /// over a sign-in or a sign-out.
+    async fn replace_session(&self, session: Option<StoredSession>) -> Result<(), ClientError> {
+        let mut gate = self.gate.lock().await;
+        let _store_guard = self.store.lock().await?;
+        match &session {
+            Some(session) => self.store.save(session).await?,
+            None => self.store.clear().await?,
+        }
+        // The store now holds what the user chose, so no rotated session waits to be saved.
+        gate.unsaved = None;
+        *self.cached.lock().await = session;
         Ok(())
     }
 
@@ -333,9 +373,7 @@ impl<S: TokenStore> Session<S> {
     }
 
     async fn clear_session(&self) -> Result<(), ClientError> {
-        self.store.clear().await?;
-        *self.cached.lock().await = None;
-        Ok(())
+        self.replace_session(None).await
     }
 
     /// Whether `session` should refresh before a request: it is OIDC with a refresh token and its
@@ -351,17 +389,49 @@ impl<S: TokenStore> Session<S> {
     }
 
     /// Whether `session` can be used without refreshing: a local key, or an access token with no
-    /// expiry or with more than [`REFRESH_SKEW`] left.
+    /// expiry or with more than its skew left (see [`REFRESH_SKEW`]).
     fn is_fresh(&self, session: &StoredSession) -> bool {
         match session {
             StoredSession::ApiKey { .. } => true,
-            StoredSession::Oidc { expires_at, .. } => expires_at.is_none_or(|expires_at| {
+            StoredSession::Oidc {
+                access_token,
+                expires_at,
+                ..
+            } => expires_at.is_none_or(|expires_at| {
                 self.clock
                     .now()
-                    .checked_add(skew())
+                    .checked_add(self.skew_for(access_token))
                     .is_some_and(|deadline| expires_at > deadline)
             }),
         }
+    }
+
+    /// How close to its expiry `access_token` is refreshed: the skew its lifetime calls for when
+    /// this session obtained it, and [`REFRESH_SKEW`] for a token whose lifetime it does not know,
+    /// such as one another process saved.
+    fn skew_for(&self, access_token: &SecretString) -> time::Duration {
+        let issued = self.issued.lock().unwrap_or_else(PoisonError::into_inner);
+        issued
+            .as_ref()
+            .filter(|issued| issued.access_token.expose_secret() == access_token.expose_secret())
+            .map_or_else(skew, |issued| issued.skew)
+    }
+
+    /// Remembers `access_token`, which this session just obtained, with the skew its lifetime
+    /// calls for: [`REFRESH_SKEW`], or half the lifetime when that is shorter.
+    fn record_issued(&self, access_token: &SecretString, expires_in: Option<Duration>) {
+        let skew = expires_in.map_or_else(skew, |lifetime| {
+            let half = lifetime / 2;
+            if half < REFRESH_SKEW {
+                time::Duration::try_from(half).unwrap_or_else(|_| skew())
+            } else {
+                skew()
+            }
+        });
+        *self.issued.lock().unwrap_or_else(PoisonError::into_inner) = Some(Issued {
+            access_token: access_token.clone(),
+            skew,
+        });
     }
 
     /// Whether `session`'s access token has reached or passed its expiry.
@@ -418,11 +488,11 @@ impl<S: TokenStore> Session<S> {
             Ok(guard) => guard,
             Err(error) => return self.failed_attempt(gate, error.into()),
         };
-        let stored = match self.store.load().await {
-            Ok(stored) => stored,
+        let loaded = match self.store.load().await {
+            Ok(loaded) => loaded,
             Err(error) => return self.failed_attempt(gate, error.into()),
         };
-        let Some(stored) = stored else {
+        let Some(stored) = self.reconcile_unsaved(gate, loaded).await else {
             return self.refuse_locked(gate).await;
         };
         if !same_session(&stored, stale) && self.is_fresh(&stored) {
@@ -442,6 +512,7 @@ impl<S: TokenStore> Session<S> {
         let oidc = match self.resolve_oidc(cause).await {
             Ok(oidc) => oidc,
             Err(RefreshResult::Failed(error)) => return self.failed_attempt(gate, error),
+            Err(RefreshResult::Refused) => return self.refuse_locked(gate).await,
             Err(result) => return result,
         };
         if without_trailing_slash(oidc.issuer()) != without_trailing_slash(issuer) {
@@ -452,6 +523,7 @@ impl<S: TokenStore> Session<S> {
         // so every call that waited while it ran sees it move and shares the outcome.
         match oidc.refresh(refresh_token).await {
             Ok(tokens) => {
+                self.record_issued(&tokens.access_token, tokens.expires_in);
                 let new_session = StoredSession::Oidc {
                     issuer: tokens.issuer,
                     access_token: tokens.access_token,
@@ -461,14 +533,27 @@ impl<S: TokenStore> Session<S> {
                 let saved = self.store.save(&new_session).await;
                 // Cache the rotated session even when the save fails: the old refresh token is
                 // spent at the identity provider, so this process must keep using the new tokens.
-                *self.cached.lock().await = Some(new_session);
+                *self.cached.lock().await = Some(new_session.clone());
                 match saved {
                     Ok(()) => {
                         gate.clear_failure();
+                        gate.unsaved = None;
                         self.attempts.fetch_add(1, Ordering::SeqCst);
                         RefreshResult::Rotated
                     }
-                    Err(error) => self.save_failed_attempt(gate, error.into()),
+                    Err(error) => {
+                        // The store still holds the token it held before: the one just presented,
+                        // or the older one an earlier unsaved rotation replaced.
+                        let spent_refresh_token = gate.unsaved.take().map_or_else(
+                            || refresh_token.clone(),
+                            |unsaved| unsaved.spent_refresh_token,
+                        );
+                        gate.unsaved = Some(Unsaved {
+                            spent_refresh_token,
+                            rotated: new_session,
+                        });
+                        self.save_failed_attempt(gate, error.into())
+                    }
                 }
             }
             Err(error) if is_refusal(&error) => {
@@ -501,10 +586,8 @@ impl<S: TokenStore> Session<S> {
                     Err(error) => return Err(RefreshResult::Failed(error)),
                 };
                 if !matches!(config.mode, AuthMode::Oidc) {
-                    return Err(match self.refuse().await {
-                        Ok(()) => self.refused_attempt(),
-                        Err(error) => RefreshResult::Failed(error),
-                    });
+                    // The caller refuses the refresh under the gate.
+                    return Err(RefreshResult::Refused);
                 }
                 let cached = self.oidc.read().await.clone();
                 let still_configured = cached.as_ref().is_some_and(|client| {
@@ -568,20 +651,45 @@ impl<S: TokenStore> Session<S> {
         RefreshResult::Refused
     }
 
-    /// Refuses the refresh inside the gate; a store error that keeps the refusal from clearing
-    /// the session is a failed attempt, shared like any other.
+    /// Refuses the refresh inside the gate: clears the store and the cached session. A store
+    /// error that keeps the refusal from clearing the session is a failed attempt, shared like any
+    /// other, and keeps any unsaved rotation, so the spent token in the store is still never sent.
     async fn refuse_locked(&self, gate: &mut RefreshState) -> RefreshResult {
-        match self.refuse().await {
-            Ok(()) => self.refused_attempt(),
-            Err(error) => self.failed_attempt(gate, error),
+        if let Err(error) = self.store.clear().await {
+            return self.failed_attempt(gate, error.into());
         }
+        *self.cached.lock().await = None;
+        gate.unsaved = None;
+        self.refused_attempt()
     }
 
-    /// A refused refresh: clears the store and the cached session.
-    async fn refuse(&self) -> Result<(), ClientError> {
-        self.store.clear().await?;
-        *self.cached.lock().await = None;
-        Ok(())
+    /// The session to refresh from, given what the store `loaded`. When a rotated session could
+    /// not be saved and the store still holds the spent refresh token it replaced, the rotated
+    /// session is used instead, and saved again; a failed save keeps it waiting in the gate.
+    /// When the store holds anything else, another process has saved or cleared the session since,
+    /// and the store wins.
+    async fn reconcile_unsaved(
+        &self,
+        gate: &mut RefreshState,
+        loaded: Option<StoredSession>,
+    ) -> Option<StoredSession> {
+        let Some(unsaved) = gate.unsaved.take() else {
+            return loaded;
+        };
+        let still_spent = matches!(
+            &loaded,
+            Some(StoredSession::Oidc { refresh_token: Some(stored), .. })
+                if stored.expose_secret() == unsaved.spent_refresh_token.expose_secret()
+        );
+        if !still_spent {
+            return loaded;
+        }
+        let rotated = unsaved.rotated.clone();
+        if self.store.save(&rotated).await.is_err() {
+            // The store still holds the spent token; the in-memory session stays the one to use.
+            gate.unsaved = Some(unsaved);
+        }
+        Some(rotated)
     }
 }
 
@@ -1399,7 +1507,6 @@ mod tests {
         mount_me_for(&api, "access-current").await;
         let clock = ManualClock::new(start_time());
         let store = FaultyStore::new();
-        store.fail_locks.store(true, Ordering::SeqCst);
         let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
             .with_clock(Arc::new(clock.clone()));
         session
@@ -1411,6 +1518,9 @@ mod tests {
             ))
             .await
             .unwrap();
+
+        // Sign-in takes the store lock too, so the lock fails only from here on.
+        store.fail_locks.store(true, Ordering::SeqCst);
 
         // 20 s before expiry: inside the 30 s skew, so the refresh fails at the store lock before
         // any grant; the still-valid access token is used.
@@ -2232,5 +2342,301 @@ mod tests {
         ] {
             assert!(!text.contains(secret), "{secret} reached the logs: {text}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_never_presents_the_spent_token() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        let spent = stored_oidc(&store.inner).await.refresh_token;
+
+        clock.set(start_time() + time::Duration::seconds(280));
+        store.fail_saves.store(true, Ordering::SeqCst);
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)), "{error:?}");
+        store.fail_saves.store(false, Ordering::SeqCst);
+
+        // The rotated access token, held in memory only, now nears its own expiry. The store
+        // still holds the spent refresh token, which must not be presented again.
+        clock.set(start_time() + time::Duration::seconds(280 + 280));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 2);
+        assert_eq!(issuer.refresh_reuse_attempts(), 0);
+        let requests = me_requests(&api).await;
+        let carried = bearer(requests.last().unwrap()).expect("a bearer");
+        let kept = stored_oidc(&store.inner).await;
+        assert_eq!(kept.access_token, carried);
+        assert_ne!(kept.refresh_token, spent);
+    }
+
+    #[tokio::test]
+    async fn a_save_that_keeps_failing_keeps_the_rotation_in_memory() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        store.fail_saves.store(true, Ordering::SeqCst);
+
+        // Two rotations that cannot be saved: each presents the token the last one returned.
+        for (step, at) in [(1, 280), (2, 560)] {
+            clock.set(start_time() + time::Duration::seconds(at));
+            let error = session
+                .call::<Me>(Call::get("api/v1/me"))
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ClientError::Store(_)), "{error:?}");
+            assert_eq!(issuer.refresh_tokens_accepted().len(), step);
+            assert_eq!(issuer.refresh_reuse_attempts(), 0);
+        }
+        assert_eq!(stored_oidc(&store.inner).await.access_token, "old-access");
+
+        // Once the store accepts saves again, the in-memory session is saved and refreshed.
+        store.fail_saves.store(false, Ordering::SeqCst);
+        clock.set(start_time() + time::Duration::seconds(840));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 3);
+        assert_eq!(issuer.refresh_reuse_attempts(), 0);
+        let requests = me_requests(&api).await;
+        let carried = bearer(requests.last().unwrap()).expect("a bearer");
+        assert_eq!(stored_oidc(&store.inner).await.access_token, carried);
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_yields_to_a_sign_in_elsewhere() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(280));
+        store.fail_saves.store(true, Ordering::SeqCst);
+        session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        store.fail_saves.store(false, Ordering::SeqCst);
+
+        // Another process signs in with a local key; its session wins over the unsaved rotation.
+        let other = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli);
+        other
+            .sign_in_with_api_key(SecretString::from("axk_other"))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(280 + 280));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        let requests = me_requests(&api).await;
+        assert_eq!(bearer(requests.last().unwrap()), Some("axk_other"));
+        assert_eq!(issuer.refresh_tokens_accepted().len(), 1);
+        assert!(matches!(
+            store.load().await.unwrap(),
+            Some(StoredSession::ApiKey { .. })
+        ));
+    }
+
+    /// A session over `store` whose expired token starts a refresh that `idp` answers after
+    /// 400 ms, and the call that runs it, so a test can act while the grant is in flight.
+    async fn slow_refresh_in_flight(
+        api: &MockServer,
+        idp: &MockServer,
+        store: MemoryStore,
+    ) -> (
+        Arc<Session<MemoryStore>>,
+        tokio::task::JoinHandle<Result<Me, ClientError>>,
+    ) {
+        test_support::mount_discovery(idp).await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(test_support::tokens_body("access-2", "rt-2"))
+                    .set_delay(Duration::from_millis(400)),
+            )
+            .mount(idp)
+            .await;
+        mount_oidc_config(api, &idp.uri()).await;
+        mount_me_any_ok(api).await;
+        let clock = ManualClock::new(start_time());
+        let session = Arc::new(session_for(api, store, &clock));
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(PAST_EXPIRY_SECS));
+        let background = Arc::clone(&session);
+        let call = tokio::spawn(async move { background.call::<Me>(Call::get("api/v1/me")).await });
+        // Let the call reach the grant.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        (session, call)
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_during_a_refresh_stays_signed_out() {
+        let (api, idp) = (MockServer::start().await, MockServer::start().await);
+        let store = MemoryStore::default();
+        let (session, call) = slow_refresh_in_flight(&api, &idp, store.clone()).await;
+
+        session.sign_out().await.unwrap();
+        call.await.unwrap().unwrap();
+
+        assert_eq!(token_requests(&idp).await.len(), 1);
+        assert!(store.load().await.unwrap().is_none());
+        assert!(!session.is_signed_in().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_elsewhere_during_a_refresh_stays_signed_out() {
+        let (api, idp) = (MockServer::start().await, MockServer::start().await);
+        let store = MemoryStore::default();
+        let (_session, call) = slow_refresh_in_flight(&api, &idp, store.clone()).await;
+
+        let other = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli);
+        other.sign_out().await.unwrap();
+        call.await.unwrap().unwrap();
+
+        assert_eq!(token_requests(&idp).await.len(), 1);
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_during_a_refresh_is_kept() {
+        let (api, idp) = (MockServer::start().await, MockServer::start().await);
+        let store = MemoryStore::default();
+        let (session, call) = slow_refresh_in_flight(&api, &idp, store.clone()).await;
+
+        session
+            .sign_in_with_api_key(SecretString::from("axk_new"))
+            .await
+            .unwrap();
+        call.await.unwrap().unwrap();
+
+        assert!(matches!(
+            store.load().await.unwrap(),
+            Some(StoredSession::ApiKey { .. })
+        ));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        let requests = me_requests(&api).await;
+        assert_eq!(bearer(requests.last().unwrap()), Some("axk_new"));
+    }
+
+    /// A token answer whose access token lives 20 s, under twice the refresh skew.
+    fn short_tokens_body(access: &str, refresh: &str) -> Value {
+        json!({
+            "access_token": access,
+            "token_type": "Bearer",
+            "expires_in": 20,
+            "refresh_token": refresh,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_short_lived_token_is_not_refreshed_before_every_call() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        test_support::mount_token_response(&idp, 200, short_tokens_body("access-2", "rt-2")).await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, MemoryStore::default(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(20)),
+            ))
+            .await
+            .unwrap();
+
+        // Half the 20 s lifetime is the skew: 20 s and 15 s left are fresh.
+        for at in [0, 5] {
+            clock.set(start_time() + time::Duration::seconds(at));
+            session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        }
+        assert!(token_requests(&idp).await.is_empty());
+
+        // 8 s left: refresh once, and the new 20 s token is fresh for the next call.
+        clock.set(start_time() + time::Duration::seconds(12));
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
+        assert_eq!(token_requests(&idp).await.len(), 1);
+        let requests = me_requests(&api).await;
+        let carried: Vec<_> = requests.iter().filter_map(bearer).collect();
+        assert_eq!(carried, ["access-1", "access-1", "access-2", "access-2"]);
+    }
+
+    #[tokio::test]
+    async fn concurrent_calls_share_one_short_lived_refresh() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(short_tokens_body("access-2", "rt-2"))
+                    .set_delay(Duration::from_millis(100)),
+            )
+            .mount(&idp)
+            .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let session = Arc::new(session_for(&api, MemoryStore::default(), &clock));
+        session
+            .sign_in_with_tokens(tokens(
+                &idp.uri(),
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(20)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(21));
+
+        let mut handles = Vec::new();
+        for _ in 0..10 {
+            let session = Arc::clone(&session);
+            handles.push(tokio::spawn(async move {
+                session.call::<Me>(Call::get("api/v1/me")).await
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap().unwrap();
+        }
+        assert_eq!(token_requests(&idp).await.len(), 1);
     }
 }
