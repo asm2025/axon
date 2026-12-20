@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axon_core::wire::{AuthMode, ErrorCode, OidcConfig};
 use axon_core::{Clock, SystemClock};
-use axon_http::{HttpError, Response, StatusCode};
+use axon_http::{Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
@@ -428,8 +428,8 @@ impl<S: TokenStore> Session<S> {
             return self.refuse().await;
         }
 
-        // Step 7: the grant. The counter moves once the grant ends, so every call that waited
-        // while it ran sees it move and shares the outcome.
+        // Step 7: the grant. The counter counts completed grants: it moves once the grant ends,
+        // so every call that waited while it ran sees it move and shares the outcome.
         let result = oidc.refresh(refresh_token).await;
         self.attempts.fetch_add(1, Ordering::SeqCst);
         match result {
@@ -614,19 +614,18 @@ fn without_trailing_slash(issuer: &str) -> &str {
 
 /// Records `error` as the last grant's failure for the calls that waited for it.
 fn record_failure(gate: &mut RefreshState, error: &ClientError) {
-    gate.last_failure = duplicate_error(error).map(Arc::new);
+    gate.last_failure = Some(Arc::new(duplicate_error(error)));
 }
 
-/// A copy of `error` that the calls which waited on a failed grant can share. Transport errors
-/// own a `reqwest::Error`, and store errors a boxed cause, that cannot be copied; a grant that
-/// fails that way is not shared, and the waiting calls try again.
-fn duplicate_error(error: &ClientError) -> Option<ClientError> {
-    Some(match error {
+/// A copy of `error` that the calls which waited on a failed grant can share.
+fn duplicate_error(error: &ClientError) -> ClientError {
+    match error {
         ClientError::Api(api) => ClientError::Api(api.clone()),
         ClientError::UnexpectedStatus { status } => {
             ClientError::UnexpectedStatus { status: *status }
         }
-        ClientError::OAuth(oauth) => ClientError::OAuth(oauth.clone()),
+        ClientError::Http(http) => ClientError::Http(http.clone()),
+        ClientError::Build(build) => ClientError::Build(build.clone()),
         ClientError::InsecureUrl { url } => ClientError::InsecureUrl { url: url.clone() },
         ClientError::NotSignedIn => ClientError::NotSignedIn,
         ClientError::UnsupportedAuthMode => ClientError::UnsupportedAuthMode,
@@ -635,35 +634,15 @@ fn duplicate_error(error: &ClientError) -> Option<ClientError> {
         }
         ClientError::IssuerMismatch => ClientError::IssuerMismatch,
         ClientError::MissingEndpoint { name } => ClientError::MissingEndpoint { name },
+        ClientError::OAuth(oauth) => ClientError::OAuth(oauth.clone()),
         ClientError::DeviceDenied => ClientError::DeviceDenied,
         ClientError::DeviceExpired => ClientError::DeviceExpired,
         ClientError::StateMismatch => ClientError::StateMismatch,
         ClientError::Random => ClientError::Random,
+        ClientError::Store(store) => ClientError::Store(store.clone()),
         ClientError::Encode => ClientError::Encode,
         ClientError::RefreshFailed(inner) => ClientError::RefreshFailed(Arc::clone(inner)),
-        ClientError::Http(HttpError::Status {
-            url,
-            status,
-            retry_after,
-        }) => ClientError::Http(HttpError::Status {
-            url: url.clone(),
-            status: *status,
-            retry_after: *retry_after,
-        }),
-        ClientError::Http(HttpError::Decode { url, line, column }) => {
-            ClientError::Http(HttpError::Decode {
-                url: url.clone(),
-                line: *line,
-                column: *column,
-            })
-        }
-        ClientError::Http(HttpError::RetryNotAllowed { method }) => {
-            ClientError::Http(HttpError::RetryNotAllowed {
-                method: method.clone(),
-            })
-        }
-        ClientError::Http(_) | ClientError::Build(_) | ClientError::Store(_) => return None,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -1597,6 +1576,79 @@ mod tests {
             "{error:?}"
         );
         assert_eq!(token_requests(&idp).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_calls_share_a_transport_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let idp = MockServer::start().await;
+        let base = idp.uri();
+        let document = json!({
+            "issuer": &base,
+            "token_endpoint": format!("http://127.0.0.1:{port}/token"),
+        });
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(document))
+            .mount(&idp)
+            .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &base).await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        // As in `an_unreachable_idp_keeps_the_session`, the longer connect timeout lets a closed
+        // loopback port on Windows refuse the connection instead of timing out.
+        let mut options = test_options();
+        options.connect_timeout = Duration::from_secs(10);
+        let session = Arc::new(
+            Session::new(
+                AxonClient::new(Url::parse(&api.uri()).unwrap(), &options).unwrap(),
+                store.clone(),
+                ClientKind::Cli,
+            )
+            .with_clock(Arc::new(clock.clone())),
+        );
+        session
+            .sign_in_with_tokens(tokens(
+                &base,
+                "access-1",
+                Some("rt-1"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(301));
+
+        let mut handles = Vec::new();
+        for _ in 0..10 {
+            let session = Arc::clone(&session);
+            handles.push(tokio::spawn(async move {
+                session.call::<Me>(Call::get("api/v1/me")).await
+            }));
+        }
+        let mut raw = 0;
+        let mut shared = 0;
+        for handle in handles {
+            match handle.await.unwrap() {
+                Err(ClientError::Http(HttpError::Connect { .. })) => raw += 1,
+                Err(ClientError::RefreshFailed(inner)) => {
+                    assert!(
+                        matches!(inner.as_ref(), ClientError::Http(HttpError::Connect { .. })),
+                        "{inner:?}"
+                    );
+                    shared += 1;
+                }
+                other => panic!("unexpected result: {other:?}"),
+            }
+        }
+        assert_eq!((raw, shared), (1, 9));
+        let kept = stored_oidc(&store).await;
+        assert_eq!(kept.access_token, "access-1");
+        assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+        assert!(me_requests(&api).await.is_empty());
     }
 
     #[tokio::test]

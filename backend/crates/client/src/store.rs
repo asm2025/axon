@@ -41,9 +41,7 @@ impl fmt::Debug for StoredSession {
         match self {
             Self::ApiKey { .. } => f.debug_struct("ApiKey").finish_non_exhaustive(),
             Self::Oidc {
-                issuer,
-                expires_at,
-                ..
+                issuer, expires_at, ..
             } => f
                 .debug_struct("Oidc")
                 .field("issuer", issuer)
@@ -54,14 +52,14 @@ impl fmt::Debug for StoredSession {
 }
 
 /// The failure of a token store operation. Its message is fixed text; the cause is a source.
-#[derive(Debug)]
-pub struct StoreError(Box<dyn StdError + Send + Sync>);
+#[derive(Clone, Debug)]
+pub struct StoreError(Arc<dyn StdError + Send + Sync>);
 
 impl StoreError {
     /// Wraps `error` as the cause.
     #[must_use]
     pub fn new(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
-        Self(error.into())
+        Self(Arc::from(error.into()))
     }
 }
 
@@ -84,11 +82,12 @@ impl StdError for StoreError {
 ///
 /// # Refreshing across processes
 ///
-/// After the session takes [`lock`](TokenStore::lock), it calls [`load`](TokenStore::load) again.
-/// An implementation backed by shared storage must therefore make `load` see what another process
-/// saved while it held the lock: a write must be visible to other processes before the lock is
-/// released (flushed and synced to a file, for example), and a `load` must not serve a stale copy
-/// cached from before the lock was taken.
+/// After the session takes [`lock`](TokenStore::lock), it calls [`load`](TokenStore::load) again
+/// and holds the lock through the refresh grant and the save. An implementation backed by shared
+/// storage must therefore make `load` see what another process saved while it held the lock: a
+/// write must be visible to other processes before the lock is released (flushed and synced to a
+/// file, for example), and a `load` must not serve a stale copy cached from before the lock was
+/// taken.
 pub trait TokenStore: Send + Sync + 'static {
     /// The guard that holds the exclusive refresh lock until it drops.
     type Lock: Send;
@@ -114,8 +113,9 @@ pub trait TokenStore: Send + Sync + 'static {
     /// Returns a [`StoreError`] when the storage cannot be updated.
     fn clear(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Waits for the exclusive refresh lock; it is released when the guard drops. Hold it across the
-    /// reload and the save only, not across network requests.
+    /// Waits for the exclusive refresh lock; it is released when the guard drops. The session
+    /// holds it from the reload through the refresh grant to the save, so no other process
+    /// refreshes at the same time, and drops it before it sends or retries the API request.
     ///
     /// # Errors
     ///
@@ -276,7 +276,10 @@ mod tests {
         assert!(oidc_debug.contains("expires_at"), "{oidc_debug}");
 
         let api_key_debug = format!("{:?}", api_key());
-        assert!(!api_key_debug.contains("super-secret-key"), "{api_key_debug}");
+        assert!(
+            !api_key_debug.contains("super-secret-key"),
+            "{api_key_debug}"
+        );
         assert!(api_key_debug.contains("ApiKey"), "{api_key_debug}");
     }
 }

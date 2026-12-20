@@ -13,7 +13,7 @@ mod tls;
 
 pub use body::{read_bytes, read_json, read_text};
 pub use client::HttpClient;
-pub use error::{BuildError, ErrorClass, HttpError, error_for_status, retry_after};
+pub use error::{BuildError, ErrorClass, HttpError, HttpSource, error_for_status, retry_after};
 pub use options::{HttpOptions, RootSource};
 pub use redact::{RedactedUrl, redact_url};
 pub use reqwest::{Body, Method, Request, RequestBuilder, Response, StatusCode, Url, header};

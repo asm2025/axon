@@ -42,7 +42,7 @@ impl HttpClient {
             .gzip(true)
             .redirect(redirect::same_origin_policy())
             .build()
-            .map_err(BuildError::Client)?;
+            .map_err(|error| BuildError::Client(error.into()))?;
         Ok(Self { client })
     }
 
@@ -97,7 +97,7 @@ impl HttpClient {
 /// The request `builder` describes.
 pub(crate) fn build(builder: RequestBuilder) -> Result<Request, HttpError> {
     builder.build().map_err(|error| HttpError::InvalidRequest {
-        source: error.without_url(),
+        source: error.without_url().into(),
     })
 }
 

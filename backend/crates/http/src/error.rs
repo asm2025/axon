@@ -1,15 +1,61 @@
 //! Why building a client or sending a request failed, and whether trying again can help.
 
 use std::error::Error;
+use std::fmt;
 use std::io;
+use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::header::{HeaderValue, RETRY_AFTER};
 use crate::{Method, RedactedUrl, Response, StatusCode, redact_url};
 
+/// A `reqwest::Error` shared behind an `Arc`, so [`HttpError`] and [`BuildError`] can be cloned.
+/// It prints as the error it holds and exposes it through `Deref`.
+#[derive(Clone)]
+pub struct HttpSource(Arc<reqwest::Error>);
+
+impl HttpSource {
+    fn new(error: reqwest::Error) -> Self {
+        Self(Arc::new(error))
+    }
+}
+
+impl From<reqwest::Error> for HttpSource {
+    fn from(error: reqwest::Error) -> Self {
+        Self::new(error)
+    }
+}
+
+impl fmt::Debug for HttpSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl fmt::Display for HttpSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl Error for HttpSource {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+impl Deref for HttpSource {
+    type Target = reqwest::Error;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// Why `HttpClient::new` failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum BuildError {
     #[error("cannot read CA file {path}: {reason}")]
     CaFile { path: PathBuf, reason: String },
@@ -22,7 +68,7 @@ pub enum BuildError {
     #[error("cannot set up TLS")]
     Tls(#[from] rustls::Error),
     #[error("cannot build the HTTP client")]
-    Client(#[source] reqwest::Error),
+    Client(#[source] HttpSource),
 }
 
 /// Whether a failed request is worth sending again.
@@ -38,17 +84,17 @@ pub enum ErrorClass {
 
 /// Why a request failed. A stored `reqwest::Error` has no URL, which its `Display` would print
 /// unredacted.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum HttpError {
     #[error("request to {url} timed out")]
     Timeout {
         url: RedactedUrl,
-        source: reqwest::Error,
+        source: HttpSource,
     },
     #[error("cannot connect to {url}")]
     Connect {
         url: RedactedUrl,
-        source: reqwest::Error,
+        source: HttpSource,
     },
     #[error("{url} answered {status}")]
     Status {
@@ -59,7 +105,7 @@ pub enum HttpError {
     #[error("request to {url} failed")]
     Request {
         url: RedactedUrl,
-        source: reqwest::Error,
+        source: HttpSource,
     },
     /// The body is not the JSON expected. Only the position is kept: the decoder's own message
     /// quotes the value it rejected.
@@ -70,7 +116,7 @@ pub enum HttpError {
         column: usize,
     },
     #[error("invalid request")]
-    InvalidRequest { source: reqwest::Error },
+    InvalidRequest { source: HttpSource },
     #[error("{method} requests are not idempotent and are never retried")]
     RetryNotAllowed { method: Method },
 }
@@ -102,7 +148,7 @@ impl HttpError {
 
     /// The error for a request to `url` that got no response.
     pub(crate) fn transport(url: RedactedUrl, source: reqwest::Error) -> Self {
-        let source = source.without_url();
+        let source = HttpSource::from(source.without_url());
         if source.is_timeout() {
             Self::Timeout { url, source }
         } else if source.is_connect() {
