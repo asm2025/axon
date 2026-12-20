@@ -345,25 +345,41 @@ mod tests {
         .unwrap();
         let addr = listener.addr;
 
-        let response = tokio::task::spawn_blocking(move || {
+        // The server answers 431 and closes while the client is still writing, so the client reads
+        // on its own thread: a write cut short by the close must not hide the answer.
+        let (response, end) = tokio::task::spawn_blocking(move || {
             let mut stream = TcpStream::connect(addr).unwrap();
             stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
-            let mut request = b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Big: ".to_vec();
-            request.extend(std::iter::repeat_n(b'a', 512 * 1024));
-            request.extend_from_slice(b"\r\n\r\n");
-            let _ = stream.write_all(&request);
+            let mut writer = stream.try_clone().unwrap();
+            let sender = std::thread::spawn(move || {
+                let mut request = b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Big: ".to_vec();
+                request.extend(std::iter::repeat_n(b'a', 512 * 1024));
+                request.extend_from_slice(b"\r\n\r\n");
+                // The server may close before the whole request is written.
+                let _ = writer.write_all(&request);
+            });
             let mut response = Vec::new();
-            let _ = stream.read_to_end(&mut response);
-            String::from_utf8_lossy(&response).into_owned()
+            let end = stream
+                .read_to_end(&mut response)
+                .map_err(|error| error.kind());
+            sender.join().unwrap();
+            (String::from_utf8_lossy(&response).into_owned(), end)
         })
         .await
         .unwrap();
 
         assert!(
-            !response.contains("200 OK"),
-            "an oversized header was accepted: {response:?}"
+            !matches!(
+                end,
+                Err(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+            ),
+            "the server neither answered nor closed: {response:?}"
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 431"),
+            "an oversized header was not refused with 431: {response:?} ({end:?})"
         );
         lifecycle.stop.cancel();
         lifecycle.control.shutdown();
