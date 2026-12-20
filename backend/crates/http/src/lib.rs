@@ -11,7 +11,7 @@ mod retry;
 pub mod testkit;
 mod tls;
 
-pub use body::{read_bytes, read_json, read_text};
+pub use body::{MAX_BODY_BYTES, read_bytes, read_json, read_text};
 pub use client::HttpClient;
 pub use error::{BuildError, ErrorClass, HttpError, HttpSource, error_for_status, retry_after};
 pub use options::{HttpOptions, RootSource};

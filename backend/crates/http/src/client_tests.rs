@@ -12,8 +12,8 @@ use crate::testkit::{
     bridge_log_records, capture_logs, capture_logs_at, mock_server, test_client, test_options,
 };
 use crate::{
-    Body, ErrorClass, HttpClient, HttpError, Method, Response, RetryPolicy, StatusCode, Url,
-    error_for_status, read_bytes, read_json, read_text, redact_url,
+    Body, ErrorClass, HttpClient, HttpError, MAX_BODY_BYTES, Method, Response, RetryPolicy,
+    StatusCode, Url, error_for_status, read_bytes, read_json, read_text, redact_url,
 };
 
 fn url(server: &MockServer, path: &str) -> Url {
@@ -303,6 +303,55 @@ async fn a_body_that_does_not_decode_is_permanent_and_never_quoted() {
         "{error:?}"
     );
     assert!(std::error::Error::source(&error).is_none(), "{error:?}");
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert_names_only_the_redacted_url(&error);
+}
+
+#[tokio::test]
+async fn a_body_over_the_limit_is_permanent_and_never_quoted() {
+    let (server, client) = mock_server().await.unwrap();
+    let body = vec![b'x'; MAX_BODY_BYTES + 1];
+    mount(
+        &server,
+        "/",
+        ResponseTemplate::new(200).set_body_raw(body, "application/json"),
+    )
+    .await;
+
+    let response = get(&client, url(&server, "/?token=SENTINEL")).await.unwrap();
+    let error = read_json::<u32>(response).await.unwrap_err();
+
+    assert!(
+        matches!(error, HttpError::TooLarge { limit, .. } if limit == MAX_BODY_BYTES),
+        "{error:?}"
+    );
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert!(std::error::Error::source(&error).is_none(), "{error:?}");
+    assert_names_only_the_redacted_url(&error);
+}
+
+#[tokio::test]
+async fn a_chunked_body_over_the_limit_is_refused() {
+    let payload = vec![b'x'; MAX_BODY_BYTES + 1];
+    let mut reply = format!(
+        "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n",
+        payload.len()
+    )
+    .into_bytes();
+    reply.extend_from_slice(&payload);
+    reply.extend_from_slice(b"\r\n0\r\n\r\n");
+    let reply: &'static [u8] = Box::leak(reply.into_boxed_slice());
+    let url = raw_server(reply, Duration::ZERO).await;
+    let client = test_client().unwrap();
+
+    let error = read_bytes(get(&client, url).await.unwrap())
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, HttpError::TooLarge { limit, .. } if limit == MAX_BODY_BYTES),
+        "{error:?}"
+    );
     assert_eq!(error.class(), ErrorClass::Permanent);
     assert_names_only_the_redacted_url(&error);
 }

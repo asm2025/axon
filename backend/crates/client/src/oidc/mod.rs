@@ -98,6 +98,10 @@ struct TokenResponse {
     refresh_token: Option<String>,
 }
 
+/// The longest access-token lifetime accepted from an identity provider: ten years. Anything beyond
+/// it is a hostile or broken answer, not a lifetime to wait for a refresh.
+const MAX_TOKEN_LIFETIME_SECS: u64 = 10 * 365 * 24 * 60 * 60;
+
 impl OidcClient {
     /// Reads `GET /api/v1/auth/config` through `client` and discovers the issuer it names for
     /// `kind`.
@@ -254,6 +258,15 @@ impl OidcClient {
         if !answer.token_type.eq_ignore_ascii_case("bearer") {
             return Err(ClientError::OAuth(OAuthError {
                 code: "unsupported_token_type".to_owned(),
+                description: None,
+            }));
+        }
+        if answer
+            .expires_in
+            .is_some_and(|seconds| seconds > MAX_TOKEN_LIFETIME_SECS)
+        {
+            return Err(ClientError::OAuth(OAuthError {
+                code: "invalid_expires_in".to_owned(),
                 description: None,
             }));
         }
@@ -465,7 +478,7 @@ mod tests {
 
     use axon_api::testkit::TestIssuer;
     use axon_core::wire::{AuthConfig, AuthMode};
-    use axon_http::Url;
+    use axon_http::{HttpError, MAX_BODY_BYTES, Url};
     use secrecy::{ExposeSecret, SecretString};
     use serde_json::json;
     use url::form_urlencoded;
@@ -761,6 +774,118 @@ mod tests {
             error.to_string(),
             "the identity provider answered unsupported_token_type"
         );
+    }
+
+    #[tokio::test]
+    async fn a_negative_expires_in_is_a_typed_error() {
+        let server = MockServer::start().await;
+        mount_discovery(&server).await;
+        mount_token_response(
+            &server,
+            200,
+            json!({
+                "access_token": "access",
+                "token_type": "Bearer",
+                "expires_in": -1,
+            }),
+        )
+        .await;
+        let client = client_for(&server.uri()).await;
+
+        let error = client
+            .refresh(&SecretString::from("refresh"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, ClientError::Http(HttpError::Decode { .. })),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_huge_expires_in_is_a_typed_error() {
+        let server = MockServer::start().await;
+        mount_discovery(&server).await;
+        mount_token_response(
+            &server,
+            200,
+            json!({
+                "access_token": "access",
+                "token_type": "Bearer",
+                "expires_in": u64::MAX,
+            }),
+        )
+        .await;
+        let client = client_for(&server.uri()).await;
+
+        let error = client
+            .refresh(&SecretString::from("refresh"))
+            .await
+            .unwrap_err();
+
+        let ClientError::OAuth(oauth) = &error else {
+            panic!("expected an OAuth error, got {error:?}");
+        };
+        assert_eq!(oauth.code, "invalid_expires_in");
+        assert_eq!(
+            error.to_string(),
+            "the identity provider answered invalid_expires_in"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_huge_token_body_is_a_typed_error() {
+        let server = MockServer::start().await;
+        mount_discovery(&server).await;
+        let body = vec![b'x'; MAX_BODY_BYTES + 1];
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+            .mount(&server)
+            .await;
+        let client = client_for(&server.uri()).await;
+
+        let error = client
+            .refresh(&SecretString::from("refresh"))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, ClientError::Http(HttpError::TooLarge { limit, .. }) if limit == MAX_BODY_BYTES),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_long_oauth_error_description_is_typed_and_hidden() {
+        let server = MockServer::start().await;
+        mount_discovery(&server).await;
+        let description = "secret-description ".repeat(10_000);
+        mount_token_response(
+            &server,
+            400,
+            json!({
+                "error": "invalid_grant",
+                "error_description": description.clone(),
+            }),
+        )
+        .await;
+        let client = client_for(&server.uri()).await;
+
+        let error = client
+            .refresh(&SecretString::from("refresh"))
+            .await
+            .unwrap_err();
+
+        let ClientError::OAuth(oauth) = &error else {
+            panic!("expected an OAuth error, got {error:?}");
+        };
+        assert_eq!(oauth.code, "invalid_grant");
+        assert_eq!(oauth.description.as_deref(), Some(description.as_str()));
+        let text = error.to_string();
+        assert!(text.contains("invalid_grant"), "{text}");
+        assert!(!text.contains("secret-description"), "{text}");
     }
 
     #[test]

@@ -115,6 +115,9 @@ pub enum HttpError {
         line: usize,
         column: usize,
     },
+    /// The body is longer than the limit of [`read_bytes`](crate::read_bytes).
+    #[error("the body from {url} is larger than {limit} bytes")]
+    TooLarge { url: RedactedUrl, limit: usize },
     #[error("invalid request")]
     InvalidRequest { source: HttpSource },
     #[error("{method} requests are not idempotent and are never retried")]
@@ -141,6 +144,7 @@ impl HttpError {
             }
             Self::Request { .. }
             | Self::Decode { .. }
+            | Self::TooLarge { .. }
             | Self::InvalidRequest { .. }
             | Self::RetryNotAllowed { .. } => ErrorClass::Permanent,
         }
