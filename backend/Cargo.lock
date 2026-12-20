@@ -225,6 +225,7 @@ dependencies = [
  "governor",
  "http-body-util",
  "ipnet",
+ "proptest",
  "secrecy",
  "serde",
  "serde_json",

@@ -18,7 +18,7 @@ use crate::support::{active_user, context, gateway_token, limit, row, start, wit
 
 const WWW_AUTHENTICATE: &str = r#"Bearer error="invalid_token""#;
 
-fn api_key_options() -> TestOptions {
+pub(crate) fn api_key_options() -> TestOptions {
     TestOptions {
         mode: AuthMode::ApiKey,
         ..TestOptions::default()
@@ -29,7 +29,7 @@ async fn get(app: &TestApp, path: &str, bearer: Option<&str>) -> axon_api::testk
     app.call(Method::GET, path, bearer, None).await
 }
 
-fn loopback() -> IpAddr {
+pub(crate) fn loopback() -> IpAddr {
     "127.0.0.1".parse().unwrap()
 }
 
@@ -141,6 +141,27 @@ async fn x_api_key_is_read_only_on_v1(pool: PgPool) {
         .await;
     assert_eq!(gateway.status, 200, "{:?}", gateway.body);
     assert_eq!(gateway.body["role"], "admin");
+
+    // Whatever `Authorization` holds, the key in `x-api-key` is never read on `/api/v1`.
+    let wrong_key = format!("axk_{}", "A".repeat(43));
+    for authorization in [
+        "Basic YTpi".to_owned(),
+        "Bearer   ".to_owned(),
+        format!("Bearer {wrong_key}"),
+    ] {
+        let answer = app
+            .call_from(
+                loopback(),
+                with_headers(
+                    "GET",
+                    "/api/v1/me",
+                    &[("x-api-key", key), ("authorization", &authorization)],
+                ),
+            )
+            .await;
+        assert_eq!(answer.status, 401, "{authorization}: {:?}", answer.body);
+        assert_eq!(answer.body["code"], "unauthenticated");
+    }
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

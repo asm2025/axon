@@ -39,6 +39,7 @@ uuid.workspace = true
 # The crate itself, so that its tests reach `testkit`.
 axon-api = { workspace = true, features = ["testkit"] }
 http-body-util.workspace = true
+proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints]
