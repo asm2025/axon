@@ -70,8 +70,8 @@ pub fn auth_settings(issuer: &str, mode: AuthMode) -> Result<AuthSettings, Testk
             issuer: Some(Url::parse(issuer).map_err(TestkitError::Url)?),
             audiences: vec![AUDIENCE.to_owned()],
             web_client_id: Some("axon-test-web".to_owned()),
-            app_client_id: None,
-            cli_client_id: None,
+            app_client_id: Some("axon-test-app".to_owned()),
+            cli_client_id: Some("axon-test-cli".to_owned()),
             scopes: ["openid", "profile", "email", "offline_access"]
                 .map(str::to_owned)
                 .to_vec(),
@@ -698,6 +698,14 @@ mod tests {
         assert_eq!(
             settings.oidc.web_client_id.as_deref(),
             Some("axon-test-web")
+        );
+        assert_eq!(
+            settings.oidc.app_client_id.as_deref(),
+            Some("axon-test-app")
+        );
+        assert_eq!(
+            settings.oidc.cli_client_id.as_deref(),
+            Some("axon-test-cli")
         );
         assert_eq!(
             settings.oidc.scopes,

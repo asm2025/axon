@@ -23,10 +23,12 @@
 
 mod client;
 mod error;
+pub mod oidc;
 mod store;
 mod url_rule;
 
 pub use client::AxonClient;
 pub use error::{ApiError, ClientError, ClientKind, OAuthError};
-pub use store::{MemoryStore, StoredSession, StoreError, TokenStore};
+pub use oidc::{DeviceCode, OidcClient, TokenSet};
+pub use store::{MemoryStore, StoreError, StoredSession, TokenStore};
 pub use url_rule::check_url;

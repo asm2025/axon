@@ -49,8 +49,8 @@ async fn auth_config_in_each_mode(pool: PgPool) {
                 "audiences": ["axon-test"],
                 "scopes": ["openid", "profile", "email", "offline_access"],
                 "web_client_id": "axon-test-web",
-                "app_client_id": null,
-                "cli_client_id": null,
+                "app_client_id": "axon-test-app",
+                "cli_client_id": "axon-test-cli",
             },
         })
     );

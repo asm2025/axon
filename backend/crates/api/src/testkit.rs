@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
-use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings, t0, test_client};
+use axon_auth::testkit::{LOCAL_KEY, auth_settings, t0, test_client};
 use axon_auth::{AuthContext, AuthError, ListenerHandle, PrincipalCache, spawn_listener};
 use axon_config::{
     AuthMode, BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load,
@@ -42,6 +42,7 @@ use crate::{
     ApiBuildError, ApiParts, GatewayAuth, RateLimiters, Scope, TeamOwner, TeamScope, router,
 };
 
+pub use axon_auth::testkit::TestIssuer;
 pub use axum::http::HeaderMap;
 
 /// The committed config directory.
