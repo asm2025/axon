@@ -73,7 +73,7 @@ pub struct OAuthError {
 }
 
 /// Why a client call or a sign-in failed.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ClientError {
     /// A non-2xx answer with a problem document.
@@ -109,7 +109,8 @@ pub enum ClientError {
     Random,
     /// The token store failed.
     Store(StoreError),
-    /// A request body or query value cannot be encoded. The message names no value.
+    /// A request body or query value cannot be encoded, or a request path cannot be joined to the
+    /// base URL. The message names no value.
     Encode,
     /// A refresh that another call ran failed with the wrapped error.
     RefreshFailed(Arc<ClientError>),

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use aws_lc_rs::constant_time;
 use aws_lc_rs::digest::{SHA256, digest};
 use axon_http::Url;
 use base64::Engine as _;
@@ -101,7 +102,12 @@ impl PkcePending {
     /// OAuth error or a token type other than `Bearer`, [`ClientError::UnexpectedStatus`] for
     /// any other non-2xx answer, and the errors of sending the request or decoding its body.
     pub async fn exchange(self, code: &str, returned_state: &str) -> Result<TokenSet, ClientError> {
-        if returned_state != self.state.expose_secret() {
+        if constant_time::verify_slices_are_equal(
+            returned_state.as_bytes(),
+            self.state.expose_secret().as_bytes(),
+        )
+        .is_err()
+        {
             return Err(ClientError::StateMismatch);
         }
         let Self {

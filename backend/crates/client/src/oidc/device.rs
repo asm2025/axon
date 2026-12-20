@@ -370,6 +370,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn device_refuses_a_missing_device_authorization_endpoint() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        let document = json!({
+            "issuer": &base,
+            "token_endpoint": format!("{base}/token"),
+        });
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(document))
+            .mount(&server)
+            .await;
+
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&called);
+        let client = client_for(&base).await.with_sleep(no_sleep());
+        let Err(error) = client
+            .device(move |_| flag.store(true, Ordering::Relaxed))
+            .await
+        else {
+            panic!("a missing device authorization endpoint was accepted");
+        };
+        assert!(
+            matches!(
+                error,
+                ClientError::MissingEndpoint {
+                    name: "device_authorization_endpoint"
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(!called.load(Ordering::Relaxed));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+    }
+
+    #[tokio::test]
+    async fn device_refuses_an_insecure_complete_verification_uri() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        mount_discovery(&server).await;
+        mount_device_authorization(
+            &server,
+            &json!({
+                "device_code": "dc",
+                "user_code": "USER",
+                "verification_uri": format!("{base}/device"),
+                "verification_uri_complete": "http://idp.example.com/device?user_code=USER",
+                "expires_in": 600,
+                "interval": 1,
+            }),
+        )
+        .await;
+
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&called);
+        let client = client_for(&base).await.with_sleep(no_sleep());
+        let Err(error) = client
+            .device(move |_| flag.store(true, Ordering::Relaxed))
+            .await
+        else {
+            panic!("an insecure complete verification URI was accepted");
+        };
+        assert!(
+            matches!(&error, ClientError::InsecureUrl { .. }),
+            "{error:?}"
+        );
+        assert!(!called.load(Ordering::Relaxed));
+        let polls = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| request.url.path() == "/token")
+            .count();
+        assert_eq!(polls, 0);
+    }
+
+    #[tokio::test]
     async fn device_flow_logs_no_secrets() {
         bridge_log_records();
         let server = MockServer::start().await;

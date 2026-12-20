@@ -140,6 +140,10 @@ impl OidcClient {
         .ok_or(ClientError::ClientNotConfigured { kind })?
         .to_owned();
         let issuer = normalize_issuer(&oidc.issuer);
+        // An issuer that does not parse as a URL, or a well-known URL that cannot be built from
+        // it, is deliberately reported as `MissingEndpoint { name: "issuer" }`, even though its
+        // Display speaks of the discovery document: the error keeps fixed text and echoes no
+        // configured value, and no separate variant is needed.
         let issuer_url =
             Url::parse(issuer).map_err(|_| ClientError::MissingEndpoint { name: "issuer" })?;
         check_url(&issuer_url)?;

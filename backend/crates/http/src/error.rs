@@ -42,7 +42,7 @@ impl fmt::Display for HttpSource {
 
 impl Error for HttpSource {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(self.0.as_ref())
+        self.0.source()
     }
 }
 

@@ -96,8 +96,10 @@ impl AxonClient {
     }
 }
 
-/// A request to the API, before it is sent. The JSON body is serialized once, so a request rebuilt
-/// after a refresh carries the same bytes.
+/// A request to the API, before it is sent. A `path` is relative to the base URL; a leading `/`
+/// is trimmed so the base URL's path is kept, and a path that cannot be joined to the base URL
+/// reports [`ClientError::Encode`]. The JSON body is serialized once, so a request rebuilt after a
+/// refresh carries the same bytes.
 #[derive(Clone)]
 pub(crate) struct Call {
     method: Method,
@@ -107,22 +109,26 @@ pub(crate) struct Call {
 }
 
 impl Call {
-    /// A `GET` request for `path`, relative to the base URL.
+    /// A `GET` request for `path`, relative to the base URL. A leading `/` is trimmed.
     #[must_use]
     pub(crate) fn get(path: impl Into<String>) -> Self {
         Self::new(Method::GET, path)
     }
 
-    /// A `DELETE` request for `path`, relative to the base URL.
+    /// A `DELETE` request for `path`, relative to the base URL. A leading `/` is trimmed.
     #[must_use]
     pub(crate) fn delete(path: impl Into<String>) -> Self {
         Self::new(Method::DELETE, path)
     }
 
     fn new(method: Method, path: impl Into<String>) -> Self {
+        let path: String = path.into();
+        // `Url::join` resolves a leading `/` against the origin root, which would drop the base
+        // URL's path.
+        let path = path.trim_start_matches('/').to_owned();
         Self {
             method,
-            path: path.into(),
+            path,
             query: Vec::new(),
             body: None,
         }
@@ -202,7 +208,7 @@ mod tests {
                 ResponseTemplate::new(200)
                     .set_body_raw(r#"{"mode":"api_key"}"#, "application/json"),
             )
-            .expect(2)
+            .expect(3)
             .mount(&server)
             .await;
 
@@ -212,6 +218,11 @@ mod tests {
             let config = client.auth_config().await.unwrap();
             assert_eq!(config.mode, AuthMode::ApiKey, "{suffix}");
         }
+        let client = client_for(&format!("{}/axon", server.uri()));
+        let call = Call::get("/api/v1/auth/config");
+        assert_eq!(call.path, "api/v1/auth/config");
+        let response = client.send(&call, None).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
         server.verify().await;
     }
 
@@ -412,6 +423,15 @@ mod tests {
             .downcast_ref::<ClientError>()
             .expect("the source is the inner ClientError");
         assert!(std::ptr::eq(found, inner.as_ref()));
+
+        let cloned = error.clone();
+        assert_eq!(cloned.code(), Some(ErrorCode::RateLimited));
+        let cloned_source =
+            std::error::Error::source(&cloned).expect("the cloned error keeps its source");
+        let cloned_found = cloned_source
+            .downcast_ref::<ClientError>()
+            .expect("the source is the inner ClientError");
+        assert!(std::ptr::eq(cloned_found, inner.as_ref()));
     }
 
     #[tokio::test]

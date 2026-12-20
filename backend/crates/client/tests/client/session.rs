@@ -15,13 +15,19 @@ use time::OffsetDateTime;
 
 use crate::support::{api_key_session, prepare_sign_in, serve, signed_in};
 
+/// The lifetime of an access token `TestIssuer` mints, in seconds. The issuer's own constant
+/// (`LIFETIME` in `axon-auth`'s testkit) is not public.
+const TOKEN_LIFETIME_SECS: i64 = 300;
+/// A time one second past the token's expiry, when the session must refresh.
+const PAST_EXPIRY_SECS: i64 = TOKEN_LIFETIME_SECS + 1;
+
 #[sqlx::test(migrator = "axon_api::testkit::MIGRATOR")]
 async fn an_expired_session_refreshes_against_the_server(pool: PgPool) {
     let served = serve(pool, TestOptions::default()).await;
     let session = signed_in(&served, "alice", None).await;
     let clock = ManualClock::new(OffsetDateTime::now_utc());
     let session = session.with_clock(Arc::new(clock.clone()));
-    clock.advance(time::Duration::seconds(301));
+    clock.advance(time::Duration::seconds(PAST_EXPIRY_SECS));
 
     let me = session.me().await.unwrap();
 
@@ -35,7 +41,7 @@ async fn two_sessions_rotate_once_against_the_issuer(pool: PgPool) {
     let signed = signed_in(&served, "alice", None).await;
     let store = signed.store().clone();
     let clock = ManualClock::new(OffsetDateTime::now_utc());
-    clock.advance(time::Duration::seconds(301));
+    clock.advance(time::Duration::seconds(PAST_EXPIRY_SECS));
     let first = Session::new(served.client.clone(), store.clone(), ClientKind::Cli)
         .with_clock(Arc::new(clock.clone()));
     let second =
@@ -68,6 +74,7 @@ async fn api_key_mode_uses_the_local_key(pool: PgPool) {
 
     let wrong = format!("{}x", &LOCAL_KEY[..LOCAL_KEY.len() - 1]);
     assert_eq!(wrong.len(), LOCAL_KEY.len());
+    assert_ne!(wrong, LOCAL_KEY);
     let rejected = Session::new(
         served.client.clone(),
         MemoryStore::default(),
@@ -115,6 +122,7 @@ async fn pkce_sign_in_reaches_me(pool: PgPool) {
         .query_pairs()
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect();
+    assert_eq!(params["code_challenge_method"], "S256");
     let code = served.app.issuer.authorization_code(
         "pat",
         "axon-test-app",

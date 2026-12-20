@@ -163,7 +163,7 @@ async fn every_operation_round_trips(pool: PgPool) {
         })
         .await
         .unwrap();
-    assert!(audit.total >= 1, "the join is in the audit log: {audit:?}");
+    assert_eq!(audit.total, 1, "the join is in the audit log: {audit:?}");
     assert!(
         audit
             .items
@@ -243,7 +243,9 @@ async fn every_operation_round_trips(pool: PgPool) {
     let deleted = until(
         || carol.delete_me(&delete_carol),
         |result| match result {
-            Err(ClientError::Api(api)) => api.problem.code != ErrorCode::AccountPending,
+            Err(ClientError::Api(api)) => {
+                api.status != StatusCode::FORBIDDEN || api.problem.code != ErrorCode::AccountPending
+            }
             _ => true,
         },
     )
