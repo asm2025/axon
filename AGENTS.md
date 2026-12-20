@@ -34,7 +34,7 @@ cargo sqlx prepare --workspace --check
 cargo xtask openapi
 cargo xtask openapi --check
 cargo serve
-cargo cli -- <args>
+cargo cli <args>
 cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
 ```
