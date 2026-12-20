@@ -78,7 +78,10 @@ impl StdError for StoreError {
 /// A store of the signed-in session, so it outlives one run and can be shared by processes.
 ///
 /// Each store holds one [`StoredSession`], or none. The callers bring their own implementations:
-/// the CLI keeps a keyring, and the app keeps its platform's secure storage.
+/// the CLI keeps a keyring, and the app keeps its platform's secure storage. An implementation
+/// keeps the stored session, and so the refresh token, in the operating system's secret store, and
+/// keeps the refresh lock outside it (a file lock for the CLI and desktop, an in-process lock on
+/// mobile), so the lock never hides or replaces the secrets.
 ///
 /// # Refreshing across processes
 ///
