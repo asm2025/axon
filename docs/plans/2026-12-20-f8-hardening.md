@@ -1,0 +1,313 @@
+# F8: Hardening Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Close contract 02 with a threat review of the foundation surface, the property tests of the auth path, and `docs/security.md`, so that every finding is either fixed with a test that pins it or recorded there as an accepted risk.
+
+**Architecture:** F8 adds no feature. Two tasks add `proptest` coverage: the verifier and the code shapes without a database (Task 1), then the whole auth path through the router with a database (Task 2). Four review tasks (3–6) each walk one part of the surface against a fixed checklist. Each checklist item ends in one of three states, recorded in the [Threat review ledger](#threat-review-ledger) at the end of this plan: **holds** (the test that proves it is named), **fixed** (a new failing test, the fix, and the commit), or **accepted** (the risk is written to `docs/security.md`). Task 7 writes `docs/security.md` and the first part of `docs/deployment.md`, resolves the F6 deferred entry whose trigger is F8, and runs the branch's final gate.
+
+**Tech Stack:** Rust 1.100.1, the F1–F7 stack. New: `proptest` 1.x as a dev-dependency of `axon-auth` and `axon-api`.
+
+**Spec:** `docs/contracts/02. Foundation.md`: the F8 phase and its exit, [Testing](../contracts/02.%20Foundation.md#testing) (the Redaction and Property tests items), [Risks and checks at phase start](../contracts/02.%20Foundation.md#risks-and-checks-at-phase-start) (IdP outage, principal cache window), and every section the F8 list names: [`axon-auth`](../contracts/02.%20Foundation.md#axon-auth) (verifier, the "Which credential where" table, `api_key` mode, gateway tokens, invites), [`axon-api`](../contracts/02.%20Foundation.md#axon-api) (CORS, rate limiting, errors), [`axon-client`](../contracts/02.%20Foundation.md#axon-client). `docs/contracts/01. Vision and architecture.md`: Authentication (its Switching modes item), Teams, User deletion. `docs/contracts/03. Infrastructure and tooling.md`: the `docs/` item of I8 (what `security.md` and `deployment.md` hold) and the accepted risk of one vault password.
+
+**Prerequisite:** F7 is committed (`50362a6`). As in F4–F7, the user's environment sets `DATABASE_URL` to the `axon_test` master database of `#[sqlx::test]`. The executor never prints or passes its value: `test -n "$DATABASE_URL"` is the only check. A fix that adds or changes a query runs `cargo sqlx prepare --workspace` and commits `backend/.sqlx/` with it.
+
+**Carried-over work:**
+
+- `2026-12-13-f6-api-server-and-worker-deferred.md`, "Deployment guide: DELETE bodies and the Swagger redirect URL" (trigger "03 I8 / F8, when `docs/deployment.md` is written"): pulled in. Task 7 creates `docs/deployment.md` with those two sections and the trusted-proxy note of Task 5, and marks the entry resolved. 03 I8 extends the file later; it does not rewrite these sections.
+- The same file, "CI: run the `axon-server` tests in their own `cargo test` invocation": stays open (trigger 03 I6 / I7). Since that entry remains, the file keeps its `-deferred.md` name.
+- `2026-12-12-f2-configuration-and-http-deferred.md`, "Build `aws-lc-sys` in the server image and for mobile targets": not F8's (03 I6, 04 C5).
+- `2026-12-12-f1-workspace-and-core-deferred.md`, "Fail CI on an unresolved `clippy.toml` path": not F8's (03 I7).
+- No `*-verification.md` entry has an F8 trigger.
+
+**Decisions made by this plan (review them before execution):**
+
+- **The ledger lives in this plan; the risks live in `docs/security.md`.** The ledger records what was checked and how it ended, which is history. `docs/security.md` describes the system as it is: the trust boundary, how each credential is handled, and the accepted risks, each with its reason and its mitigation. An **accepted** ledger row names the `security.md` heading it points to.
+- **What may be accepted.** Only a risk that the contract already names (the principal cache window, the IdP outage), a property of the design that a fix would contradict (a JWT outlives a deleted account until it expires), or a fix that belongs to a later contract (name it). A gap in code that F1–F7 own is fixed, not accepted, however small (CLAUDE.md, "Finishing plan execution").
+- **A finding is fixed test-first.** The failing test goes into the crate and test binary that already covers the area (the paths in each task's **Files**), named for the behavior, not for the finding. The fix is the smallest one at the layer that owns the rule. One commit per finding, `fix(<crate>): …`, so the ledger can name it.
+- **A review task that finds nothing still ends with a commit:** the ledger rows it filled in. The ledger is the task's deliverable.
+- **Property tests over async code use a fixed-seed sample loop, not the `proptest!` macro.** The verifier and the auth path are async, the verifier tests share one `TestIssuer` (a mock server) and one key cache across all cases, and the router tests run inside `#[sqlx::test]`, which owns the runtime, so a test builds `proptest::test_runner::TestRunner::new_with_rng(Config::default(), TestRng::deterministic_rng(RngAlgorithm::ChaCha))`, draws `CASES` values with `strategy.new_tree(&mut runner)?.current()`, and awaits each. That gives up shrinking and keeps every run reproducible: on a failure the assertion message prints the drawn input (`{input:?}`, which is test data, never a real secret). Only the synchronous code-shape tests of Task 1 (`codes.rs`) use the `proptest!` macro, with shrinking, and with `failure_persistence: None` in their `ProptestConfig`: no `proptest-regressions/` file is written, because a failure is a finding and its input becomes a named regression test (Decisions, test-first).
+- **Property tests reuse the test kits.** The verifier test uses `Setup`, `StaticJwks` (whose `fetches()` counts fetches) and the helpers of `backend/crates/auth/tests/verifier.rs`; the router tests use `start`, `api_key_options`, `with_headers`, `get` and `loopback` of `backend/crates/api/tests/api/support.rs`. A helper is added to those files only when none fits.
+- **Case counts.** `CASES = 256` per strategy in Task 1 (proptest's default), `CASES = 64` per strategy and cell in Task 2, which keeps Task 2 within a few seconds of database setup per test.
+- **"The same error shape"** (02, Property tests) means, for one input class in one cell (mode × route group): the same status, the same `code`, the same `type`, `title` and `status` in the body, a `content-type` of `application/problem+json`, the same `WWW-Authenticate` value when the status is 401, and no body field beyond those of `wire::Problem` (`request_id` is present and differs per request). Two inputs that fail for different internal reasons (`Malformed`, `BadSignature`, `UnknownToken`) must not be told apart by the answer.
+- **Headers that cannot be built are out of scope.** `http::HeaderValue` refuses control bytes, so the strategies draw visible ASCII and `obs-text` bytes (`0x80..=0xFF`), the input that can reach the server through a real connection. Non-UTF-8 bytes go through `HeaderValue::from_bytes`.
+
+## Global Constraints
+
+- Every path below is relative to the repository root. Every `cargo` command runs in `backend/`, every `git` command at the repository root.
+- F1–F7 rules stand:
+  - Dependencies are declared once in `[workspace.dependencies]` with `"<major>.<minor>"` specs.
+  - Workspace lints apply in every crate.
+  - Add `# Errors` sections and `#[must_use]` wherever clippy's pedantic set asks.
+  - Use a scoped `#[expect(lint, reason = "…")]`, never `#[allow]`.
+  - No `unwrap`, `expect` or `panic!` outside tests.
+  - US English throughout.
+  - Commits follow Conventional Commits, and each one passes `-m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"`.
+  - Each commit first stages the paths of its task's **Files** list (and of any fix it made) with `git add`, plus `backend/Cargo.lock` when a dependency changed and `backend/.sqlx/` when a query changed. Afterwards, `git status --short` shows nothing of the task left unstaged.
+- `cargo test` takes one name filter before `--`. Several filters go after it: `cargo test -p axon-auth --lib -- shape verify`.
+- **Tests run scoped**: the module a task touches and the tests of code that consumes it. A fix in `axon-auth` also runs the `axon-api` tests of the same area. The whole workspace runs once, in Task 7. `cargo test -p axon-server` never shares an invocation with `-p axon-api` or `-p axon-client` (the F6 deferred CI entry explains why).
+- **`testkit` never reaches a release build.** `cargo tree -e normal,build,features -p axon --no-default-features --features server`, and the same with `--features cli`, list no `testkit` and no `proptest`.
+- **Dependency direction (01, item 10)** is unchanged: `proptest` is a dev-dependency only; `axon-client` gains no dependency.
+- **No secret in logs, errors or `Debug`** (02, Redaction): no access token, refresh token, gateway token, invite code, `api_key`, database password, master key, PKCE verifier, state, device code or authorization code.
+- **`docs/security.md` and `docs/deployment.md` are prose for operators**: plain US English, no ledger history, no commit hashes, links to contract sections where a rule is defined.
+
+## Review Focus
+
+- **A huge or hostile bearer value.** A 16 KiB `Authorization` header of random visible ASCII, a JWT whose header segment decodes to 16 KiB of JSON, or one with a `kid` of 4 KiB gets 401 `unauthenticated`, with no JWKS refetch beyond the one-per-minute limit and no panic. Tests: `malformed_tokens_never_panic` (Task 1, counts `StaticJwks::fetches()`), `hostile_bearers_share_one_answer` (Task 2, counts `TestIssuer::jwks_requests()`), checklist A3 (Task 3).
+- **An `axk_` string that is almost a token.** `axk_` plus 42 or 44 base62 characters, plus 43 characters with one `-`, plus 43 non-ASCII letters (whose byte length differs from its character count), and a well-formed token that does not exist: on `/api/v1` in `oidc` mode all get 403 `gateway_token_not_allowed`; on `/v1` all get 401 `unauthenticated`, and none is told apart from the others. Tests: `gateway_shape_is_exact` (Task 1), `near_gateway_tokens_share_one_answer` (Task 2).
+- **An `x-api-key` header on `/api/v1`.** It is never read there, whatever `Authorization` holds. Test: `x_api_key_is_read_only_on_v1` (`backend/crates/api/tests/api/auth.rs`, extended in Task 2).
+- **A request that fails authentication provisions nobody.** After each property run, `users` and `owners` hold exactly the rows they held before it. Assertion inside every Task 2 test.
+- **A failed `LISTEN` connection in one process.** A disabled user keeps access on that process for up to `auth.principal_cache_ttl`, and no longer; `/ready` reports the listener as down while it is. Checklist C3 (Task 4), accepted risk "Principal cache window" (Task 7).
+
+## Out of scope (owned elsewhere)
+
+- The rest of `docs/deployment.md` (qa and production, IdP requirements, database privileges, backups, upgrades, key rotation), `docs/configuration.md` and `docs/scripts.md`: 03 I8.
+- Threats of the dev stack, the vault, the images and CI: 03. F8 records only the one accepted risk 03 asks `security.md` to hold (one vault password for every environment), because the file is created here.
+- The CLI's keyring store and file lock, the loopback receiver, Flutter's storage: 04 C4 and C5, which review them with their code.
+- Provider credentials sealed with `axon-crypto`, the front doors and their per-host limits: 05.
+
+## File structure
+
+```text
+backend/
+  Cargo.toml                                  # proptest in [workspace.dependencies]
+  crates/auth/Cargo.toml                      # proptest dev-dependency
+  deny.toml                                   # skip entries, only if proptest duplicates a crate
+  crates/auth/src/codes.rs                    # property tests of the code shapes (mod tests)
+  crates/auth/tests/verifier.rs               # property test of the verifier
+  crates/api/Cargo.toml                       # proptest dev-dependency
+  crates/api/tests/api/main.rs                # mod properties
+  crates/api/tests/api/properties.rs          # auth path through the router
+  crates/api/tests/api/auth.rs                # x_api_key_is_read_only_on_v1 extended
+  (fix sites as the review finds them)
+docs/
+  security.md                                 # new
+  deployment.md                               # new: reverse proxy, trusted proxy, IdP redirects
+  plans/2026-12-20-f8-hardening.md            # this plan: the ledger
+  plans/2026-12-13-f6-api-server-and-worker-deferred.md   # entry resolved
+```
+
+---
+
+### Task 1: Property tests without a database
+
+**Files:**
+- Modify: `backend/Cargo.toml` (`[workspace.dependencies]`: `proptest = { version = "1.<latest minor>", default-features = false, features = ["std"] }`; check the minor with `cargo search proptest --limit 1`)
+- Modify: `backend/crates/auth/Cargo.toml` (`[dev-dependencies]`: `proptest.workspace = true`)
+- Modify: `backend/deny.toml` (only if Step 2 finds a duplicate: a `skip` entry with its reason, in the style of the existing ones)
+- Modify: `backend/crates/auth/src/codes.rs` (`mod tests`)
+- Modify: `backend/crates/auth/tests/verifier.rs` (the verifier's tests are integration tests; `verifier.rs` has no `mod tests`)
+
+**Interfaces:**
+- Consumes: `has_gateway_shape(&str) -> bool`, `has_invite_shape(&str) -> bool`, `hash_secret(&str) -> Result<[u8; 32], CodeError>` (`codes.rs`); `OidcVerifier::verify(&self, &str) -> Result<VerifiedToken, VerifyError>` through the `Setup` of `tests/verifier.rs` (a `TestIssuer`, a verifier that loaded its keys once from a `StaticJwks`, a `ManualClock` at `t0()`); `StaticJwks::fetches()`; `TestIssuer::token(subject)` and its `TokenBuilder` (`claim`, `kid`, `header_alg`, `sign`); the `Unauthenticated` variants of `crates/auth/src/error.rs`.
+- Produces: the strategies Task 2 reuses are not shared across crates; Task 2 writes its own (a test binary cannot import a `cfg(test)` module or another test binary).
+
+- [ ] **Step 1: Add the dependency** to `[workspace.dependencies]` and to `axon-auth`'s `[dev-dependencies]`.
+- [ ] **Step 2: Check the dependency graph**
+
+  Run: `cargo deny check bans`
+  Expected: PASS. `multiple-versions = "deny"` is set; `rand` 0.9 and its `getrandom` 0.3 are already skipped. If `proptest` brings a second version of another crate, first try `cargo update -p <crate> --precise <version>` to unify it; only when that cannot work, add a `skip` entry naming `proptest` (test only) as the reason.
+- [ ] **Step 3: Write the code-shape property tests** in `codes.rs`'s `mod tests`, with `proptest!` and `#![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]`:
+  - `gateway_shape_is_exact`: for any `s: String` (`".{0,16384}"`, `"axk_[A-Za-z0-9]{0,60}"` and `"axk_.{43}"`), `has_gateway_shape(&s)` equals `s.len() == 47 && s.starts_with("axk_") && s[4..].bytes().all(|b| b.is_ascii_alphanumeric())`. The second side is written with `as_bytes` slicing, so a multibyte string never panics the test itself.
+  - `invite_shape_is_exact`: the same with `axi_` and 33 (total length 37).
+  - `hash_secret_accepts_any_text`: for any `String` up to 16 KiB (`".{0,16384}"`; `any::<String>()` stays short), `hash_secret` is `Ok`, and equal inputs give equal hashes.
+- [ ] **Step 4: Write the verifier property test** in `backend/crates/auth/tests/verifier.rs`: `malformed_tokens_never_panic`, one `#[tokio::test]`. Build one `Setup::new().await` for the whole test and read `source.fetches()` once after the setup. Then, with the fixed-seed loop of the Decisions (`CASES = 256` per strategy), draw each token and assert `verify(&token)` is `Err(VerifyError::Rejected(_))`, with `{token:?}` in the message. That every such error reaches the client as 401 `unauthenticated` is Task 2's assertion. Strategies:
+  - any `String` up to 16 KiB (`".{0,16384}"`);
+  - three `.`-joined base64url segments of random bytes (0–4 KiB each);
+  - a JSON header with `alg` drawn from `["none", "HS256", "hs256", "RS256", "ES256", "PS256", ""]` and a `kid` drawn from `["", <the test kid>, a random string up to 4 KiB]`, a random JSON payload, and a random signature segment;
+  - a validly signed token with one claim (`iss`, `aud`, `exp`, `nbf`, `sub`) replaced by a random JSON value of another type (`TokenBuilder::claim`).
+  After the loop, assert `source.fetches()` is at most 1 more than the count read after the setup: the clock does not move, so the unknown-`kid` refetch limit holds under fuzzing. Do not advance the clock inside the loop.
+- [ ] **Step 5: Run them**
+
+  Run: `cargo test -p axon-auth --lib -- shape hash_secret`, then `cargo test -p axon-auth --test verifier malformed_tokens`
+  Expected: PASS. A failure is a finding: record it in the ledger (A1 or A2), fix it test-first per the Decisions, and re-run.
+- [ ] **Step 6: Clippy**
+
+  Run: `cargo clippy -p axon-auth --all-targets --all-features -- -D warnings`
+  Expected: no warnings.
+- [ ] **Step 7: Commit** (add `backend/deny.toml` too if Step 2 changed it)
+
+  ```bash
+  git add backend/Cargo.toml backend/Cargo.lock backend/crates/auth/Cargo.toml backend/crates/auth/src/codes.rs backend/crates/auth/tests/verifier.rs
+  git commit -m "test(auth): add property tests of the verifier and the code shapes" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  ```
+
+### Task 2: Property tests of the auth path through the router
+
+**Files:**
+- Modify: `backend/crates/api/Cargo.toml` (`[dev-dependencies]`: `proptest.workspace = true`)
+- Modify: `backend/crates/api/tests/api/main.rs` (`mod properties;`)
+- Create: `backend/crates/api/tests/api/properties.rs`
+- Modify: `backend/crates/api/tests/api/auth.rs` (`x_api_key_is_read_only_on_v1`)
+
+**Interfaces:**
+- Consumes: `axon_api::testkit::{TestApp, TestOptions}` (`TestApp::start(pool, options)`, `TestApp::call_from(peer, Request<Body>) -> TestResponse { status, headers, body }`, `TestApp::token`, `TestApp::issuer` with `token(subject)` and `jwks_requests()`, `TestApp::local_key`), `TestOptions::default()` (limits too high to trip), `AuthMode::{Oidc, ApiKey}`, the test route `GET /v1/testkit/whoami`, `GET /api/v1/me`, `wire::Problem`; the helpers of `tests/api/support.rs` (`start`, `api_key_options`, `with_headers`, `get`, `loopback`).
+- Produces: `fn assert_one_shape(answers: &[(String, TestResponse)])` (private to the module) that checks "the same error shape" of the Decisions and names the first diverging input.
+
+- [ ] **Step 1: Write the tests**, each `#[sqlx::test(migrator = "axon_data::MIGRATOR")]`, each drawing with the fixed-seed loop of the Decisions, `CASES = 64`, sending every request from its own peer address (`127.0.0.1` plus the case index in the last two octets) so no limiter is shared. Each test counts `users` and `owners` before and after and asserts both counts are unchanged.
+  - `hostile_bearers_share_one_answer`: `oidc` mode, `GET /api/v1/me`, `Authorization: Bearer <s>` with `s` from: random visible ASCII up to 16 KiB not starting with `axk_`; three base64url segments; the hostile-header JWTs of Task 1; a token the test issuer signs for another audience (`TokenBuilder::audience`); one whose `kid` the JWKS does not hold (`TokenBuilder::kid(Some(<random kid>))`, `UnknownKey`); one with the test kid whose signature segment is replaced by another token's (`BadSignature`). Every answer: 401, `code` `unauthenticated`, `WWW-Authenticate: Bearer error="invalid_token"`, one shape across all classes. `app.issuer.jwks_requests()` is read after `start` and is unchanged after the run (the app's clock does not move, so no unknown `kid` may refetch).
+  - `near_gateway_tokens_share_one_answer`: inputs `axk_` + `[A-Za-z0-9]{0,42}`, `{44,60}`, 43 characters with one non-alphanumeric ASCII character, 43 non-ASCII letters, and 43 base62 characters (well formed, unknown). In `oidc` mode: on `/api/v1/me` all 403 `gateway_token_not_allowed`; on `/v1/testkit/whoami` all 401 `unauthenticated`. In `api_key` mode: on both routes all 401 `unauthenticated`. One shape per (mode, route).
+  - `odd_authorization_values_share_one_answer`: `Authorization` values built with `HeaderValue::from_bytes` from `obs-text` bytes, from schemes other than `Bearer` (`Basic`, `bearer` lowercase accepted, `Bearer` with no token, `Bearer` with only spaces), and a missing header. Every answer on `/api/v1/me` is 401 `unauthenticated` (lowercase `bearer` with an unknown token included), one shape.
+  - Extend `x_api_key_is_read_only_on_v1` in `auth.rs`, which already covers `x-api-key` alone (401 on `/api/v1/me`, 200 on `/v1/testkit/whoami`); `gateway_tokens_are_refused_on_api_v1` covers the local key as `Authorization: Bearer` (200). Add, on `/api/v1/me` in `api_key` mode with `x-api-key: <the local key>`: `Authorization: Basic YTpi`, `Authorization: Bearer` with only spaces, and `Authorization: Bearer <a wrong key of the gateway shape>`. Each is 401 `unauthenticated`: whatever `Authorization` holds, the key is never read there.
+- [ ] **Step 2: Run them**
+
+  Run: `cargo test -p axon-api --test api properties x_api_key`
+  Expected: PASS. A failure is a finding (ledger rows A1–A6), fixed test-first.
+- [ ] **Step 3: Clippy**
+
+  Run: `cargo clippy -p axon-api --all-targets --all-features -- -D warnings`
+  Expected: no warnings.
+- [ ] **Step 4: Commit**
+
+  ```bash
+  git add backend/Cargo.lock backend/crates/api/Cargo.toml backend/crates/api/tests/api/main.rs backend/crates/api/tests/api/properties.rs backend/crates/api/tests/api/auth.rs
+  git commit -m "test(api): add property tests of the auth path through the router" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  ```
+
+### Tasks 3–6: How a review task runs
+
+Every review task follows the same steps; only its checklist and files differ.
+
+- [ ] **Step 1: Read** the spec sections the task names and the code under its **Files**, end to end, not only the functions the checklist names.
+- [ ] **Step 2: Walk the checklist.** For each item, find the test that proves the property. When one exists, the row is **holds** with the test's path and name. When none exists, write it: it either passes (the row is **holds**, and the new test is committed with the task) or fails (a finding).
+- [ ] **Step 3: Fix each finding** test-first, one commit each (Decisions). After each fix, run the scoped tests of the crate fixed and of its consumers (named in the task).
+- [ ] **Step 4: Look past the checklist.** Note any further threat the reading turned up as a new row (`A7`, `B5`, …) and treat it the same way.
+- [ ] **Step 5: Clippy** on every crate the task changed: `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`.
+- [ ] **Step 6: Fill in the task's ledger rows and commit** the ledger with the tests that came out **holds**: `test(<crate>): pin the <area> review` when tests were added, else `docs: record the <area> review`.
+
+### Task 3: Review A — token validation, the credential table and `api_key` mode
+
+**Files (to read):** `backend/crates/auth/src/oidc/{verifier,discovery}.rs`, `backend/crates/auth/src/authenticate.rs`, `backend/crates/auth/src/principal.rs`, `backend/crates/auth/src/codes.rs`, `backend/crates/api/src/auth/{mod,extract}.rs`, `backend/crates/server/src/boot.rs` (mode start-up). **Tests:** `backend/crates/auth/tests/verifier.rs`, `backend/crates/auth/tests/services/{identity,api_key,tokens}.rs`, `backend/crates/api/tests/api/auth.rs`. **Consumers to re-run after a fix:** `cargo test -p axon-auth`, `cargo test -p axon-api --test api auth properties`.
+
+Checklist:
+
+- **A1 Algorithms.** Only the asymmetric algorithms of `auth.oidc.algorithms` verify; `none`, HMAC with the public key as secret, and an algorithm the JWK's `kty` does not fit are refused; a JWK with `alg` set is used only for that algorithm.
+- **A2 Claims.** `iss` compares after the one-slash normalization, `aud` as a string or an array, `exp` and `nbf` with `leeway` only, a missing `exp` refused, `sub` required and non-empty. A token from the right issuer for another client of the same IdP (the web client id as `aud` when only the project id is accepted) is refused.
+- **A3 JWKS refresh.** An unknown `kid` refetches at most once a minute across concurrent requests; a hostile `kid` (long, many distinct values) cannot grow memory or trigger more fetches; a discovery document whose `issuer` differs from the configured one is refused; the JWKS URL must be `https` outside development.
+- **A4 The credential table.** Every cell of 02's "Which credential where" table has a test, both modes, both route groups, `Authorization` and `x-api-key`; a gateway token whose owner belongs to the other mode is 401; a revoked or expired token fails on its next use (no cache of the token itself). The middleware trims the credential before the shape check (`read_credential`), so `Bearer   axk_…` with extra spaces is the same token: confirm a test pins that, or that the answer for it matches the untrimmed token's.
+- **A5 Local key.** Compared in constant time against a key of the gateway shape only; a wrong key of the same length is 401; an empty or unset `auth.api_key` cannot match an empty bearer; the synthetic user cannot sign in by OIDC (`issuer = "axon:api_key"` cannot be a real issuer: the config validation refuses it or the issuer comparison makes it unreachable).
+- **A6 Mode switches.** After `oidc` → `api_key`, no earlier user's JWT or gateway token works; after `api_key` → `oidc`, the local user's gateway tokens fail and bootstrap still grants an admin; the admin counts leave out the tombstone and local users.
+- **A7 Userinfo.** A userinfo answer is used only when its `sub` equals the token's; userinfo is fetched only from the discovered endpoint, never from a URL in the token.
+
+### Task 4: Review B and C — invites, teams and the principal cache
+
+**Files (to read):** `backend/crates/auth/src/{teams,users,cache}.rs`, `backend/crates/data/src/{invites,teams,users,user_changes}.rs`, `backend/crates/api/src/routes/{teams,admin}.rs`, `backend/crates/api/src/auth/scope.rs`. **Tests:** `backend/crates/auth/tests/services/{teams,users,cache_listener}.rs`, `backend/crates/data/tests/repos/{invites,teams,user_changes}.rs`, `backend/crates/api/tests/api/{teams,admin}.rs`. **Consumers to re-run after a fix:** `cargo test -p axon-data` (the touched module), `cargo test -p axon-auth --test services`, `cargo test -p axon-api --test api teams admin`.
+
+Checklist:
+
+- **B1 Invite codes.** Looked up by hash only; `inspect` and `redeem` are rate-limited like provisioning; every failure (unknown, expired, used, revoked, email mismatch, unverified email) answers the same 422 `invite_invalid` shape; a code is single use under two concurrent redeems (one succeeds, one gets `invite_invalid`).
+- **B2 Invites never approve.** A `pending` redeemer stays `pending`; a `disabled` user cannot redeem; a team owner has no route that changes a user's status.
+- **B3 Team authorization.** A non-member gets 404 on every `/api/v1/teams/{id}/…` route and method, a member without the role 403; an owner cannot act on another team's member or invite by mixing ids (`/teams/{a}/members/{user of b}`, `/teams/{a}/invites/{invite of b}`); the last-owner and sole-owner guards hold under two concurrent demotions or departures.
+- **B4 Invites outlive no owner.** Leaving, removal, demotion and deletion revoke the user's open invites in the same transaction.
+- **C1 Admin routes.** The tombstone and local users are 404 on every admin route; the last-admin guard holds under two concurrent demotions or disablings.
+- **C2 Eviction.** Every status, role and deletion change notifies in its transaction (no path writes `users.status` or `users.role` without it); a notification evicts by user id and reaches the `(issuer, sub)` index.
+- **C3 The cache window.** On reconnect the listener clears the whole cache; while it is down, `/ready` is false; an entry never lives past `auth.principal_cache_ttl`. The remaining window is the accepted risk of 02 (Task 7).
+
+### Task 5: Review D — CORS, rate limits, trusted proxies and the HTTP surface
+
+**Files (to read):** `backend/crates/api/src/layers/{mod,client_ip,rate_limit}.rs`, `backend/crates/api/src/{lib,error,openapi}.rs`, `backend/crates/server/src/{listen,boot}.rs`, `backend/crates/config/src/validate.rs`. **Tests:** `backend/crates/api/tests/api/{layers,limits,basics,openapi}.rs`, `backend/crates/server/tests/server/serve.rs`. **Consumers to re-run after a fix:** `cargo test -p axon-api --test api layers limits basics openapi`, `cargo test -p axon-server` (alone).
+
+Checklist:
+
+- **D1 CORS.** Only the configured origins (or the origin of `web_url`) are allowed; no `Access-Control-Allow-Credentials`; a wildcard or `null` origin is never echoed; a config value of `*` is refused by validation.
+- **D2 Rate limits.** The per-IP limit runs before any credential is checked, the provisioning limit before any insert, the per-user limit after authentication; a refusal is 429 with `Retry-After` and the CORS headers a browser needs; the limiter state is bounded (`retain_recent` once a minute); IPv6 keys by `/64`.
+- **D3 Trusted proxies.** `X-Forwarded-For` is read only from a trusted peer and walked from the right to the first untrusted address; a client-written leftmost entry never wins; with an empty `trusted_proxies` the header is ignored.
+- **D4 Request size and time.** Header size, body size (`payload_too_large`), the global timeout (`request_timeout`), slow-body reads during shutdown, and the number of concurrent connections are bounded; note which bound hyper or axum sets by default and whether it fits.
+- **D5 Response headers and errors.** `nosniff` and `Cache-Control: no-store` on every API answer, errors included; `internal` and `service_unavailable` carry no cause; no route answers plain text.
+- **D6 Exposure.** `/docs` is off in `production`; `/api/openapi.json` names no secret and no internal host beyond the issuer's public endpoints; the worker port serves only `/health` and `/ready`; `/v1/testkit/*` is absent from a release build (the F6 feature-tree checks).
+- **D7 TLS.** The native listener's rustls config offers TLS 1.2 and 1.3 only, with the `aws-lc-rs` provider.
+
+### Task 6: Review E and F — `axon-client`, outbound HTTP and redaction
+
+**Files (to read):** `backend/crates/client/src/{client,session,store}.rs`, `backend/crates/client/src/oidc/{mod,device,pkce}.rs`, `backend/crates/http/src/{client,redact,error}.rs`, every `#[instrument]` site (`rg -n "#\[instrument" backend/crates`), every hand-written `Debug` of a secret-bearing type. **Tests:** `backend/crates/client/src/**` unit tests, `backend/crates/client/tests/client/*.rs`, `backend/crates/http/src/client_tests.rs`, `backend/crates/auth/tests/services/redaction.rs`, `backend/crates/config/tests/validate.rs`. **Consumers to re-run after a fix:** `cargo test -p axon-client --lib`, `cargo test -p axon-client --test client`, `cargo test -p axon-http`.
+
+Checklist:
+
+- **E1 Where tokens go.** The access token goes only to the base URL's origin; a refresh token only to the token endpoint of the issuer that minted it; neither follows a redirect to another origin (`axon-http`'s redirect policy); every URL passes `check_url`.
+- **E2 Refresh under contention.** Each refresh token is presented once, across tasks and across sessions over one store (the F7 tests); sign-in and sign-out cannot be overwritten by a refresh in flight.
+- **E3 What a store holds.** No ID token, no client secret; the `TokenStore` docs tell 04's implementations to keep the refresh token in the OS secret store and the lock outside it.
+- **E4 Hostile issuer answers.** A token response with a huge body, a non-`Bearer` `token_type`, a negative or huge `expires_in`, or an OAuth error with a long `error_description` gives a typed error, never a panic, and the description never reaches `Display`.
+- **F1 Outbound redaction.** `axon-http` redacts `Authorization`, `x-api-key`, and token-bearing query parameters in spans and errors; no crate sends outside `HttpClient::send` (the `clippy.toml` rules).
+- **F2 Inbound redaction.** The request span of `axon-api` records no header value and no query that can hold a secret; a rejected bearer is never logged.
+- **F3 `Debug` and `instrument`.** Every type that holds a secret has a hand-written `Debug` that hides it; every `#[instrument]` on a function that takes a secret uses `skip_all` or skips it by name; config dumps redact every `SecretString`.
+
+### Task 7: `docs/security.md`, `docs/deployment.md` and the final gate
+
+**Files:**
+- Create: `docs/security.md`
+- Create: `docs/deployment.md`
+- Modify: `docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md`
+- Modify: `docs/plans/2026-12-20-f8-hardening.md` (ledger complete)
+
+**Interfaces:**
+- Consumes: every ledger row of Tasks 1–6; the accepted rows name their `security.md` heading.
+
+- [ ] **Step 1: Write `docs/security.md`** with these sections, in order:
+  1. **Trust boundary.** What axon trusts (the configured IdP and its JWKS, the reverse proxy listed in `server.trusted_proxies`, the database and its owner role, the operator who holds the vault) and what it never trusts (every request header, the client IP before the proxy walk, discovery answers until checked).
+  2. **Credentials.** One subsection each for OIDC access tokens, gateway tokens, the local key, invite codes, refresh tokens in `axon-client`, master keys (`axon-crypto`, the rotation order of 02) and database credentials: how each is formed, stored (hash, sealed, secret type, or never stored), compared, expired or revoked, and kept out of logs.
+  3. **Limits.** The three rate limits and what each protects, the body and time limits, and why `/health` and `/ready` are not limited.
+  4. **Accepted risks.** One `###` heading per risk with: the risk, why it is accepted, the mitigation, and the contract that would change it. At least: *Principal cache window* (02); *IdP outage* (02: no sign-in, issued tokens work until they expire, `api_key` mode unaffected); *A JWT outlives a deleted account* (it provisions a new `pending` user, 01 User deletion); *Rate limits are per process* (several API replicas multiply them); *One vault password for every environment* (03); and every **accepted** ledger row.
+- [ ] **Step 2: Write `docs/deployment.md`** with only these sections; its header says 03 I8 completes the file:
+  - **Reverse proxy**: it must pass `DELETE` request bodies (`DELETE /api/v1/me` carries `confirm_display_name`, `DELETE /api/v1/teams/{id}` carries `confirm_name`; Caddy and nginx pass them); it terminates TLS and adds HSTS.
+  - **Trusted proxy address**: `server.trusted_proxies` lists only the proxy's address as the server sees it; with Docker's published ports that is the bridge gateway, safe only while the ports listen on loopback (03); an address listed there can claim any client IP.
+  - **Identity provider redirects**: register `<server.public_url>/docs/oauth2-redirect.html` for the web client when Swagger UI sign-in is wanted (qa and development; `/docs` is off in production).
+- [ ] **Step 3: Resolve the F6 deferred entry.** Under "Deployment guide: DELETE bodies and the Swagger redirect URL" add `- **Resolved:** F8 Task 7 (docs/plans/2026-12-20-f8-hardening.md): docs/deployment.md, sections "Reverse proxy" and "Identity provider redirects".` The file keeps its name: its CI entry is still open.
+- [ ] **Step 4: Check the ledger.** Every row has a state; every **holds** row names a test that exists (`rg -n "fn <name>" backend/crates`); every **fixed** row names its commit; every **accepted** row names a heading that exists in `docs/security.md`.
+- [ ] **Step 5: Final gate**, once, on the branch:
+
+  Run, in `backend/`:
+  `cargo fmt --check`
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  `cargo test --workspace --exclude axon-server`, then `cargo test -p axon-server`
+  `cargo sqlx prepare --workspace --check`
+  `cargo xtask openapi --check`
+  `cargo deny check`
+  `cargo build -p axon --no-default-features --features server` and `--features cli`
+  `cargo tree -e normal,build,features -p axon --no-default-features --features server | rg "testkit|proptest"` and the same with `--features cli`
+  Expected: all pass; both `rg` runs print nothing.
+- [ ] **Step 6: Commit**
+
+  ```bash
+  git add docs/security.md docs/deployment.md docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md docs/plans/2026-12-20-f8-hardening.md
+  git commit -m "docs: add the security and deployment guides and close the F8 review" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  ```
+
+---
+
+## Threat review ledger
+
+States: **holds** (test path and name), **fixed** (test name and commit), **accepted** (`docs/security.md` heading). Tasks add rows below their area for anything found past the checklist.
+
+| Id | Item | State | Evidence |
+| --- | --- | --- | --- |
+| P1 | Code shapes and hashing under any input (Task 1) | | |
+| P2 | Verifier under malformed tokens (Task 1) | | |
+| P3 | Auth path answers one shape per class, provisions nobody (Task 2) | | |
+| A1 | Algorithms | | |
+| A2 | Claims | | |
+| A3 | JWKS refresh | | |
+| A4 | The credential table | | |
+| A5 | Local key | | |
+| A6 | Mode switches | | |
+| A7 | Userinfo | | |
+| B1 | Invite codes | | |
+| B2 | Invites never approve | | |
+| B3 | Team authorization | | |
+| B4 | Invites outlive no owner | | |
+| C1 | Admin routes | | |
+| C2 | Eviction | | |
+| C3 | The cache window | | |
+| D1 | CORS | | |
+| D2 | Rate limits | | |
+| D3 | Trusted proxies | | |
+| D4 | Request size and time | | |
+| D5 | Response headers and errors | | |
+| D6 | Exposure | | |
+| D7 | TLS | | |
+| E1 | Where tokens go | | |
+| E2 | Refresh under contention | | |
+| E3 | What a store holds | | |
+| E4 | Hostile issuer answers | | |
+| F1 | Outbound redaction | | |
+| F2 | Inbound redaction | | |
+| F3 | `Debug` and `instrument` | | |
