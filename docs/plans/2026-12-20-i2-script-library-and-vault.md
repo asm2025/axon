@@ -83,7 +83,7 @@ tests/scripts/test_vault_archive.sh                             # pack, check, u
 **Files:**
 - Create: `docs/plans/2026-12-20-i2-script-library-and-vault.md`
 
-- [ ] **Step 1: Commit**
+- [x] **Step 1: Commit**
 
 ```bash
 git add docs/plans/2026-12-20-i2-script-library-and-vault.md
@@ -111,7 +111,7 @@ Expected: `git status --short` prints nothing.
   - `each_half <function>`: calls the function once per half that ran, with `HALF` (`sh` or `ps`), `SB`, `RC`, `OUT`, `ERR` set to that half's values.
 - Produces (fakes): `tests/scripts/fakes/<name>` is `exec bash "$(dirname "$0")/_core.sh" <name> "$@"`. `_core.sh` appends one line to `$AXON_FAKE_LOG` (the name, then each argument, separated by TAB), then: if `AXON_FAKE_REAL_<NAME>` is set, `exec`s that program with the same arguments and stdin (a spy); else prints `$AXON_FAKE_DIR/<name>.stdout` if that file exists and exits with `AXON_FAKE_EXIT_<NAME>` (default 0). `<NAME>` is the name upper-cased, non-alphanumerics as `_` (`7z` gives `AXON_FAKE_EXIT_7Z`). `<name>.ps1` is: set `$env:MSYS_NO_PATHCONV = '1'`, then `$input | & $env:AXON_TEST_BASH (Join-Path $PSScriptRoot '<name>') @args; exit $LASTEXITCODE`.
 
-- [ ] **Step 1: Write `tests/scripts/test_harness.sh` and `test_bash32.sh` (the failing tests)**
+- [x] **Step 1: Write `tests/scripts/test_harness.sh` and `test_bash32.sh` (the failing tests)**
 
 Fixtures: `calls-tools.sh` and `.ps1` both run `docker compose -f "/var/lib/postgresql" ps`, `curl -s "http://x/a b"` and `7z t archive`, then exit 4. `mismatch.sh` runs `docker ps -a`, `mismatch.ps1` runs `docker ps`; both exit 0.
 
@@ -143,21 +143,21 @@ twin_runs_outside_the_repo() {
 
 `test_bash32.sh`: one case, `no_bash4_constructs`, that greps the root `*.sh`, `scripts/**/*.sh`, `tests/scripts/**/*.sh` and the extensionless fakes for `declare -A`, `local -A`, `mapfile`, `readarray`, `,,}`, `^^}`, `declare -n`, `local -n`, `coproc`, `|&` and `&>>`, and fails naming each hit.
 
-- [ ] **Step 2: Run it to see it fail**
+- [x] **Step 2: Run it to see it fail**
 
 Run (Git Bash): `bash tests/scripts/test_harness.sh`
 Expected: fails at once (`lib.sh` does not exist).
 
-- [ ] **Step 3: Write `lib.sh`, `_core.sh`, the fakes, the shims and `run.sh`**
+- [x] **Step 3: Write `lib.sh`, `_core.sh`, the fakes, the shims and `run.sh`**
 
 `run.sh [filter]`: runs each `tests/scripts/test_*.sh` whose name contains `filter` (all when none) in its own `bash` process, in name order; prints `PASS`, `SKIP (<reason>)` (exit 77) or `FAIL` per file with the file's output for failures; ends with `<n> passed, <n> skipped, <n> failed`; exits 1 when any failed. When `pwsh` is missing it prints once `note: pwsh not found; PowerShell halves skipped`.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `bash tests/scripts/run.sh`
 Expected: `test_bash32.sh` and `test_harness.sh` PASS, `0 failed`. Then run once with `pwsh` hidden (`PATH` without its folder) and expect PASS with the note.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x tests/scripts/run.sh tests/scripts/lib.sh tests/scripts/test_harness.sh tests/scripts/test_bash32.sh \
@@ -194,7 +194,7 @@ Root: `common.sh` sets `AXON_ROOT` from `${BASH_SOURCE[0]}/../..`; `common.ps1` 
 
 `call-common.sh <op> [args]` and `.ps1` source the library and map `env`, `vault-get`, `base62`, `base64`, `sha256`, `find-7z`, `password` to the function above, print the result and exit with its status (PowerShell: 1 for `$null`).
 
-- [ ] **Step 1: Write `test_common.sh`**
+- [x] **Step 1: Write `test_common.sh`**
 
 Each case uses `twin tests/scripts/fixtures/call-common <op> …` and asserts per half with `each_half`:
 
@@ -216,21 +216,21 @@ password_from_pipe()      # TWIN_STDIN=$'s3cret\r\n' -> OUT "s3cret"; TWIN_STDIN
                           # TWIN_STDIN=$'p\xC3\xA4ss\n' -> RC 1, ERR "printable ASCII"
 ```
 
-- [ ] **Step 2: Run it to see it fail**
+- [x] **Step 2: Run it to see it fail**
 
 Run: `bash tests/scripts/run.sh common`
 Expected: FAIL (`scripts/lib/common.sh` missing).
 
-- [ ] **Step 3: Write `common.sh`, `common.ps1` and the drivers**
+- [x] **Step 3: Write `common.sh`, `common.ps1` and the drivers**
 
 Random in Bash: draw with `od -An -N64 -tu1 /dev/urandom` in a loop, keep bytes `< 248`, map with `% 62` into `0-9A-Za-z`; base64 with `head -c <n> /dev/urandom | base64 | tr -d '\n'`. PowerShell: `GetInt32(62)` per character; `RandomNumberGenerator::GetBytes` and `[Convert]::ToBase64String`.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `bash tests/scripts/run.sh`
 Expected: all files PASS, `0 failed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x scripts/lib/common.sh tests/scripts/fixtures/call-common.sh tests/scripts/test_common.sh
@@ -309,7 +309,7 @@ Copies are read from `postgres.env` after it is complete, so an existing custom 
 
 Guard: when `!ref/vault.7z` exists and the folder `!ref/vault/<env>/` of an environment in scope does not, `init` refuses before writing anything: `error: !ref/vault.7z exists but !ref/vault/<env>/ does not: run vault unpack first, or pass --force to create new values` (PowerShell `-Force`), exit 1. Without this, a fresh clone's `init` followed by `pack` would replace every shared secret with new random values. The guard needs no password and no 7-Zip: it looks only at the archive's existence and the folders.
 
-- [ ] **Step 1: Write `test_vault_cli.sh`**
+- [x] **Step 1: Write `test_vault_cli.sh`**
 
 These cases need no 7-Zip. `vault_files <SB> <env>` is a test helper that reads values with `axon_vault_get` from the sandbox's `common.sh`.
 
@@ -350,21 +350,21 @@ init_permissions()     # not on MINGW/MSYS/CYGWIN (uname): in both halves' sandb
                        # every !ref/vault/<env>/ folder 700 (stat), so the PowerShell half on Linux and macOS is covered
 ```
 
-- [ ] **Step 2: Run it to see it fail**
+- [x] **Step 2: Run it to see it fail**
 
 Run: `bash tests/scripts/run.sh vault_cli`
 Expected: FAIL (`vault.sh` missing).
 
-- [ ] **Step 3: Write `vault.sh` and `vault.ps1`: parser, help and `init`**
+- [x] **Step 3: Write `vault.sh` and `vault.ps1`: parser, help and `init`**
 
 `unpack`, `pack` and `check` parse their options and, until Task 4, exit 1 with `error: not implemented yet` (Task 4 replaces this).
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `bash tests/scripts/run.sh`
 Expected: all PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x vault.sh tests/scripts/test_vault_cli.sh
@@ -401,7 +401,7 @@ Comparison (used by `check`, `unpack` and `pack`): the files under `development/
 - **`check`**: no archive: `error: no archive at !ref/vault.7z`, exit 1. Read `Vault password: `, extract, compare. No difference: `the vault matches !ref/vault.7z`, exit 0; else the lines, exit 3.
 - **`unpack [--force]`**: no archive: exit 1 as above. Read the password, extract, compare, print every comparison line. Lines `differs:` or `only on disk:` without `--force`: then `error: refusing to overwrite; pack these changes first or pass --force` (PowerShell `-Force`), exit 1, disk untouched. Otherwise replace each of the three environment folders with the extracted one (removing it when the archive has none), so the disk matches the archive exactly; other content of `!ref/vault/` is left alone. On Linux and macOS the replaced folders get mode `700` and their files `600`. `unpacked <n> files into !ref/vault/`.
 
-- [ ] **Step 1: Write `test_vault_archive.sh`**
+- [x] **Step 1: Write `test_vault_archive.sh`**
 
 Setup at the top of the file: `REAL_7Z=$(axon_find_7z)` with `AXON_7Z` and the fakes off `PATH`; when none is found, `t_skip "7-Zip not found"` unless `CI` is set, in which case the file fails. Then `export AXON_FAKE_REAL_7Z="$REAL_7Z"`, so the `7z` fake (first on `PATH`, picked by `axon_find_7z` before `7zz`) logs every call and runs the real 7-Zip. `PW=Vault-Test-Pass-7731`, `PW2=Vault-Test-Next-1189`, `PW3=' Spaced pass 42 '` (leading, inner and trailing spaces). Helper `z7 <sandbox> <password> <args>` runs the real 7-Zip in a sandbox from Bash, with `printf '%s\n' "$password"` on stdin, the reference way of feeding a password. Every `z7` assertion runs per half through `each_half` (on `$SB`), so an archive the PowerShell half wrote must open with the password as Bash pipes it; this is what proves the halves agree on the key (Review Focus).
 
@@ -443,19 +443,19 @@ stale_scratch_is_removed()    # seed !tmp/vault-work/stale.env; check with a wro
 
 The sketches write stdin as a list of lines; the tests build `TWIN_STDIN` with `printf -v TWIN_STDIN '%s\n' …` (Bash 3.1 and later; `$(printf …)` would drop the last newline) or `$'…'`, one password per line. Each scenario builds its state with `twin` + `twin_continue`, so both halves run every step from the same seed.
 
-- [ ] **Step 2: Run it to see it fail**
+- [x] **Step 2: Run it to see it fail**
 
 Run: `bash tests/scripts/run.sh vault_archive`
 Expected: FAIL (`not implemented yet`).
 
-- [ ] **Step 3: Implement `pack`, `check` and `unpack` in both halves**
+- [x] **Step 3: Implement `pack`, `check` and `unpack` in both halves**
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `bash tests/scripts/run.sh`
 Expected: every file PASS (none SKIP on this machine: 7-Zip is found in `C:\Program Files\7-Zip`), `0 failed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x tests/scripts/test_vault_archive.sh
@@ -471,7 +471,7 @@ git commit -m "feat(scripts): add vault pack, check and unpack" -m "Co-Authored-
 - Modify: `docs/contracts/03. Infrastructure and tooling.md`, `AGENTS.md`
 - Create: `docs/plans/2026-12-20-i2-script-library-and-vault-verification.md`, `docs/plans/2026-12-20-i2-script-library-and-vault-verification-deferred.md`
 
-- [ ] **Step 1: Align contract 03 with the decisions of this plan**
+- [x] **Step 1: Align contract 03 with the decisions of this plan**
 
 1. `vault` table, `unpack` row: after `unless \`--force\``, add `, which makes the extracted folders match the archive exactly (a file only on disk is removed)`.
 2. `vault` table, `pack` row: replace `(\`7z t\`)` with `(by extracting it, which also yields the comparison below)`; after `never as an argument.`, add `Passwords are printable ASCII, because Bash and PowerShell would otherwise hand 7-Zip different bytes for the same text. Like \`check\`, it compares the archive with the disk first and refuses to drop a file that is only in the archive unless \`--force\`, so packing before unpacking cannot lose an environment. Work files live in \`!tmp/vault-work/\`, removed on every exit; on Linux and macOS vault files are mode 600 and their folders 700.` Change the command cell to `pack [--new-password] [--force]`.
@@ -480,23 +480,23 @@ git commit -m "feat(scripts): add vault pack, check and unpack" -m "Co-Authored-
 5. [Shared library and tests](../contracts/03.%20Infrastructure%20and%20tooling.md#shared-library-and-tests), first bullet: after `the \`docker\` command (\`AXON_DOCKER\` overrides it)`, add `, and finding 7-Zip (\`AXON_7Z\`, then \`7z\` and \`7zz\` on \`PATH\`, then the default Windows install folder)`.
 6. [Risks](../contracts/03.%20Infrastructure%20and%20tooling.md#risks-and-checks-at-phase-start), the 7-Zip standard-input bullet: append `Checked at I2 with Windows \`7z.exe\` 26.02 and Linux \`7z\` 25.01 and 26.02: they read the password from a pipe when \`-p\` is left out of \`t\`, \`x\` and \`l\` (a bare \`-p\` there means an empty password) and when \`a\` gets a bare \`-p\`; \`7zz\` waits for a macOS check.`
 
-- [ ] **Step 2: Update `AGENTS.md`**
+- [x] **Step 2: Update `AGENTS.md`**
 
 1. Under **Commands**, after the `backend/` block: `Script tests run from the repository root, in Git Bash on Windows:` and a `bash` block with `bash tests/scripts/run.sh` and `bash tests/scripts/run.sh vault`.
 2. **Operator scripts**: add one sentence: `vault` (`./vault.sh` or `./vault.ps1`) is the first: `init`, `unpack`, `pack`, `check`; the scripts share `scripts/lib/common.{sh,ps1}`, and their tests run each half against the fakes in `tests/scripts/fakes/`.
 
-- [ ] **Step 3: Write the two verification files**
+- [x] **Step 3: Write the two verification files**
 
 `-verification.md`, one entry, **Create the first vault archive**: the item (choose the password and store it in the password manager; `./vault.sh init`; `./vault.sh pack`; `./vault.sh check` prints `the vault matches`; commit `!ref/vault.7z` alone), why an agent cannot (the password is a person's secret, shared out of band), trigger: I2 exit.
 
 `-verification-deferred.md`, one entry, **Run the script tests on macOS**: the item (`bash tests/scripts/run.sh` with stock `/bin/bash` 3.2 and Homebrew's `sevenzip` (`7zz`) only, `7z` not installed, all PASS), why an agent cannot (no macOS machine here; downloading the `7zz` binary into a container was refused), trigger: a macOS machine is available, at the latest the I8 README walk-through.
 
-- [ ] **Step 4: Verify links and spelling**
+- [x] **Step 4: Verify links and spelling**
 
 Run: `grep -n -i 'colour\|behaviour\|licence\|organis' AGENTS.md docs/plans/2026-12-20-i2-*; grep -c '7zz' "docs/contracts/03. Infrastructure and tooling.md"`
 Expected: no match from the first; at least `2` from the second.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add "docs/contracts/03. Infrastructure and tooling.md" AGENTS.md \
@@ -514,7 +514,7 @@ git commit -m "docs: record the vault script in the contract and the agent guide
 
 No Rust changes in I2, so no `cargo` run.
 
-- [ ] **Step 1: Run the suite in a fresh clone, with both halves**
+- [x] **Step 1: Run the suite in a fresh clone, with both halves**
 
 ```bash
 clone="$(mktemp -d)/i2-clone"; git clone -q . "$clone"
@@ -524,12 +524,12 @@ git -C "$clone" status --short --untracked-files=all
 
 Expected: every file PASS, `0 skipped, 0 failed`, no `pwsh not found` note; `git status` prints nothing (no test leaves a file in the clone).
 
-- [ ] **Step 2: Check the modes**
+- [x] **Step 2: Check the modes**
 
 Run: `git ls-files -s -- '*.sh' 'tests/scripts/fakes/*' | grep -v '\.ps1$' | grep -v '^100755'`
 Expected: no output. And `git ls-files -s -- '*.sh' 'tests/scripts/fakes/*' | grep -v '\.ps1$' | wc -l` is `20` (`vault.sh`, `common.sh`, `run.sh`, `lib.sh`, 5 test files, 3 fixtures, `_core.sh`, 7 fakes; adjust the count only if a task added or dropped a file, and say so in the result).
 
-- [ ] **Step 3: Run the Bash halves under Bash 3.2 and on Linux**
+- [x] **Step 3: Run the Bash halves under Bash 3.2 and on Linux**
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$clone"):/repo" -w /repo bash:3.2 \
@@ -540,7 +540,7 @@ The copy matters: `chmod` has no effect on a bind mount of a Windows folder, so 
 
 Expected: `version 3.2.57`, every file PASS, the `pwsh not found` note (no pwsh in that image). If this machine cannot pull the image or install the package, say so in the result and rely on `test_bash32.sh`; do not skip silently.
 
-- [ ] **Step 4: Remove the clone, record the result, commit**
+- [x] **Step 4: Remove the clone, record the result, commit**
 
 Under this task add a `**Result:**` line naming the commit the gate ran on and what each step printed.
 
@@ -550,3 +550,5 @@ git commit -m "docs: record the I2 exit gate" -m "Co-Authored-By: Claude Opus 5.
 ```
 
 The human entry of `-verification.md` (the first archive) completes the contract's I2 exit; remind the user of it in the final report. Any issue found that cannot be fixed within I2 goes to `docs/plans/2026-12-20-i2-script-library-and-vault-deferred.md` with a trigger.
+
+**Result:** Exit gate run on commit `36be1ce` in a fresh clone: Step 1 printed every file PASS (`5 passed, 0 skipped, 0 failed`, no `pwsh not found` note) and `git status --short --untracked-files=all` printed nothing; Step 2 printed no non-`100755` entries and a count of `20`; Step 3 in `bash:3.2` printed `GNU bash, version 3.2.57(1)-release (x86_64-pc-linux-musl)`, the `pwsh not found` note and every file PASS (`5 passed, 0 skipped, 0 failed`). `36be1ce` also fixes the base62 alphabet test for BusyBox grep's interval limit, found by the first Bash 3.2 run.
