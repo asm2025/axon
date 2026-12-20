@@ -76,6 +76,149 @@ function Set-AxonPrivateMode {
     [System.IO.File]::SetUnixFileMode($Path, $mode)
 }
 
+function Initialize-AxonVaultScratch {
+    param([Parameter(Mandatory)][string]$WorkDir)
+    if (Test-Path -LiteralPath $WorkDir) {
+        Remove-Item -LiteralPath $WorkDir -Recurse -Force
+    }
+    if (-not (Test-Path -LiteralPath $AxonTmpDir -PathType Container)) {
+        [void][System.IO.Directory]::CreateDirectory($AxonTmpDir)
+    }
+    [void][System.IO.Directory]::CreateDirectory($WorkDir)
+    Set-AxonPrivateMode -Path $WorkDir -Directory
+    $archiveDir = Join-Path $WorkDir 'archive'
+    [void][System.IO.Directory]::CreateDirectory($archiveDir)
+    Set-AxonPrivateMode -Path $archiveDir -Directory
+}
+
+function Invoke-Axon7Zip {
+    param(
+        [Parameter(Mandatory)][string]$SevenZip,
+        [Parameter(Mandatory)][string]$WorkingDirectory,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Password,
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+    Push-Location -LiteralPath $WorkingDirectory
+    try {
+        $Password | & $SevenZip @Arguments 2>&1 | Out-Null
+        return $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Invoke-AxonVaultExtract {
+    param(
+        [Parameter(Mandatory)][string]$SevenZip,
+        [Parameter(Mandatory)][string]$Password
+    )
+    $code = Invoke-Axon7Zip -SevenZip $SevenZip -WorkingDirectory $AxonRoot -Password $Password `
+        -Arguments @('x', '-y', '-o!tmp/vault-work/archive', '!ref/vault.7z')
+    if ($code -ne 0) {
+        Write-AxonError -Message 'wrong password or damaged archive: !ref/vault.7z'
+        return $false
+    }
+    return $true
+}
+
+function Invoke-AxonVaultPackArchive {
+    param(
+        [Parameter(Mandatory)][string]$SevenZip,
+        [Parameter(Mandatory)][string]$Password
+    )
+    $folders = @()
+    foreach ($env in $AxonEnvironments) {
+        $envDir = Join-Path $AxonVaultDir $env
+        if (Test-Path -LiteralPath $envDir -PathType Container) {
+            $folders += $env
+        }
+    }
+    $packArgs = @('a', '-t7z', '-mhe=on', '-p', '../../!tmp/vault-work/vault.7z') + $folders
+    $code = Invoke-Axon7Zip -SevenZip $SevenZip -WorkingDirectory $AxonVaultDir -Password $Password -Arguments $packArgs
+    if ($code -ne 0) {
+        Write-AxonError -Message '7-Zip failed to pack the vault'
+        return $false
+    }
+    $code = Invoke-Axon7Zip -SevenZip $SevenZip -WorkingDirectory $AxonRoot -Password $Password `
+        -Arguments @('t', '!tmp/vault-work/vault.7z')
+    if ($code -ne 0) {
+        Write-AxonError -Message 'the new archive could not be verified'
+        return $false
+    }
+    return $true
+}
+
+function Get-AxonVaultHashes {
+    param([Parameter(Mandatory)][string]$Root)
+    $result = [System.Collections.Generic.List[string]]::new()
+    foreach ($env in $AxonEnvironments) {
+        $envDir = Join-Path $Root $env
+        if (Test-Path -LiteralPath $envDir -PathType Container) {
+            $fullEnv = [System.IO.Path]::GetFullPath($envDir)
+            $prefix = $fullEnv.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+            $files = Get-ChildItem -LiteralPath $envDir -Recurse -File -Force
+            foreach ($file in $files) {
+                $full = [System.IO.Path]::GetFullPath($file.FullName)
+                $rel = "$env/" + $full.Substring($prefix.Length).Replace('\', '/')
+                $hash = Get-AxonSha256 -Path $file.FullName
+                $result.Add("$rel`t$hash")
+            }
+        }
+    }
+    return $result.ToArray()
+}
+
+function Get-AxonVaultComparison {
+    param(
+        [Parameter(Mandatory)][string]$ArchiveRoot,
+        [Parameter(Mandatory)][string]$DiskRoot
+    )
+    $archive = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+    foreach ($entry in @(Get-AxonVaultHashes -Root $ArchiveRoot)) {
+        $parts = $entry -split "`t", 2
+        $archive[$parts[0]] = $parts[1]
+    }
+    $disk = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+    foreach ($entry in @(Get-AxonVaultHashes -Root $DiskRoot)) {
+        $parts = $entry -split "`t", 2
+        $disk[$parts[0]] = $parts[1]
+    }
+    $paths = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in $archive.Keys) {
+        $paths.Add($p)
+    }
+    foreach ($p in $disk.Keys) {
+        if (-not $archive.ContainsKey($p)) {
+            $paths.Add($p)
+        }
+    }
+    $paths.Sort([System.StringComparer]::Ordinal)
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in $paths) {
+        $inArchive = $archive.ContainsKey($p)
+        $inDisk = $disk.ContainsKey($p)
+        if ($inArchive -and $inDisk) {
+            if ($archive[$p] -cne $disk[$p]) {
+                $out.Add("differs: $p")
+            }
+        }
+        elseif ($inArchive) {
+            $out.Add("only in archive: $p")
+        }
+        else {
+            $out.Add("only on disk: $p")
+        }
+    }
+    return $out.ToArray()
+}
+
+function Get-AxonVaultFileCount {
+    param([Parameter(Mandatory)][string]$Root)
+    $list = @(Get-AxonVaultHashes -Root $Root)
+    return $list.Count
+}
+
 $script:VaultInitChanged = $false
 
 function Update-AxonVaultFile {
@@ -232,8 +375,67 @@ function Invoke-VaultUnpack {
         }
         Exit-VaultUsage -Message "unexpected argument '$arg'"
     }
-    Write-AxonError -Message 'not implemented yet'
-    exit 1
+    $work = Join-Path $AxonTmpDir 'vault-work'
+    try {
+        Initialize-AxonVaultScratch -WorkDir $work
+        if (-not [System.IO.File]::Exists($AxonVaultArchive)) {
+            Write-AxonError -Message 'no archive at !ref/vault.7z'
+            return 1
+        }
+        $sevenZip = Find-Axon7Zip
+        if ($null -eq $sevenZip) {
+            return 1
+        }
+        $password = Read-AxonPassword -Prompt 'Vault password: '
+        if ($null -eq $password) {
+            return 1
+        }
+        if (-not (Invoke-AxonVaultExtract -SevenZip $sevenZip -Password $password)) {
+            return 1
+        }
+        $archiveRoot = Join-Path $work 'archive'
+        $lines = @(Get-AxonVaultComparison -ArchiveRoot $archiveRoot -DiskRoot $AxonVaultDir)
+        foreach ($line in $lines) {
+            Write-VaultLine -Text $line
+        }
+        if (-not $Force) {
+            foreach ($line in $lines) {
+                if ($line.StartsWith('differs: ', [System.StringComparison]::Ordinal) -or
+                    $line.StartsWith('only on disk: ', [System.StringComparison]::Ordinal)) {
+                    Write-AxonError -Message 'refusing to overwrite; pack these changes first or pass -Force'
+                    return 1
+                }
+            }
+        }
+        $count = Get-AxonVaultFileCount -Root $archiveRoot
+        if (-not (Test-Path -LiteralPath $AxonVaultDir -PathType Container)) {
+            [void][System.IO.Directory]::CreateDirectory($AxonVaultDir)
+        }
+        foreach ($env in $AxonEnvironments) {
+            $src = Join-Path $archiveRoot $env
+            $dest = Join-Path $AxonVaultDir $env
+            if (Test-Path -LiteralPath $dest) {
+                Remove-Item -LiteralPath $dest -Recurse -Force
+            }
+            if (Test-Path -LiteralPath $src -PathType Container) {
+                Move-Item -LiteralPath $src -Destination $dest
+                Set-AxonPrivateMode -Path $dest -Directory
+                if (-not $IsWindows) {
+                    $files = Get-ChildItem -LiteralPath $dest -Recurse -File -Force
+                    foreach ($file in $files) {
+                        Set-AxonPrivateMode -Path $file.FullName
+                    }
+                }
+            }
+        }
+        Write-VaultLine -Text ("unpacked {0} files into !ref/vault/" -f $count)
+        return 0
+    }
+    finally {
+        if (Test-Path -LiteralPath $work) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Invoke-VaultPack {
@@ -244,8 +446,97 @@ function Invoke-VaultPack {
         }
         Exit-VaultUsage -Message "unexpected argument '$arg'"
     }
-    Write-AxonError -Message 'not implemented yet'
-    exit 1
+    $work = Join-Path $AxonTmpDir 'vault-work'
+    try {
+        Initialize-AxonVaultScratch -WorkDir $work
+        $anyEnv = $false
+        foreach ($env in $AxonEnvironments) {
+            $envDir = Join-Path $AxonVaultDir $env
+            if (Test-Path -LiteralPath $envDir -PathType Container) {
+                $anyEnv = $true
+            }
+        }
+        if (-not $anyEnv) {
+            Write-AxonError -Message 'nothing to pack: run vault init'
+            return 1
+        }
+        $sevenZip = Find-Axon7Zip
+        if ($null -eq $sevenZip) {
+            return 1
+        }
+        $password = $null
+        $currentPassword = $null
+        if ([System.IO.File]::Exists($AxonVaultArchive)) {
+            if ($NewPassword) {
+                $currentPassword = Read-AxonPassword -Prompt 'Current vault password: '
+            }
+            else {
+                $currentPassword = Read-AxonPassword -Prompt 'Vault password: '
+            }
+            if ($null -eq $currentPassword) {
+                return 1
+            }
+            if (-not (Invoke-AxonVaultExtract -SevenZip $sevenZip -Password $currentPassword)) {
+                return 1
+            }
+            $archiveRoot = Join-Path $work 'archive'
+            $lines = @(Get-AxonVaultComparison -ArchiveRoot $archiveRoot -DiskRoot $AxonVaultDir)
+            foreach ($line in $lines) {
+                Write-VaultLine -Text $line
+            }
+            if (-not $Force) {
+                foreach ($line in $lines) {
+                    if ($line.StartsWith('only in archive: ', [System.StringComparison]::Ordinal)) {
+                        Write-AxonError -Message 'refusing to drop files that are only in the archive; run vault unpack first or pass -Force'
+                        return 1
+                    }
+                }
+            }
+            if ($NewPassword) {
+                $password = Read-AxonPassword -Prompt 'New vault password: '
+                if ($null -eq $password) {
+                    return 1
+                }
+                $repeat = Read-AxonPassword -Prompt 'Repeat the new password: '
+                if ($null -eq $repeat) {
+                    return 1
+                }
+                if ($password -cne $repeat) {
+                    Write-AxonError -Message 'the passwords differ'
+                    return 1
+                }
+            }
+            else {
+                $password = $currentPassword
+            }
+        }
+        else {
+            $password = Read-AxonPassword -Prompt 'New vault password: '
+            if ($null -eq $password) {
+                return 1
+            }
+            $repeat = Read-AxonPassword -Prompt 'Repeat the new password: '
+            if ($null -eq $repeat) {
+                return 1
+            }
+            if ($password -cne $repeat) {
+                Write-AxonError -Message 'the passwords differ'
+                return 1
+            }
+        }
+        if (-not (Invoke-AxonVaultPackArchive -SevenZip $sevenZip -Password $password)) {
+            return 1
+        }
+        $count = Get-AxonVaultFileCount -Root $AxonVaultDir
+        Move-Item -LiteralPath (Join-Path $work 'vault.7z') -Destination $AxonVaultArchive -Force
+        Write-VaultLine -Text ("packed {0} files into !ref/vault.7z" -f $count)
+        return 0
+    }
+    finally {
+        if (Test-Path -LiteralPath $work) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Invoke-VaultCheck {
@@ -262,8 +553,40 @@ function Invoke-VaultCheck {
         }
         Exit-VaultUsage -Message "unexpected argument '$arg'"
     }
-    Write-AxonError -Message 'not implemented yet'
-    exit 1
+    $work = Join-Path $AxonTmpDir 'vault-work'
+    try {
+        Initialize-AxonVaultScratch -WorkDir $work
+        if (-not [System.IO.File]::Exists($AxonVaultArchive)) {
+            Write-AxonError -Message 'no archive at !ref/vault.7z'
+            return 1
+        }
+        $sevenZip = Find-Axon7Zip
+        if ($null -eq $sevenZip) {
+            return 1
+        }
+        $password = Read-AxonPassword -Prompt 'Vault password: '
+        if ($null -eq $password) {
+            return 1
+        }
+        if (-not (Invoke-AxonVaultExtract -SevenZip $sevenZip -Password $password)) {
+            return 1
+        }
+        $archiveRoot = Join-Path $work 'archive'
+        $lines = @(Get-AxonVaultComparison -ArchiveRoot $archiveRoot -DiskRoot $AxonVaultDir)
+        if ($lines.Count -eq 0) {
+            Write-VaultLine -Text 'the vault matches !ref/vault.7z'
+            return 0
+        }
+        foreach ($line in $lines) {
+            Write-VaultLine -Text $line
+        }
+        return 3
+    }
+    finally {
+        if (Test-Path -LiteralPath $work) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 $restList = @()
@@ -286,21 +609,23 @@ if ($command -ceq 'help' -or $command -ceq '-h' -or $command -ceq '--help') {
     Show-VaultHelp
     exit 0
 }
+$exitCode = 0
 switch -CaseSensitive ($command) {
     'init' {
         Invoke-VaultInit -CommandArgs $commandArgs
+        $exitCode = 0
     }
     'unpack' {
-        Invoke-VaultUnpack -CommandArgs $commandArgs
+        $exitCode = Invoke-VaultUnpack -CommandArgs $commandArgs
     }
     'pack' {
-        Invoke-VaultPack -CommandArgs $commandArgs
+        $exitCode = Invoke-VaultPack -CommandArgs $commandArgs
     }
     'check' {
-        Invoke-VaultCheck -CommandArgs $commandArgs
+        $exitCode = Invoke-VaultCheck -CommandArgs $commandArgs
     }
     default {
         Exit-VaultUsage -Message "unknown command '$command'"
     }
 }
-exit 0
+exit $exitCode
