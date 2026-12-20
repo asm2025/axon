@@ -527,6 +527,7 @@ fn cors_origins_must_be_origins_and_default_to_web_url() {
         "ftp://a.example",
         "a.example",
         "*",
+        "null",
     ] {
         set(&mut vars, "AXON__SERVER__CORS__ALLOWED_ORIGINS", value);
         let (issue, _) = issue_for(&vars, "server.cors.allowed_origins");

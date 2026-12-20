@@ -524,6 +524,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn service_unavailable_errors_say_nothing_but_the_request_id() {
+        for error in [
+            ApiError::from(ServiceError::Unavailable),
+            ApiError::from(ServiceError::Busy),
+            ApiError::from(AuthError::Unavailable),
+        ] {
+            let (headers, body) = call(failing(error), Some("req-1")).await;
+
+            assert_eq!(headers[header::CONTENT_TYPE], PROBLEM_JSON);
+            let mut keys: Vec<_> = body.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            assert_eq!(keys, ["code", "request_id", "status", "title", "type"]);
+            assert_eq!(body["request_id"], "req-1");
+            assert_eq!(body["code"], "service_unavailable");
+            assert_eq!(body["status"], 503);
+        }
+    }
+
+    #[tokio::test]
     async fn a_problem_without_a_request_id_omits_the_field() {
         let (_, body) = call(failing(ApiError::new(ErrorCode::NotFound)), None).await;
 

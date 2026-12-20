@@ -3,14 +3,16 @@
 //! The limits (504 and 413) are tested next to `apply_limits`, which is crate-private.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axon_api::testkit::TestOptions;
 use axon_api::{router, worker_router};
 use axum::Router;
 use axum::body::Body;
-use axum::http::Request;
+use axum::http::{Method, Request};
 use axum::routing::get as route;
+use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -248,23 +250,92 @@ async fn cors_headers_are_on_problems_too() {
 #[tokio::test]
 async fn cors_refuses_other_origins() {
     let app = api().await;
-    let preflight = with(
-        "OPTIONS",
-        "/health",
-        &[
-            ("origin", "https://evil.test"),
-            ("access-control-request-method", "GET"),
-        ],
-    );
-    let answer = send(&app, preflight).await;
-    assert_eq!(answer.header("access-control-allow-origin"), None);
+    for origin in ["https://evil.test", "*", "null"] {
+        let preflight = with(
+            "OPTIONS",
+            "/health",
+            &[("origin", origin), ("access-control-request-method", "GET")],
+        );
+        let answer = send(&app, preflight).await;
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            None,
+            "{origin}"
+        );
 
-    let answer = send(
-        &app,
-        with("GET", "/health", &[("origin", "https://evil.test")]),
-    )
-    .await;
-    assert_eq!(answer.header("access-control-allow-origin"), None);
+        let answer = send(&app, with("GET", "/health", &[("origin", origin)])).await;
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            None,
+            "{origin}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cors_allows_each_configured_origin_and_nothing_else() {
+    let mut parts = parts(unreachable_pool(), true).await;
+    let mut configured = (*parts.settings).clone();
+    configured.server.cors.allowed_origins = vec![
+        "https://one.test".to_owned(),
+        "https://two.test:8443".to_owned(),
+    ];
+    parts.settings = Arc::new(configured);
+    let app = router(parts).unwrap().router;
+
+    for origin in ["https://one.test", "https://two.test:8443"] {
+        let preflight = with(
+            "OPTIONS",
+            "/health",
+            &[("origin", origin), ("access-control-request-method", "GET")],
+        );
+        let answer = send(&app, preflight).await;
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            Some(origin),
+            "{origin}"
+        );
+        let answer = send(&app, with("GET", "/health", &[("origin", origin)])).await;
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            Some(origin),
+            "{origin}"
+        );
+    }
+    for origin in ["https://web.test", "https://evil.test", "*", "null"] {
+        let answer = send(&app, with("GET", "/health", &[("origin", origin)])).await;
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            None,
+            "{origin}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_api_body_limit_is_413_with_the_problem_headers(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, jwt) = active_user(&app, "alice").await;
+    let large = json!({ "name": "x".repeat(70_000) });
+
+    let answer = app
+        .call(Method::POST, "/api/v1/tokens", Some(&jwt), Some(large))
+        .await;
+
+    assert_eq!(answer.status, 413, "{:?}", answer.body);
+    assert_eq!(answer.body["code"], "payload_too_large");
+    assert_eq!(
+        answer.headers["content-type"].to_str().unwrap(),
+        PROBLEM_JSON
+    );
+    assert_eq!(
+        answer.headers["x-content-type-options"].to_str().unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        answer.headers["cache-control"].to_str().unwrap(),
+        "no-store"
+    );
 }
 
 async fn unauthenticated() -> axon_api::ApiError {

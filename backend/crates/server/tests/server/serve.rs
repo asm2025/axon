@@ -2,7 +2,8 @@
 //! shutdown deadline and the healthcheck. The router is the one a release builds: `axon-api`
 //! without its `testkit` feature.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::io::Write as _;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -110,6 +111,14 @@ async fn role_worker_serves_no_api(pool: PgPool) {
     let ready = get(&client, &url(running.worker_addr(), "/ready"), None).await;
     assert_eq!(ready.status, StatusCode::OK);
     assert_eq!(ready.body["status"], "ok");
+    // The worker port serves no API route.
+    let api_route = get(
+        &client,
+        &url(running.worker_addr(), "/api/v1/auth/config"),
+        None,
+    )
+    .await;
+    assert_eq!(api_route.status, StatusCode::NOT_FOUND);
     assert!(has_task_row(&pool, "audit_retention").await);
 
     running.shutdown().await;
@@ -326,6 +335,34 @@ async fn shutdown_time_holding_a_connection(
 
 /// The step that closes the pool is held up by a connection that is not returned, and abandoned at
 /// the deadline.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn shutdown_is_bounded_with_a_slow_body(pool: PgPool) {
+    let mut settings = settings(AuthMode::ApiKey, &[]);
+    settings.server.shutdown_timeout = Duration::from_secs(1);
+    let running = start(config(Role::Api, settings), pool, Vec::new())
+        .await
+        .unwrap();
+    let addr = running.api_addr().unwrap();
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let head = format!(
+        "POST /api/v1/tokens HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {LOCAL_KEY}\r\n\
+         Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{{\"name\":\""
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.flush().unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let began = Instant::now();
+    running.shutdown().await;
+
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "shutdown took {:?} with a slow body",
+        began.elapsed()
+    );
+    drop(stream);
+}
+
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn shutdown_abandons_a_connection_that_is_not_returned(pool: PgPool) {
     let took = shutdown_time_holding_a_connection(pool, Vec::new(), None).await;
