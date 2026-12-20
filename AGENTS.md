@@ -1,0 +1,69 @@
+# axon
+
+axon is a self-hosted AI gateway and agent-CLI manager: one server speaks the OpenAI Chat Completions, OpenAI Responses and Anthropic Messages wire formats and routes across providers, and its CLI manages the agent CLIs installed on a machine. It exists so that work never stops when one provider, model, subscription or account hits a limit. See `CONTEXT.md` for the glossary of domain terms.
+
+## Layout
+
+- `backend/`: the Rust workspace, its SQLx offline cache, configuration, and the generated `openapi.json`.
+- `docs/`: the contracts, plans, design system and other documentation.
+- `assets/`: the logo SVGs copied from the design system.
+- `!ref/`: the extracted vault layout; its contents are git-ignored except `.gitkeep` files.
+- `!tmp/`: scratch space; git-ignored except `.gitkeep`.
+- `docker/`: the container and proxy layout.
+
+The full target layout is in [01 Repository layout](docs/contracts/01.%20Vision%20and%20architecture.md#repository-layout).
+
+## Stack
+
+Rust at the release pinned in `backend/rust-toolchain.toml` (edition 2024), tokio, axum, sqlx on PostgreSQL 18, utoipa. The web (React) and Flutter clients arrive with contract 04.
+
+## Commands
+
+All commands run in `backend/`:
+
+```bash
+cargo fmt --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+# Needs DATABASE_URL pointing at a Postgres server where the user may create databases, for #[sqlx::test]; never print it.
+cargo test --workspace
+# Run in its own invocation: a combined run unifies axon-api's testkit feature (docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md).
+cargo test -p axon-server
+cargo deny check
+# Also needs DATABASE_URL: it checks the queries against a live database.
+cargo sqlx prepare --workspace --check
+cargo xtask openapi
+cargo xtask openapi --check
+cargo serve
+cargo cli -- <args>
+cargo check -p axon --no-default-features --features server
+cargo check -p axon --no-default-features --features cli
+```
+
+## Rules
+
+- US English in everything, including identifiers and wire values. ([01 Decisions: Product and deployment](docs/contracts/01.%20Vision%20and%20architecture.md#product-and-deployment))
+- Every concern has one owner, so look at the ownership table before adding a helper. ([01 DRY and ownership](docs/contracts/01.%20Vision%20and%20architecture.md#dry-and-ownership))
+- `reqwest` only through `axon-http`. ([02 `axon-http`](docs/contracts/02.%20Foundation.md#axon-http))
+- Library errors are `thiserror`; only `axon-server`, `axon-cli`, the `axon` bin and `xtask` use `anyhow`. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- No `unwrap`, `expect` or `panic!` outside tests. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- As house practice, not a contract rule and not enforced by a lint, a lint that cannot be fixed is silenced with a scoped `#[expect(…, reason = "…")]` rather than `#[allow]`, except on generated code, which keeps the `#[allow]` its generator or contract requires (04's `frb_generated.rs`).
+- Secrets are `secrecy` types, every `#[instrument]` uses `skip_all`, and new secret handling gets a redaction test. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- No blocking calls on runtime threads. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- `0001_InitialSchema.sql` is edited in place until the first release. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
+- `[profile.dev] debug = "line-tables-only"` stays the committed default. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- Generated files (`backend/openapi.json`, `backend/.sqlx/`) are regenerated, never edited by hand. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- Commits are Conventional Commits.
+
+## Contracts, specs and plans
+
+Contracts live in `docs/contracts/`, named
+`NN. Title.md`, and are treated as one consistent set: a disagreement is fixed in the contracts.
+
+Specs live in `docs/specs/` and plans in `docs/plans/`, named
+`YYYY-MM-DD-kebab-name.md`. A plan's companions are `-deferred.md` (agent work with a trigger),
+`-verification.md` (human checks), `-verification-deferred.md` (human checks waiting on an
+outside condition) and their `-done` forms. ADRs live in `docs/adr/`.
+
+## Operator scripts
+
+The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here, and nobody types the compose `-f` chain by hand once `compose` exists.
