@@ -285,6 +285,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_idle_connection_is_closed_after_the_head_timeout() {
+        let (lifecycle, _heard) = Lifecycle::new();
+        let router = Router::new().route("/", get(|| async { "ok" }));
+        let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = Listener::serve_with(
+            "API",
+            router,
+            bind,
+            None,
+            &lifecycle,
+            Duration::from_millis(100),
+        )
+        .unwrap();
+        let addr = listener.addr;
+
+        let closed = tokio::task::spawn_blocking(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = [0_u8; 1];
+            match stream.read(&mut buf) {
+                Ok(0) => true,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    true
+                }
+                _ => false,
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(closed, "the server kept an idle connection open");
+        lifecycle.stop.cancel();
+        lifecycle.control.shutdown();
+    }
+
+    #[tokio::test]
     async fn oversized_http1_headers_are_refused() {
         let (lifecycle, _heard) = Lifecycle::new();
         let router = Router::new().route("/", get(|| async { "ok" }));

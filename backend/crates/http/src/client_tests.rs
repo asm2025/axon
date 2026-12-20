@@ -333,6 +333,47 @@ async fn a_body_over_the_limit_is_permanent_and_never_quoted() {
 }
 
 #[tokio::test]
+async fn read_text_shares_the_body_limit() {
+    let (server, client) = mock_server().await.unwrap();
+    let body = vec![b'x'; MAX_BODY_BYTES + 1];
+    mount(
+        &server,
+        "/",
+        ResponseTemplate::new(200).set_body_raw(body, "text/plain"),
+    )
+    .await;
+
+    let response = get(&client, url(&server, "/?token=SENTINEL"))
+        .await
+        .unwrap();
+    let error = read_text(response).await.unwrap_err();
+
+    assert!(
+        matches!(error, HttpError::TooLarge { limit, .. } if limit == MAX_BODY_BYTES),
+        "{error:?}"
+    );
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert_names_only_the_redacted_url(&error);
+}
+
+#[tokio::test]
+async fn read_text_honors_the_content_type_charset() {
+    let (server, client) = mock_server().await.unwrap();
+    mount(
+        &server,
+        "/",
+        ResponseTemplate::new(200).set_body_raw(b"caf\xe9", "text/plain; charset=iso-8859-1"),
+    )
+    .await;
+
+    let text = read_text(get(&client, url(&server, "/")).await.unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(text, "café");
+}
+
+#[tokio::test]
 async fn a_chunked_body_over_the_limit_is_refused() {
     let payload = vec![b'x'; MAX_BODY_BYTES + 1];
     let mut reply = format!(

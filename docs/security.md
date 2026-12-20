@@ -13,7 +13,7 @@ axon trusts these inputs:
 
 axon never trusts:
 
-- Request headers as authorization or identity. `Authorization`, `x-api-key`, `X-Forwarded-For` and every other header are parsed and checked on each request; a header value is never echoed into a response or a log.
+- Request headers as authorization or identity. `Authorization`, `x-api-key`, `X-Forwarded-For` and every other header are parsed and checked on each request; no credential header value is echoed into a response or logged. The client-supplied `x-request-id` (sanitized to 1 to 64 characters from `[A-Za-z0-9._-]`) is the one echoed correlation value, and it is logged with the request span.
 - The client address before the trusted-proxy walk. A peer outside `server.trusted_proxies` is the client whatever `X-Forwarded-For` says.
 - An identity provider answer until the issuer and endpoint checks in [02. Foundation](contracts/02.%20Foundation.md#axon-auth) have passed, or a userinfo answer whose `sub` differs from the verified token's.
 
@@ -79,7 +79,7 @@ Request size and time are bounded as follows:
 
 - `/api/v1` bodies are limited to 64 KiB; a larger body is 413 `payload_too_large`. `/v1` front doors bring their own limits in contract 05.
 - `/api/v1` handlers and body reads are limited to 30 seconds; a slower request is 504 `request_timeout`.
-- Request headers are limited to 30 seconds to arrive. HTTP/1 request heads stay within hyper's default 100 header fields and 8 KiB + 4,096 × 100 byte read buffer; HTTP/2 header lists are limited to 64 KiB.
+- The first request of a connection must arrive within 30 seconds. HTTP/1 request heads must arrive within 30 seconds and stay within hyper's default 100 header fields and 8 KiB + 4,096 × 100 byte read buffer. HTTP/2 header lists are limited to 64 KiB and hyper's default stream limit. For HTTP/2 streams after the first request, the server does not bound how long a client may take to send its headers; the header-list and stream limits bound memory, and a deployment's reverse proxy bounds slow HTTP/2 clients.
 - During shutdown, in-flight requests and slow body reads are given at most `server.shutdown_timeout`, then the connections are cut.
 - The number of concurrent connections is not capped by hyper or axum. The operating system's descriptor limit and, in deployment, the reverse proxy bound it; the API relies on the reverse proxy for connection limits and rate limiting in front of the process.
 - Outbound HTTP reads bodies up to 1 MiB; a larger response, from an identity provider or the API, is a typed permanent error.
@@ -93,7 +93,7 @@ Request size and time are bounded as follows:
 
 **Why it is accepted:** contract 02 deliberately keeps the principal cache in memory and evicts it through PostgreSQL notifications; checking the database on every authenticated request would defeat the cache. The cache clears on a lost connection, on a failed reconnection and on reconnect, and entries never outlive the TTL.
 
-**Mitigation:** every status, role and deletion change sends `pg_notify` in its transaction; the listener evicts the user from both cache views on every process; a lost or failed connection clears the whole cache; `/ready` reports the listener as down once its task stops; services that write on behalf of a principal re-read the acting user inside their transaction.
+**Mitigation:** every status, role and deletion change sends `pg_notify` in its transaction; the listener evicts the user from both cache views on every process; a lost or failed connection clears the whole cache; `/ready` reports the listener as down once its task stops; admin and team writes, invite changes and token creation re-read the acting user inside their transaction. Read paths and `Tokens::revoke`, whose one update touches only the caller's own token row, check the cached principal alone.
 
 **Contract that would change it:** [02. Foundation](contracts/02.%20Foundation.md#axon-auth), by requiring a synchronous database check per request or a shared cache.
 

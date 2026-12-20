@@ -196,6 +196,46 @@ async fn tls_serves_https(pool: PgPool) {
     running.shutdown().await;
 }
 
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn http2_request_headers_over_the_limit_are_refused(pool: PgPool) {
+    let dir = TempDir::new().unwrap();
+    let (ca, cert, key) = write_certificates(dir.path());
+    let settings = settings(
+        AuthMode::ApiKey,
+        &[
+            ("AXON__SERVER__TLS__ENABLED", "true"),
+            ("AXON__SERVER__TLS__CERT_PATH", cert.to_str().unwrap()),
+            ("AXON__SERVER__TLS__KEY_PATH", key.to_str().unwrap()),
+        ],
+    );
+    let running = start(config(Role::All, settings), pool, Vec::new())
+        .await
+        .unwrap();
+    let mut options = test_options();
+    options.extra_ca_files = vec![ca];
+    let client = HttpClient::new(&options).unwrap();
+    let url = Url::parse(&format!("https://{}/health", running.api_addr().unwrap())).unwrap();
+    let big = "a".repeat(70_000);
+
+    let oversized = client
+        .send(
+            client
+                .request(Method::GET, url.clone())
+                .header("x-big", big.as_str()),
+        )
+        .await;
+
+    assert!(
+        !matches!(&oversized, Ok(response) if response.status() == StatusCode::OK),
+        "an oversized HTTP/2 header was accepted: {:?}",
+        oversized.as_ref().map(axon_http::Response::status)
+    );
+    let ok = client.send(client.request(Method::GET, url)).await.unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(ok.version(), Version::HTTP_2);
+    running.shutdown().await;
+}
+
 /// The error of a boot that serves TLS from `cert` and `key`.
 async fn tls_boot_error(pool: PgPool, cert: &Path, key: &Path) -> String {
     let settings = settings(

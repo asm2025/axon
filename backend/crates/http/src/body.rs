@@ -1,8 +1,10 @@
 //! Reading response bodies. `reqwest`'s own readers put the unredacted URL into their errors, so
 //! `clippy.toml` disallows them and these are the way to a body.
 
+use encoding_rs::{Encoding, UTF_8};
 use serde::de::DeserializeOwned;
 
+use crate::header::CONTENT_TYPE;
 use crate::{HttpError, Response, redact_url};
 
 /// The largest response body [`read_bytes`] and [`read_json`] accept, in bytes.
@@ -53,15 +55,28 @@ pub async fn read_bytes(mut response: Response) -> Result<Vec<u8>, HttpError> {
 ///
 /// # Errors
 ///
-/// Returns the errors of `read_bytes`.
+/// Returns the errors of [`read_bytes`].
 pub async fn read_text(response: Response) -> Result<String, HttpError> {
-    let url = redact_url(response.url());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the error is mapped to one with a redacted URL"
-    )]
-    let text = response.text().await;
-    text.map_err(|error| HttpError::transport(url, error))
+    let encoding = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(charset_of)
+        .and_then(|charset| Encoding::for_label(charset.as_bytes()))
+        .unwrap_or(UTF_8);
+    let body = read_bytes(response).await?;
+    let (text, _, _) = encoding.decode(&body);
+    Ok(text.into_owned())
+}
+
+/// The `charset` parameter of a `Content-Type` value, if it names one.
+fn charset_of(content_type: &str) -> Option<&str> {
+    content_type.split(';').skip(1).find_map(|parameter| {
+        let (name, value) = parameter.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches('"'))
+    })
 }
 
 /// The body of `response`, decoded from JSON.

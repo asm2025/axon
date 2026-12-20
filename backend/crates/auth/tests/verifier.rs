@@ -867,6 +867,23 @@ fn hostile_header_tokens() -> BoxedStrategy<String> {
         .boxed()
 }
 
+fn huge_header_tokens() -> BoxedStrategy<String> {
+    let pad = prop::collection::vec(b'a'..=b'z', 16_000..=16_384)
+        .prop_map(|bytes| String::from_utf8(bytes).unwrap());
+    let alg = prop_oneof![Just("RS256"), Just("ES256"), Just("none")];
+    (alg, pad)
+        .prop_map(|(alg, pad)| {
+            let header = json!({ "alg": alg, "kid": "rsa-1", "typ": "JWT", "pad": pad });
+            format!(
+                "{}.{}.{}",
+                URL_SAFE_NO_PAD.encode(header.to_string()),
+                URL_SAFE_NO_PAD.encode("{}"),
+                URL_SAFE_NO_PAD.encode("signature")
+            )
+        })
+        .boxed()
+}
+
 fn replaced_claims() -> BoxedStrategy<(&'static str, Value)> {
     let wrong_string = json_value()
         .prop_filter("a string is not another type", |value| {
@@ -920,6 +937,7 @@ async fn malformed_tokens_never_panic() {
     assert_all_rejected(&setup, &mut runner, &any_string).await;
     assert_all_rejected(&setup, &mut runner, &three_segments()).await;
     assert_all_rejected(&setup, &mut runner, &hostile_header_tokens()).await;
+    assert_all_rejected(&setup, &mut runner, &huge_header_tokens()).await;
 
     let replaced = replaced_claims();
     for _ in 0..CASES {

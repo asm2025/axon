@@ -276,6 +276,23 @@ fn hostile_header_tokens() -> BoxedStrategy<String> {
         .boxed()
 }
 
+fn huge_header_tokens() -> BoxedStrategy<String> {
+    let pad = prop::collection::vec(b'a'..=b'z', 16_000..=16_384)
+        .prop_map(|bytes| String::from_utf8(bytes).unwrap());
+    let alg = prop_oneof![Just("RS256"), Just("ES256"), Just("none")];
+    (alg, pad)
+        .prop_map(|(alg, pad)| {
+            let header = json!({ "alg": alg, "kid": "rsa-1", "typ": "JWT", "pad": pad });
+            format!(
+                "{}.{}.{}",
+                base64url(header.to_string().as_bytes()),
+                base64url(b"{}"),
+                base64url(b"signature")
+            )
+        })
+        .boxed()
+}
+
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn hostile_bearers_share_one_answer(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
@@ -292,6 +309,7 @@ async fn hostile_bearers_share_one_answer(pool: PgPool) {
         visible_ascii_tokens(),
         three_segments(),
         hostile_header_tokens(),
+        huge_header_tokens(),
     ] {
         for _ in 0..CASES {
             let token = draw(&mut runner, &strategy);
