@@ -2,6 +2,7 @@
 
 use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use axon_config::TlsSettings;
@@ -18,6 +19,13 @@ use tokio_util::sync::CancellationToken;
 use tracing::error;
 
 use crate::task::Task;
+
+/// How long a client has to send the headers of a request, and the first request of a connection.
+const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The largest HTTP/2 header list accepted, in bytes: the size of the body limit of `/api/v1`.
+/// (HTTP/1 headers stay under hyper's default read buffer of 8 KiB + 4,096 × 100 bytes.)
+const MAX_HTTP2_HEADER_LIST_BYTES: u32 = 65_536;
 
 /// The `rustls` configuration of `server.tls`: the `aws-lc-rs` provider (no process-wide one is
 /// installed), TLS 1.2 and 1.3, ALPN `h2` and `http/1.1`.
@@ -46,7 +54,7 @@ pub(crate) fn tls_config(tls: &TlsSettings) -> anyhow::Result<RustlsConfig> {
     let key = PrivateKeyDer::from_pem_file(&key_path)
         .with_context(|| format!("cannot read the private key {}", key_path.display()))?;
     let mut config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
         .context("cannot set up TLS")?
         .with_no_client_auth()
         .with_single_cert(certificates, key)
@@ -155,6 +163,19 @@ impl Listener {
         tls: Option<RustlsConfig>,
         lifecycle: &Lifecycle,
     ) -> anyhow::Result<Self> {
+        Self::serve_with(name, router, bind, tls, lifecycle, REQUEST_HEAD_TIMEOUT)
+    }
+
+    /// [`Listener::serve`] with `head_timeout` for the headers of a request; a test names a short one
+    /// instead of waiting [`REQUEST_HEAD_TIMEOUT`].
+    fn serve_with(
+        name: &'static str,
+        router: Router,
+        bind: SocketAddr,
+        tls: Option<RustlsConfig>,
+        lifecycle: &Lifecycle,
+        head_timeout: Duration,
+    ) -> anyhow::Result<Self> {
         let Lifecycle {
             stop,
             control,
@@ -171,27 +192,170 @@ impl Listener {
             let server = axum_server::from_tcp_rustls(socket, config)
                 .with_context(|| format!("cannot serve the {name} over TLS"))?
                 .handle(handle);
+            let server = harden(server, head_timeout);
             watched(name, server.serve(service), stop, failures)
         } else {
             let server = axum_server::from_tcp(socket)
                 .with_context(|| format!("cannot serve the {name}"))?
                 .handle(handle);
+            let server = harden(server, head_timeout);
             watched(name, server.serve(service), stop, failures)
         };
         Ok(Self { addr, task })
     }
 }
 
+/// Bounds what a connection can send before a handler runs: how long a client may take to send the
+/// request head, and the size of an HTTP/2 header list. `axum-server` disables hyper's 30-second
+/// header read timeout by default, and h2 allows 16 MiB of header list by default.
+fn harden<A: axum_server::Address, Acc>(
+    mut server: axum_server::Server<A, Acc>,
+    head_timeout: Duration,
+) -> axum_server::Server<A, Acc> {
+    server
+        .http_builder()
+        .http1()
+        .header_read_timeout(Some(head_timeout));
+    server
+        .http_builder()
+        .http2()
+        .max_header_list_size(MAX_HTTP2_HEADER_LIST_BYTES);
+    server.first_request_timeout(Some(head_timeout))
+}
+
 #[cfg(test)]
 mod tests {
-    use std::io;
+    use std::io::{self, Read as _, Write as _};
+    use std::net::TcpStream;
     use std::time::Duration;
 
     use axum::routing::get;
+    use serde_json::json;
     use tokio::sync::mpsc::unbounded_channel;
     use tokio::task::JoinHandle;
 
     use super::*;
+
+    #[tokio::test]
+    async fn slow_request_headers_are_closed_after_the_head_timeout() {
+        let (lifecycle, _heard) = Lifecycle::new();
+        let router = Router::new().route("/", get(|| async { "ok" }));
+        let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = Listener::serve_with(
+            "API",
+            router,
+            bind,
+            None,
+            &lifecycle,
+            Duration::from_millis(100),
+        )
+        .unwrap();
+        let addr = listener.addr;
+
+        let closed = tokio::task::spawn_blocking(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n")
+                .unwrap();
+            let mut buf = [0_u8; 64];
+            match stream.read(&mut buf) {
+                Ok(0) => true,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    true
+                }
+                _ => false,
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(closed, "the server did not close a slow header read");
+        lifecycle.stop.cancel();
+        lifecycle.control.shutdown();
+    }
+
+    #[tokio::test]
+    async fn oversized_http1_headers_are_refused() {
+        let (lifecycle, _heard) = Lifecycle::new();
+        let router = Router::new().route("/", get(|| async { "ok" }));
+        let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener =
+            Listener::serve_with("API", router, bind, None, &lifecycle, Duration::from_secs(5))
+                .unwrap();
+        let addr = listener.addr;
+
+        let response = tokio::task::spawn_blocking(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Big: ".to_vec();
+            request.extend(std::iter::repeat_n(b'a', 512 * 1024));
+            request.extend_from_slice(b"\r\n\r\n");
+            let _ = stream.write_all(&request);
+            let mut response = Vec::new();
+            let _ = stream.read_to_end(&mut response);
+            String::from_utf8_lossy(&response).into_owned()
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            !response.contains("200 OK"),
+            "an oversized header was accepted: {response:?}"
+        );
+        lifecycle.stop.cancel();
+        lifecycle.control.shutdown();
+    }
+
+    #[test]
+    fn tls_config_uses_aws_lc_rs_and_tls_12_and_13() {
+        let dir = tempfile::tempdir().unwrap();
+        let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let cert_path = dir.path().join("cert.pem");
+        let key_path = dir.path().join("key.pem");
+        std::fs::write(&cert_path, generated.cert.pem()).unwrap();
+        std::fs::write(&key_path, generated.signing_key.serialize_pem()).unwrap();
+        let tls: TlsSettings = serde_json::from_value(json!({
+            "enabled": true,
+            "cert_path": [null, cert_path.to_str().unwrap()],
+            "key_path": [null, key_path.to_str().unwrap()],
+        }))
+        .unwrap();
+
+        let config = tls_config(&tls).unwrap();
+        let inner = config.get_inner();
+
+        let used: Vec<_> = inner
+            .crypto_provider()
+            .cipher_suites
+            .iter()
+            .map(rustls::SupportedCipherSuite::suite)
+            .collect();
+        let expected: Vec<_> = aws_lc_rs::default_provider()
+            .cipher_suites
+            .iter()
+            .map(rustls::SupportedCipherSuite::suite)
+            .collect();
+        assert_eq!(used, expected);
+        assert_eq!(
+            inner.alpn_protocols,
+            [b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+        let printed = format!("{inner:?}");
+        assert!(printed.contains("TLSv1_3"), "{printed}");
+        assert!(printed.contains("TLSv1_2"), "{printed}");
+    }
 
     async fn ended(handle: JoinHandle<io::Result<()>>) -> Result<io::Result<()>, JoinError> {
         handle.await
