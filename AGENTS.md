@@ -39,6 +39,13 @@ cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
 ```
 
+Script tests run from the repository root, in Git Bash on Windows:
+
+```bash
+bash tests/scripts/run.sh
+bash tests/scripts/run.sh vault
+```
+
 ## Rules
 
 - US English in everything, including identifiers and wire values. ([01 Decisions: Product and deployment](docs/contracts/01.%20Vision%20and%20architecture.md#product-and-deployment))
@@ -66,4 +73,4 @@ outside condition) and their `-done` forms. ADRs live in `docs/adr/`.
 
 ## Operator scripts
 
-The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here, and nobody types the compose `-f` chain by hand once `compose` exists.
+The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here, and nobody types the compose `-f` chain by hand once `compose` exists. `vault` (`./vault.sh` or `./vault.ps1`) is the first: `init`, `unpack`, `pack`, `check`; the scripts share `scripts/lib/common.{sh,ps1}`, and their tests run each half against the fakes in `tests/scripts/fakes/`.
