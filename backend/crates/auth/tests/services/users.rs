@@ -429,6 +429,36 @@ async fn mutual_demotion_leaves_one_admin(pool: PgPool) {
     }
 }
 
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn mutual_disabling_leaves_one_admin(pool: PgPool) {
+    let (_, users) = service(&pool).await;
+    let (a, a_p) = admin(&pool, "a").await;
+    let (b, b_p) = admin(&pool, "b").await;
+
+    for round in 0..6 {
+        let disable = status_patch(UserStatus::Disabled);
+        let (first, second) = tokio::join!(
+            users.update(&a_p, b.id, &disable),
+            users.update(&b_p, a.id, &disable),
+        );
+        let ok = u8::from(first.is_ok()) + u8::from(second.is_ok());
+        let last = u8::from(matches!(first, Err(ServiceError::LastAdmin)))
+            + u8::from(matches!(second, Err(ServiceError::LastAdmin)));
+        assert_eq!((ok, last), (1, 1), "round {round}: {first:?} {second:?}");
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            users::count_active_admins(&mut conn, false).await.unwrap(),
+            1
+        );
+        drop(conn);
+        for id in [a.id, b.id] {
+            if fetch(&pool, id).await.unwrap().status == UserStatus::Disabled {
+                set_status(&pool, id, UserStatus::Active).await;
+            }
+        }
+    }
+}
+
 /// How many backends wait for a lock in this test's database.
 async fn lock_waiters(pool: &PgPool) -> i64 {
     sqlx::query_scalar(

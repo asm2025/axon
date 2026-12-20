@@ -86,10 +86,18 @@ async fn a_status_change_in_one_process_evicts_in_another(pool: PgPool) {
     let second_listener = listen(&pool, &second).await;
     remember(&first, &ada);
     remember(&second, &ada);
+    assert!(first.get_by_subject(support::ISSUER, "ada").is_some());
+    assert!(second.get_by_subject(support::ISSUER, "ada").is_some());
 
     disable(&pool, &ada).await;
 
-    eventually(|| first.get(ada.id).is_none() && second.get(ada.id).is_none()).await;
+    eventually(|| {
+        first.get(ada.id).is_none()
+            && first.get_by_subject(support::ISSUER, "ada").is_none()
+            && second.get(ada.id).is_none()
+            && second.get_by_subject(support::ISSUER, "ada").is_none()
+    })
+    .await;
     first_listener.stop().await;
     second_listener.stop().await;
 }
@@ -103,6 +111,7 @@ async fn a_deletion_evicts(pool: PgPool) {
     let second_listener = listen(&pool, &second).await;
     remember(&first, &ada);
     remember(&second, &ada);
+    assert!(first.get_by_subject(support::ISSUER, "ada").is_some());
 
     let mut tx = pool.begin().await.unwrap();
     users::delete(&mut tx, ada.id, context.clock.now())
@@ -111,7 +120,13 @@ async fn a_deletion_evicts(pool: PgPool) {
         .unwrap();
     tx.commit().await.unwrap();
 
-    eventually(|| first.get(ada.id).is_none() && second.get(ada.id).is_none()).await;
+    eventually(|| {
+        first.get(ada.id).is_none()
+            && first.get_by_subject(support::ISSUER, "ada").is_none()
+            && second.get(ada.id).is_none()
+            && second.get_by_subject(support::ISSUER, "ada").is_none()
+    })
+    .await;
     first_listener.stop().await;
     second_listener.stop().await;
 }

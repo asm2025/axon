@@ -74,6 +74,11 @@ async fn role_of(pool: &PgPool, team: TeamId, user: UserId) -> Option<TeamRole> 
     teams::member_role(&mut conn, team, user).await.unwrap()
 }
 
+async fn owner_count(pool: &PgPool, team: TeamId) -> i64 {
+    let mut conn = pool.acquire().await.unwrap();
+    teams::count_owners(&mut conn, team).await.unwrap()
+}
+
 /// What the team service made of a team named `name`, owned by `owner`.
 async fn new_team(teams: &Teams, owner: &Principal, name: &str) -> TeamId {
     teams.create(owner, name).await.unwrap().id
@@ -279,9 +284,20 @@ async fn owner_guards(pool: PgPool) {
             Err(ServiceError::NotFound)
         ));
     }
-    // An owner of another team has no more right here.
+    // An owner of another team has no more right here, and an owner of both cannot reach a member
+    // of one through the other team's id.
     assert!(matches!(
         teams.revoke_invite(&owner, other, open.id).await,
+        Err(ServiceError::NotFound)
+    ));
+    assert!(matches!(
+        teams
+            .set_member_role(&owner, other, bob.id, TeamRole::Owner)
+            .await,
+        Err(ServiceError::NotFound)
+    ));
+    assert!(matches!(
+        teams.remove_member(&owner, other, bob.id).await,
         Err(ServiceError::NotFound)
     ));
 
@@ -669,6 +685,80 @@ async fn invites_expire_and_are_single_use(pool: PgPool) {
             "team_member_joined",
         ]
     );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn concurrent_redeems_have_one_winner(pool: PgPool) {
+    let (_, teams) = service(&pool).await;
+    let (_, owner) = member(&pool, "alice").await;
+    let (bob, bob_p) = member(&pool, "bob").await;
+    let (carol, carol_p) = member(&pool, "carol").await;
+    let team = new_team(&teams, &owner, "Crew").await;
+    let (code, _) = invite(&teams, &owner, team).await;
+
+    let (first, second) = tokio::join!(
+        teams.redeem_invite(&bob_p, &code),
+        teams.redeem_invite(&carol_p, &code),
+    );
+
+    let results = [first, second];
+    let joined = results.iter().filter(|result| result.is_ok()).count();
+    let invalid = results
+        .iter()
+        .filter(|result| matches!(result, Err(ServiceError::InviteInvalid)))
+        .count();
+    assert_eq!((joined, invalid), (1, 1), "{results:?}");
+    assert_eq!(open_invites(&teams, &owner, team).await, []);
+    let roles = [
+        role_of(&pool, team, bob.id).await,
+        role_of(&pool, team, carol.id).await,
+    ];
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|role| **role == Some(TeamRole::Member))
+            .count(),
+        1
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn two_owners_demoting_or_leaving_leave_one_owner(pool: PgPool) {
+    let (_, teams) = service(&pool).await;
+
+    for round in 0..4 {
+        let (a, a_p) = member(&pool, &format!("da{round}")).await;
+        let (b, b_p) = member(&pool, &format!("db{round}")).await;
+        let team = new_team(&teams, &a_p, "Demote").await;
+        join(&pool, team, b.id, TeamRole::Owner).await;
+        let (first, second) = tokio::join!(
+            teams
+                .set_member_role(&a_p, team, a.id, TeamRole::Member),
+            teams
+                .set_member_role(&b_p, team, b.id, TeamRole::Member),
+        );
+        let ok = u8::from(first.is_ok()) + u8::from(second.is_ok());
+        let last = u8::from(matches!(first, Err(ServiceError::LastTeamOwner)))
+            + u8::from(matches!(second, Err(ServiceError::LastTeamOwner)));
+        assert_eq!((ok, last), (1, 1), "demote round {round}: {first:?} {second:?}");
+        assert_eq!(owner_count(&pool, team).await, 1);
+    }
+
+    for round in 0..4 {
+        let (a, a_p) = member(&pool, &format!("la{round}")).await;
+        let (b, b_p) = member(&pool, &format!("lb{round}")).await;
+        let team = new_team(&teams, &a_p, "Leave").await;
+        join(&pool, team, b.id, TeamRole::Owner).await;
+        let (first, second) = tokio::join!(
+            teams.remove_member(&a_p, team, a.id),
+            teams.remove_member(&b_p, team, b.id),
+        );
+        let ok = u8::from(first.is_ok()) + u8::from(second.is_ok());
+        let last = u8::from(matches!(first, Err(ServiceError::LastTeamOwner)))
+            + u8::from(matches!(second, Err(ServiceError::LastTeamOwner)));
+        assert_eq!((ok, last), (1, 1), "leave round {round}: {first:?} {second:?}");
+        assert_eq!(owner_count(&pool, team).await, 1);
+    }
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

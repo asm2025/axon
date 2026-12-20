@@ -290,6 +290,62 @@ async fn outsiders_get_404_and_members_403(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn ids_from_another_team_reach_nothing(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, alice_jwt) = active_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    let first = make_team(&app, &alice_jwt, "First").await;
+    let second = make_team(&app, &alice_jwt, "Second").await;
+    join(&app, &alice_jwt, &second, &bob_jwt).await;
+    let (second_invite, _) = make_invite(&app, &alice_jwt, &second, None).await;
+
+    // Alice owns both teams, but a member of `second` is not a member of `first`, and an invite of
+    // `second` is not an invite of `first`.
+    let member_path = format!("/api/v1/teams/{first}/members/{}", bob.id);
+    for (method, uri, body) in [
+        (
+            Method::PATCH,
+            member_path.clone(),
+            Some(json!({ "role": "owner" })),
+        ),
+        (Method::DELETE, member_path.clone(), None),
+        (
+            Method::DELETE,
+            format!("/api/v1/teams/{first}/invites/{second_invite}"),
+            None,
+        ),
+    ] {
+        let answer = call_as(&app, method.clone(), &uri, &alice_jwt, body).await;
+        assert_problem(&answer, 404, "not_found");
+    }
+    // Neither the member nor the invite of `second` changed.
+    let detail = call_as(
+        &app,
+        Method::GET,
+        &format!("/api/v1/teams/{second}"),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    let bob_entry = detail.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["user_id"] == json!(bob.id))
+        .unwrap();
+    assert_eq!(bob_entry["role"], "member");
+    let listed = call_as(
+        &app,
+        Method::GET,
+        &format!("/api/v1/teams/{second}/invites"),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn invite_codes_are_shown_once(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (alice, jwt) = active_user(&app, "alice").await;
@@ -360,7 +416,13 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     .await;
     assert_eq!(revoke.status, 204, "{:?}", revoke.body);
     let (_, elsewhere) = make_invite(&app, &alice_jwt, &team, Some("someone@example.test")).await;
+    let (_, unverified) = make_invite(&app, &alice_jwt, &team, Some("erin@example.test")).await;
     let (_, expiring) = make_invite(&app, &alice_jwt, &team, None).await;
+    let erin_jwt = app
+        .token("erin", Some("erin@example.test"), false)
+        .unwrap();
+    let me = call_as(&app, Method::GET, "/api/v1/me", &erin_jwt, None).await;
+    assert_eq!(me.status, 200, "{:?}", me.body);
 
     // Everything is within its week here, so each of these is refused for its own reason only. The
     // caller (pending, like any new user) could use an open invite: the last one is open now.
@@ -373,6 +435,7 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     ] {
         assert_invalid(&app, what, code, &dave_jwt).await;
     }
+    assert_invalid(&app, "unverified email", &unverified, &erin_jwt).await;
     let open = inspect(&app, &dave_jwt, &expiring).await;
     assert_eq!(open.status, 200, "{:?}", open.body);
 
@@ -615,7 +678,8 @@ async fn invite_routes_are_limited_like_provisioning(pool: PgPool) {
 
     let first = inspect(&app, &token, "axi_nope").await;
     assert_problem(&first, 422, "invite_invalid");
-    let second = inspect(&app, &token, "axi_nope").await;
+    // `redeem` shares the same per-client provisioning quota as `inspect`.
+    let second = redeem(&app, &token, "axi_nope").await;
 
     assert_problem(&second, 429, "rate_limited");
     let wait: u64 = second.headers["retry-after"]
