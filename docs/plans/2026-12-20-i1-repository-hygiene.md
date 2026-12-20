@@ -1,6 +1,6 @@
 # I1: Repository hygiene Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Give the repository its final ignore and attribute rules, its editor settings, the logo copies, the notices file, the domain glossary, the ADR folder and the first agent guide, so that a clean clone tracks everything it needs and nothing a developer machine generates.
 
@@ -75,7 +75,7 @@ AGENTS.md, CLAUDE.md               # (Task 4)
 
 The plan must be tracked before Task 1, or its `??` line breaks the `git status` expectations of Task 1, Step 4, and the fresh clone of Task 5 lacks it.
 
-- [ ] **Step 1: Commit**
+- [x] **Step 1: Commit**
 
 ```bash
 git add docs/plans/2026-12-20-i1-repository-hygiene.md
@@ -96,7 +96,7 @@ Expected: `git status --short` prints nothing.
 **Interfaces:**
 - Produces: the probe lists below, which Task 5 reuses in a fresh clone.
 
-- [ ] **Step 1: Write the probe and run it against the current rules**
+- [x] **Step 1: Write the probe and run it against the current rules**
 
 Save as `$CLAUDE_JOB_DIR/tmp/ignore-probe.sh` (outside the repository; with no job directory, use `!tmp/ignore-probe.sh`, which the new rules ignore):
 
@@ -140,7 +140,7 @@ exit "$fail"
 Run: `bash "$CLAUDE_JOB_DIR/tmp/ignore-probe.sh" "$PWD"`
 Expected: exit 1, with at least `IGNORED: !ref/vault/development/.gitkeep`, `IGNORED: docker/shared/nginx/certs/.gitkeep`, `IGNORED: app/android/app/src/debug/AndroidManifest.xml` and `NOT IGNORED: deploy/env/qa.env`.
 
-- [ ] **Step 2: Rewrite `.gitignore`**
+- [x] **Step 2: Rewrite `.gitignore`**
 
 Sections in this order, each with a one-line comment saying why:
 
@@ -154,7 +154,7 @@ Sections in this order, each with a one-line comment saying why:
 
 The RustRover comment block is dropped.
 
-- [ ] **Step 3: Create the six empty `.gitkeep` files and stage them**
+- [x] **Step 3: Create the six empty `.gitkeep` files and stage them**
 
 ```bash
 mkdir -p '!ref/vault/development' '!ref/vault/qa' '!ref/vault/production' '!tmp' docker/shared/nginx/certs docs/adr
@@ -166,7 +166,7 @@ git add .gitignore '!ref/vault/development/.gitkeep' '!ref/vault/qa/.gitkeep' '!
 
 Expected: `git add` names no ignored path (it would refuse one without `-f`; never pass `-f`).
 
-- [ ] **Step 4: Verify the rules and the attributes**
+- [x] **Step 4: Verify the rules and the attributes**
 
 Run, in order:
 
@@ -176,7 +176,7 @@ Run, in order:
 4. `git add --renormalize . && git status --short`. Expected: only the seven paths of this task, all `A` or `M`; nothing else renormalized.
 5. `git status --short --ignored`. Expected: the ignored lines are only local paths (`backend/target/`, `.claude/`, `.superpowers/` and the like); no `.gitkeep` and no file under `docs/` or `backend/` other than `backend/target/`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git commit -m "chore: rewrite the ignore rules and keep the ignored folders' layout" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -190,7 +190,7 @@ git commit -m "chore: rewrite the ignore rules and keep the ignored folders' lay
 - Create: `.editorconfig`
 - Create: `assets/axon-app-icon.svg`, `assets/axon-lockup.svg`, `assets/axon-lockup-on-dark.svg`, `assets/axon-lockup-on-light.svg`, `assets/axon-mark.svg`, `assets/axon-mark-on-dark.svg`, `assets/axon-mark-on-light.svg`
 
-- [ ] **Step 1: Write `.editorconfig`**
+- [x] **Step 1: Write `.editorconfig`**
 
 `root = true`, then, in this order (later sections win):
 
@@ -203,12 +203,12 @@ git commit -m "chore: rewrite the ignore rules and keep the ignored folders' lay
 
 No other setting (no `end_of_line`: `.gitattributes` owns line endings; no `trim_trailing_whitespace`: the contract does not ask for it, and Markdown line breaks use it).
 
-- [ ] **Step 2: Check the existing files already match**
+- [x] **Step 2: Check the existing files already match**
 
 Run: `head -3 backend/openapi.json docs/design/system/tokens.json backend/Cargo.toml; for f in $(find docs/design/system -name '*.json' -o -name '*.css' -o -name '*.html'); do printf '%s %s\n' "$(grep -m1 -o '^ \+' "$f" | awk '{print length}')" "$f"; done | sort`
 Expected: `openapi.json` indents by 2, `tokens.json` by 4, `Cargo.toml` by 4. Under `docs/design/system/`, every JSON and CSS file and 8 of the 12 `preview.html` files indent by 4; the other four previews (`Button`, `Input`, `StatusBadge`, `ThemeSwitcher`) indent by 2 and stay as they are (I1 reformats no design file; an editor applies the section only to new edits). Any other count means the design system changed since this plan: pick the majority indent for the section and note it in the commit body.
 
-- [ ] **Step 3: Copy the logos**
+- [x] **Step 3: Copy the logos**
 
 ```bash
 mkdir -p assets
@@ -217,12 +217,12 @@ cp docs/design/system/assets/Logos/*.svg assets/
 
 Only the seven SVGs; the design system's `README.md` stays where it is.
 
-- [ ] **Step 4: Verify the copies**
+- [x] **Step 4: Verify the copies**
 
 Run: `for f in docs/design/system/assets/Logos/*.svg; do cmp "$f" "assets/$(basename "$f")" || echo "DIFF $f"; done; ls assets | wc -l; git add .editorconfig assets && git ls-files --eol assets`
 Expected: no `DIFF` line; `7`; every `assets/*.svg` shows `i/lf` with `attr/text eol=lf`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git commit -m "chore: add the editor settings and the logo copies" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -236,21 +236,21 @@ git commit -m "chore: add the editor settings and the logo copies" -m "Co-Author
 - Create: `THIRD_PARTY_NOTICES.md`, `CONTEXT.md`
 - Modify: `docs/contracts/03. Infrastructure and tooling.md` (the `.gitignore` and `THIRD_PARTY_NOTICES.md` bullets of [Repository files](../contracts/03.%20Infrastructure%20and%20tooling.md#repository-files))
 
-- [ ] **Step 1: Write `THIRD_PARTY_NOTICES.md`**
+- [x] **Step 1: Write `THIRD_PARTY_NOTICES.md`**
 
 Layout: a title, one paragraph ("axon is MIT-licensed (see `LICENSE`). It ships or adapts the third-party works below under their own licenses."), then these sections in order:
 
 1. **Fonts.** The variable WOFF2 files in `docs/design/system/fonts/` are already committed, so they are credited now, not at 04: Bricolage Grotesque, Onest and JetBrains Mono, each with its copyright line, upstream URL and "SIL Open Font License, Version 1.1"; then the full OFL 1.1 text once, verbatim, in a fenced block. The font files carry only a license notice and URL (name IDs 13 and 14), not the full text, so never write it from memory: copy it from the upstream `OFL.txt` of one of the three families (for example `https://raw.githubusercontent.com/JetBrains/JetBrainsMono/master/OFL.txt`), from the line `SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007` to the end, dropping the family's own copyright lines above it; check it against `https://openfontlicense.org/open-font-license-official-text/` (same preamble, definitions, five permissions and conditions, termination and disclaimer). Take each copyright line from the font itself (its `name` table, name ID 0), not from memory: create a throwaway venv under `!tmp/` (`python -m venv '!tmp/fontvenv'`, install `fonttools` and `brotli`), print name ID 0 of each `*.woff2`, then delete the venv. Expected lines, to compare against: `Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)`, `Copyright 2021 The Onest Project Authors (https://github.com/simpletype-pro/Onest)`, `Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)`. Where the font says otherwise, the font wins.
 2. **Icons**, 3. **Web components**, 4. **Model catalog data**: each heading with the single line `None yet.` and the contract that fills it (Lucide, ISC: contract 04; shadcn/ui, MIT: contract 04; LiteLLM catalog data, MIT: contract 05).
 
-- [ ] **Step 2: Align contract 03 with the fonts section and the new ignore rules**
+- [x] **Step 2: Align contract 03 with the fonts section and the new ignore rules**
 
 1. In the `THIRD_PARTY_NOTICES.md` bullet, replace `from 04, the three font families (SIL Open Font License), Lucide icons (ISC) and the shadcn/ui components copied into \`web/\` (MIT)` with `the three font families (SIL Open Font License) from I1, because \`docs/design/system/fonts/\` already ships them; from 04, Lucide icons (ISC) and the shadcn/ui components copied into \`web/\` (MIT)`.
 2. In the `.gitignore` bullet, Task 1 added rules the contract does not name. Replace `` `docker/zitadel/machinekey/`; `` with `` `docker/zitadel/machinekey/`; `deploy/env/*.env` (an operator's filled-in copy of an `.env.example`); keystores (`*.jks`, `*.keystore`) beside the other key files; ``, and replace `(\`**/certs/\`, \`/!ref/vault\`) are replaced, not kept beside the new ones.` with `(\`**/certs/\`, \`/!ref/vault\`), and the bare \`debug\` and \`target\` rules that would hide \`app/android/app/src/debug/\`, are replaced, not kept beside the new ones.`
 
 Nothing else in the contracts changes (04's C1 check still credits the families as shipped in the web and Flutter copies).
 
-- [ ] **Step 3: Write `CONTEXT.md`**
+- [x] **Step 3: Write `CONTEXT.md`**
 
 A title, one paragraph saying it is the domain glossary and that contract 01 is the authority when the two disagree (and that the disagreement is then fixed here), then one `##` section per group with terms in alphabetical order. Each entry is `**Term**: one or two sentences.` followed by the contract section it comes from as a relative link. Define each term from its source only; add no behavior the contracts do not state. Terms and sources:
 
@@ -263,12 +263,12 @@ A title, one paragraph saying it is the domain glossary and that contract 01 is 
 
 Before writing the links, confirm each anchor against the headings (`grep -n '^#' docs/contracts/0[123]*.md`); GitHub suffixes `-1` to the second `Identity and access` heading, which is the top-level section (the first is the subsection under Decisions).
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `grep -c '^\*\*' CONTEXT.md; grep -n 'mobile\|British\|colour\|behaviour\|licence' CONTEXT.md THIRD_PARTY_NOTICES.md; grep -n 'from I1' "docs/contracts/03. Infrastructure and tooling.md"; grep -c 'deploy/env/\*\.env\|bare .debug.' "docs/contracts/03. Infrastructure and tooling.md"; grep -n 'SIL OPEN FONT LICENSE Version 1.1\|DISCLAIMER' THIRD_PARTY_NOTICES.md`
 Expected: `37` (one line per term); no match from the second `grep`; one match from the third; `1` from the fourth (both phrases sit in the one `.gitignore` bullet); two lines from the fifth.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add THIRD_PARTY_NOTICES.md CONTEXT.md "docs/contracts/03. Infrastructure and tooling.md"
@@ -282,7 +282,7 @@ git commit -m "docs: add the third-party notices and the domain glossary" -m "Co
 **Files:**
 - Create: `AGENTS.md`, `CLAUDE.md`
 
-- [ ] **Step 1: Write `AGENTS.md`**
+- [x] **Step 1: Write `AGENTS.md`**
 
 It describes the repository as it is after I1 and links to the contracts instead of repeating them. Sections, in order:
 
@@ -294,16 +294,16 @@ It describes the repository as it is after I1 and links to the contracts instead
 6. **Contracts, specs and plans**: contracts in `docs/contracts/` named `NN. Title.md` and treated as one consistent set (a disagreement is fixed in the contracts); specs in `docs/specs/` and plans in `docs/plans/`, named `YYYY-MM-DD-kebab-name.md`; a plan's companions `-deferred.md` (agent work with a trigger), `-verification.md` (human checks), `-verification-deferred.md` (human checks waiting on an outside condition) and their `-done` forms; ADRs in `docs/adr/`.
 7. **Operator scripts**: one sentence: the six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here, and nobody types the compose `-f` chain by hand once `compose` exists.
 
-- [ ] **Step 2: Write `CLAUDE.md`**
+- [x] **Step 2: Write `CLAUDE.md`**
 
 Exactly `@AGENTS.md` and a newline.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `cat CLAUDE.md | od -c | head -2; grep -o 'docs/[^)#]*\.md' AGENTS.md | sed 's/%20/ /g' | sort -u | while read -r p; do [ -e "$p" ] || echo "MISSING $p"; done; grep -n -i 'colour\|behaviour\|licence\|organis\|mobile/' AGENTS.md`
 Expected: `@ A G E N T S . m d \n`; no `MISSING` line; no match.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add AGENTS.md CLAUDE.md
@@ -319,7 +319,7 @@ git commit -m "docs: add the first agent guide" -m "Co-Authored-By: Claude Opus 
 
 No code or test suite changes in I1, so no `cargo` run is needed; the gate is the contract's exit check, run against a clone rather than the working tree, so local ignores and leftovers cannot hide a mistake.
 
-- [ ] **Step 1: Clone and check the clean state**
+- [x] **Step 1: Clone and check the clean state**
 
 ```bash
 clone="$CLAUDE_JOB_DIR/tmp/i1-clone"; rm -rf "$clone"; git clone -q . "$clone"
@@ -330,13 +330,13 @@ git -C "$clone" ls-files '!ref/vault/development/.gitkeep' '!ref/vault/qa/.gitke
 
 Expected: the first two print nothing; the third prints all six paths.
 
-- [ ] **Step 2: Simulate a working developer machine in the clone**
+- [x] **Step 2: Simulate a working developer machine in the clone**
 
 Create every `must_ignore` path of the Task 1 probe as a real file in the clone (`mkdir -p "$(dirname "$p")" && echo x > "$p"`), then run `git -C "$clone" status --short --untracked-files=all`.
 Expected: no output. Then create `deploy/env/qa.env.example` and `app/android/app/src/debug/AndroidManifest.xml` there and run the same status.
 Expected: exactly those two paths, as `??`.
 
-- [ ] **Step 3: Remove the clone and the probe, record the result, commit**
+- [x] **Step 3: Remove the clone and the probe, record the result, commit**
 
 Delete `$clone` and the probe script. Under this task, add a `**Result:**` line naming the commit the gate ran on and the three expectations met.
 
@@ -346,3 +346,5 @@ git commit -m "docs: record the I1 exit gate" -m "Co-Authored-By: Claude Opus 5.
 ```
 
 I1 writes no `-deferred.md` or `-verification.md`: every check is mechanical and runs here. If execution finds an issue it cannot fix within I1, it goes to `docs/plans/2026-12-20-i1-repository-hygiene-deferred.md` with a trigger, per the repository rules.
+
+**Result:** Exit gate run on commit `3fd0ce6` in a fresh clone: the clean clone's `git status --short --untracked-files=all` and `git ls-files -ci --exclude-standard` printed nothing and all six `.gitkeep` paths are tracked; creating every `must_ignore` path left `git status` empty; adding `deploy/env/qa.env.example` and `app/android/app/src/debug/AndroidManifest.xml` showed exactly those two paths as `??`.
