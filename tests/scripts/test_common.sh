@@ -218,6 +218,11 @@ password_from_pipe() {
   expected_rc=0; expected_out='  two words '; label="password spaces"
   each_half assert_rc_out
 
+  TWIN_STDIN='s3cret'
+  twin tests/scripts/fixtures/call-common password
+  expected_rc=0; expected_out="s3cret"; label="password without trailing newline"
+  each_half assert_rc_out
+
   TWIN_STDIN=''
   twin tests/scripts/fixtures/call-common password
   expected_rc=1; expected_err="no password given"; label="password empty stdin"

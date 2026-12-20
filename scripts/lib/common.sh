@@ -134,20 +134,18 @@ axon_find_7z() {
 
 axon_read_password() {
   local prompt=$1
-  local password="" rc=0
+  local password=""
   printf '%s' "$prompt" >&2
   if [ -t 0 ]; then
-    IFS= read -r -s password
-    rc=$?
+    if IFS= read -r -s password; then :; fi
     printf '\n' >&2
   else
-    IFS= read -r password
-    rc=$?
+    if IFS= read -r password; then :; fi
   fi
   case "$password" in
     *$'\r') password=${password%$'\r'} ;;
   esac
-  if [ "$rc" -ne 0 ] || [ -z "$password" ]; then
+  if [ -z "$password" ]; then
     axon_err "no password given"
     return 1
   fi

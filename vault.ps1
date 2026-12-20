@@ -69,11 +69,42 @@ function Set-AxonPrivateMode {
     if ($IsWindows) {
         return
     }
-    $mode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
+    $bits = 384
     if ($Directory) {
-        $mode = $mode -bor [System.IO.UnixFileMode]::UserExecute
+        $bits = 448
     }
-    [System.IO.File]::SetUnixFileMode($Path, $mode)
+    $method = $null
+    foreach ($candidate in [System.IO.File].GetMethods()) {
+        $parameters = $candidate.GetParameters()
+        if ($candidate.Name -eq 'SetUnixFileMode' -and $parameters.Count -eq 2 -and $parameters[0].ParameterType -eq [string]) {
+            $method = $candidate
+            break
+        }
+    }
+    if ($null -ne $method) {
+        $modeType = $method.GetParameters()[1].ParameterType
+        $mode = [System.Enum]::ToObject($modeType, $bits)
+        [void]$method.Invoke($null, @($Path, $mode))
+        return
+    }
+    $chmodMode = if ($Directory) { '700' } else { '600' }
+    & chmod $chmodMode $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "chmod failed for $Path"
+    }
+}
+
+function New-AxonPrivateDirectory {
+    param([Parameter(Mandatory)][string]$Path)
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        return
+    }
+    $parent = [System.IO.Directory]::GetParent($Path)
+    if ($null -ne $parent -and -not (Test-Path -LiteralPath $parent.FullName -PathType Container)) {
+        New-AxonPrivateDirectory -Path $parent.FullName
+    }
+    [void][System.IO.Directory]::CreateDirectory($Path)
+    Set-AxonPrivateMode -Path $Path -Directory
 }
 
 function Initialize-AxonVaultScratch {
@@ -81,14 +112,9 @@ function Initialize-AxonVaultScratch {
     if (Test-Path -LiteralPath $WorkDir) {
         Remove-Item -LiteralPath $WorkDir -Recurse -Force
     }
-    if (-not (Test-Path -LiteralPath $AxonTmpDir -PathType Container)) {
-        [void][System.IO.Directory]::CreateDirectory($AxonTmpDir)
-    }
-    [void][System.IO.Directory]::CreateDirectory($WorkDir)
-    Set-AxonPrivateMode -Path $WorkDir -Directory
-    $archiveDir = Join-Path $WorkDir 'archive'
-    [void][System.IO.Directory]::CreateDirectory($archiveDir)
-    Set-AxonPrivateMode -Path $archiveDir -Directory
+    New-AxonPrivateDirectory -Path $AxonTmpDir
+    New-AxonPrivateDirectory -Path $WorkDir
+    New-AxonPrivateDirectory -Path (Join-Path $WorkDir 'archive')
 }
 
 function Invoke-Axon7Zip {
@@ -299,10 +325,7 @@ function Initialize-AxonVaultEnv {
     param([Parameter(Mandatory)][string]$EnvName)
     $script:VaultInitChanged = $false
     $dir = Join-Path $AxonVaultDir $EnvName
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-        [void][System.IO.Directory]::CreateDirectory($dir)
-    }
-    Set-AxonPrivateMode -Path $dir -Directory
+    New-AxonPrivateDirectory -Path $dir
 
     Update-AxonVaultFile -EnvName $EnvName -FileName 'postgres.env' `
         -Keys @('POSTGRES_USER', 'POSTGRES_PASSWORD') `
@@ -408,9 +431,7 @@ function Invoke-VaultUnpack {
             }
         }
         $count = Get-AxonVaultFileCount -Root $archiveRoot
-        if (-not (Test-Path -LiteralPath $AxonVaultDir -PathType Container)) {
-            [void][System.IO.Directory]::CreateDirectory($AxonVaultDir)
-        }
+        New-AxonPrivateDirectory -Path $AxonVaultDir
         foreach ($env in $AxonEnvironments) {
             $src = Join-Path $archiveRoot $env
             $dest = Join-Path $AxonVaultDir $env
@@ -529,6 +550,7 @@ function Invoke-VaultPack {
         }
         $count = Get-AxonVaultFileCount -Root $AxonVaultDir
         Move-Item -LiteralPath (Join-Path $work 'vault.7z') -Destination $AxonVaultArchive -Force
+        Set-AxonPrivateMode -Path $AxonVaultArchive
         Write-VaultLine -Text ("packed {0} files into !ref/vault.7z" -f $count)
         return 0
     }

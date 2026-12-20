@@ -83,7 +83,7 @@ function Get-AxonSha256 {
     finally {
         $stream.Dispose()
     }
-    return [Convert]::ToHexString($hash).ToLowerInvariant()
+    return ([System.BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant())
 }
 
 function Find-Axon7Zip {

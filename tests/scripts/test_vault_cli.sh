@@ -386,6 +386,8 @@ init_permissions() {
 check_init_permissions() {
   local env file
   t_eq 0 "$RC" "$HALF permissions exit"
+  t_eq 700 "$(file_mode "$SB/!ref")" "$HALF !ref folder mode"
+  t_eq 700 "$(file_mode "$SB/!ref/vault")" "$HALF !ref/vault folder mode"
   for env in development qa production; do
     t_eq 700 "$(file_mode "$SB/!ref/vault/$env")" "$HALF $env folder mode"
     for file in postgres.env axon.env; do

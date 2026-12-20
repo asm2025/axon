@@ -126,7 +126,7 @@ vault_compare() {
   vault_collect_hashes "$archive_root" > "$work/archive.hashes"
   vault_collect_hashes "$disk_root" > "$work/disk.hashes"
   awk -F "$tab" '
-    NR == FNR { arch[$1] = $2; next }
+    FILENAME == ARGV[1] { arch[$1] = $2; next }
     {
       if ($1 in arch) {
         if (arch[$1] != $2) {
@@ -486,6 +486,9 @@ vault_pack_command() {
   local count
   count=$(vault_count_files "$AXON_VAULT_DIR")
   mv -f "$AXON_TMP_DIR/vault-work/vault.7z" "$AXON_VAULT_ARCHIVE"
+  if vault_is_unix; then
+    chmod 600 "$AXON_VAULT_ARCHIVE"
+  fi
   printf 'packed %s files into !ref/vault.7z\n' "$count"
 }
 

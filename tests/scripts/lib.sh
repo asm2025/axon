@@ -305,8 +305,13 @@ twin_run() {
 twin() {
   local script=$1
   shift
-  SB_SH=$(mktemp -d "$T_TMP/sh.XXXXXX")
-  SB_PS=$(mktemp -d "$T_TMP/ps.XXXXXX")
+  local sh_prefix="sh" ps_prefix="ps"
+  if [ -n "${TWIN_SANDBOX_TAG-}" ]; then
+    sh_prefix=$TWIN_SANDBOX_TAG
+    ps_prefix=$TWIN_SANDBOX_TAG
+  fi
+  SB_SH=$(mktemp -d "$T_TMP/$sh_prefix.XXXXXX")
+  SB_PS=$(mktemp -d "$T_TMP/$ps_prefix.XXXXXX")
   cp -R "$SEED"/. "$SB_SH"/
   cp -R "$SEED"/. "$SB_PS"/
   twin_run "$script" "$@"

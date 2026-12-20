@@ -503,6 +503,8 @@ unpack_permissions() {
 check_unpack_permissions() {
   local env file
   t_eq 0 "$RC" "$HALF unpack permissions exit"
+  t_eq 700 "$(file_mode "$SB/!ref/vault")" "$HALF !ref/vault folder mode"
+  t_eq 600 "$(file_mode "$SB/!ref/vault.7z")" "$HALF archive mode"
   for env in development qa production; do
     t_eq 700 "$(file_mode "$SB/!ref/vault/$env")" "$HALF $env folder mode"
     file=$SB/!ref/vault/$env/postgres.env
@@ -533,6 +535,77 @@ check_stale_removed() {
   t_no_file "$SB/!tmp/vault-work"
 }
 
+empty_archive_comparison() {
+  t_sandbox
+  mkdir -p "$SEED/!ref/vault/development"
+  printf -v TWIN_STDIN '%s\n' "$PW" "$PW"
+  twin vault pack
+  each_half check_empty_archive_packed
+  twin_continue vault init development
+  each_half check_empty_archive_init
+  printf -v TWIN_STDIN '%s\n' "$PW"
+  twin_continue vault check
+  each_half check_empty_archive_check
+  printf -v TWIN_STDIN '%s\n' "$PW"
+  twin_continue vault unpack
+  each_half check_empty_archive_unpack_refused
+}
+
+check_empty_archive_packed() {
+  t_eq 0 "$RC" "$HALF empty archive pack exit"
+  t_match 'packed 0 files into !ref/vault\.7z' "$(cat "$OUT")" "$HALF empty archive packed message"
+  t_file "$SB/!ref/vault.7z"
+}
+
+check_empty_archive_init() {
+  t_eq 0 "$RC" "$HALF empty archive init exit"
+  t_file "$SB/!ref/vault/development/axon.env"
+}
+
+check_empty_archive_check() {
+  local expected
+  expected=$(printf 'only on disk: development/axon.env\nonly on disk: development/postgres.env\nonly on disk: development/zitadel.env')
+  t_eq 3 "$RC" "$HALF empty archive check exit"
+  t_eq "$expected" "$(cat "$OUT")" "$HALF empty archive check output"
+  t_not_contains "only in archive" "$(cat "$OUT")" "$HALF empty archive check has no archive-only files"
+}
+
+check_empty_archive_unpack_refused() {
+  t_eq 1 "$RC" "$HALF empty archive unpack exit"
+  t_match "refusing to overwrite" "$(cat "$ERR")" "$HALF empty archive unpack error"
+  t_file "$SB/!ref/vault/development/axon.env"
+  t_file "$SB/!ref/vault/development/postgres.env"
+  t_file "$SB/!ref/vault/development/zitadel.env"
+}
+
+bracket_and_space_in_repo_path() {
+  TWIN_SANDBOX_TAG='repo [with] space'
+  t_sandbox
+  twin vault init
+  each_half check_bracket_init
+  printf -v TWIN_STDIN '%s\n' "$PW" "$PW"
+  twin_continue vault pack
+  each_half check_bracket_pack
+  printf -v TWIN_STDIN '%s\n' "$PW"
+  twin_continue vault check
+  each_half check_bracket_check
+}
+
+check_bracket_init() {
+  t_eq 0 "$RC" "$HALF bracket init exit"
+  t_file "$SB/!ref/vault/development/axon.env"
+}
+
+check_bracket_pack() {
+  t_eq 0 "$RC" "$HALF bracket pack exit"
+  t_eq "packed 7 files into !ref/vault.7z" "$(cat "$OUT")" "$HALF bracket pack message"
+}
+
+check_bracket_check() {
+  t_eq 0 "$RC" "$HALF bracket check exit"
+  t_eq "the vault matches !ref/vault.7z" "$(cat "$OUT")" "$HALF bracket check output"
+}
+
 t_case pack_first_archive pack_first_archive
 t_case pack_password_with_spaces pack_password_with_spaces
 t_case pack_first_mismatch pack_first_mismatch
@@ -555,4 +628,6 @@ t_case unpack_refuses_local_changes unpack_refuses_local_changes
 t_case unpack_force unpack_force
 t_case unpack_permissions unpack_permissions
 t_case stale_scratch_is_removed stale_scratch_is_removed
+t_case empty_archive_comparison empty_archive_comparison
+t_case bracket_and_space_in_repo_path bracket_and_space_in_repo_path
 t_done
