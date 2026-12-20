@@ -1,7 +1,8 @@
-//! The OIDC client: discovery of the issuer, the token endpoint, the refresh grant and the device
-//! authorization grant.
+//! The OIDC client: discovery of the issuer, the token endpoint, the refresh grant, the device
+//! authorization grant and the authorization code grant with PKCE.
 
 mod device;
+mod pkce;
 
 use std::fmt;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use crate::url_rule::check_url;
 pub use crate::error::ClientKind;
 pub use device::DeviceCode;
 use device::Sleep;
+pub use pkce::{PkcePending, PkceStart};
 
 /// The OIDC client of one issuer: its endpoints, the client id and scopes it signs in with, and
 /// the sleep the device flow waits with.
@@ -33,13 +35,6 @@ pub struct OidcClient {
     scope: String,
     token_endpoint: Url,
     device_authorization_endpoint: Option<Url>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the PKCE flow that reads the authorization endpoint arrives in Task 4"
-        )
-    )]
     authorization_endpoint: Option<Url>,
     sleep: Sleep,
 }
