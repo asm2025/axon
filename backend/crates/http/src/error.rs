@@ -150,7 +150,8 @@ pub(crate) fn status_class(status: StatusCode, retry_after: Option<Duration>) ->
 }
 
 /// The wait the `Retry-After` header of `response` asks for, counted from `now`.
-pub(crate) fn retry_after(response: &Response, now: SystemTime) -> Option<Duration> {
+#[must_use]
+pub fn retry_after(response: &Response, now: SystemTime) -> Option<Duration> {
     response
         .headers()
         .get(RETRY_AFTER)
