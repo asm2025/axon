@@ -270,10 +270,18 @@ async fn credential_table_through_the_router(pool: PgPool) {
     for token in [&jwt, &gateway] {
         for path in ["/api/v1/me", "/v1/testkit/whoami"] {
             let bearer = get(&app, path, Some(token)).await;
-            assert_eq!(bearer.status, 401, "oidc token on {path}: {:?}", bearer.body);
+            assert_eq!(
+                bearer.status, 401,
+                "oidc token on {path}: {:?}",
+                bearer.body
+            );
             assert_eq!(bearer.body["code"], "unauthenticated");
             let keyed = call_with(&app, path, &[("x-api-key", token)]).await;
-            assert_eq!(keyed.status, 401, "oidc token as key on {path}: {:?}", keyed.body);
+            assert_eq!(
+                keyed.status, 401,
+                "oidc token as key on {path}: {:?}",
+                keyed.body
+            );
         }
     }
 
@@ -308,12 +316,7 @@ async fn extra_spaces_around_a_credential_do_not_change_the_answer(pool: PgPool)
     // The same token on `/api/v1` is the same refusal, before and after the shape check's trim.
     let exact = get(&app, "/api/v1/me", Some(&token)).await;
     assert_eq!(exact.status, 403, "{:?}", exact.body);
-    let spaced_api = call_with(
-        &app,
-        "/api/v1/me",
-        &[("authorization", &spaced_header)],
-    )
-    .await;
+    let spaced_api = call_with(&app, "/api/v1/me", &[("authorization", &spaced_header)]).await;
     assert_eq!(spaced_api.status, exact.status);
     assert_eq!(spaced_api.body["code"], exact.body["code"]);
 }

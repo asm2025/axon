@@ -17,7 +17,10 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub async fn read_bytes(mut response: Response) -> Result<Vec<u8>, HttpError> {
     let url = redact_url(response.url());
     let limit = u64::try_from(MAX_BODY_BYTES).unwrap_or(u64::MAX);
-    if response.content_length().is_some_and(|length| length > limit) {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit)
+    {
         return Err(HttpError::TooLarge {
             url,
             limit: MAX_BODY_BYTES,

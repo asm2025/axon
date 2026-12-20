@@ -318,7 +318,9 @@ async fn a_body_over_the_limit_is_permanent_and_never_quoted() {
     )
     .await;
 
-    let response = get(&client, url(&server, "/?token=SENTINEL")).await.unwrap();
+    let response = get(&client, url(&server, "/?token=SENTINEL"))
+        .await
+        .unwrap();
     let error = read_json::<u32>(response).await.unwrap_err();
 
     assert!(

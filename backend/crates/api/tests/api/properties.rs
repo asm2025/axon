@@ -23,7 +23,13 @@ const WWW_AUTHENTICATE: &str = r#"Bearer error="invalid_token""#;
 const ME: &str = "/api/v1/me";
 const WHOAMI: &str = "/v1/testkit/whoami";
 const PROBLEM_FIELDS: [&str; 7] = [
-    "type", "title", "status", "code", "request_id", "detail", "teams",
+    "type",
+    "title",
+    "status",
+    "code",
+    "request_id",
+    "detail",
+    "teams",
 ];
 
 fn draw<S: Strategy>(runner: &mut TestRunner, strategy: &S) -> S::Value {
@@ -43,7 +49,10 @@ fn peer(index: usize) -> IpAddr {
 
 fn bearer_request(path: &str, token: &str) -> Request<Body> {
     let value = format!("Bearer {token}");
-    raw_request(path, Some(HeaderValue::from_bytes(value.as_bytes()).unwrap()))
+    raw_request(
+        path,
+        Some(HeaderValue::from_bytes(value.as_bytes()).unwrap()),
+    )
 }
 
 fn raw_request(path: &str, authorization: Option<HeaderValue>) -> Request<Body> {
@@ -216,9 +225,7 @@ fn base64url(bytes: &[u8]) -> String {
 fn visible_ascii_tokens() -> BoxedStrategy<String> {
     prop::collection::vec(0x21u8..=0x7e, 0..=16_384)
         .prop_map(|bytes| String::from_utf8(bytes).unwrap())
-        .prop_filter("not a gateway prefix", |token| {
-            !token.starts_with("axk_")
-        })
+        .prop_filter("not a gateway prefix", |token| !token.starts_with("axk_"))
         .boxed()
 }
 
@@ -281,13 +288,15 @@ async fn hostile_bearers_share_one_answer(pool: PgPool) {
     let mut answers = Vec::new();
     let mut index = 0usize;
 
-    for strategy in [visible_ascii_tokens(), three_segments(), hostile_header_tokens()] {
+    for strategy in [
+        visible_ascii_tokens(),
+        three_segments(),
+        hostile_header_tokens(),
+    ] {
         for _ in 0..CASES {
             let token = draw(&mut runner, &strategy);
             let label = format!("hostile bearer {token:?}");
-            let answer = app
-                .call_from(peer(index), bearer_request(ME, &token))
-                .await;
+            let answer = app.call_from(peer(index), bearer_request(ME, &token)).await;
             index += 1;
             answers.push((label, answer));
         }
@@ -306,9 +315,7 @@ async fn hostile_bearers_share_one_answer(pool: PgPool) {
             .sign()
             .unwrap();
         let label = format!("another audience {token:?}");
-        let answer = app
-            .call_from(peer(index), bearer_request(ME, &token))
-            .await;
+        let answer = app.call_from(peer(index), bearer_request(ME, &token)).await;
         index += 1;
         answers.push((label, answer));
     }
@@ -321,16 +328,9 @@ async fn hostile_bearers_share_one_answer(pool: PgPool) {
         .boxed();
     for _ in 0..CASES {
         let kid = draw(&mut runner, &unknown_kid);
-        let token = app
-            .issuer
-            .token("alice")
-            .kid(Some(&kid))
-            .sign()
-            .unwrap();
+        let token = app.issuer.token("alice").kid(Some(&kid)).sign().unwrap();
         let label = format!("unknown kid {token:?}");
-        let answer = app
-            .call_from(peer(index), bearer_request(ME, &token))
-            .await;
+        let answer = app.call_from(peer(index), bearer_request(ME, &token)).await;
         index += 1;
         answers.push((label, answer));
     }
@@ -383,9 +383,10 @@ fn near_gateway_tokens(runner: &mut TestRunner) -> Vec<(String, String)> {
             format!("axk_{}", String::from_utf8(body).unwrap())
         })
         .boxed();
-    let non_ascii_letters = prop::sample::select(vec!['é', 'Ö', 'ß', 'Ω', 'Ж', 'あ', '中', 'ñ', 'ü'])
-        .prop_map(|letter| format!("axk_{}", letter.to_string().repeat(43)))
-        .boxed();
+    let non_ascii_letters =
+        prop::sample::select(vec!['é', 'Ö', 'ß', 'Ω', 'Ж', 'あ', '中', 'ñ', 'ü'])
+            .prop_map(|letter| format!("axk_{}", letter.to_string().repeat(43)))
+            .boxed();
     let well_formed = string_regex("[A-Za-z0-9]{43}")
         .unwrap()
         .prop_map(|body| format!("axk_{body}"))
@@ -505,9 +506,7 @@ fn obs_text_values() -> BoxedStrategy<HeaderValue> {
 fn basic_values() -> BoxedStrategy<HeaderValue> {
     string_regex("[A-Za-z0-9+/=]{1,32}")
         .unwrap()
-        .prop_map(|credential| {
-            HeaderValue::from_str(&format!("Basic {credential}")).unwrap()
-        })
+        .prop_map(|credential| HeaderValue::from_str(&format!("Basic {credential}")).unwrap())
         .boxed()
 }
 

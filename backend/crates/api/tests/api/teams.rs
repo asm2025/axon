@@ -418,9 +418,7 @@ async fn invalid_invites_have_one_code(pool: PgPool) {
     let (_, elsewhere) = make_invite(&app, &alice_jwt, &team, Some("someone@example.test")).await;
     let (_, unverified) = make_invite(&app, &alice_jwt, &team, Some("erin@example.test")).await;
     let (_, expiring) = make_invite(&app, &alice_jwt, &team, None).await;
-    let erin_jwt = app
-        .token("erin", Some("erin@example.test"), false)
-        .unwrap();
+    let erin_jwt = app.token("erin", Some("erin@example.test"), false).unwrap();
     let me = call_as(&app, Method::GET, "/api/v1/me", &erin_jwt, None).await;
     assert_eq!(me.status, 200, "{:?}", me.body);
 

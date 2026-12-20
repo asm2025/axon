@@ -289,9 +289,15 @@ mod tests {
         let (lifecycle, _heard) = Lifecycle::new();
         let router = Router::new().route("/", get(|| async { "ok" }));
         let bind = SocketAddr::from(([127, 0, 0, 1], 0));
-        let listener =
-            Listener::serve_with("API", router, bind, None, &lifecycle, Duration::from_secs(5))
-                .unwrap();
+        let listener = Listener::serve_with(
+            "API",
+            router,
+            bind,
+            None,
+            &lifecycle,
+            Duration::from_secs(5),
+        )
+        .unwrap();
         let addr = listener.addr;
 
         let response = tokio::task::spawn_blocking(move || {
@@ -348,10 +354,7 @@ mod tests {
             .map(rustls::SupportedCipherSuite::suite)
             .collect();
         assert_eq!(used, expected);
-        assert_eq!(
-            inner.alpn_protocols,
-            [b"h2".to_vec(), b"http/1.1".to_vec()]
-        );
+        assert_eq!(inner.alpn_protocols, [b"h2".to_vec(), b"http/1.1".to_vec()]);
         let printed = format!("{inner:?}");
         assert!(printed.contains("TLSv1_3"), "{printed}");
         assert!(printed.contains("TLSv1_2"), "{printed}");

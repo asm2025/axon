@@ -271,13 +271,9 @@ async fn a_token_for_another_client_is_refused() {
     let settings = auth_settings(&setup.issuer.issuer(), AuthMode::Oidc).unwrap();
     let oidc = settings.oidc;
 
-    for client in [
-        oidc.web_client_id,
-        oidc.app_client_id,
-        oidc.cli_client_id,
-    ]
-    .into_iter()
-    .flatten()
+    for client in [oidc.web_client_id, oidc.app_client_id, oidc.cli_client_id]
+        .into_iter()
+        .flatten()
     {
         let token = setup
             .issuer
@@ -928,7 +924,12 @@ async fn malformed_tokens_never_panic() {
     let replaced = replaced_claims();
     for _ in 0..CASES {
         let (name, value) = replaced.new_tree(&mut runner).unwrap().current();
-        let token = setup.issuer.token("alice").claim(name, value).sign().unwrap();
+        let token = setup
+            .issuer
+            .token("alice")
+            .claim(name, value)
+            .sign()
+            .unwrap();
         let result = setup.verifier.verify(&token).await;
         assert!(
             matches!(result, Err(VerifyError::Rejected(_))),

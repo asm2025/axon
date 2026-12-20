@@ -732,15 +732,17 @@ async fn two_owners_demoting_or_leaving_leave_one_owner(pool: PgPool) {
         let team = new_team(&teams, &a_p, "Demote").await;
         join(&pool, team, b.id, TeamRole::Owner).await;
         let (first, second) = tokio::join!(
-            teams
-                .set_member_role(&a_p, team, a.id, TeamRole::Member),
-            teams
-                .set_member_role(&b_p, team, b.id, TeamRole::Member),
+            teams.set_member_role(&a_p, team, a.id, TeamRole::Member),
+            teams.set_member_role(&b_p, team, b.id, TeamRole::Member),
         );
         let ok = u8::from(first.is_ok()) + u8::from(second.is_ok());
         let last = u8::from(matches!(first, Err(ServiceError::LastTeamOwner)))
             + u8::from(matches!(second, Err(ServiceError::LastTeamOwner)));
-        assert_eq!((ok, last), (1, 1), "demote round {round}: {first:?} {second:?}");
+        assert_eq!(
+            (ok, last),
+            (1, 1),
+            "demote round {round}: {first:?} {second:?}"
+        );
         assert_eq!(owner_count(&pool, team).await, 1);
     }
 
@@ -756,7 +758,11 @@ async fn two_owners_demoting_or_leaving_leave_one_owner(pool: PgPool) {
         let ok = u8::from(first.is_ok()) + u8::from(second.is_ok());
         let last = u8::from(matches!(first, Err(ServiceError::LastTeamOwner)))
             + u8::from(matches!(second, Err(ServiceError::LastTeamOwner)));
-        assert_eq!((ok, last), (1, 1), "leave round {round}: {first:?} {second:?}");
+        assert_eq!(
+            (ok, last),
+            (1, 1),
+            "leave round {round}: {first:?} {second:?}"
+        );
         assert_eq!(owner_count(&pool, team).await, 1);
     }
 }
