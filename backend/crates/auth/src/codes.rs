@@ -151,9 +151,48 @@ mod tests {
     use std::collections::HashSet;
     use std::fmt::Write as _;
 
+    use proptest::prelude::*;
     use secrecy::ExposeSecret;
 
     use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn gateway_shape_is_exact(s in prop_oneof![
+            ".{0,16384}",
+            "axk_[A-Za-z0-9]{0,60}",
+            "axk_.{43}",
+        ]) {
+            let bytes = s.as_bytes();
+            let expected = bytes.len() == 47
+                && bytes.starts_with(b"axk_")
+                && bytes[4..].iter().all(u8::is_ascii_alphanumeric);
+            prop_assert_eq!(has_gateway_shape(&s), expected, "{:?}", s);
+        }
+
+        #[test]
+        fn invite_shape_is_exact(s in prop_oneof![
+            ".{0,16384}",
+            "axi_[A-Za-z0-9]{0,50}",
+            "axi_.{33}",
+        ]) {
+            let bytes = s.as_bytes();
+            let expected = bytes.len() == 37
+                && bytes.starts_with(b"axi_")
+                && bytes[4..].iter().all(u8::is_ascii_alphanumeric);
+            prop_assert_eq!(has_invite_shape(&s), expected, "{:?}", s);
+        }
+
+        #[test]
+        fn hash_secret_accepts_any_text(s in ".{0,16384}") {
+            let first = hash_secret(&s);
+            let second = hash_secret(&s);
+            prop_assert!(first.is_ok(), "{:?}", s);
+            prop_assert_eq!(first, second);
+        }
+    }
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().fold(String::new(), |mut text, byte| {

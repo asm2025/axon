@@ -19,8 +19,14 @@ use axon_auth::testkit::{StaticJwks, TestIssuer, auth_settings, t0};
 use axon_config::{AuthMode, JwtAlgorithm};
 use axon_core::ManualClock;
 use axon_http::testkit::{mock_server, test_client};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::Algorithm;
 use jsonwebtoken::jwk::{JwkSet, KeyAlgorithm, PublicKeyUse};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::string::string_regex;
+use proptest::test_runner::{Config as ProptestConfig, RngAlgorithm, TestRng, TestRunner};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -764,6 +770,145 @@ async fn keep_fresh_backs_off_to_a_minute_and_keeps_the_old_keys() {
     assert!(setup.verifier.is_ready());
     assert!(setup.verifier.verify(&setup.good_token()).await.is_ok());
     task.abort();
+}
+
+const CASES: usize = 256;
+
+fn small_string() -> BoxedStrategy<String> {
+    string_regex(".{0,64}").unwrap().boxed()
+}
+
+fn json_value() -> BoxedStrategy<Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Bool),
+        any::<i64>().prop_map(Value::from),
+        small_string().prop_map(Value::String),
+    ]
+    .boxed();
+    leaf.prop_recursive(3, 32, 4, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
+            prop::collection::hash_map(small_string(), inner, 0..4)
+                .prop_map(|map| Value::Object(map.into_iter().collect())),
+        ]
+    })
+    .boxed()
+}
+
+fn three_segments() -> BoxedStrategy<String> {
+    let bytes = prop::collection::vec(any::<u8>(), 0..=4096).boxed();
+    (bytes.clone(), bytes.clone(), bytes)
+        .prop_map(|(first, second, third)| {
+            format!(
+                "{}.{}.{}",
+                URL_SAFE_NO_PAD.encode(first),
+                URL_SAFE_NO_PAD.encode(second),
+                URL_SAFE_NO_PAD.encode(third)
+            )
+        })
+        .boxed()
+}
+
+fn hostile_header_tokens() -> BoxedStrategy<String> {
+    let alg = prop_oneof![
+        Just("none".to_owned()),
+        Just("HS256".to_owned()),
+        Just("hs256".to_owned()),
+        Just("RS256".to_owned()),
+        Just("ES256".to_owned()),
+        Just("PS256".to_owned()),
+        Just(String::new()),
+    ]
+    .boxed();
+    let kid = prop_oneof![
+        Just(String::new()),
+        Just("rsa-1".to_owned()),
+        string_regex(".{0,4096}").unwrap().boxed(),
+    ]
+    .boxed();
+    let signature = prop::collection::vec(any::<u8>(), 0..=256)
+        .prop_map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+        .boxed();
+    (alg, kid, json_value(), signature)
+        .prop_map(|(alg, kid, payload, signature)| {
+            let header = json!({ "alg": alg, "kid": kid, "typ": "JWT" });
+            format!(
+                "{}.{}.{}",
+                URL_SAFE_NO_PAD.encode(header.to_string()),
+                URL_SAFE_NO_PAD.encode(payload.to_string()),
+                signature
+            )
+        })
+        .boxed()
+}
+
+fn replaced_claims() -> BoxedStrategy<(&'static str, Value)> {
+    let wrong_string = json_value()
+        .prop_filter("a string is not another type", |value| {
+            !matches!(value, Value::String(_))
+        })
+        .boxed();
+    let wrong_number = json_value()
+        .prop_filter("a number is not another type", |value| {
+            !matches!(value, Value::Number(_))
+        })
+        .boxed();
+    let wrong_audience = json_value()
+        .prop_filter("a string or array is not another type", |value| {
+            !matches!(value, Value::String(_) | Value::Array(_))
+        })
+        .boxed();
+    prop_oneof![
+        wrong_string.clone().prop_map(|value| ("iss", value)),
+        wrong_string.clone().prop_map(|value| ("sub", value)),
+        wrong_audience.prop_map(|value| ("aud", value)),
+        wrong_number.clone().prop_map(|value| ("exp", value)),
+        wrong_number.prop_map(|value| ("nbf", value)),
+    ]
+    .boxed()
+}
+
+async fn assert_all_rejected<S>(setup: &Setup, runner: &mut TestRunner, strategy: &S)
+where
+    S: Strategy<Value = String>,
+{
+    for _ in 0..CASES {
+        let token = strategy.new_tree(runner).unwrap().current();
+        let result = setup.verifier.verify(&token).await;
+        assert!(
+            matches!(result, Err(VerifyError::Rejected(_))),
+            "{token:?}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_tokens_never_panic() {
+    let setup = Setup::new().await;
+    let after_setup = setup.source.fetches();
+    let mut runner = TestRunner::new_with_rng(
+        ProptestConfig::default(),
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    );
+
+    let any_string = string_regex(".{0,16384}").unwrap().boxed();
+    assert_all_rejected(&setup, &mut runner, &any_string).await;
+    assert_all_rejected(&setup, &mut runner, &three_segments()).await;
+    assert_all_rejected(&setup, &mut runner, &hostile_header_tokens()).await;
+
+    let replaced = replaced_claims();
+    for _ in 0..CASES {
+        let (name, value) = replaced.new_tree(&mut runner).unwrap().current();
+        let token = setup.issuer.token("alice").claim(name, value).sign().unwrap();
+        let result = setup.verifier.verify(&token).await;
+        assert!(
+            matches!(result, Err(VerifyError::Rejected(_))),
+            "{name} = {token:?}: {result:?}"
+        );
+    }
+
+    assert!(setup.source.fetches() <= after_setup + 1);
 }
 
 #[tokio::test]

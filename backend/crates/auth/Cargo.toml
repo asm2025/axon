@@ -35,6 +35,7 @@ wiremock = { workspace = true, optional = true }
 [dev-dependencies]
 # The crate itself, so that its tests reach `testkit`.
 axon-auth = { workspace = true, features = ["testkit"] }
+proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

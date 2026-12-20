@@ -77,6 +77,7 @@ governor = "0.10"
 
 # Tests only.
 http-body-util = "0.1"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 tempfile = "3.27"
