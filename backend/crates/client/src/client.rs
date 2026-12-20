@@ -115,13 +115,6 @@ impl Call {
 
     /// A `DELETE` request for `path`, relative to the base URL.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the typed API methods that use it arrive in a later task"
-        )
-    )]
     pub(crate) fn delete(path: impl Into<String>) -> Self {
         Self::new(Method::DELETE, path)
     }
@@ -137,13 +130,6 @@ impl Call {
 
     /// Replaces the request's method.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the typed API methods that use it arrive in a later task"
-        )
-    )]
     pub(crate) fn method(mut self, method: Method) -> Self {
         self.method = method;
         self
@@ -151,13 +137,6 @@ impl Call {
 
     /// Adds a query parameter. The value is percent-encoded when the URL is built.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the typed API methods that use it arrive in a later task"
-        )
-    )]
     pub(crate) fn query(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.query.push((name, value.into()));
         self
@@ -169,13 +148,6 @@ impl Call {
     ///
     /// Returns [`ClientError::Encode`] when `value` cannot be serialized, such as a wire enum that
     /// holds `Unknown`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the typed API methods that use it arrive in a later task"
-        )
-    )]
     pub(crate) fn json(mut self, value: &impl Serialize) -> Result<Self, ClientError> {
         let body = serde_json::to_vec(value).map_err(|_| ClientError::Encode)?;
         self.body = Some(body);

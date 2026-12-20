@@ -182,13 +182,6 @@ impl<S: TokenStore> Session<S> {
     ///
     /// Returns the errors of loading the session, of refreshing it, of sending the request and of
     /// decoding its body.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the typed API methods that call it arrive in a later task"
-        )
-    )]
     pub(crate) async fn call<T: DeserializeOwned>(&self, call: Call) -> Result<T, ClientError> {
         let response = self.send_with_refresh(&call).await?;
         decode(response).await
@@ -199,13 +192,6 @@ impl<S: TokenStore> Session<S> {
     /// # Errors
     ///
     /// Returns the errors of loading the session, of refreshing it and of sending the request.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the typed API methods that call it arrive in a later task"
-        )
-    )]
     pub(crate) async fn call_empty(&self, call: Call) -> Result<(), ClientError> {
         self.send_with_refresh(&call).await?;
         Ok(())

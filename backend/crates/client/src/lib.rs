@@ -18,9 +18,13 @@
 //! refresh clears the stored session and reports [`ClientError::NotSignedIn`] (or the 401 that
 //! started it); a failed refresh keeps the store as it is, so the next call tries again.
 //!
+//! Every `/api/v1` operation has one typed method on [`Session`], taking and returning the
+//! `axon_core::wire` types.
+//!
 //! The token stores live with the callers: this crate defines the store contract, and the CLI and
 //! the app bring their own implementations.
 
+mod api;
 mod client;
 mod error;
 pub mod oidc;

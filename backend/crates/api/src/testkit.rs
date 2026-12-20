@@ -14,11 +14,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
-use axon_auth::testkit::{LOCAL_KEY, auth_settings, t0, test_client};
+use axon_auth::testkit::{auth_settings, t0, test_client};
 use axon_auth::{AuthContext, AuthError, ListenerHandle, PrincipalCache, spawn_listener};
-use axon_config::{
-    AuthMode, BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load,
-};
+use axon_config::{BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load};
 use axon_core::wire::User;
 use axon_core::{Clock as _, ManualClock, SystemIdGenerator};
 use axon_data::DataError;
@@ -42,7 +40,14 @@ use crate::{
     ApiBuildError, ApiParts, GatewayAuth, RateLimiters, Scope, TeamOwner, TeamScope, router,
 };
 
+/// There for the tests of crates that may not depend on `axon-auth` (a local key, for example for
+/// a server in `oidc` mode).
+pub use axon_auth::testkit::LOCAL_KEY;
 pub use axon_auth::testkit::TestIssuer;
+/// There for the tests of crates that may not depend on `axon-config` (`TestOptions::mode`).
+pub use axon_config::AuthMode;
+/// There for the tests of crates that may not depend on `axon-data` (the migrator of `#[sqlx::test]`).
+pub use axon_data::MIGRATOR;
 pub use axum::http::HeaderMap;
 
 /// The committed config directory.
