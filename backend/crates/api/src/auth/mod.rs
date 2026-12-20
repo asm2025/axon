@@ -98,7 +98,7 @@ fn read_credential(headers: &HeaderMap, group: RouteGroup) -> Option<Credential>
 /// token, so that on `/v1` an empty `Bearer` falls through to `x-api-key` like any other header that
 /// is not a usable bearer.
 fn bearer(value: &HeaderValue) -> Option<&str> {
-    let value = value.to_str().ok()?;
+    let value = std::str::from_utf8(value.as_bytes()).ok()?;
     let (scheme, token) = value.split_once(' ')?;
     let token = token.trim();
     (scheme.eq_ignore_ascii_case(BEARER) && !token.is_empty()).then_some(token)
@@ -188,6 +188,14 @@ mod tests {
             // On `/api/v1` there is no key to fall to.
             assert!(!present(&with_key, RouteGroup::Api), "{empty:?}");
         }
+    }
+
+    #[test]
+    fn a_utf8_bearer_token_is_read() {
+        let token = "Bearer axk_中中";
+        let value = HeaderValue::from_bytes(token.as_bytes()).unwrap();
+
+        assert_eq!(bearer(&value), Some("axk_中中"));
     }
 
     #[test]
