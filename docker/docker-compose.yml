@@ -1,0 +1,35 @@
+name: axon
+
+services:
+  axon-postgres:
+    image: postgres:18
+    container_name: axon-postgres
+    shm_size: 256m
+    env_file: ["../!ref/vault/${AXON_ENV:?AXON_ENV must be set (use ./compose.sh or ./compose.ps1)}/postgres.env"]
+    environment:
+      POSTGRES_DB: axon
+    labels:
+      axon.env: "${AXON_ENV:?AXON_ENV must be set (use ./compose.sh or ./compose.ps1)}"
+    volumes:
+      - "pgdata:/var/lib/postgresql"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - axon-net
+
+networks:
+  axon-net:
+    name: axon-net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+          gateway: 172.31.0.1
+
+volumes:
+  pgdata:
+    name: "axon-${AXON_ENV:?AXON_ENV must be set (use ./compose.sh or ./compose.ps1)}-pgdata"

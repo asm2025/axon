@@ -1,0 +1,7 @@
+# I4 adds Zitadel, the nginx front doors, Postgres init scripts and the app profile
+# (axon-server, axon-web and axon-nginx-app) to this overlay.
+
+services:
+  axon-postgres:
+    ports:
+      - "127.0.0.1:5433:5432"
