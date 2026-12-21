@@ -87,7 +87,7 @@ fn openapi(check: bool) -> Result<bool> {
     Ok(true)
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct BootstrapOptions {
     issuer: Option<String>,
     key: Option<PathBuf>,
@@ -107,6 +107,10 @@ fn parse_bootstrap(args: &[&str]) -> Result<BootstrapOptions, String> {
         let (flag, inline) = raw
             .split_once('=')
             .map_or((raw, None), |(flag, value)| (flag, Some(value)));
+        match flag {
+            "--issuer" | "--key" | "--ca" | "--output" => {}
+            _ => return Err(format!("unknown option '{flag}'")),
+        }
         let value = if let Some(value) = inline {
             value.to_owned()
         } else {
@@ -124,7 +128,7 @@ fn parse_bootstrap(args: &[&str]) -> Result<BootstrapOptions, String> {
             "--key" => options.key = Some(PathBuf::from(value)),
             "--ca" => options.ca = Some(PathBuf::from(value)),
             "--output" => options.output = Some(PathBuf::from(value)),
-            _ => return Err(format!("unknown option '{flag}'")),
+            _ => {}
         }
     }
     Ok(options)
@@ -171,4 +175,75 @@ fn run_bootstrap_command(options: BootstrapOptions) -> Result<bool> {
     };
     local_toml::write_local_toml(&output_path, existing.as_deref(), &result)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_bootstrap_reads_flags_and_equals_forms() {
+        let parsed = parse_bootstrap(&[
+            "--issuer",
+            "https://id.test",
+            "--key=key.json",
+            "--ca",
+            "ca.crt",
+            "--output",
+            "out.toml",
+        ])
+        .unwrap();
+        assert_eq!(parsed.issuer.as_deref(), Some("https://id.test"));
+        assert_eq!(parsed.key, Some(PathBuf::from("key.json")));
+        assert_eq!(parsed.ca, Some(PathBuf::from("ca.crt")));
+        assert_eq!(parsed.output, Some(PathBuf::from("out.toml")));
+
+        let defaults = parse_bootstrap(&[]).unwrap();
+        assert!(defaults.issuer.is_none());
+        assert!(defaults.key.is_none());
+        assert!(defaults.ca.is_none());
+        assert!(defaults.output.is_none());
+    }
+
+    #[test]
+    fn parse_bootstrap_rejects_unknown_and_missing_values() {
+        assert_eq!(
+            parse_bootstrap(&["--bogus"]).unwrap_err(),
+            "unknown option '--bogus'"
+        );
+        assert_eq!(
+            parse_bootstrap(&["--issuer"]).unwrap_err(),
+            "missing value for --issuer"
+        );
+        assert_eq!(
+            parse_bootstrap(&["--issuer", "--key", "x"]).unwrap_err(),
+            "missing value for --issuer"
+        );
+        assert_eq!(
+            parse_bootstrap(&["extra"]).unwrap_err(),
+            "unexpected argument 'extra'"
+        );
+    }
+
+    #[test]
+    fn invalid_issuer_and_missing_explicit_ca_fail() {
+        let error = run_bootstrap_command(BootstrapOptions {
+            issuer: Some("not a url".to_owned()),
+            ..BootstrapOptions::default()
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("not a URL"), "{error:#}");
+
+        let missing = std::env::temp_dir().join("axon-no-such-ca-file.crt");
+        let _ = std::fs::remove_file(&missing);
+        let error = run_bootstrap_command(BootstrapOptions {
+            ca: Some(missing),
+            ..BootstrapOptions::default()
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("CA file not found"),
+            "{error:#}"
+        );
+    }
 }

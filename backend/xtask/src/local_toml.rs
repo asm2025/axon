@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, anyhow};
-use toml_edit::{Array, DocumentMut, Item, Table, Value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::zitadel::BootstrapResult;
 
@@ -49,9 +49,9 @@ pub(crate) fn render_local_toml(
         Some(text) => parse_document(text)?,
         None => DocumentMut::new(),
     };
-    let auth = ensure_table(&mut doc, "auth", true)?;
+    let (auth, auth_inline) = ensure_table(&mut doc, "auth", true)?;
     {
-        let oidc = ensure_subtable(auth, "oidc")?;
+        let (oidc, _) = ensure_subtable(auth, auth_inline, "oidc")?;
         set_string(oidc, "issuer", &result.issuer);
         set_string_array(oidc, "audiences", &[result.project_id.as_str()]);
         set_string(oidc, "web_client_id", &result.web_client_id);
@@ -72,9 +72,15 @@ pub(crate) fn render_local_toml(
     }
     let has_bootstrap = auth.contains_key("bootstrap");
     if !has_bootstrap {
-        let mut bootstrap = Table::new();
-        set_string(&mut bootstrap, "admin_email", ADMIN_EMAIL);
-        auth.insert("bootstrap", Item::Table(bootstrap));
+        if auth_inline {
+            let mut bootstrap = InlineTable::new();
+            set_string(&mut bootstrap, "admin_email", ADMIN_EMAIL);
+            auth.insert("bootstrap", Item::Value(Value::InlineTable(bootstrap)));
+        } else {
+            let mut bootstrap = Table::new();
+            set_string(&mut bootstrap, "admin_email", ADMIN_EMAIL);
+            auth.insert("bootstrap", Item::Table(bootstrap));
+        }
     }
     let mut text = doc.to_string();
     text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -117,40 +123,62 @@ fn parse_document(text: &str) -> Result<DocumentMut> {
         .map_err(|_| anyhow!("{LOCAL_TOML} is not valid TOML"))
 }
 
-fn ensure_table<'a>(doc: &'a mut DocumentMut, key: &str, implicit: bool) -> Result<&'a mut Table> {
+fn ensure_table<'a>(
+    doc: &'a mut DocumentMut,
+    key: &str,
+    implicit: bool,
+) -> Result<(&'a mut dyn TableLike, bool)> {
     if !doc.as_table().contains_key(key) {
         let mut table = Table::new();
         table.set_implicit(implicit);
         doc.as_table_mut().insert(key, Item::Table(table));
     }
-    doc.get_mut(key)
-        .and_then(Item::as_table_mut)
-        .ok_or_else(|| anyhow!("{LOCAL_TOML} has a non-table '{key}' entry"))
-}
-
-fn ensure_subtable<'a>(parent: &'a mut Table, key: &str) -> Result<&'a mut Table> {
-    if !parent.contains_key(key) {
-        parent.insert(key, Item::Table(Table::new()));
-    }
-    parent
+    let item = doc
         .get_mut(key)
-        .and_then(Item::as_table_mut)
-        .ok_or_else(|| anyhow!("{LOCAL_TOML} has a non-table '{key}' entry"))
+        .ok_or_else(|| anyhow!("{LOCAL_TOML} has a non-table '{key}' entry"))?;
+    match item {
+        Item::Table(table) => Ok((table, false)),
+        Item::Value(Value::InlineTable(table)) => Ok((table, true)),
+        _ => Err(anyhow!("{LOCAL_TOML} has a non-table '{key}' entry")),
+    }
 }
 
-fn with_old_decor(table: &Table, key: &str, mut new: Value) -> Value {
+fn ensure_subtable<'a>(
+    parent: &'a mut dyn TableLike,
+    parent_inline: bool,
+    key: &str,
+) -> Result<(&'a mut dyn TableLike, bool)> {
+    if !parent.contains_key(key) {
+        let item = if parent_inline {
+            Item::Value(Value::InlineTable(InlineTable::new()))
+        } else {
+            Item::Table(Table::new())
+        };
+        parent.insert(key, item);
+    }
+    let item = parent
+        .get_mut(key)
+        .ok_or_else(|| anyhow!("{LOCAL_TOML} has a non-table '{key}' entry"))?;
+    match item {
+        Item::Table(table) => Ok((table, false)),
+        Item::Value(Value::InlineTable(table)) => Ok((table, true)),
+        _ => Err(anyhow!("{LOCAL_TOML} has a non-table '{key}' entry")),
+    }
+}
+
+fn with_old_decor(table: &dyn TableLike, key: &str, mut new: Value) -> Value {
     if let Some(old) = table.get(key).and_then(Item::as_value) {
         *new.decor_mut() = old.decor().clone();
     }
     new
 }
 
-fn set_string(table: &mut Table, key: &str, text: &str) {
+fn set_string(table: &mut dyn TableLike, key: &str, text: &str) {
     let value = with_old_decor(table, key, Value::from(text));
     table.insert(key, Item::Value(value));
 }
 
-fn set_string_array(table: &mut Table, key: &str, values: &[&str]) {
+fn set_string_array(table: &mut dyn TableLike, key: &str, values: &[&str]) {
     let mut array = Array::new();
     for value in values {
         array.push(Value::from(*value));
@@ -291,6 +319,48 @@ email = \"mail\"
                 assert!(out.contains("admin_subject = \"x\""), "{out}");
             }
         }
+    }
+
+    #[test]
+    fn inline_tables_are_preserved() {
+        let existing = "auth = { oidc = { issuer = \"https://old\", leeway = \"90s\" }, bootstrap = { admin_subject = \"sub-1\" } }\n";
+        let out = render_local_toml(Some(existing), &result()).unwrap();
+        let doc = parse(&out);
+        assert_eq!(
+            doc["auth"]["bootstrap"]["admin_subject"].as_str(),
+            Some("sub-1")
+        );
+        assert!(doc["auth"]["bootstrap"].get("admin_email").is_none());
+        assert_eq!(
+            doc["auth"]["oidc"]["issuer"].as_str(),
+            Some("https://axon.local:44400")
+        );
+        assert_eq!(doc["auth"]["oidc"]["leeway"].as_str(), Some("90s"));
+        assert_eq!(doc["auth"]["oidc"]["web_client_id"].as_str(), Some("web1"));
+
+        let existing = "[auth]\noidc = { issuer = \"https://old\" }\nbootstrap = { admin_subject = \"sub-2\" }\n";
+        let out = render_local_toml(Some(existing), &result()).unwrap();
+        let doc = parse(&out);
+        assert_eq!(
+            doc["auth"]["bootstrap"]["admin_subject"].as_str(),
+            Some("sub-2")
+        );
+        assert_eq!(
+            doc["auth"]["oidc"]["issuer"].as_str(),
+            Some("https://axon.local:44400")
+        );
+
+        let existing = "auth = { oidc = { issuer = \"https://old\" } }\n";
+        let out = render_local_toml(Some(existing), &result()).unwrap();
+        let doc = parse(&out);
+        assert_eq!(
+            doc["auth"]["bootstrap"]["admin_email"].as_str(),
+            Some("admin@axon.local")
+        );
+        assert_eq!(
+            doc["auth"]["oidc"]["issuer"].as_str(),
+            Some("https://axon.local:44400")
+        );
     }
 
     #[test]

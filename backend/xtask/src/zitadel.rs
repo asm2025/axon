@@ -805,6 +805,7 @@ mod tests {
         fail_after_token: Option<u16>,
         import_conflict: bool,
         update_no_changes: bool,
+        requests: Vec<(String, Value)>,
     }
 
     impl FakeState {
@@ -873,6 +874,9 @@ mod tests {
             match (method, segments.as_slice()) {
                 ("POST", ["management", "v1", "projects", "_search"]) => {
                     let body = body_of(request);
+                    state
+                        .requests
+                        .push(("project_search".to_owned(), body.clone()));
                     let name = body["queries"][0]["nameQuery"]["name"]
                         .as_str()
                         .unwrap_or_default()
@@ -888,6 +892,9 @@ mod tests {
                 }
                 ("POST", ["management", "v1", "projects"]) => {
                     let body = body_of(request);
+                    state
+                        .requests
+                        .push(("project_create".to_owned(), body.clone()));
                     let name = body["name"].as_str().unwrap_or_default().to_owned();
                     if state.projects.iter().any(|(_, project)| *project == name) {
                         return ResponseTemplate::new(409).set_body_json(
@@ -927,6 +934,7 @@ mod tests {
                 }
                 ("POST", ["management", "v1", "projects", project_id, "apps", "oidc"]) => {
                     let body = body_of(request);
+                    state.requests.push(("app_create".to_owned(), body.clone()));
                     let name = body["name"].as_str().unwrap_or_default().to_owned();
                     let id = state.next_id();
                     let client_id = format!("client-{id}");
@@ -952,6 +960,9 @@ mod tests {
                         "oidc_config",
                     ],
                 ) => {
+                    state
+                        .requests
+                        .push(("app_update".to_owned(), body_of(request)));
                     let found = state
                         .apps
                         .iter()
@@ -972,6 +983,9 @@ mod tests {
                 }
                 ("POST", ["management", "v1", "users", "_search"]) => {
                     let body = body_of(request);
+                    state
+                        .requests
+                        .push(("user_search".to_owned(), body.clone()));
                     let email = body["queries"][0]["emailQuery"]["emailAddress"]
                         .as_str()
                         .unwrap_or_default()
@@ -987,6 +1001,9 @@ mod tests {
                 }
                 ("POST", ["management", "v1", "users", "human", "_import"]) => {
                     let body = body_of(request);
+                    state
+                        .requests
+                        .push(("user_import".to_owned(), body.clone()));
                     let email = body["email"]["email"]
                         .as_str()
                         .unwrap_or_default()
@@ -1003,6 +1020,15 @@ mod tests {
                 _ => ResponseTemplate::new(404).set_body_json(json!({"code": 5})),
             }
         }
+    }
+
+    fn recorded(state: &FakeState, label: &str) -> Vec<Value> {
+        state
+            .requests
+            .iter()
+            .filter(|(name, _)| name == label)
+            .map(|(_, body)| body.clone())
+            .collect()
     }
 
     #[tokio::test]
@@ -1098,6 +1124,10 @@ mod tests {
         assert!(!text.contains(ACCESS_TOKEN), "{text}");
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the end-to-end bootstrap assertions read best in one place"
+    )]
     #[tokio::test]
     async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         let key = test_key();
@@ -1157,6 +1187,138 @@ mod tests {
             assert_eq!(state.projects.len(), 1);
             assert_eq!(state.apps.len(), 3);
             assert_eq!(state.users.len(), 1);
+
+            let project_query = json!({
+                "queries": [{
+                    "nameQuery": {"name": "axon", "method": "TEXT_QUERY_METHOD_EQUALS"}
+                }]
+            });
+            let searches = recorded(&state, "project_search");
+            assert_eq!(searches.len(), 2);
+            assert!(searches.iter().all(|body| body == &project_query));
+            assert_eq!(
+                recorded(&state, "project_create"),
+                [json!({"name": "axon"})]
+            );
+            assert!(
+                recorded(&state, "app_search")
+                    .iter()
+                    .all(|body| body == &json!({}))
+            );
+            let user_query = json!({
+                "queries": [{
+                    "emailQuery": {
+                        "emailAddress": "member@axon.local",
+                        "method": "TEXT_QUERY_METHOD_EQUALS"
+                    }
+                }]
+            });
+            let user_searches = recorded(&state, "user_search");
+            assert_eq!(user_searches.len(), 2);
+            assert!(user_searches.iter().all(|body| body == &user_query));
+
+            let web_create = json!({
+                "name": "axon-web",
+                "redirectUris": [
+                    "https://axon.local:44415/auth/callback",
+                    "https://axon.local:44410/docs/oauth2-redirect.html"
+                ],
+                "postLogoutRedirectUris": ["https://axon.local:44415"],
+                "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
+                "grantTypes": [
+                    "OIDC_GRANT_TYPE_AUTHORIZATION_CODE",
+                    "OIDC_GRANT_TYPE_REFRESH_TOKEN"
+                ],
+                "appType": "OIDC_APP_TYPE_USER_AGENT",
+                "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
+                "version": "OIDC_VERSION_1_0",
+                "devMode": false,
+                "accessTokenType": "OIDC_TOKEN_TYPE_JWT"
+            });
+            let app_create = json!({
+                "name": "axon-app",
+                "redirectUris": [
+                    "io.github.asm2025.axon.dev:/auth/callback",
+                    "http://127.0.0.1/auth/callback"
+                ],
+                "postLogoutRedirectUris": [
+                    "io.github.asm2025.axon.dev:/auth/logout",
+                    "http://127.0.0.1/auth/logout"
+                ],
+                "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
+                "grantTypes": [
+                    "OIDC_GRANT_TYPE_AUTHORIZATION_CODE",
+                    "OIDC_GRANT_TYPE_REFRESH_TOKEN"
+                ],
+                "appType": "OIDC_APP_TYPE_NATIVE",
+                "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
+                "version": "OIDC_VERSION_1_0",
+                "devMode": true,
+                "accessTokenType": "OIDC_TOKEN_TYPE_JWT"
+            });
+            let cli_create = json!({
+                "name": "axon-cli",
+                "redirectUris": [],
+                "postLogoutRedirectUris": [],
+                "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
+                "grantTypes": [
+                    "OIDC_GRANT_TYPE_DEVICE_CODE",
+                    "OIDC_GRANT_TYPE_REFRESH_TOKEN"
+                ],
+                "appType": "OIDC_APP_TYPE_NATIVE",
+                "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
+                "version": "OIDC_VERSION_1_0",
+                "devMode": false,
+                "accessTokenType": "OIDC_TOKEN_TYPE_JWT"
+            });
+            let creates = recorded(&state, "app_create");
+            assert_eq!(creates.len(), 3);
+            let by_name: HashMap<&str, &Value> = creates
+                .iter()
+                .filter_map(|body| {
+                    body.get("name")
+                        .and_then(Value::as_str)
+                        .map(|name| (name, body))
+                })
+                .collect();
+            assert_eq!(by_name.get("axon-web"), Some(&&web_create));
+            assert_eq!(by_name.get("axon-app"), Some(&&app_create));
+            assert_eq!(by_name.get("axon-cli"), Some(&&cli_create));
+
+            let update_of = |create: &Value| {
+                let mut update = create.clone();
+                let object = update.as_object_mut().unwrap();
+                object.remove("name");
+                object.remove("version");
+                update
+            };
+            let updates = recorded(&state, "app_update");
+            assert_eq!(updates.len(), 3);
+            for expected in [
+                update_of(&web_create),
+                update_of(&app_create),
+                update_of(&cli_create),
+            ] {
+                assert!(updates.contains(&expected), "missing update {expected}");
+            }
+            assert_eq!(
+                recorded(&state, "user_import"),
+                [json!({
+                    "userName": "member@axon.local",
+                    "profile": {
+                        "firstName": "Axon",
+                        "lastName": "Member",
+                        "displayName": "Axon Member",
+                        "preferredLanguage": "en"
+                    },
+                    "email": {
+                        "email": "member@axon.local",
+                        "isEmailVerified": true
+                    },
+                    "password": "AxonDevMember1!",
+                    "passwordChangeRequired": false
+                })]
+            );
         }
 
         let second_toml = render_local_toml(Some(&edited), &second).unwrap();
