@@ -205,6 +205,16 @@ twin_replace_all() {
   printf '%s' "$out"
 }
 
+canon_path() {
+  local p
+  p=$(cd "$1" && pwd -P) || return 1
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$p"
+  else
+    printf '%s\n' "$p"
+  fi
+}
+
 twin_norm_log() {
   local log=$1
   local root=$2
@@ -256,6 +266,16 @@ twin_run() {
       AXON_7Z=$TWIN_AXON_7Z
       export AXON_7Z
     fi
+    unset AXON_DOCKER
+    if [ "${TWIN_AXON_DOCKER+x}" = x ]; then
+      AXON_DOCKER=$TWIN_AXON_DOCKER
+      export AXON_DOCKER
+    fi
+    unset AXON_ENV
+    if [ "${TWIN_AXON_ENV+x}" = x ]; then
+      AXON_ENV=$TWIN_AXON_ENV
+      export AXON_ENV
+    fi
     export PATH="$REPO/tests/scripts/fakes:$PATH"
     export AXON_FAKE_LOG="$SH_LOG"
     if [ -n "$TIMEOUT_BIN" ]; then
@@ -281,6 +301,16 @@ twin_run() {
       if [ "${TWIN_AXON_7Z+x}" = x ]; then
         AXON_7Z=$TWIN_AXON_7Z
         export AXON_7Z
+      fi
+      unset AXON_DOCKER
+      if [ "${TWIN_AXON_DOCKER+x}" = x ]; then
+        AXON_DOCKER=$TWIN_AXON_DOCKER
+        export AXON_DOCKER
+      fi
+      unset AXON_ENV
+      if [ "${TWIN_AXON_ENV+x}" = x ]; then
+        AXON_ENV=$TWIN_AXON_ENV
+        export AXON_ENV
       fi
       export PATH="$REPO/tests/scripts/fakes:$PATH"
       export AXON_FAKE_LOG="$PS_LOG"

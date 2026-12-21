@@ -18,12 +18,49 @@ if [ -n "$real" ]; then
   exec "$real" "$@"
 fi
 
-if [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.stdout" ]; then
-  cat "$AXON_FAKE_DIR/$name.stdout"
+sub=""
+if [ -n "${AXON_FAKE_DIR-}" ] && [ $# -ge 1 ]; then
+  case "$1" in
+    -*) ;;
+    */*) ;;
+    *\\*) ;;
+    *)
+      sub=$(printf '%s' "$1" | sed 's/[^A-Za-z0-9_-]//g')
+      ;;
+  esac
 fi
 
-exit_var="AXON_FAKE_EXIT_$upper"
-rc=${!exit_var-}
+stdout_file=""
+if [ -n "$sub" ] && [ -f "$AXON_FAKE_DIR/$name.$sub.stdout" ]; then
+  stdout_file="$AXON_FAKE_DIR/$name.$sub.stdout"
+elif [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.stdout" ]; then
+  stdout_file="$AXON_FAKE_DIR/$name.stdout"
+fi
+if [ -n "$stdout_file" ]; then
+  cat "$stdout_file"
+fi
+
+stderr_file=""
+if [ -n "$sub" ] && [ -f "$AXON_FAKE_DIR/$name.$sub.stderr" ]; then
+  stderr_file="$AXON_FAKE_DIR/$name.$sub.stderr"
+elif [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.stderr" ]; then
+  stderr_file="$AXON_FAKE_DIR/$name.stderr"
+fi
+if [ -n "$stderr_file" ]; then
+  cat "$stderr_file" >&2
+fi
+
+rc=""
+if [ -n "$sub" ] && [ -f "$AXON_FAKE_DIR/$name.$sub.exit" ]; then
+  rc=$(tr -d '[:space:]' < "$AXON_FAKE_DIR/$name.$sub.exit")
+fi
+if [ -z "$rc" ] && [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.exit" ]; then
+  rc=$(tr -d '[:space:]' < "$AXON_FAKE_DIR/$name.exit")
+fi
+if [ -z "$rc" ]; then
+  exit_var="AXON_FAKE_EXIT_$upper"
+  rc=${!exit_var-}
+fi
 if [ -z "$rc" ]; then
   rc=0
 fi
