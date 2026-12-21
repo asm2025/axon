@@ -276,6 +276,7 @@ twin_run() {
       AXON_ENV=$TWIN_AXON_ENV
       export AXON_ENV
     fi
+    unset MSYS_NO_PATHCONV
     export PATH="$REPO/tests/scripts/fakes:$PATH"
     export AXON_FAKE_LOG="$SH_LOG"
     if [ -n "$TIMEOUT_BIN" ]; then
@@ -312,12 +313,15 @@ twin_run() {
         AXON_ENV=$TWIN_AXON_ENV
         export AXON_ENV
       fi
+      unset MSYS_NO_PATHCONV
       export PATH="$REPO/tests/scripts/fakes:$PATH"
       export AXON_FAKE_LOG="$PS_LOG"
       if [ -n "$TIMEOUT_BIN" ]; then
-        "$TIMEOUT_BIN" 120 pwsh -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
+        MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*' \
+          "$TIMEOUT_BIN" 120 pwsh -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
       else
-        pwsh -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
+        MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*' \
+          pwsh -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
       fi
     ) < "$stdin_src" > "$PS_OUT" 2> "$PS_ERR"
     PS_RC=$?
