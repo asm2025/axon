@@ -6,6 +6,7 @@ $AxonRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $AxonVaultDir = "$AxonRoot/!ref/vault"
 $AxonVaultArchive = "$AxonRoot/!ref/vault.7z"
 $AxonTmpDir = "$AxonRoot/!tmp"
+$AxonDockerDir = "$AxonRoot/docker"
 $AxonEnvironments = @('development', 'qa', 'production')
 
 function Write-AxonError {
@@ -170,4 +171,137 @@ function Read-AxonPassword {
         return $null
     }
     return $line
+}
+
+function Find-AxonDocker {
+    if (-not [string]::IsNullOrEmpty($env:AXON_DOCKER)) {
+        return $env:AXON_DOCKER
+    }
+    $command = Get-Command -Name 'docker' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    if ($null -ne $command) {
+        return $command.Source
+    }
+    Write-AxonError -Message 'docker not found: install Docker or set AXON_DOCKER'
+    return $null
+}
+
+function Get-AxonComposeFiles {
+    param([Parameter(Mandatory)][string]$Environment)
+    $base = Join-Path $AxonDockerDir 'docker-compose.yml'
+    $overlay = Join-Path $AxonDockerDir "docker-compose.$Environment.yml"
+    if (-not [System.IO.File]::Exists($base)) {
+        Write-AxonError -Message 'compose file not found: docker/docker-compose.yml'
+        return $null
+    }
+    if (-not [System.IO.File]::Exists($overlay)) {
+        Write-AxonError -Message "compose file not found: docker/docker-compose.$Environment.yml"
+        return $null
+    }
+    return @('-f', 'docker/docker-compose.yml', '-f', "docker/docker-compose.$Environment.yml")
+}
+
+function Invoke-AxonCompose {
+    param(
+        [Parameter(Mandatory)][string]$Environment,
+        [string[]]$Arguments = @()
+    )
+    $files = Get-AxonComposeFiles -Environment $Environment
+    if ($null -eq $files) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $hadEnv = Test-Path -LiteralPath 'Env:AXON_ENV'
+    $savedEnv = $null
+    if ($hadEnv) {
+        $savedEnv = [string]$env:AXON_ENV
+    }
+    $code = 0
+    Push-Location -LiteralPath $AxonRoot
+    try {
+        $env:AXON_ENV = $Environment
+        $composeArgs = @('compose', '-f', 'docker/docker-compose.yml', '-f', "docker/docker-compose.$Environment.yml")
+        if ($null -ne $Arguments) {
+            $composeArgs += $Arguments
+        }
+        & $docker @composeArgs
+        $code = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+        if ($hadEnv) {
+            $env:AXON_ENV = $savedEnv
+        }
+        else {
+            Remove-Item -LiteralPath 'Env:AXON_ENV' -ErrorAction SilentlyContinue
+        }
+    }
+    $global:LASTEXITCODE = $code
+}
+
+function Invoke-AxonDockerExec {
+    param([string[]]$Arguments = @())
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $execArgs = @('exec')
+    if ($null -ne $Arguments) {
+        $execArgs += $Arguments
+    }
+    & $docker @execArgs
+    $global:LASTEXITCODE = $LASTEXITCODE
+}
+
+function Confirm-AxonAction {
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter(Mandatory)][string]$Expected
+    )
+    $line = $null
+    if ([Console]::IsInputRedirected) {
+        [Console]::Error.Write("${Prompt}: ")
+        $line = [Console]::In.ReadLine()
+    }
+    else {
+        $line = Read-Host -Prompt $Prompt
+    }
+    if ($null -eq $line) {
+        Write-AxonError -Message 'confirmation did not match; aborted'
+        return $false
+    }
+    if ($line.EndsWith("`r")) {
+        $line = $line.Substring(0, $line.Length - 1)
+    }
+    if ($line -ceq $Expected) {
+        return $true
+    }
+    Write-AxonError -Message 'confirmation did not match; aborted'
+    return $false
+}
+
+function Test-AxonPostgresEnvironment {
+    param([Parameter(Mandatory)][string]$Expected)
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        return $false
+    }
+    $out = & $docker 'inspect' '--type' 'container' '--format' '{{index .Config.Labels "axon.env"}}' 'axon-postgres' 2>$null
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        return $true
+    }
+    $actual = (@($out) -join "`n").TrimEnd("`r", "`n")
+    if ([string]::IsNullOrEmpty($actual) -or $actual -ceq '<no value>' -or $actual -ceq $Expected) {
+        return $true
+    }
+    Write-AxonError -Message "axon-postgres belongs to '$actual', not '$Expected'; stop that stack first"
+    return $false
 }

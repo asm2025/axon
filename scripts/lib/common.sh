@@ -6,6 +6,7 @@ AXON_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 AXON_VAULT_DIR="$AXON_ROOT/!ref/vault"
 AXON_VAULT_ARCHIVE="$AXON_ROOT/!ref/vault.7z"
 AXON_TMP_DIR="$AXON_ROOT/!tmp"
+AXON_DOCKER_DIR="$AXON_ROOT/docker"
 AXON_ENVIRONMENTS="development qa production"
 
 axon_err() {
@@ -163,4 +164,88 @@ axon_read_password() {
       ;;
   esac
   printf '%s\n' "$password"
+}
+
+axon_docker() {
+  if [ -n "${AXON_DOCKER:-}" ]; then
+    printf '%s\n' "$AXON_DOCKER"
+    return 0
+  fi
+  local found
+  if found=$(command -v docker 2>/dev/null) && [ -n "$found" ]; then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  axon_err "docker not found: install Docker or set AXON_DOCKER"
+  return 1
+}
+
+axon_compose_files() {
+  local env=$1
+  local base="$AXON_DOCKER_DIR/docker-compose.yml"
+  local overlay="$AXON_DOCKER_DIR/docker-compose.$env.yml"
+  if [ ! -f "$base" ]; then
+    axon_err "compose file not found: docker/docker-compose.yml"
+    return 1
+  fi
+  if [ ! -f "$overlay" ]; then
+    axon_err "compose file not found: docker/docker-compose.$env.yml"
+    return 1
+  fi
+  printf '%s\n' '-f' 'docker/docker-compose.yml' '-f' "docker/docker-compose.$env.yml"
+}
+
+axon_compose() {
+  local env=$1
+  shift
+  local docker
+  if ! axon_compose_files "$env" >/dev/null; then
+    return 1
+  fi
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  ( cd "$AXON_ROOT" && AXON_ENV="$env" "$docker" compose -f docker/docker-compose.yml -f "docker/docker-compose.$env.yml" ${@+"$@"} )
+}
+
+axon_docker_exec() {
+  local docker
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  MSYS_NO_PATHCONV=1 "$docker" exec ${@+"$@"}
+}
+
+axon_confirm() {
+  local prompt=$1
+  local expected=$2
+  local answer=""
+  printf '%s: ' "$prompt" >&2
+  if IFS= read -r answer; then :; fi
+  case "$answer" in
+    *$'\r') answer=${answer%$'\r'} ;;
+  esac
+  if [ "$answer" = "$expected" ]; then
+    return 0
+  fi
+  axon_err "confirmation did not match; aborted"
+  return 1
+}
+
+axon_check_postgres_env() {
+  local expected=$1
+  local docker actual rc=0
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  actual=$("$docker" inspect --type container --format '{{index .Config.Labels "axon.env"}}' axon-postgres </dev/null 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return 0
+  fi
+  actual=$(printf '%s' "$actual" | tr -d '\r\n')
+  if [ -z "$actual" ] || [ "$actual" = "<no value>" ] || [ "$actual" = "$expected" ]; then
+    return 0
+  fi
+  axon_err "axon-postgres belongs to '$actual', not '$expected'; stop that stack first"
+  return 1
 }

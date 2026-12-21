@@ -11,6 +11,27 @@ case "$op" in
   sha256) axon_sha256 "${1-}"; exit $? ;;
   cwd-sha256) ( cd "${1-}" && axon_sha256 "${2-}" ); exit $? ;;
   find-7z) axon_find_7z; exit $? ;;
+  find-docker) axon_docker; exit $? ;;
+  compose-files) axon_compose_files "${1-}"; exit $? ;;
+  compose) axon_compose ${@+"$@"}; exit $? ;;
+  compose-restore)
+    rc=0
+    axon_compose ${@+"$@"} || rc=$?
+    if [ "${AXON_ENV+x}" = x ]; then
+      printf 'AFTER_ENV=%s\n' "$AXON_ENV"
+    else
+      printf 'AFTER_ENV=__UNSET__\n'
+    fi
+    printf 'AFTER_CWD=%s\n' "$PWD"
+    exit "$rc"
+    ;;
+  docker-exec) axon_docker_exec ${@+"$@"}; exit $? ;;
+  confirm)
+    expected=${1-}
+    axon_confirm "Type '$expected' to confirm" "$expected"
+    exit $?
+    ;;
+  check-postgres-env) axon_check_postgres_env "${1-}"; exit $? ;;
   password) axon_read_password "Password"; exit $? ;;
   *) printf 'unknown op: %s\n' "$op" >&2; exit 2 ;;
 esac

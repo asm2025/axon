@@ -205,6 +205,264 @@ relative_paths_follow_cwd() {
   each_half assert_rc_out
 }
 
+seed_compose_files() {
+  mkdir -p "$SEED/docker"
+  : > "$SEED/docker/docker-compose.yml"
+  : > "$SEED/docker/docker-compose.development.yml"
+  : > "$SEED/docker/docker-compose.qa.yml"
+  : > "$SEED/docker/docker-compose.production.yml"
+}
+
+half_log() {
+  if [ "$HALF" = sh ]; then
+    printf '%s' "$SH_LOG"
+  else
+    printf '%s' "$PS_LOG"
+  fi
+}
+
+find_docker_prefers_override() {
+  t_sandbox
+  TWIN_AXON_DOCKER=/some/docker
+  twin tests/scripts/fixtures/call-common find-docker
+  unset TWIN_AXON_DOCKER
+  expected_rc=0; expected_out="/some/docker"; label="find-docker override"
+  each_half assert_rc_out
+
+  twin tests/scripts/fixtures/call-common find-docker
+  each_half check_fake_docker_path
+}
+
+find_docker_ignores_user_override() {
+  t_sandbox
+  export AXON_DOCKER=/some/docker
+  twin tests/scripts/fixtures/call-common find-docker
+  unset AXON_DOCKER
+  each_half check_fake_docker_path
+}
+
+check_fake_docker_path() {
+  local v
+  v=$(cat "$OUT")
+  t_eq 0 "$RC" "$HALF find-docker exit"
+  case "$v" in
+    */fakes/docker|*/fakes/docker.ps1|*\\fakes\\docker|*\\fakes\\docker.ps1) ;;
+    *) t_fail "$HALF find-docker: expected a path under fakes/ ending in docker or docker.ps1, actual '$v'" ;;
+  esac
+}
+
+compose_files_checks_existence() {
+  t_sandbox
+  twin tests/scripts/fixtures/call-common compose-files qa
+  expected_rc=1; expected_err="compose file not found: docker/docker-compose.yml"; label="compose-files missing base"
+  each_half assert_rc_err
+
+  mkdir -p "$SEED/docker"
+  : > "$SEED/docker/docker-compose.yml"
+  twin tests/scripts/fixtures/call-common compose-files qa
+  expected_rc=1; expected_err="compose file not found: docker/docker-compose.qa.yml"; label="compose-files missing overlay"
+  each_half assert_rc_err
+
+  : > "$SEED/docker/docker-compose.qa.yml"
+  twin tests/scripts/fixtures/call-common compose-files qa
+  each_half check_compose_files_ok
+}
+
+check_compose_files_ok() {
+  t_eq 0 "$RC" "$HALF compose-files exit"
+  t_eq "$(printf '%s\n' '-f' 'docker/docker-compose.yml' '-f' 'docker/docker-compose.qa.yml')" \
+       "$(tr -d '\r' < "$OUT")" "$HALF compose-files output"
+}
+
+compose_runs_with_env_and_cwd() {
+  local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
+  t_sandbox
+  seed_compose_files
+  TWIN_AXON_ENV=production AXON_FAKE_REAL_DOCKER="$spy" \
+    twin tests/scripts/fixtures/call-common compose development ps
+  each_half check_compose_env_and_cwd
+}
+
+check_compose_env_and_cwd() {
+  local out cwd
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF compose exit"
+  t_match '^AXON_ENV=development$' "$out" "$HALF compose AXON_ENV"
+  cwd=$(printf '%s\n' "$out" | sed -n 's/^CWD=//p' | head -1)
+  t_eq "$(canon_path "$SB")" "$(canon_path "$cwd")" "$HALF compose CWD is repo root"
+  if [ "$HALF" = sh ]; then
+    t_match '^MSYS_NO_PATHCONV=$' "$out" "$HALF compose leaves MSYS_NO_PATHCONV unset"
+  fi
+  t_eq "$(printf 'docker\tcompose\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.development.yml\tps')" \
+       "$(cat "$(half_log)")" "$HALF compose tool log"
+}
+
+compose_restores_env_and_cwd() {
+  local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
+  t_sandbox
+  seed_compose_files
+  TWIN_AXON_ENV=production AXON_FAKE_REAL_DOCKER="$spy" \
+    twin tests/scripts/fixtures/call-common compose-restore development ps
+  each_half check_restore_set
+  AXON_FAKE_REAL_DOCKER="$spy" \
+    twin_continue tests/scripts/fixtures/call-common compose-restore development ps
+  each_half check_restore_unset
+}
+
+check_restore_set() {
+  check_restore_env production
+}
+
+check_restore_unset() {
+  check_restore_env __UNSET__
+}
+
+check_restore_env() {
+  local expected_env=$1 out cwd
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF compose-restore exit"
+  t_match "^AFTER_ENV=${expected_env}$" "$out" "$HALF AFTER_ENV"
+  cwd=$(printf '%s\n' "$out" | sed -n 's/^AFTER_CWD=//p' | head -1)
+  t_eq "$(canon_path "$T_TMP/cwd")" "$(canon_path "$cwd")" "$HALF AFTER_CWD"
+}
+
+compose_passes_stdout_through() {
+  local d
+  d="$T_TMP/fake-compose-pass"
+  mkdir -p "$d"
+  printf 'NAME axon-postgres\nrow 2\n' > "$d/docker.compose.stdout"
+  t_sandbox
+  seed_compose_files
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/call-common compose development ps
+  each_half check_compose_output
+  printf '17' > "$d/docker.compose.exit"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common compose development ps
+  each_half check_compose_output_rc17
+}
+
+check_compose_output() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF compose stdout exit"
+  t_eq "$(printf 'NAME axon-postgres\nrow 2')" "$out" "$HALF compose stdout passthrough"
+}
+
+check_compose_output_rc17() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 17 "$RC" "$HALF compose exit 17"
+  t_eq "$(printf 'NAME axon-postgres\nrow 2')" "$out" "$HALF compose stdout with failing exit"
+}
+
+docker_exec_preserves_paths() {
+  local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
+  t_sandbox
+  AXON_FAKE_REAL_DOCKER="$spy" \
+    twin tests/scripts/fixtures/call-common docker-exec axon-postgres ls /var/lib/postgresql
+  each_half check_docker_exec_path
+}
+
+check_docker_exec_path() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF docker-exec exit"
+  t_eq "$(printf 'docker\texec\taxon-postgres\tls\t/var/lib/postgresql')" \
+       "$(cat "$(half_log)")" "$HALF docker-exec path stays literal"
+  if [ "$HALF" = sh ]; then
+    t_match '^MSYS_NO_PATHCONV=1$' "$out" "$HALF docker-exec sets MSYS_NO_PATHCONV"
+  fi
+}
+
+docker_exec_passes_stdout_through() {
+  local d
+  d="$T_TMP/fake-docker-exec"
+  mkdir -p "$d"
+  printf 'pg-output' > "$d/docker.exec.stdout"
+  t_sandbox
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/call-common docker-exec axon-postgres ps
+  each_half check_docker_exec_output
+  printf '3' > "$d/docker.exec.exit"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common docker-exec axon-postgres ps
+  each_half check_docker_exec_rc3
+}
+
+check_docker_exec_output() {
+  t_eq 0 "$RC" "$HALF docker-exec stdout exit"
+  t_eq "pg-output" "$(tr -d '\r' < "$OUT")" "$HALF docker-exec stdout passthrough"
+}
+
+check_docker_exec_rc3() {
+  t_eq 3 "$RC" "$HALF docker-exec exit 3"
+  t_eq "pg-output" "$(tr -d '\r' < "$OUT")" "$HALF docker-exec stdout with failing exit"
+}
+
+confirm_matches_exact_text() {
+  t_sandbox
+  TWIN_STDIN=$'development\r\n' twin tests/scripts/fixtures/call-common confirm development
+  each_half check_confirm_ok
+  TWIN_STDIN='development' twin_continue tests/scripts/fixtures/call-common confirm development
+  each_half check_confirm_ok
+  TWIN_STDIN=$'Development\n' twin_continue tests/scripts/fixtures/call-common confirm development
+  each_half check_confirm_bad
+  TWIN_STDIN=$' development \n' twin_continue tests/scripts/fixtures/call-common confirm development
+  each_half check_confirm_bad
+  TWIN_STDIN=$'\n' twin_continue tests/scripts/fixtures/call-common confirm development
+  each_half check_confirm_bad
+  TWIN_STDIN='' twin_continue tests/scripts/fixtures/call-common confirm development
+  each_half check_confirm_bad
+}
+
+check_confirm_ok() {
+  t_eq 0 "$RC" "$HALF confirm match exit"
+  t_eq "Type 'development' to confirm: " "$(cat "$ERR")" "$HALF confirm prompt"
+}
+
+check_confirm_bad() {
+  t_eq 1 "$RC" "$HALF confirm mismatch exit"
+  t_match "confirmation did not match" "$(cat "$ERR")" "$HALF confirm mismatch error"
+}
+
+check_postgres_env_guards() {
+  local d
+  d="$T_TMP/fake-pg-env"
+  mkdir -p "$d"
+  t_sandbox
+
+  printf '1' > "$d/docker.inspect.exit"
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/call-common check-postgres-env development
+  each_half check_pg_env_ok
+  rm -f "$d/docker.inspect.exit"
+
+  printf 'development\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development
+  each_half check_pg_env_ok
+
+  printf '' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development
+  each_half check_pg_env_ok
+
+  printf '<no value>\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development
+  each_half check_pg_env_ok
+
+  printf 'qa\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development
+  each_half check_pg_env_mismatch
+}
+
+check_pg_env_ok() {
+  t_eq 0 "$RC" "$HALF postgres env ok exit"
+  t_eq "$(printf 'docker\tinspect\t--type\tcontainer\t--format\t{{index .Config.Labels "axon.env"}}\taxon-postgres')" \
+       "$(cat "$(half_log)")" "$HALF postgres inspect call"
+}
+
+check_pg_env_mismatch() {
+  t_eq 1 "$RC" "$HALF postgres env mismatch exit"
+  t_match "axon-postgres belongs to 'qa', not 'development'" "$(cat "$ERR")" "$HALF postgres env mismatch error"
+  t_eq "$(printf 'docker\tinspect\t--type\tcontainer\t--format\t{{index .Config.Labels "axon.env"}}\taxon-postgres')" \
+       "$(cat "$(half_log)")" "$HALF postgres inspect call"
+}
+
 find_7z_prefers_override() {
   t_sandbox
   TWIN_AXON_7Z=/some/7z
@@ -285,4 +543,14 @@ t_case relative_paths_follow_cwd relative_paths_follow_cwd
 t_case find_7z_prefers_override find_7z_prefers_override
 t_case find_7z_ignores_user_override find_7z_ignores_user_override
 t_case password_from_pipe password_from_pipe
+t_case find_docker_prefers_override find_docker_prefers_override
+t_case find_docker_ignores_user_override find_docker_ignores_user_override
+t_case compose_files_checks_existence compose_files_checks_existence
+t_case compose_runs_with_env_and_cwd compose_runs_with_env_and_cwd
+t_case compose_restores_env_and_cwd compose_restores_env_and_cwd
+t_case compose_passes_stdout_through compose_passes_stdout_through
+t_case docker_exec_preserves_paths docker_exec_preserves_paths
+t_case docker_exec_passes_stdout_through docker_exec_passes_stdout_through
+t_case confirm_matches_exact_text confirm_matches_exact_text
+t_case check_postgres_env_guards check_postgres_env_guards
 t_done

@@ -65,6 +65,51 @@ switch ($op) {
         Write-Output $result
         exit 0
     }
+    'find-docker' {
+        $result = Find-AxonDocker
+        if ($null -eq $result) { exit 1 }
+        Write-Output $result
+        exit 0
+    }
+    'compose-files' {
+        $result = Get-AxonComposeFiles -Environment ([string]$rest[0])
+        if ($null -eq $result) { exit 1 }
+        foreach ($line in $result) { Write-Output $line }
+        exit 0
+    }
+    'compose' {
+        $composeArgs = @()
+        if ($rest.Count -gt 1) { $composeArgs = @($rest[1..($rest.Count - 1)]) }
+        Invoke-AxonCompose -Environment ([string]$rest[0]) -Arguments $composeArgs
+        exit $LASTEXITCODE
+    }
+    'compose-restore' {
+        $composeArgs = @()
+        if ($rest.Count -gt 1) { $composeArgs = @($rest[1..($rest.Count - 1)]) }
+        Invoke-AxonCompose -Environment ([string]$rest[0]) -Arguments $composeArgs
+        $rc = $LASTEXITCODE
+        $afterEnv = '__UNSET__'
+        if (Test-Path -LiteralPath 'Env:AXON_ENV') {
+            $afterEnv = [string]$env:AXON_ENV
+        }
+        Write-Output "AFTER_ENV=$afterEnv"
+        Write-Output "AFTER_CWD=$((Get-Location).Path)"
+        exit $rc
+    }
+    'docker-exec' {
+        Invoke-AxonDockerExec -Arguments $rest
+        exit $LASTEXITCODE
+    }
+    'confirm' {
+        $ok = Confirm-AxonAction -Prompt "Type '$([string]$rest[0])' to confirm" -Expected ([string]$rest[0])
+        if ($ok) { exit 0 }
+        exit 1
+    }
+    'check-postgres-env' {
+        $ok = Test-AxonPostgresEnvironment -Expected ([string]$rest[0])
+        if ($ok) { exit 0 }
+        exit 1
+    }
     'password' {
         $result = Read-AxonPassword -Prompt 'Password'
         if ($null -eq $result) { exit 1 }
