@@ -107,7 +107,7 @@ docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md  # I8 doc
 **Files:**
 - Create: `docs/plans/2026-12-21-i4-certificate-and-development-stack.md`
 
-- [ ] **Step 1: Commit**
+- [x] **Step 1: Commit**
 
 ```bash
 git add docs/plans/2026-12-21-i4-certificate-and-development-stack.md
@@ -147,7 +147,7 @@ Expected: `git status --short` prints nothing.
 
 Extend `call-common.{sh,ps1}` with ops: `cert-dir`, `find-openssl`.
 
-- [ ] **Step 1: Create `tests/scripts/fakes/openssl` (`chmod +x`) and `openssl.ps1`, extend `call-common.{sh,ps1}`, and add failing tests to `test_harness.sh` and `test_common.sh`**
+- [x] **Step 1: Create `tests/scripts/fakes/openssl` (`chmod +x`) and `openssl.ps1`, extend `call-common.{sh,ps1}`, and add failing tests to `test_harness.sh` and `test_common.sh`**
 
 Cases to add:
 - `test_harness.sh`:
@@ -161,21 +161,21 @@ Cases to add:
   - `find_openssl_prefers_override`: `TWIN_AXON_OPENSSL=/some/openssl` prints `/some/openssl`; ambient `AXON_OPENSSL` is ignored and resolves to `tests/scripts/fakes/openssl(.ps1)`.
   - `find_openssl_missing_errors`: `TWIN_PATH` is a `twin_sysbin` directory holding only the coreutils `common.sh` needs (no `openssl`; `/usr/bin` and `mingw64/bin` are not on it), and `PROGRAMFILES` / `ProgramFiles` / `ProgramW6432` point at an empty temp dir; prints `openssl not found` on stderr and exits 1 in both halves. Do not use the `PATH="/usr/bin:/bin"` trick of `missing_docker_request`: Git Bash ships `openssl` in `/usr/bin`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run (Git Bash): `bash tests/scripts/run.sh harness && bash tests/scripts/run.sh common`
 Expected: FAIL on the new cases.
 
-- [ ] **Step 3: Implement `lib.sh`, `common.sh`, and `common.ps1` updates**
+- [x] **Step 3: Implement `lib.sh`, `common.sh`, and `common.ps1` updates**
 
 Keep every Bash file strictly Bash 3.2 compatible (`test_bash32.sh` verifies).
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `bash tests/scripts/run.sh`
 Expected: all files PASS, `0 failed`. Scope: the whole script suite, because `lib.sh`'s `twin_run` and `fakes/_core.sh` are used by every test file.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x tests/scripts/fakes/openssl tests/scripts/fakes/_core.sh tests/scripts/lib.sh tests/scripts/test_harness.sh scripts/lib/common.sh tests/scripts/fixtures/call-common.sh tests/scripts/fixtures/probe-env.sh tests/scripts/test_common.sh
@@ -260,7 +260,7 @@ MORE
   docs/scripts.md
 ```
 
-- [ ] **Step 1: Write `tests/scripts/test_cert_cli.sh` and `tests/scripts/test_cert_gen.sh` (the failing tests)**
+- [x] **Step 1: Write `tests/scripts/test_cert_cli.sh` and `tests/scripts/test_cert_gen.sh` (the failing tests)**
 
 `test_cert_cli.sh` cases:
 - `help_everywhere`: `help`, `-h`, `--help`, no args -> exit 0, 6 sections in order, column alignment, normalized `PS_OUT == SH_OUT`.
@@ -283,21 +283,21 @@ Every trust case runs with `TWIN_PATH="$T_TMP/trust-bin:$T_TMP/sysbin"`: `trust-
 - `gen_refuses_incomplete_ca_without_force`: deleting only `axon-dev-ca.key` makes `cert gen` exit 1 (`incomplete CA`), and `cert gen --force` recovers cleanly.
 - `gen_handles_spaces_and_brackets_in_path`: `TWIN_SANDBOX_TAG='repo [with] space'` -> `twin cert gen` succeeds in both halves.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `bash tests/scripts/run.sh cert`
 Expected: FAIL (`cert.sh` missing).
 
-- [ ] **Step 3: Implement `cert.sh` and `cert.ps1`**
+- [x] **Step 3: Implement `cert.sh` and `cert.ps1`**
 
 Keep `cert.sh` Bash 3.2 compatible (`test_bash32.sh` verifies) and match help column alignment exactly in both halves.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `bash tests/scripts/run.sh cert && bash tests/scripts/run.sh bash32`
 Expected: `test_cert_cli.sh`, `test_cert_gen.sh` and `test_bash32.sh` PASS, `0 failed`. Scope: Task 2 adds files only; no shared harness or library code changes (the full suite runs in Task 6).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x cert.sh tests/scripts/test_cert_cli.sh tests/scripts/test_cert_gen.sh
@@ -365,11 +365,11 @@ git commit -m "feat(scripts): add the cert operator script and tests"
     - `axon-web`: `profiles: ["app"]`, `container_name: axon-web`, `image: axon-web:dev`, `build: { context: .., dockerfile: docker/web.Dockerfile }`, `environment` (`AXON_WEB_API_BASE_URL=https://axon.local:44410`, `AXON_WEB_ENV=development`, `AXON_WEB_IDP_ORIGIN=https://axon.local:44400`), `networks: [axon-net]`.
     - `axon-nginx-app`: `profiles: ["app"]`, `container_name: axon-nginx-app`, `image: nginx:alpine`, `ports: ["127.0.0.1:44410:44410", "127.0.0.1:44411:44411", "127.0.0.1:44415:44415"]` plus the same three on `[::1]` if pre-check 6 passed, mounts `nginx.conf`, `app.conf`, `certs:ro`, `depends_on` (`axon-server`, `axon-web`), `networks: { axon-net: { ipv4_address: 172.31.0.250 } }`.
 
-- [ ] **Step 1: Write `steps.yaml`, nginx configs, and `docker/docker-compose.development.yml`**
+- [x] **Step 1: Write `steps.yaml`, nginx configs, and `docker/docker-compose.development.yml`**
 
 Ensure LF line endings (`*.yml`, `*.yaml`, `*.conf` are `eol=lf` in `.gitattributes`).
 
-- [ ] **Step 2: Verify `compose config development` (both halves) and full vault secret redaction**
+- [x] **Step 2: Verify `compose config development` (both halves) and full vault secret redaction**
 
 Run (Git Bash, from repo root):
 ```bash
@@ -399,7 +399,7 @@ cfg=$(pwsh -NoProfile -File ./compose.ps1 config development) && check_config_re
 ```
 Expected: `sh-ok` and `ps-ok`.
 
-- [ ] **Step 3: Live verification against Docker (`cert gen`, `compose up`, discovery, Login V2, Postgres 18, `axon-bootstrap.json`)**
+- [x] **Step 3: Live verification against Docker (`cert gen`, `compose up`, discovery, Login V2, Postgres 18, `axon-bootstrap.json`)**
 
 Run (Git Bash):
 ```bash
@@ -434,14 +434,14 @@ curl -fsS --resolve 'axon.local:44400:[::1]' \
 ```
 Expected: `./compose.sh up` (which waits with `--wait`) exits 0 with `axon-zitadel-volume-init` exited 0 (if `--wait` rejects the exited one-shot container on this Compose version, fix that before going on and record how in Task 5) and all four dev services (`axon-postgres`, `axon-zitadel`, `axon-zitadel-login`, `axon-nginx-infra`) healthy; discovery returns `"issuer":"https://axon.local:44400"`; Login V2 responds (200/30x); `axon-bootstrap.json` exists with expected keys (`key`, `keyId`, `type`, `userId`); `nginx -t` passes for `app.conf`; IPAM shows `"IPRange":"172.31.0.0/25"`; the PAT volume's owner is the UID:GID of pre-check 4; `ipv6-ok` when `[::1]` is published. Verify `git status --short` shows neither `certs/*` nor `machinekey/*` (other than the tracked `.gitkeep`) as untracked, and `git check-ignore docker/zitadel/machinekey/axon-bootstrap.json` names the rule.
 
-- [ ] **Step 4: Verify restart, upstream restart, and clean volume wipe recovery**
+- [x] **Step 4: Verify restart, upstream restart, and clean volume wipe recovery**
 
 1. `./compose.sh restart` -> services remain healthy.
 2. `docker restart axon-zitadel axon-zitadel-login` alone (nginx keeps running) -> once both are healthy again, the Step 3 discovery and Login V2 `curl`s answer through the same `axon-nginx-infra` without restarting it (proves the resolver set-up).
 3. `./compose.sh down development --volumes --force`, then `./compose.sh up` -> first-instance setup runs again, `axon-bootstrap.json` is rewritten, the init service chowns the new PAT volume, and all services are healthy.
 4. Leave the stack running for Task 4. Verify `git ls-files --eol` shows `i/lf` for all new `*.yml`, `*.yaml`, `*.conf` files.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add docker/docker-compose.yml docker/docker-compose.development.yml docker/zitadel/steps.yaml docker/zitadel/machinekey/.gitkeep docker/shared/nginx/nginx.conf docker/shared/nginx/infra.conf docker/shared/nginx/app.conf .gitignore
@@ -457,7 +457,7 @@ git commit -m "feat(docker): add Zitadel v4, nginx front doors and app profile t
 - Modify: `backend/Cargo.toml` (workspace entry `toml_edit = "0.22"`), `backend/Cargo.lock` (only the new edges of `xtask`; no new package), `backend/xtask/Cargo.toml`, `backend/xtask/src/main.rs`, `backend/crates/auth/src/lib.rs`, `backend/crates/auth/src/testkit/keys.rs`
 - Create: `backend/crates/auth/src/keys.rs`, `backend/xtask/src/zitadel.rs`, `backend/xtask/src/local_toml.rs`
 
-- [ ] **Step 0: Pin the Zitadel API against the live stack (before any test)**
+- [x] **Step 0: Pin the Zitadel API against the live stack (before any test)**
 
 The stack from Task 3 is running and this machine's hosts file already maps `127.0.0.1 axon.local` (if it does not, stop and ask the human to add it; do not edit the hosts file). Using the machine key (a throwaway script under `!tmp/`, never printing the key, the assertion or the token), exchange a JWT profile assertion at `/oauth/v2/token` and record in this plan, under this step:
 1. Which API creates and searches projects, OIDC apps and human users on v4.22.1 (the v1 management API, e.g. `POST /management/v1/projects/_search`, `POST /management/v1/projects/{id}/apps/oidc`, or the v2 project/application/user services), with each request and response shape the code will use, including how a search by exact name is expressed and how "already exists" is reported (HTTP status and error code).
@@ -465,6 +465,17 @@ The stack from Task 3 is running and this machine's hosts file already maps `127
 3. That `/oauth/v2/authorize` for a test app redirects to `https://axon.local:44400/ui/v2/login/…` (Login V2 wiring).
 
 The wiremock fixtures of Step 1 copy these recorded shapes; nothing in Step 1 may guess an endpoint.
+
+**Step 0 recorded findings (Zitadel v4.22.1, live stack):**
+
+1. Tokens and management API (base `https://axon.local:44400`, form/JSON as noted):
+   - `POST /oauth/v2/token` form `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `scope=openid urn:zitadel:iam:org:project:id:zitadel:aud`, `assertion=<RS256 JWT kid=keyId iss=sub=userId aud=https://axon.local:44400>` returns `{"access_token": "...", ...}`. The machine-user access token has 5 dot-separated segments (encrypted JWE), so only app JWT access tokens are decodable client-side.
+   - Project search: `POST /management/v1/projects/_search` body `{"queries":[{"nameQuery":{"name":"axon","method":"TEXT_QUERY_METHOD_EQUALS"}}]}` -> `{"details":{...},"result":[{"id":"...","name":"axon",...}]}` (`result` omitted when empty). Create: `POST /management/v1/projects` body `{"name":"axon"}` -> `{"id":"..."}`; duplicate -> 409 code 6.
+   - App search: `POST /management/v1/projects/{projectId}/apps/_search` body `{}` -> `{"result":[{"id":"...","name":"...","oidcConfig":{"clientId":"...", ...}}]}`. Create: `POST /management/v1/projects/{projectId}/apps/oidc` body with `name`, `redirectUris`, `postLogoutRedirectUris`, `responseTypes`, `grantTypes`, `appType`, `authMethodType`, `version:"OIDC_VERSION_1_0"`, `devMode`, `accessTokenType` -> `{"appId":"...","clientId":"..."}`. Update: `PUT /management/v1/projects/{projectId}/apps/{appId}/oidc_config` with the same fields minus `name` and `version` -> 200 `{"details":{...}}`; when nothing changed Zitadel answers 400 code 9 `FailedPrecondition` with message `No changes (COMMAND-...i)`, which the client treats as converged.
+   - User search: `POST /management/v1/users/_search` body `{"queries":[{"emailQuery":{"emailAddress":"member@axon.local","method":"TEXT_QUERY_METHOD_EQUALS"}}]}` (field is `emailAddress`, not `email`) -> `{"result":[{"id":"..."}]}`. Import: `POST /management/v1/users/human/_import` body `userName`, `profile{firstName,lastName,displayName,preferredLanguage}`, `email{email,isEmailVerified}`, `password`, `passwordChangeRequired` -> `{"userId":"..."}`; duplicate -> 409 code 6.
+2. Device flow and `aud`: `POST /oauth/v2/device_authorization` form `client_id`, `scope` returns `device_code`, `user_code`, `verification_uri` (`https://axon.local:44400/device`), `verification_uri_complete`, `expires_in`, `interval`. `GET /v2/oidc/device_authorization/{userCode}` with an `IAM_LOGIN_CLIENT` bearer token (the Login V2 PAT) returns `{"deviceAuthorizationRequest":{"id":"...","clientId":"...","appName":"...","projectName":"...","scope":[...]}}`; `POST /v2/oidc/device_authorization/{id}` body `{"session":{"sessionId":"...","sessionToken":"..."}}` with the same bearer authorizes it (a session is created by `POST /v2/sessions` with the machine-user bearer and `checks: {user:{loginName}, password:{password}}`). Polling `POST /oauth/v2/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code`, `client_id` returns `access_token`, `id_token`, `refresh_token`, `token_type`, `expires_in`. With the app's `accessTokenType: OIDC_TOKEN_TYPE_JWT`, the access token is a 3-segment RS256 JWT with `aud` already containing the project id **without** the scope `urn:zitadel:iam:org:project:id:<project_id>:aud`; adding that scope left `aud` unchanged. Therefore `local.toml` carries no `scopes` key and `default.toml`'s list applies.
+3. `/oauth/v2/authorize` for a test app redirects 302 to `https://axon.local:44400/ui/v2/login/login?authRequest=...` (Login V2 works with `LOGINV2_BASEURI` without a trailing slash).
+4. Step 3 live checks: `POST /oauth/v2/device_authorization` for `axon-cli` returns the same six keys; a real `axon-cli` device-flow token for `member@axon.local` (scopes `openid profile email offline_access`) has a 3-segment JWT whose `aud` contains the project id. `axon-app` accepts the ephemeral loopback redirect `http://127.0.0.1:54321/auth/callback` (and its custom scheme), and a native app with `devMode: false` also accepted that arbitrary loopback port on v4.22.1; `axon-web` accepts both registered redirects. Device `verification_uri` `/device` redirects to `/ui/login/device` (Zitadel's old login page, served by Zitadel) while `/ui/v2/login/device` serves Login V2's device page; Login V2's device route works behind nginx.
 
 **Interfaces:**
 - CLI (`backend/xtask/src/main.rs`):
@@ -518,7 +529,7 @@ The wiremock fixtures of Step 1 copy these recorded shapes; nothing in Step 1 ma
     - If `auth.bootstrap` already exists (whether `admin_subject = "..."`, `admin_email = "..."`, or empty), leaves it completely untouched.
     - Always writes LF line endings with a single trailing newline.
 
-- [ ] **Step 1: Move `pkcs1_from_pkcs8`, add dependencies to `backend/Cargo.toml` and `backend/xtask/Cargo.toml`, and write unit + wiremock tests first**
+- [x] **Step 1: Move `pkcs1_from_pkcs8`, add dependencies to `backend/Cargo.toml` and `backend/xtask/Cargo.toml`, and write unit + wiremock tests first**
 
 Move `pkcs1_from_pkcs8` and its tests to `axon_auth::keys` first (Step 2's `cargo test -p axon-auth` covers it). After adding `toml_edit`, `git diff backend/Cargo.lock` must show no new `[[package]]` entry.
 
@@ -537,7 +548,7 @@ Tests to include in `local_toml.rs` and `zitadel.rs`:
   - `bootstrap_creates_resources_and_is_idempotent_against_wiremock`: drives `run_bootstrap` twice against a stateful `wiremock` server (a custom `Respond` over shared state; the request and response shapes are the ones Step 0 recorded); first run creates project, 3 apps, and `member@axon.local`, writes `local.toml`; second run finds all existing resources, issues zero duplicate create calls, and preserves an edited `[auth.bootstrap]` section.
   - `token_request_is_form_encoded`: the token call carries `Content-Type: application/x-www-form-urlencoded` and a body whose decoded pairs are `grant_type`, `scope` and `assertion`.
 
-- [ ] **Step 2: Implement `local_toml.rs`, `zitadel.rs`, and `main.rs`**
+- [x] **Step 2: Implement `local_toml.rs`, `zitadel.rs`, and `main.rs`**
 
 Run (in `backend/`):
 ```bash
@@ -550,7 +561,7 @@ cargo deny check
 ```
 Expected: all pass with zero warnings, zero `deny` issues, `constructor_guard` confirms `xtask` touches `reqwest` only through `axon-http`. (`cargo test -p axon-auth` because `keys.rs` moved out of its testkit; it needs `DATABASE_URL` for its `#[sqlx::test]` cases.)
 
-- [ ] **Step 3: Live verification against the running Zitadel v4 dev stack**
+- [x] **Step 3: Live verification against the running Zitadel v4 dev stack**
 
 This machine's hosts file maps `127.0.0.1 axon.local`, so run directly against `https://axon.local:44400`.
 
@@ -564,7 +575,7 @@ This machine's hosts file maps `127.0.0.1 axon.local`, so run directly against `
    - Native `cargo run -- serve` starts cleanly against the dev stack and `/health` + `/ready` answer 200 OK over TLS on `https://axon.local:44410` and `https://axon.local:44411` (with `--cacert docker/shared/nginx/certs/axon-dev-ca.crt`).
 4. Remove the local untracked `backend/config/local.toml` only if desired; it is git-ignored so `git status` stays clean either way.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add backend/crates/auth/src/keys.rs backend/crates/auth/src/lib.rs backend/crates/auth/src/testkit/keys.rs
@@ -581,7 +592,7 @@ git commit -m "feat(xtask): add zitadel-bootstrap task over axon-http"
 - Modify: `docs/contracts/03. Infrastructure and tooling.md`, `AGENTS.md`
 - Create: `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification.md`, `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification-deferred.md`, `docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md`
 
-- [ ] **Step 1: Align contract 03 with the verified findings of I4**
+- [x] **Step 1: Align contract 03 with the verified findings of I4**
 
 1. [TLS certificate](../contracts/03.%20Infrastructure%20and%20tooling.md#tls-certificate): remove `(the default)` from `` `cert` takes `setup` (the default), `gen` and `trust` `` (so every script prints help on no command, matching the Operator scripts rule), and note `--force` on `gen` and `setup` (idempotent by default so reruns preserve the trusted CA), that `gen` re-signs a server certificate expiring within 30 days with the existing CA, and that `trust` first removes an older `Axon Development CA` from the store it writes to. If Task 3 pre-check 6 failed, drop `::1 axon.local` from the hosts entry here.
 2. [Docker -> Files & Development](../contracts/03.%20Infrastructure%20and%20tooling.md#files): update for Zitadel v4's separate `axon-zitadel-login` container (sharing the login-client PAT through a named volume `axon-<env>-zitadel-login`, no `docker/zitadel/login/` directory on disk), the one-shot `axon-zitadel-volume-init` service and why it exists, the Login V2 wiring variables, the fixed IP `172.31.0.250` of `axon-nginx-app` outside the `ip_range` `172.31.0.0/25` (also in the **Names** bullet next to the subnet), the dev CA mounted at `/etc/axon-ca/axon-dev-ca.crt` (outside the read-only `/etc/axon`), ports published on `127.0.0.1` and `[::1]` (or IPv4 only, per pre-check 6), and — if confirmed in Task 3 — drop `postgres/init/` from the layout and development section because `start-from-init` creates the `zitadel` database and user itself.
@@ -590,13 +601,13 @@ git commit -m "feat(xtask): add zitadel-bootstrap task over axon-http"
 5. [Shared library and tests](../contracts/03.%20Infrastructure%20and%20tooling.md#shared-library-and-tests): note `openssl` alongside the other fakes and `axon_find_openssl` / `axon_cert_dir` in `common.{sh,ps1}`; that the `cert` trust tests use per-test fakes (`certutil`, `sudo`, `update-ca-certificates`, `trust`, `security`, `id`), a restricted `PATH`, a sandbox `HOME` and `AXON_SUDO`, so they never reach the real trust stores; and `AXON_OS` / `AXON_SUDO` beside `AXON_CERT_DIR` as test overrides.
 6. [Repository files](../contracts/03.%20Infrastructure%20and%20tooling.md#repository-files): the `.gitignore` rule becomes `docker/zitadel/machinekey/*` with `!docker/zitadel/machinekey/.gitkeep`, and the I1 exit's tracked `.gitkeep` list includes it.
 
-- [ ] **Step 2: Update `AGENTS.md`**
+- [x] **Step 2: Update `AGENTS.md`**
 
 1. Under **Commands** (`backend/`): add `cargo xtask zitadel-bootstrap`.
 2. Under **Commands** (Script tests): add `bash tests/scripts/run.sh cert`.
 3. Under **Operator scripts**: add `cert` (`./cert.sh` or `./cert.ps1`: `setup`, `gen`, `trust`) alongside `vault` and `compose`.
 
-- [ ] **Step 3: Write `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification.md`**
+- [x] **Step 3: Write `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification.md`**
 
 Include the human checks required by Contract 03 I4 exit (and cross-reference the F6 and F7 checks whose trigger is `03 I4 done`):
 1. **Dev certificate trust, hosts entry, and trusted Zitadel discovery (I4 exit):**
@@ -611,24 +622,24 @@ Include the human checks required by Contract 03 I4 exit (and cross-reference th
    - Link to `docs/plans/2026-12-20-f7-client-verification.md` (device flow with `axon-cli`, JWT `aud` holding project id, `/api/v1/me` accepting it, refresh token rotation).
 3. **Trust on this Windows machine:** in an elevated terminal, `./cert.ps1 trust` twice -> the Root store holds exactly one `Axon Development CA` (`certutil -store Root "Axon Development CA"`); after `./cert.ps1 setup -Force`, still exactly one, the new one.
 
-- [ ] **Step 4: Write `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification-deferred.md`**
+- [x] **Step 4: Write `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification-deferred.md`**
 
 Human checks that need a machine this one is not (same entry rules: the item, why an agent cannot do it here, the trigger):
 1. **Linux first run:** on a Linux host whose user's UID differs from the Zitadel image's (pre-check 4), `./compose.sh up` writes `docker/zitadel/machinekey/axon-bootstrap.json` into the developer-owned folder and `cargo xtask zitadel-bootstrap` reads it; if Zitadel is refused, the fix (for example, running `axon-zitadel` as the developer's UID) goes into the plan that picks this up. Trigger: the first Linux developer machine, at the latest I8's README walk-through.
 2. **Linux and macOS trust:** `./cert.sh trust` on Debian/Ubuntu (`update-ca-certificates` + NSS `certutil`), on a p11-kit distribution, and on macOS adds the CA, and Chrome trusts `https://axon.local:44400`. Trigger: I8 (macOS) and the first Linux developer machine.
 
-- [ ] **Step 5: Write `docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md`**
+- [x] **Step 5: Write `docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md`**
 
 Agent work that belongs to a later phase (same entry rules):
 1. `docs/scripts.md` explains that p11-kit's `trust anchor --store` keeps an older Axon CA after `cert setup --force`, and how to remove it (`trust anchor --remove`), plus Firefox profiles with their own NSS store. Why not now: `docs/scripts.md` is I8's file. Trigger: I8.
 2. `README.md` carries the seed credentials (`admin@axon.local` / `AxonDevAdmin1!`, changed at first sign-in; `member@axon.local` / `AxonDevMember1!`) and the hosts-entry step as recorded in `-verification.md`. Why not now: `README.md` is I8's file. Trigger: I8.
 
-- [ ] **Step 6: Verify US English spelling**
+- [x] **Step 6: Verify US English spelling**
 
 Run (Git Bash): `grep -n -i 'colour\|behaviour\|licence\|organis' AGENTS.md "docs/contracts/03. Infrastructure and tooling.md" docs/plans/2026-12-21-i4-*`
 Expected: no match.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add "docs/contracts/03. Infrastructure and tooling.md" AGENTS.md docs/plans/2026-12-21-i4-certificate-and-development-stack-verification.md docs/plans/2026-12-21-i4-certificate-and-development-stack-verification-deferred.md docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md
@@ -639,10 +650,12 @@ git commit -m "docs: align contract 03, agent guide and I4 verification checklis
 
 ### Task 6: Exit gate
 
+**Result:** Gate ran on `7b38a67` (after final-review fixes `3f32f33` and `7b38a67`). Step 1: fresh clone suite printed `8 passed, 0 skipped, 0 failed`, no `pwsh not found` note, and empty `git status`. Step 2: no output (all 29 `*.sh` and extensionless fake entries are `100755`). Step 3: Bash 3.2.57 container printed the `pwsh not found` note and `8 passed, 0 skipped, 0 failed`, including `test_cert_gen.sh` Unix file-mode checks. Step 4: `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test -p xtask` (17 passed), `cargo test -p axon-auth` (with `DATABASE_URL` from the development vault), `cargo test -p axon-core --test constructor_guard` (8 passed), `cargo deny check` (all ok), `cargo xtask openapi --check` (ok), and both `cargo check -p axon` feature checks exited 0 with no warnings; `cargo test -p axon-server` and the whole workspace suite were not run, per the scoped gate. Step 5: `./cert.sh gen` exited 0 with all five certificate files present and only this plan file modified; `check_config_redacted` printed `sh-ok` and `ps-ok`; `./compose.sh up` exited 0 with `axon-zitadel-volume-init` exited 0 and all four services healthy, discovery returned `"issuer":"https://axon.local:44400"`, Login V2 answered `308`, and `axon-bootstrap.json` existed; `cargo xtask zitadel-bootstrap` ran twice with exit 0 and identical `local.toml`; `./compose.sh down` removed all containers cleanly.
+
 **Files:**
 - Modify: `docs/plans/2026-12-21-i4-certificate-and-development-stack.md` (tick the steps, record the gate result under this task)
 
-- [ ] **Step 1: Run the full script suite in a fresh clone, with both halves**
+- [x] **Step 1: Run the full script suite in a fresh clone, with both halves**
 
 ```bash
 clone="$(mktemp -d)/i4-clone"; git clone -q . "$clone"
@@ -651,14 +664,14 @@ git -C "$clone" status --short --untracked-files=all
 ```
 Expected: every file PASS (`8 passed, 0 skipped, 0 failed`), no `pwsh not found` note; `git status` prints nothing.
 
-- [ ] **Step 2: Check executable modes**
+- [x] **Step 2: Check executable modes**
 
 ```bash
 git ls-files -s -- '*.sh' 'tests/scripts/fakes/*' | grep -v '\.ps1$' | grep -v '^100755'
 ```
 Expected: no output (every `*.sh` and extensionless fake is mode `100755`).
 
-- [ ] **Step 3: Run the Bash halves under Bash 3.2 on Linux (with `7zip` AND `openssl` installed)**
+- [x] **Step 3: Run the Bash halves under Bash 3.2 on Linux (with `7zip` AND `openssl` installed)**
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$clone"):/repo" -w /repo bash:3.2 \
@@ -666,7 +679,7 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$clone"):/repo" -w /repo ba
 ```
 Expected: `version 3.2.57`, `8 passed, 0 skipped, 0 failed` (including `test_cert_gen.sh` and its Unix file-mode checks; with the `pwsh not found` note). The container runs as root: the trust tests still pass because they set `AXON_SUDO` and only `trust_linux_root_skips_sudo` relies on `id`, through its fake. Remove `$clone` afterwards.
 
-- [ ] **Step 4: Run Rust workspace checks (in `backend/`)**
+- [x] **Step 4: Run Rust workspace checks (in `backend/`)**
 
 ```bash
 cargo fmt --check
@@ -681,7 +694,7 @@ cargo check -p axon --no-default-features --features cli
 ```
 Expected: every command exits 0 with zero warnings. Scope: I4 changes `xtask` and moves one function within `axon-auth`; no server, API or config code changes, so `cargo test -p axon-server` and the whole workspace suite are not run (recorded with the result).
 
-- [ ] **Step 5: Live stack check (`cert gen`, `compose config` redaction, `compose up`, discovery + Login V2 + `zitadel-bootstrap` if `axon.local` resolves, `compose down`)**
+- [x] **Step 5: Live stack check (`cert gen`, `compose config` redaction, `compose up`, discovery + Login V2 + `zitadel-bootstrap` if `axon.local` resolves, `compose down`)**
 
 From the main working tree (never echo any secret):
 1. `./cert.sh gen` -> exits 0; all 5 files present under `docker/shared/nginx/certs/`, `git status --short` clean.
@@ -690,7 +703,7 @@ From the main working tree (never echo any secret):
 4. Run `cargo xtask zitadel-bootstrap` twice and confirm idempotency and valid `backend/config/local.toml` (this machine maps `127.0.0.1 axon.local`).
 5. `./compose.sh down` -> stops and removes containers cleanly.
 
-- [ ] **Step 6: Record the result and commit**
+- [x] **Step 6: Record the result and commit**
 
 Under this task add a `**Result:**` line naming the commit the gate ran on and what each step printed.
 
