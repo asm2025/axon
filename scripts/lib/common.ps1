@@ -293,7 +293,9 @@ function Test-AxonPostgresEnvironment {
     if ($null -eq $docker) {
         return $false
     }
-    $out = & $docker 'inspect' '--type' 'container' '--format' '{{index .Config.Labels "axon.env"}}' 'axon-postgres' 2>$null
+    # Empty pipeline input gives docker a closed stdin, as `</dev/null` does in common.sh,
+    # so it can never consume a confirmation line piped to the script.
+    $out = @() | & $docker 'inspect' '--type' 'container' '--format' '{{index .Config.Labels "axon.env"}}' 'axon-postgres' 2>$null
     $code = $LASTEXITCODE
     if ($code -ne 0) {
         return $true

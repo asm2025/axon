@@ -24,7 +24,7 @@ function Show-ComposeHelp {
         '  ./compose.ps1 <command> [env] [options]',
         '',
         'COMMANDS',
-        '  up [env] [-App]        Start the stack in the background and wait until healthy.',
+        '  up [env] [-App]         Start the stack in the background and wait until healthy.',
         '  down [env] [-Volumes] [-Force]',
         '                          Stop and remove the stack''s containers (and volumes with -Volumes).',
         '  restart [env]           Restart running containers of the stack.',
@@ -36,9 +36,9 @@ function Show-ComposeHelp {
         '',
         'OPTIONS',
         '  env                     development (default), qa or production.',
-        '  -App                   up (development only): also start the app profile (axon-server, axon-web, axon-nginx-app).',
-        '  -Volumes               down: also remove named volumes; asks you to type the environment name.',
-        '  -Force                 down -Volumes: skip the confirmation in development and qa; required in production (which still asks).',
+        '  -App                    up (development only): also start the app profile (axon-server, axon-web, axon-nginx-app).',
+        '  -Volumes                down: also remove named volumes; asks you to type the environment name.',
+        '  -Force                  down -Volumes: skip the confirmation in development and qa; required in production (which still asks).',
         '',
         'EXAMPLES',
         '  ./compose.ps1 up',
@@ -84,6 +84,16 @@ function Confirm-ComposeOptions {
     }
 }
 
+function Assert-ComposeEnvironment {
+    param([Parameter(Mandatory)][string]$Environment)
+    if ($null -eq (Get-AxonComposeFiles -Environment $Environment)) {
+        exit 1
+    }
+    if (-not (Test-AxonPostgresEnvironment -Expected $Environment)) {
+        exit 1
+    }
+}
+
 function Resolve-ComposeTarget {
     param(
         [Parameter(Mandatory)][string]$Command,
@@ -114,6 +124,7 @@ function Invoke-ComposeUp {
     if ($App -and ($envName -cne 'development')) {
         Exit-ComposeUsage -Message '-App is only supported in development'
     }
+    Assert-ComposeEnvironment -Environment $envName
     $arguments = @()
     if ($App) {
         $arguments += @('--profile', 'app')
@@ -131,6 +142,7 @@ function Invoke-ComposeDown {
         Exit-ComposeUsage -Message '-Force requires -Volumes'
     }
     if (-not $Volumes) {
+        Assert-ComposeEnvironment -Environment $envName
         $arguments = @()
         if ($envName -ceq 'development') {
             $arguments += @('--profile', 'app')
@@ -169,6 +181,7 @@ function Invoke-ComposeRestart {
     param([AllowEmptyCollection()][string[]]$CommandArgs = @())
     Confirm-ComposeOptions -Command 'restart'
     $envName = Resolve-ComposeTarget -Command 'restart' -CommandArgs $CommandArgs
+    Assert-ComposeEnvironment -Environment $envName
     $arguments = @()
     if ($envName -ceq 'development') {
         $arguments += @('--profile', 'app')

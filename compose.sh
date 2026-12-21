@@ -62,6 +62,16 @@ compose_run_env() {
   fi
 }
 
+compose_guard_env() {
+  local env=$1
+  if ! axon_compose_files "$env" >/dev/null; then
+    exit 1
+  fi
+  if ! axon_check_postgres_env "$env"; then
+    exit 1
+  fi
+}
+
 compose_parse_single_env() {
   local command=$1
   shift
@@ -122,6 +132,7 @@ compose_up_command() {
   if [ "$app" = 1 ] && [ "$env" != development ]; then
     compose_usage_error "--app is only supported in development"
   fi
+  compose_guard_env "$env"
   if [ "$app" = 1 ]; then
     axon_compose "$env" --profile app up -d --wait
   else
@@ -164,6 +175,7 @@ compose_down_command() {
     compose_usage_error "--force requires --volumes"
   fi
   if [ "$volumes" = 0 ]; then
+    compose_guard_env "$env"
     compose_run_env "$env" down
     return
   fi
@@ -187,6 +199,7 @@ compose_down_command() {
 
 compose_restart_command() {
   compose_parse_single_env restart "$@"
+  compose_guard_env "$COMPOSE_ENV"
   compose_run_env "$COMPOSE_ENV" restart
 }
 

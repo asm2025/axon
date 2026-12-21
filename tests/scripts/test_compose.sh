@@ -52,6 +52,7 @@ help_everywhere() {
       twin compose
     fi
     each_half check_help_sections
+    each_half check_help_alignment
     if [ "$HAVE_PWSH" = 1 ]; then
       ps_norm=$(sed -e 's#\./compose\.ps1#./compose.sh#g' \
                     -e 's#-App#--app#g' \
@@ -61,6 +62,18 @@ help_everywhere() {
       t_eq "$sh_norm" "$ps_norm" "PowerShell help matches bash (${a:-no command})"
     fi
   done
+}
+
+# Every description in COMMANDS and OPTIONS starts in the same column, in each half.
+check_help_alignment() {
+  local columns
+  columns=$(tr -d '\r' < "$OUT" | awk '
+    /^[A-Z]/ { section = $0; next }
+    section != "COMMANDS" && section != "OPTIONS" { next }
+    match($0, /[^ ]  +[^ ]/) { print RSTART + RLENGTH - 1; next }
+    match($0, /^ +[^ ]/) && RLENGTH > 3 { print RLENGTH }
+  ' | sort -u)
+  t_eq 27 "$columns" "$HALF help (${a:-no command}): descriptions share one column"
 }
 
 check_help_sections() {
@@ -139,32 +152,32 @@ up_default_and_app() {
 
   label="up default"
   twin compose up
-  expected_log=$(log_compose_line development up -d --wait)
+  expected_log=$(inspect_then_compose_log development up -d --wait)
   each_half check_cmd_ok
 
   label="up development"
   twin compose up development
-  expected_log=$(log_compose_line development up -d --wait)
+  expected_log=$(inspect_then_compose_log development up -d --wait)
   each_half check_cmd_ok
 
   label="up --app"
   twin compose up --app
-  expected_log=$(log_compose_line development --profile app up -d --wait)
+  expected_log=$(inspect_then_compose_log development --profile app up -d --wait)
   each_half check_cmd_ok
 
   label="up development --app"
   twin compose up development --app
-  expected_log=$(log_compose_line development --profile app up -d --wait)
+  expected_log=$(inspect_then_compose_log development --profile app up -d --wait)
   each_half check_cmd_ok
 
   label="up --app development"
   twin compose up --app development
-  expected_log=$(log_compose_line development --profile app up -d --wait)
+  expected_log=$(inspect_then_compose_log development --profile app up -d --wait)
   each_half check_cmd_ok
 
   label="up qa"
   twin compose up qa
-  expected_log=$(log_compose_line qa up -d --wait)
+  expected_log=$(inspect_then_compose_log qa up -d --wait)
   each_half check_cmd_ok
 }
 
@@ -174,12 +187,12 @@ dev_commands_include_app_profile() {
 
   label="down default"
   twin compose down
-  expected_log=$(log_compose_line development --profile app down)
+  expected_log=$(inspect_then_compose_log development --profile app down)
   each_half check_cmd_ok
 
   label="restart"
   twin compose restart
-  expected_log=$(log_compose_line development --profile app restart)
+  expected_log=$(inspect_then_compose_log development --profile app restart)
   each_half check_cmd_ok
 
   label="ps"
@@ -214,12 +227,12 @@ qa_and_prod_omit_app_profile() {
 
   label="down qa"
   twin compose down qa
-  expected_log=$(log_compose_line qa down)
+  expected_log=$(inspect_then_compose_log qa down)
   each_half check_cmd_ok
 
   label="restart qa"
   twin compose restart qa
-  expected_log=$(log_compose_line qa restart)
+  expected_log=$(inspect_then_compose_log qa restart)
   each_half check_cmd_ok
 
   label="ps production"
@@ -397,15 +410,13 @@ down_volumes_refuses_other_env_pg() {
   printf 'qa\n' > "$d/docker.inspect.stdout"
   expected_log=$(inspect_log_line)
   TWIN_STDIN='' AXON_FAKE_DIR="$d" twin compose down development --volumes --force
-  each_half check_pg_other_env
-  t_match "axon-postgres belongs to 'qa', not 'development'" "$(tr -d '\r' < "$ERR")" "$HALF $label: stderr"
+  owner=qa expected_env=development each_half check_pg_other_env
 
   label="pg owned by development vs production"
   printf 'development\n' > "$d/docker.inspect.stdout"
   expected_log=$(inspect_log_line)
   TWIN_STDIN=$'production\n' AXON_FAKE_DIR="$d" twin compose down production --volumes --force
-  each_half check_pg_other_env
-  t_match "axon-postgres belongs to 'development', not 'production'" "$(tr -d '\r' < "$ERR")" "$HALF $label: stderr"
+  owner=development expected_env=production each_half check_pg_other_env
 
   label="pg absent"
   rm -f "$d/docker.inspect.stdout"
@@ -419,6 +430,65 @@ check_pg_other_env() {
   t_eq 1 "$RC" "$HALF $label: exit"
   t_eq "" "$(tr -d '\r' < "$OUT")" "$HALF $label: stdout"
   t_eq "$expected_log" "$(cat "$(half_log)")" "$HALF $label: inspect only"
+  t_match "axon-postgres belongs to '$owner', not '$expected_env'" "$(tr -d '\r' < "$ERR")" "$HALF $label: stderr"
+}
+
+# up, down and restart act on the containers, whose names every environment shares, so each
+# refuses when axon-postgres belongs to another environment; read-only commands do not ask.
+state_commands_refuse_other_env_pg() {
+  local d
+  d="$T_TMP/fake-pg-env-state"
+  mkdir -p "$d"
+  printf 'qa\n' > "$d/docker.inspect.stdout"
+  t_sandbox
+  seed_compose_files
+  expected_log=$(inspect_log_line)
+
+  label="up vs qa postgres"
+  AXON_FAKE_DIR="$d" twin compose up
+  owner=qa expected_env=development each_half check_pg_other_env
+
+  label="up --app vs qa postgres"
+  AXON_FAKE_DIR="$d" twin compose up --app
+  owner=qa expected_env=development each_half check_pg_other_env
+
+  label="down vs qa postgres"
+  AXON_FAKE_DIR="$d" twin compose down
+  owner=qa expected_env=development each_half check_pg_other_env
+
+  label="restart vs qa postgres"
+  AXON_FAKE_DIR="$d" twin compose restart development
+  owner=qa expected_env=development each_half check_pg_other_env
+
+  label="down production vs qa postgres"
+  AXON_FAKE_DIR="$d" twin compose down production
+  owner=qa expected_env=production each_half check_pg_other_env
+
+  label="ps is not guarded"
+  expected_log=$(log_compose_line development --profile app ps)
+  AXON_FAKE_DIR="$d" twin compose ps
+  each_half check_compose_ran
+
+  label="up qa vs qa postgres"
+  expected_log=$(inspect_then_compose_log qa up -d --wait)
+  AXON_FAKE_DIR="$d" twin compose up qa
+  each_half check_compose_ran
+}
+
+check_compose_ran() {
+  t_eq 0 "$RC" "$HALF $label: exit"
+  t_eq "$expected_log" "$(cat "$(half_log)")" "$HALF $label: docker log"
+}
+
+# The environment check never lets docker read the confirmation piped to the script.
+inspect_never_reads_confirmation() {
+  local spy="$REPO/tests/scripts/fixtures/stdin-eater-docker.sh"
+  t_sandbox
+  seed_compose_files
+  label="inspect with a stdin-reading docker"
+  expected_log=$(inspect_then_compose_log development --profile app down --volumes)
+  TWIN_STDIN=$'development\n' AXON_FAKE_REAL_DOCKER="$spy" twin compose down development --volumes
+  each_half check_compose_ran
 }
 
 t_case help_everywhere help_everywhere
@@ -433,4 +503,6 @@ t_case sets_axon_env_over_ambient sets_axon_env_over_ambient
 t_case down_volumes_dev_and_qa down_volumes_dev_and_qa
 t_case down_volumes_production_rules down_volumes_production_rules
 t_case down_volumes_refuses_other_env_pg down_volumes_refuses_other_env_pg
+t_case state_commands_refuse_other_env_pg state_commands_refuse_other_env_pg
+t_case inspect_never_reads_confirmation inspect_never_reads_confirmation
 t_done
