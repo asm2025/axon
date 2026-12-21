@@ -319,7 +319,7 @@ vault_init_command() {
 
   local env_scope parsed
   if [ "$have_env" = 1 ]; then
-    if ! parsed=$(axon_parse_env "$env_arg"); then
+    if ! parsed=$(axon_parse_env "$env_arg" './vault.sh'); then
       exit 2
     fi
     env_scope=$parsed
@@ -373,13 +373,9 @@ vault_unpack_command() {
   if [ -n "$lines" ]; then
     printf '%s\n' "$lines"
   fi
-  if [ "$force" != 1 ]; then
-    case "$lines" in
-      *"differs:"*|*"only on disk:"*)
-        axon_err "refusing to overwrite; pack these changes first or pass --force"
-        exit 1
-        ;;
-    esac
+  if [ "$force" != 1 ] && printf '%s\n' "$lines" | grep -Eq '^(differs|only on disk): '; then
+    axon_err "refusing to overwrite; pack these changes first or pass --force"
+    exit 1
   fi
 
   local count
@@ -395,12 +391,27 @@ vault_unpack_command() {
     if [ -d "$src" ]; then
       mv "$src" "$dest"
       if vault_is_unix; then
-        chmod 700 "$dest"
+        find "$dest" -type d -exec chmod 700 {} \;
         find "$dest" -type f -exec chmod 600 {} \;
       fi
     fi
   done
   printf 'unpacked %s files into !ref/vault/\n' "$count"
+}
+
+vault_read_new_password() {
+  local first repeat
+  if ! first=$(axon_read_password "New vault password"); then
+    return 1
+  fi
+  if ! repeat=$(axon_read_password "Repeat new vault password"); then
+    return 1
+  fi
+  if [ "$first" != "$repeat" ]; then
+    axon_err "the passwords differ"
+    return 1
+  fi
+  printf '%s\n' "$first"
 }
 
 vault_pack_command() {
@@ -429,10 +440,10 @@ vault_pack_command() {
   fi
   VAULT_7Z=$(axon_find_7z)
 
-  local password current_password repeat
+  local password current_password
   if [ -f "$AXON_VAULT_ARCHIVE" ]; then
     if [ "$new_password" = 1 ]; then
-      if ! current_password=$(axon_read_password "Current Vault password"); then
+      if ! current_password=$(axon_read_password "Current vault password"); then
         exit 1
       fi
     else
@@ -447,37 +458,19 @@ vault_pack_command() {
     if [ -n "$lines" ]; then
       printf '%s\n' "$lines"
     fi
-    if [ "$force" != 1 ]; then
-      case "$lines" in
-        *"only in archive:"*)
-          axon_err "refusing to drop files that are only in the archive; run vault unpack first or pass --force"
-          exit 1
-          ;;
-      esac
+    if [ "$force" != 1 ] && printf '%s\n' "$lines" | grep -Eq '^only in archive: '; then
+      axon_err "refusing to drop files that are only in the archive; run vault unpack first or pass --force"
+      exit 1
     fi
     if [ "$new_password" = 1 ]; then
-      if ! password=$(axon_read_password "New Vault password"); then
-        exit 1
-      fi
-      if ! repeat=$(axon_read_password "Repeat the new password: "); then
-        exit 1
-      fi
-      if [ "$password" != "$repeat" ]; then
-        axon_err "the passwords differ"
+      if ! password=$(vault_read_new_password); then
         exit 1
       fi
     else
       password=$current_password
     fi
   else
-    if ! password=$(axon_read_password "New Vault password"); then
-      exit 1
-    fi
-    if ! repeat=$(axon_read_password "Repeat the new password: "); then
-      exit 1
-    fi
-    if [ "$password" != "$repeat" ]; then
-      axon_err "the passwords differ"
+    if ! password=$(vault_read_new_password); then
       exit 1
     fi
   fi

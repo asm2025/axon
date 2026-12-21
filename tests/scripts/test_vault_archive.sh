@@ -108,6 +108,7 @@ check_pack_first() {
   check_archive_lists_and_hides
   t_not_contains "$PW" "$(cat "$OUT")" "$HALF stdout leaks password"
   t_not_contains "$PW" "$(cat "$ERR")" "$HALF stderr leaks password"
+  t_eq "New vault password: Repeat new vault password: " "$(cat "$ERR")" "$HALF pack first prompts"
   t_not_contains "$PW" "$(cat "$SH_LOG")" "$HALF bash log leaks password"
   t_not_contains "$PW" "$(cat "$PS_LOG")" "$HALF PowerShell log leaks password"
 }
@@ -232,6 +233,7 @@ repack_then_check() {
 
 check_repack() {
   t_eq 0 "$RC" "$HALF repack exit"
+  t_eq "Vault password: " "$(cat "$ERR")" "$HALF repack prompt"
   t_match 'differs: development/axon\.env' "$(cat "$OUT")" "$HALF repack reports difference"
   t_match 'packed 7 files into !ref/vault\.7z' "$(cat "$OUT")" "$HALF repack message"
 }
@@ -323,6 +325,7 @@ new_password() {
 check_new_password() {
   local rc
   t_eq 0 "$RC" "$HALF new password exit"
+  t_eq "Current vault password: New vault password: Repeat new vault password: " "$(cat "$ERR")" "$HALF new password prompts"
   t_eq "packed 7 files into !ref/vault.7z" "$(cat "$OUT")" "$HALF new password message"
   z7 "$SB" "$PW" t '!ref/vault.7z' >/dev/null 2>&1
   rc=$?
@@ -488,12 +491,20 @@ check_unpack_force() {
   t_no_file "$SB/!tmp/vault-work"
 }
 
+add_nested_subdir() {
+  mkdir -p "$SB/!ref/vault/development/sub"
+  printf 'NESTED=1\n' > "$SB/!ref/vault/development/sub/nested.env"
+}
+
 unpack_permissions() {
   if is_windows_host; then
     return
   fi
   t_sandbox
-  init_and_pack
+  twin vault init
+  each_half add_nested_subdir
+  printf -v TWIN_STDIN '%s\n' "$PW" "$PW"
+  twin_continue vault pack
   each_half remove_vault_dir
   printf -v TWIN_STDIN '%s\n' "$PW"
   twin_continue vault unpack
@@ -513,6 +524,8 @@ check_unpack_permissions() {
     t_eq 600 "$(file_mode "$file")" "$HALF $env/axon.env mode"
   done
   t_eq 600 "$(file_mode "$SB/!ref/vault/development/zitadel.env")" "$HALF development/zitadel.env mode"
+  t_eq 700 "$(file_mode "$SB/!ref/vault/development/sub")" "$HALF development/sub folder mode"
+  t_eq 600 "$(file_mode "$SB/!ref/vault/development/sub/nested.env")" "$HALF development/sub/nested.env mode"
 }
 
 stale_scratch_is_removed() {

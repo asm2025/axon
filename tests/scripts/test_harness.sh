@@ -32,9 +32,34 @@ twin_reports_a_mismatch() {
 }
 
 twin_runs_outside_the_repo() {
+  local sh_cwd ps_cwd expected_sh expected_ps
   t_sandbox
   twin tests/scripts/fixtures/calls-tools
-  t_eq "$T_TMP/cwd" "$(cd "$T_TMP/cwd" && pwd)" "cwd exists"
+  sh_cwd=$(tr -d '\r' < "$SH_OUT")
+  expected_sh=$(cd "$T_TMP/cwd" && pwd)
+  t_eq "$expected_sh" "$sh_cwd" "bash half ran in T_TMP/cwd"
+  if [ "$HAVE_PWSH" = 1 ]; then
+    ps_cwd=$(tr -d '\r' < "$PS_OUT")
+    expected_ps=$(twin_native_path "$expected_sh")
+    t_eq "$expected_ps" "$ps_cwd" "PowerShell half ran in T_TMP/cwd"
+  fi
+}
+
+failing_helper() {
+  return 9
+}
+
+t_case_catches_nonzero_exit() {
+  local out
+  out=$(
+    T_FAILURES="$T_TMP/inner-nonzero"
+    T_FAILED=0
+    t_case inner_crash failing_helper
+    printf 'FAILED=%s\n' "$T_FAILED"
+  )
+  t_match '^FAIL inner_crash$' "$out" "t_case reports FAIL on nonzero exit"
+  t_match 'exited with status 9' "$out" "t_case names the exit status"
+  t_match '^FAILED=1$' "$out" "t_case increments T_FAILED"
 }
 
 t_case fakes_exist fakes_exist
@@ -42,4 +67,5 @@ t_case fakes_log_alike_from_both_halves fakes_log_alike_from_both_halves
 t_case fake_exit_code_is_configurable fake_exit_code_is_configurable
 t_case twin_reports_a_mismatch twin_reports_a_mismatch
 t_case twin_runs_outside_the_repo twin_runs_outside_the_repo
+t_case t_case_catches_nonzero_exit t_case_catches_nonzero_exit
 t_done

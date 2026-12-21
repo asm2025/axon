@@ -70,14 +70,20 @@ usage_error_request() {
 }
 
 check_usage_error() {
+  local expected_script="./vault.sh"
+  if [ "$HALF" = ps ]; then
+    expected_script="./vault.ps1"
+  fi
   t_eq 2 "$RC" "$HALF $label: exit"
-  t_match "help' for usage" "$(cat "$ERR")" "$HALF $label: usage hint"
+  t_match "Run '$expected_script help' for usage\." "$(cat "$ERR")" "$HALF $label: usage hint"
   t_match "$pattern" "$(cat "$ERR")" "$HALF $label: message"
 }
 
 usage_errors() {
   t_sandbox
   usage_error_request "bogus" "unknown command 'bogus'" bogus
+  usage_error_request "--force alone" "unknown command" --force
+  usage_error_request "--new-password alone" "unknown command" --new-password
   usage_error_request "init staging" "unknown environment" init staging
   usage_error_request "init qa extra" "unexpected argument 'extra'" init qa extra
   usage_error_request "unpack --new-password" "unknown option .*for unpack" unpack --new-password

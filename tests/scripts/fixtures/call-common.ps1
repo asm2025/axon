@@ -21,6 +21,18 @@ switch ($op) {
         Write-Output $result
         exit 0
     }
+    'cwd-vault-get' {
+        Push-Location -LiteralPath $rest[0]
+        try {
+            $result = Get-AxonVaultValue -Path $rest[1] -Key $rest[2]
+        }
+        finally {
+            Pop-Location
+        }
+        if ($null -eq $result) { exit 1 }
+        Write-Output $result
+        exit 0
+    }
     'base62' {
         $result = New-AxonRandomBase62 -Length ([int]$rest[0])
         Write-Output $result
@@ -36,6 +48,17 @@ switch ($op) {
         Write-Output $result
         exit 0
     }
+    'cwd-sha256' {
+        Push-Location -LiteralPath $rest[0]
+        try {
+            $result = Get-AxonSha256 -Path $rest[1]
+        }
+        finally {
+            Pop-Location
+        }
+        Write-Output $result
+        exit 0
+    }
     'find-7z' {
         $result = Find-Axon7Zip
         if ($null -eq $result) { exit 1 }
@@ -43,7 +66,7 @@ switch ($op) {
         exit 0
     }
     'password' {
-        $result = Read-AxonPassword -Prompt 'Password: '
+        $result = Read-AxonPassword -Prompt 'Password'
         if ($null -eq $result) { exit 1 }
         Write-Output $result
         exit 0

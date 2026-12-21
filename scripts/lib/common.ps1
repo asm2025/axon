@@ -23,13 +23,34 @@ function Exit-AxonUsage {
     exit 2
 }
 
+function Resolve-AxonPath {
+    param([Parameter(Mandatory)][string]$Path)
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
 function Resolve-AxonEnvironment {
-    param([AllowEmptyString()][string]$Value = '')
+    param(
+        [AllowEmptyString()][string]$Value = '',
+        [string]$Script = ''
+    )
     if ($AxonEnvironments -ccontains $Value) {
         return $Value
     }
-    $script = [System.IO.Path]::GetFileName($PSCommandPath)
-    Exit-AxonUsage -Script $script -Message "unknown environment '$Value'; expected development, qa or production"
+    if ([string]::IsNullOrEmpty($Script)) {
+        $entry = ''
+        $stack = Get-PSCallStack
+        for ($i = $stack.Count - 1; $i -ge 0; $i--) {
+            if (-not [string]::IsNullOrEmpty($stack[$i].ScriptName)) {
+                $entry = $stack[$i].ScriptName
+                break
+            }
+        }
+        if ([string]::IsNullOrEmpty($entry)) {
+            $entry = $PSCommandPath
+        }
+        $Script = './' + [System.IO.Path]::GetFileName($entry)
+    }
+    Exit-AxonUsage -Script $Script -Message "unknown environment '$Value'; expected development, qa or production"
 }
 
 function Get-AxonVaultValue {
@@ -37,10 +58,11 @@ function Get-AxonVaultValue {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Key
     )
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    $resolved = Resolve-AxonPath -Path $Path
+    if (-not [System.IO.File]::Exists($resolved)) {
         return $null
     }
-    $text = [System.IO.File]::ReadAllText($Path)
+    $text = [System.IO.File]::ReadAllText($resolved)
     if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) {
         $text = $text.Substring(1)
     }
@@ -76,7 +98,8 @@ function New-AxonRandomBase64 {
 
 function Get-AxonSha256 {
     param([Parameter(Mandatory)][string]$Path)
-    $stream = [System.IO.File]::OpenRead($Path)
+    $resolved = Resolve-AxonPath -Path $Path
+    $stream = [System.IO.File]::OpenRead($resolved)
     try {
         $hash = [System.Security.Cryptography.SHA256]::HashData($stream)
     }
@@ -112,17 +135,23 @@ function Read-AxonPassword {
     param([Parameter(Mandatory)][string]$Prompt)
     $line = $null
     if ([Console]::IsInputRedirected) {
-        [Console]::Error.Write($Prompt)
+        [Console]::Error.Write("${Prompt}: ")
         $line = [Console]::In.ReadLine()
     }
     else {
         $secure = Read-Host -AsSecureString -Prompt $Prompt
-        $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-        try {
-            $line = [System.Runtime.InteropServices.Marshal]::PtrToStringUni($bstr)
-        }
-        finally {
-            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        if ($null -ne $secure) {
+            $bstr = [System.IntPtr]::Zero
+            try {
+                $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+                $line = [System.Runtime.InteropServices.Marshal]::PtrToStringUni($bstr)
+            }
+            finally {
+                if ($bstr -ne [System.IntPtr]::Zero) {
+                    [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+                }
+                $secure.Dispose()
+            }
         }
     }
     if ($null -eq $line) {

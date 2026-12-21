@@ -22,14 +22,16 @@ axon_usage_error() {
 
 axon_parse_env() {
   local value=${1-}
+  local script=${2-}
   case "$value" in
     development|qa|production)
       printf '%s\n' "$value"
       return 0
       ;;
   esac
-  local script
-  script=$(basename "${0:-vault}")
+  if [ -z "$script" ]; then
+    script="./$(basename "${0:-vault}")"
+  fi
   axon_usage_error "$script" "unknown environment '$value'; expected development, qa or production"
   return 2
 }
@@ -91,12 +93,16 @@ axon_random_base64() {
 axon_sha256() {
   local file=$1
   local sum
+  if [ ! -f "$file" ]; then
+    axon_err "file not found: $file"
+    return 1
+  fi
   if command -v sha256sum >/dev/null 2>&1; then
-    if ! sum=$(sha256sum "$file"); then
+    if ! sum=$(sha256sum < "$file"); then
       return 1
     fi
   elif command -v shasum >/dev/null 2>&1; then
-    if ! sum=$(shasum -a 256 "$file"); then
+    if ! sum=$(shasum -a 256 < "$file"); then
       return 1
     fi
   else
@@ -135,7 +141,7 @@ axon_find_7z() {
 axon_read_password() {
   local prompt=$1
   local password=""
-  printf '%s' "$prompt" >&2
+  printf '%s: ' "$prompt" >&2
   if [ -t 0 ]; then
     if IFS= read -r -s password; then :; fi
     printf '\n' >&2

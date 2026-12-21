@@ -23,18 +23,18 @@ function Show-VaultHelp {
         '  ./vault.ps1 <command> [options]',
         '',
         'COMMANDS',
-        '  init [env] [-Force]    Write every missing vault file and key; all environments when env is left out.',
-        '  unpack [-Force]        Extract !ref/vault.7z into !ref/vault/.',
+        '  init [env] [-Force]     Write every missing vault file and key; all environments when env is left out.',
+        '  unpack [-Force]         Extract !ref/vault.7z into !ref/vault/.',
         '  pack [-NewPassword] [-Force]',
         '                          Pack !ref/vault/ into !ref/vault.7z.',
         '  check                   Compare !ref/vault.7z with !ref/vault/ by SHA-256.',
         '  help                    Show this help.',
         '',
         'OPTIONS',
-        '  -Force                 init: write an environment that the archive holds but that is not unpacked.',
+        '  -Force                  init: write an environment that the archive holds but that is not unpacked.',
         '                          unpack: replace extracted files that differ from the archive or exist only on disk.',
         '                          pack: drop files that are in the archive but no longer on disk.',
-        '  -NewPassword          pack: change the archive password (asked twice).',
+        '  -NewPassword            pack: change the archive password (asked twice).',
         '',
         'EXAMPLES',
         '  ./vault.ps1 init development',
@@ -241,8 +241,14 @@ function Get-AxonVaultComparison {
 
 function Get-AxonVaultFileCount {
     param([Parameter(Mandatory)][string]$Root)
-    $list = @(Get-AxonVaultHashes -Root $Root)
-    return $list.Count
+    $count = 0
+    foreach ($env in $AxonEnvironments) {
+        $envDir = Join-Path $Root $env
+        if (Test-Path -LiteralPath $envDir -PathType Container) {
+            $count += @(Get-ChildItem -LiteralPath $envDir -Recurse -File -Force).Count
+        }
+    }
+    return $count
 }
 
 $script:VaultInitChanged = $false
@@ -309,8 +315,9 @@ function Update-AxonVaultFile {
     $script:VaultInitChanged = $true
     $tmp = Join-Path $dir (".$FileName." + [System.IO.Path]::GetRandomFileName())
     $content = ($lines -join "`n") + "`n"
-    [System.IO.File]::WriteAllText($tmp, $content, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::Create($tmp).Dispose()
     Set-AxonPrivateMode -Path $tmp
+    [System.IO.File]::WriteAllText($tmp, $content, [System.Text.UTF8Encoding]::new($false))
     Move-Item -LiteralPath $tmp -Destination $target -Force
     Set-AxonPrivateMode -Path $target
     if ($existed) {
@@ -368,7 +375,7 @@ function Invoke-VaultInit {
         $haveEnv = $true
     }
     if ($haveEnv) {
-        $envScope = @(Resolve-AxonEnvironment -Value $envValue)
+        $envScope = @(Resolve-AxonEnvironment -Value $envValue -Script './vault.ps1')
     }
     else {
         $envScope = @($AxonEnvironments)
@@ -442,6 +449,10 @@ function Invoke-VaultUnpack {
                 Move-Item -LiteralPath $src -Destination $dest
                 Set-AxonPrivateMode -Path $dest -Directory
                 if (-not $IsWindows) {
+                    $dirs = Get-ChildItem -LiteralPath $dest -Recurse -Directory -Force
+                    foreach ($dir in $dirs) {
+                        Set-AxonPrivateMode -Path $dir.FullName -Directory
+                    }
                     $files = Get-ChildItem -LiteralPath $dest -Recurse -File -Force
                     foreach ($file in $files) {
                         Set-AxonPrivateMode -Path $file.FullName
@@ -457,6 +468,22 @@ function Invoke-VaultUnpack {
             Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+}
+
+function Read-VaultNewPassword {
+    $first = Read-AxonPassword -Prompt 'New vault password'
+    if ($null -eq $first) {
+        return $null
+    }
+    $repeat = Read-AxonPassword -Prompt 'Repeat new vault password'
+    if ($null -eq $repeat) {
+        return $null
+    }
+    if ($first -cne $repeat) {
+        Write-AxonError -Message 'the passwords differ'
+        return $null
+    }
+    return $first
 }
 
 function Invoke-VaultPack {
@@ -489,7 +516,7 @@ function Invoke-VaultPack {
         $currentPassword = $null
         if ([System.IO.File]::Exists($AxonVaultArchive)) {
             if ($NewPassword) {
-                $currentPassword = Read-AxonPassword -Prompt 'Current Vault password'
+                $currentPassword = Read-AxonPassword -Prompt 'Current vault password'
             }
             else {
                 $currentPassword = Read-AxonPassword -Prompt 'Vault password'
@@ -514,16 +541,8 @@ function Invoke-VaultPack {
                 }
             }
             if ($NewPassword) {
-                $password = Read-AxonPassword -Prompt 'New Vault password'
+                $password = Read-VaultNewPassword
                 if ($null -eq $password) {
-                    return 1
-                }
-                $repeat = Read-AxonPassword -Prompt 'Repeat the new password: '
-                if ($null -eq $repeat) {
-                    return 1
-                }
-                if ($password -cne $repeat) {
-                    Write-AxonError -Message 'the passwords differ'
                     return 1
                 }
             }
@@ -532,16 +551,8 @@ function Invoke-VaultPack {
             }
         }
         else {
-            $password = Read-AxonPassword -Prompt 'New Vault password'
+            $password = Read-VaultNewPassword
             if ($null -eq $password) {
-                return 1
-            }
-            $repeat = Read-AxonPassword -Prompt 'Repeat the new password: '
-            if ($null -eq $repeat) {
-                return 1
-            }
-            if ($password -cne $repeat) {
-                Write-AxonError -Message 'the passwords differ'
                 return 1
             }
         }
@@ -549,8 +560,9 @@ function Invoke-VaultPack {
             return 1
         }
         $count = Get-AxonVaultFileCount -Root $AxonVaultDir
-        Move-Item -LiteralPath (Join-Path $work 'vault.7z') -Destination $AxonVaultArchive -Force
-        Set-AxonPrivateMode -Path $AxonVaultArchive
+        $staged = Join-Path $work 'vault.7z'
+        Set-AxonPrivateMode -Path $staged
+        Move-Item -LiteralPath $staged -Destination $AxonVaultArchive -Force
         Write-VaultLine -Text ("packed {0} files into !ref/vault.7z" -f $count)
         return 0
     }
@@ -620,6 +632,12 @@ if ($restList.Count -ge 1) {
     $command = [string]$restList[0]
 }
 if ($restList.Count -eq 0 -or [string]::IsNullOrEmpty($command)) {
+    if ($Force) {
+        Exit-VaultUsage -Message "unknown command '-Force'"
+    }
+    if ($NewPassword) {
+        Exit-VaultUsage -Message "unknown command '-NewPassword'"
+    }
     Show-VaultHelp
     exit 0
 }

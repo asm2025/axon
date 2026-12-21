@@ -48,8 +48,13 @@ env_rejects_others() {
 }
 
 check_env_bad() {
+  local expected_script="./call-common.sh"
+  if [ "$HALF" = ps ]; then
+    expected_script="./call-common.ps1"
+  fi
   t_eq 2 "$RC" "$HALF exit for '$e'"
   t_match "unknown environment" "$(cat "$ERR")" "$HALF error for '$e'"
+  t_match "Run '$expected_script help' for usage\." "$(cat "$ERR")" "$HALF usage script name for '$e'"
 }
 
 vault_get_reads_data() {
@@ -174,6 +179,30 @@ sha256_known_vector() {
   expected_out="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   label="sha256 abc"
   each_half assert_rc_out
+
+  printf 'abc' > "$T_TMP/cwd/-dash.txt"
+  twin tests/scripts/fixtures/call-common sha256 -dash.txt
+  expected_rc=0
+  expected_out="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  label="sha256 leading dash"
+  each_half assert_rc_out
+}
+
+relative_paths_follow_cwd() {
+  t_sandbox
+  mkdir -p "$T_TMP/cwd/sub [1]"
+  printf 'KEY=nested\n' > "$T_TMP/cwd/sub [1]/nested.env"
+  printf 'abc' > "$T_TMP/cwd/sub [1]/abc.txt"
+
+  twin tests/scripts/fixtures/call-common cwd-vault-get "sub [1]" nested.env KEY
+  expected_rc=0; expected_out="nested"; label="cwd-vault-get relative path"
+  each_half assert_rc_out
+
+  twin tests/scripts/fixtures/call-common cwd-sha256 "sub [1]" abc.txt
+  expected_rc=0
+  expected_out="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  label="cwd-sha256 relative path"
+  each_half assert_rc_out
 }
 
 find_7z_prefers_override() {
@@ -212,6 +241,7 @@ password_from_pipe() {
   twin tests/scripts/fixtures/call-common password
   expected_rc=0; expected_out="s3cret"; label="password CRLF"
   each_half assert_rc_out
+  each_half check_password_prompt
 
   TWIN_STDIN=$'  two words \n'
   twin tests/scripts/fixtures/call-common password
@@ -239,6 +269,10 @@ password_from_pipe() {
   each_half assert_rc_err
 }
 
+check_password_prompt() {
+  t_eq "Password: " "$(cat "$ERR")" "$HALF password prompt format"
+}
+
 t_case env_accepts_the_three env_accepts_the_three
 t_case env_rejects_others env_rejects_others
 t_case vault_get_reads_data vault_get_reads_data
@@ -247,6 +281,7 @@ t_case base62_shape base62_shape
 t_case base62_covers_alphabet base62_covers_alphabet
 t_case base64_shape base64_shape
 t_case sha256_known_vector sha256_known_vector
+t_case relative_paths_follow_cwd relative_paths_follow_cwd
 t_case find_7z_prefers_override find_7z_prefers_override
 t_case find_7z_ignores_user_override find_7z_ignores_user_override
 t_case password_from_pipe password_from_pipe

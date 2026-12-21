@@ -91,8 +91,12 @@ t_no_file() {
 t_case() {
   local name=$1
   local fn=$2
+  local rc=0
   : > "$T_FAILURES"
-  ( "$fn" )
+  ( "$fn" ) || rc=$?
+  if [ "$rc" -ne 0 ] && [ ! -s "$T_FAILURES" ]; then
+    t_fail "case exited with status $rc"
+  fi
   if [ -s "$T_FAILURES" ]; then
     printf 'FAIL %s\n' "$name"
     while IFS= read -r line; do
