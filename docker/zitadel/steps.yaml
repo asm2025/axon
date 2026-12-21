@@ -1,0 +1,29 @@
+FirstInstance:
+  InstanceName: "Axon"
+  DefaultLanguage: "en"
+  MachineKeyPath: "/machinekey/axon-bootstrap.json"
+  LoginClientPatPath: "/login-client/login-client.pat"
+  Org:
+    Name: "Axon"
+    Human:
+      UserName: "admin@axon.local"
+      FirstName: "Axon"
+      LastName: "Admin"
+      Email:
+        Address: "admin@axon.local"
+        Verified: true
+      Password: "AxonDevAdmin1!"
+      PasswordChangeRequired: true
+    Machine:
+      Machine:
+        Username: "axon-bootstrap"
+        Name: "Axon Bootstrap"
+      MachineKey:
+        Type: 1
+        ExpirationDate: "2099-01-01T00:00:00Z"
+    LoginClient:
+      Machine:
+        Username: "login-client"
+        Name: "Axon Login Client"
+      Pat:
+        ExpirationDate: "2099-01-01T00:00:00Z"

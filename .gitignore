@@ -22,7 +22,8 @@ deploy/env/*.env
 *.keystore
 docker/shared/nginx/certs/*
 !docker/shared/nginx/certs/.gitkeep
-docker/zitadel/machinekey/
+docker/zitadel/machinekey/*
+!docker/zitadel/machinekey/.gitkeep
 
 # Extracted vault, backups and scratch. A leading `!` is gitignore's negation operator, so the literal is escaped.
 \!ref/vault/
