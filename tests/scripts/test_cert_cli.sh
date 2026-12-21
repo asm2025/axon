@@ -230,7 +230,7 @@ check_linux_deb_without_nss() {
     $'sudo\tupdate-ca-certificates')" \
     "$(norm_log)" "$HALF linux debian without NSS log"
   out=$(tr -d '\r' < "$OUT")
-  t_match 'certutil -d sql:.*-A -t "C,," -n "Axon Development CA" -i ' "$out" "$HALF manual NSS certutil command"
+  t_match 'certutil -d "sql:.*" -A -t "C,," -n "Axon Development CA" -i ".*"' "$out" "$HALF manual NSS certutil command"
   t_match 'libnss3-tools' "$out" "$HALF NSS package hint Debian"
   t_match 'nss-tools' "$out" "$HALF NSS package hint Fedora"
 }
@@ -347,6 +347,30 @@ check_macos_trust() {
   t_eq "$expected" "$(norm_log)" "$HALF macos trust log"
 }
 
+trust_macos_delete_failure_is_quiet() {
+  local sysbin bin d
+  t_sandbox
+  seed_ca
+  sysbin=$(cert_sysbin)
+  bin=$(new_fake_bin macos-quiet)
+  twin_fake "$bin" id
+  twin_fake "$bin" security
+  d=$(new_fake_bin macos-quiet-fake)
+  printf '0\n' > "$d/id.stdout"
+  printf 'The specified item could not be found.\n' > "$d/security.delete-certificate.stderr"
+  printf '1' > "$d/security.delete-certificate.exit"
+  export TWIN_PATH="$bin:$sysbin" TWIN_AXON_OS=macos AXON_FAKE_DIR="$d"
+  unset TWIN_AXON_SUDO
+  twin cert trust
+  each_half check_macos_delete_quiet
+}
+
+check_macos_delete_quiet() {
+  t_eq 0 "$RC" "$HALF macos delete failure exit"
+  t_eq "" "$(tr -d '\r' < "$ERR")" "$HALF macos delete failure stderr is quiet"
+  t_match '127\.0\.0\.1 axon\.local' "$(tr -d '\r' < "$OUT")" "$HALF macos delete failure hosts reminder"
+}
+
 gen_all_present_checks_expiry_only() {
   local sysbin bin
   t_sandbox
@@ -404,6 +428,7 @@ t_case trust_linux_p11kit trust_linux_p11kit
 t_case trust_linux_no_system_tool trust_linux_no_system_tool
 t_case trust_linux_root_skips_sudo trust_linux_root_skips_sudo
 t_case trust_macos_calls_security trust_macos_calls_security
+t_case trust_macos_delete_failure_is_quiet trust_macos_delete_failure_is_quiet
 t_case gen_all_present_checks_expiry_only gen_all_present_checks_expiry_only
 t_case setup_runs_gen_then_trust setup_runs_gen_then_trust
 t_done

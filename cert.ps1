@@ -75,7 +75,12 @@ function Initialize-CertWorkDir {
         if (Test-Path -LiteralPath $script:CertWorkDir) {
             Remove-Item -LiteralPath $script:CertWorkDir -Recurse -Force
         }
-        [System.IO.Directory]::CreateDirectory($script:CertWorkDir) | Out-Null
+        if ($IsWindows) {
+            [System.IO.Directory]::CreateDirectory($script:CertWorkDir) | Out-Null
+        }
+        else {
+            & mkdir '-m' '700' $script:CertWorkDir
+        }
     }
 }
 
@@ -175,8 +180,21 @@ function Write-CertServerConfig {
     [System.IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"))
 }
 
-function New-CertCa {
-    param([Parameter(Mandatory)][string]$CertDir)
+function Publish-CertFile {
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Destination,
+        [Parameter(Mandatory)][string]$Mode
+    )
+    if ($IsWindows) {
+        [System.IO.File]::Copy($Source, $Destination, $true)
+    }
+    else {
+        & install '-m' $Mode $Source $Destination
+    }
+}
+
+function New-CertCaFiles {
     Initialize-CertWorkDir
     $work = $script:CertWorkDir
     $cnf = "$work/ca.cnf"
@@ -190,19 +208,14 @@ function New-CertCa {
     if ($script:CertCommandExit -ne 0) {
         Write-AxonError -Message 'OpenSSL could not create the development CA'
         $script:CertOk = $false
-        return
-    }
-    [System.IO.Directory]::CreateDirectory($CertDir) | Out-Null
-    [System.IO.File]::Copy("$work/axon-dev-ca.key", "$CertDir/axon-dev-ca.key", $true)
-    [System.IO.File]::Copy("$work/axon-dev-ca.crt", "$CertDir/axon-dev-ca.crt", $true)
-    if (-not $IsWindows) {
-        & chmod '600' "$CertDir/axon-dev-ca.key"
-        & chmod '644' "$CertDir/axon-dev-ca.crt"
     }
 }
 
-function New-CertServer {
-    param([Parameter(Mandatory)][string]$CertDir)
+function New-CertServerFiles {
+    param(
+        [Parameter(Mandatory)][string]$CaCrt,
+        [Parameter(Mandatory)][string]$CaKey
+    )
     Initialize-CertWorkDir
     $work = $script:CertWorkDir
     $cnf = "$work/server.cnf"
@@ -221,8 +234,8 @@ function New-CertServer {
     Invoke-CertOpenSsl -Arguments @(
         'x509', '-req',
         '-in', "$work/axon.local.csr",
-        '-CA', "$CertDir/axon-dev-ca.crt",
-        '-CAkey', "$CertDir/axon-dev-ca.key",
+        '-CA', $CaCrt,
+        '-CAkey', $CaKey,
         '-CAcreateserial',
         '-CAserial', "$work/ca.srl",
         '-out', "$work/axon.local.crt",
@@ -238,23 +251,30 @@ function New-CertServer {
     '' | & $script:CertOpenSsl 'pkcs12' '-export' `
         '-inkey' "$work/axon.local.key" `
         '-in' "$work/axon.local.crt" `
-        '-certfile' "$CertDir/axon-dev-ca.crt" `
+        '-certfile' $CaCrt `
         '-out' "$work/axon.local.pfx" `
         '-passout' 'stdin' | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-AxonError -Message 'OpenSSL could not create the PKCS#12 bundle'
         $script:CertOk = $false
-        return
     }
+}
+
+function Publish-CertCa {
+    param([Parameter(Mandatory)][string]$CertDir)
+    $work = $script:CertWorkDir
     [System.IO.Directory]::CreateDirectory($CertDir) | Out-Null
-    [System.IO.File]::Copy("$work/axon.local.key", "$CertDir/axon.local.key", $true)
-    [System.IO.File]::Copy("$work/axon.local.crt", "$CertDir/axon.local.crt", $true)
-    [System.IO.File]::Copy("$work/axon.local.pfx", "$CertDir/axon.local.pfx", $true)
-    if (-not $IsWindows) {
-        & chmod '600' "$CertDir/axon.local.key"
-        & chmod '600' "$CertDir/axon.local.pfx"
-        & chmod '644' "$CertDir/axon.local.crt"
-    }
+    Publish-CertFile -Source "$work/axon-dev-ca.key" -Destination "$CertDir/axon-dev-ca.key" -Mode '600'
+    Publish-CertFile -Source "$work/axon-dev-ca.crt" -Destination "$CertDir/axon-dev-ca.crt" -Mode '644'
+}
+
+function Publish-CertServer {
+    param([Parameter(Mandatory)][string]$CertDir)
+    $work = $script:CertWorkDir
+    [System.IO.Directory]::CreateDirectory($CertDir) | Out-Null
+    Publish-CertFile -Source "$work/axon.local.key" -Destination "$CertDir/axon.local.key" -Mode '600'
+    Publish-CertFile -Source "$work/axon.local.pfx" -Destination "$CertDir/axon.local.pfx" -Mode '600'
+    Publish-CertFile -Source "$work/axon.local.crt" -Destination "$CertDir/axon.local.crt" -Mode '644'
 }
 
 function Invoke-CertGen {
@@ -267,11 +287,17 @@ function Invoke-CertGen {
             $script:CertOk = $false
             return
         }
-        New-CertCa -CertDir $certDir
+        New-CertCaFiles
         if (-not $script:CertOk) {
             return
         }
-        New-CertServer -CertDir $certDir
+        $work = $script:CertWorkDir
+        New-CertServerFiles -CaCrt "$work/axon-dev-ca.crt" -CaKey "$work/axon-dev-ca.key"
+        if (-not $script:CertOk) {
+            return
+        }
+        Publish-CertCa -CertDir $certDir
+        Publish-CertServer -CertDir $certDir
         return
     }
     $haveCaCrt = [System.IO.File]::Exists($caCrt)
@@ -296,8 +322,9 @@ function Invoke-CertGen {
                 return
             }
             [Console]::Out.WriteLine('server certificate expires within 30 days; re-signing it with the existing CA')
-            New-CertServer -CertDir $certDir
+            New-CertServerFiles -CaCrt $caCrt -CaKey $caKey
             if ($script:CertOk) {
+                Publish-CertServer -CertDir $certDir
                 [Console]::Out.WriteLine('restart the running stack to pick up the new certificate: ./compose.ps1 restart')
             }
             return
@@ -306,18 +333,27 @@ function Invoke-CertGen {
             $script:CertOk = $false
             return
         }
-        New-CertServer -CertDir $certDir
+        New-CertServerFiles -CaCrt $caCrt -CaKey $caKey
+        if ($script:CertOk) {
+            Publish-CertServer -CertDir $certDir
+        }
         return
     }
     if (-not (Initialize-CertOpenSsl)) {
         $script:CertOk = $false
         return
     }
-    New-CertCa -CertDir $certDir
+    New-CertCaFiles
     if (-not $script:CertOk) {
         return
     }
-    New-CertServer -CertDir $certDir
+    $work = $script:CertWorkDir
+    New-CertServerFiles -CaCrt "$work/axon-dev-ca.crt" -CaKey "$work/axon-dev-ca.key"
+    if (-not $script:CertOk) {
+        return
+    }
+    Publish-CertCa -CertDir $certDir
+    Publish-CertServer -CertDir $certDir
 }
 
 function Get-CertPrivilege {
@@ -352,6 +388,24 @@ function Invoke-CertPrivileged {
     }
     $line += $Arguments
     Invoke-CertCommand -CommandLine $line
+}
+
+function Invoke-CertPrivilegedQuiet {
+    param(
+        [AllowEmptyCollection()][string[]]$Prefix = @(),
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+    $line = @()
+    if ($Prefix.Count -gt 0) {
+        $line += $Prefix
+    }
+    $line += $Arguments
+    $exe = Find-CertExecutable -Name $line[0]
+    $rest = @()
+    if ($line.Count -gt 1) {
+        $rest = @($line[1..($line.Count - 1)])
+    }
+    $null = (& $exe @rest 2>$null)
 }
 
 function Invoke-CertTrustWindows {
@@ -424,7 +478,7 @@ function Invoke-CertTrustLinux {
     else {
         [Console]::Out.WriteLine('NSS certutil not found; Chrome on Linux reads its own NSS database.')
         [Console]::Out.WriteLine('Install libnss3-tools (Debian/Ubuntu) or nss-tools (Fedora), then run:')
-        [Console]::Out.WriteLine("  certutil -d sql:$nssDir -A -t `"C,,`" -n `"Axon Development CA`" -i $CaPath")
+        [Console]::Out.WriteLine(('  certutil -d "sql:{0}" -A -t "C,," -n "Axon Development CA" -i "{1}"' -f $nssDir, $CaPath))
         [Console]::Out.WriteLine('Firefox profiles with their own NSS store are covered in docs/scripts.md.')
     }
 }
@@ -432,7 +486,7 @@ function Invoke-CertTrustLinux {
 function Invoke-CertTrustMacos {
     param([Parameter(Mandatory)][string]$CaPath)
     $prefix = @(Get-CertPrefixArray)
-    Invoke-CertPrivileged -Prefix $prefix -Arguments @('security', 'delete-certificate', '-c', 'Axon Development CA', '/Library/Keychains/System.keychain')
+    Invoke-CertPrivilegedQuiet -Prefix $prefix -Arguments @('security', 'delete-certificate', '-c', 'Axon Development CA', '/Library/Keychains/System.keychain')
     Invoke-CertPrivileged -Prefix $prefix -Arguments @('security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', $CaPath)
     if ($script:CertCommandExit -ne 0) {
         Write-AxonError -Message 'security add-trusted-cert failed'

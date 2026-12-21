@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 CERT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$CERT_ROOT/scripts/lib/common.sh"
@@ -143,8 +144,7 @@ subjectKeyIdentifier = hash
 EOF
 }
 
-cert_generate_ca() {
-  local dir=$1
+cert_generate_ca_files() {
   local work
   cert_ensure_work
   work=$CERT_WORK_DIR
@@ -156,17 +156,11 @@ cert_generate_ca() {
     axon_err "OpenSSL could not create the development CA"
     exit 1
   fi
-  mkdir -p "$dir"
-  cp "$work/axon-dev-ca.key" "$dir/axon-dev-ca.key"
-  cp "$work/axon-dev-ca.crt" "$dir/axon-dev-ca.crt"
-  if ! cert_on_windows; then
-    chmod 600 "$dir/axon-dev-ca.key"
-    chmod 644 "$dir/axon-dev-ca.crt"
-  fi
 }
 
-cert_generate_server() {
-  local dir=$1
+cert_generate_server_files() {
+  local ca_crt=$1
+  local ca_key=$2
   local work
   cert_ensure_work
   work=$CERT_WORK_DIR
@@ -180,8 +174,8 @@ cert_generate_server() {
   fi
   if ! cert_openssl x509 -req \
       -in "$(cert_openssl_path "$work/axon.local.csr")" \
-      -CA "$(cert_openssl_path "$dir/axon-dev-ca.crt")" \
-      -CAkey "$(cert_openssl_path "$dir/axon-dev-ca.key")" \
+      -CA "$(cert_openssl_path "$ca_crt")" \
+      -CAkey "$(cert_openssl_path "$ca_key")" \
       -CAcreateserial -CAserial "$(cert_openssl_path "$work/ca.srl")" \
       -out "$(cert_openssl_path "$work/axon.local.crt")" \
       -days 800 -sha256 \
@@ -192,12 +186,29 @@ cert_generate_server() {
   if ! printf '\n' | cert_openssl pkcs12 -export \
       -inkey "$(cert_openssl_path "$work/axon.local.key")" \
       -in "$(cert_openssl_path "$work/axon.local.crt")" \
-      -certfile "$(cert_openssl_path "$dir/axon-dev-ca.crt")" \
+      -certfile "$(cert_openssl_path "$ca_crt")" \
       -out "$(cert_openssl_path "$work/axon.local.pfx")" \
       -passout stdin; then
     axon_err "OpenSSL could not create the PKCS#12 bundle"
     exit 1
   fi
+}
+
+cert_publish_ca() {
+  local dir=$1
+  local work=$CERT_WORK_DIR
+  mkdir -p "$dir"
+  cp "$work/axon-dev-ca.key" "$dir/axon-dev-ca.key"
+  cp "$work/axon-dev-ca.crt" "$dir/axon-dev-ca.crt"
+  if ! cert_on_windows; then
+    chmod 600 "$dir/axon-dev-ca.key"
+    chmod 644 "$dir/axon-dev-ca.crt"
+  fi
+}
+
+cert_publish_server() {
+  local dir=$1
+  local work=$CERT_WORK_DIR
   mkdir -p "$dir"
   cp "$work/axon.local.key" "$dir/axon.local.key"
   cp "$work/axon.local.crt" "$dir/axon.local.crt"
@@ -217,8 +228,10 @@ cert_gen() {
   ca_key="$dir/axon-dev-ca.key"
   if [ "$force" = 1 ]; then
     cert_find_openssl_or_exit
-    cert_generate_ca "$dir"
-    cert_generate_server "$dir"
+    cert_generate_ca_files
+    cert_generate_server_files "$CERT_WORK_DIR/axon-dev-ca.crt" "$CERT_WORK_DIR/axon-dev-ca.key"
+    cert_publish_ca "$dir"
+    cert_publish_server "$dir"
     return 0
   fi
   if [ -f "$ca_crt" ]; then
@@ -239,17 +252,21 @@ cert_gen() {
         return 0
       fi
       printf 'server certificate expires within 30 days; re-signing it with the existing CA\n'
-      cert_generate_server "$dir"
+      cert_generate_server_files "$ca_crt" "$ca_key"
+      cert_publish_server "$dir"
       printf 'restart the running stack to pick up the new certificate: ./compose.sh restart\n'
       return 0
     fi
     cert_find_openssl_or_exit
-    cert_generate_server "$dir"
+    cert_generate_server_files "$ca_crt" "$ca_key"
+    cert_publish_server "$dir"
     return 0
   fi
   cert_find_openssl_or_exit
-  cert_generate_ca "$dir"
-  cert_generate_server "$dir"
+  cert_generate_ca_files
+  cert_generate_server_files "$CERT_WORK_DIR/axon-dev-ca.crt" "$CERT_WORK_DIR/axon-dev-ca.key"
+  cert_publish_ca "$dir"
+  cert_publish_server "$dir"
 }
 
 cert_run_privileged() {
@@ -328,7 +345,7 @@ cert_trust_linux() {
   else
     printf 'NSS certutil not found; Chrome on Linux reads its own NSS database.\n'
     printf 'Install libnss3-tools (Debian/Ubuntu) or nss-tools (Fedora), then run:\n'
-    printf '  certutil -d sql:%s -A -t "C,," -n "Axon Development CA" -i %s\n' "$nssdir" "$ca"
+    printf '  certutil -d "sql:%s" -A -t "C,," -n "Axon Development CA" -i "%s"\n' "$nssdir" "$ca"
     printf 'Firefox profiles with their own NSS store are covered in docs/scripts.md.\n'
   fi
 }

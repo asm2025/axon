@@ -249,6 +249,45 @@ remove_ca_key() {
   rm -f "$dir/axon-dev-ca.key"
 }
 
+record_force_hashes() {
+  local dir f
+  dir=$(cert_dir)
+  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+    file_sha "$dir/$f" > "$T_TMP/force-$HALF-$f.sha"
+  done
+}
+
+check_force_failure_unchanged() {
+  local dir f
+  dir=$(cert_dir)
+  t_eq 1 "$RC" "$HALF failed gen --force exit"
+  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+    t_eq "$(cat "$T_TMP/force-$HALF-$f.sha")" "$(file_sha "$dir/$f")" \
+      "$HALF $f unchanged after a failed --force"
+  done
+  t_no_file "$SB/!tmp/cert-work"
+  t_no_file "$dir/ca.srl"
+}
+
+gen_force_failure_leaves_existing_files() {
+  local wrapper
+  t_sandbox
+  export TWIN_CERT_DIR_REL=certs
+  twin cert gen
+  each_half record_force_hashes
+  wrapper="$T_TMP/failing-openssl"
+  {
+    printf '#!%s\n' "$BASH"
+    printf 'for arg in "$@"; do\n'
+    printf '  if [ "$arg" = "x509" ]; then exit 1; fi\n'
+    printf 'done\n'
+    printf "exec '%s' \"\$@\"\n" "$REAL_OPENSSL"
+  } > "$wrapper"
+  chmod +x "$wrapper"
+  AXON_FAKE_REAL_OPENSSL="$wrapper" twin_continue cert gen --force
+  each_half check_force_failure_unchanged
+}
+
 gen_refuses_incomplete_ca_without_force() {
   t_sandbox
   export TWIN_CERT_DIR_REL=certs
@@ -287,5 +326,6 @@ t_case gen_creates_valid_ca_and_server_cert gen_creates_valid_ca_and_server_cert
 t_case gen_is_idempotent_and_preserves_ca gen_is_idempotent_and_preserves_ca
 t_case gen_renews_expiring_server_cert gen_renews_expiring_server_cert
 t_case gen_refuses_incomplete_ca_without_force gen_refuses_incomplete_ca_without_force
+t_case gen_force_failure_leaves_existing_files gen_force_failure_leaves_existing_files
 t_case gen_handles_spaces_and_brackets_in_path gen_handles_spaces_and_brackets_in_path
 t_done
