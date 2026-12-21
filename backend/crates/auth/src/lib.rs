@@ -84,6 +84,7 @@ mod cache;
 pub mod codes;
 mod context;
 mod error;
+pub mod keys;
 mod listener;
 mod names;
 pub mod oidc;
