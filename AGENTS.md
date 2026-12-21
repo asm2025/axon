@@ -44,6 +44,7 @@ Script tests run from the repository root, in Git Bash on Windows:
 ```bash
 bash tests/scripts/run.sh
 bash tests/scripts/run.sh vault
+bash tests/scripts/run.sh compose
 ```
 
 ## Rules
@@ -73,4 +74,4 @@ outside condition) and their `-done` forms. ADRs live in `docs/adr/`.
 
 ## Operator scripts
 
-The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here, and nobody types the compose `-f` chain by hand once `compose` exists. `vault` (`./vault.sh` or `./vault.ps1`) is the first: `init`, `unpack`, `pack`, `check`; the scripts share `scripts/lib/common.{sh,ps1}`, and their tests run each half against the fakes in `tests/scripts/fakes/`.
+The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here. `vault` (`./vault.sh` or `./vault.ps1`: `init`, `unpack`, `pack`, `check`) is the first and `compose` (`./compose.sh` or `./compose.ps1`: `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`) the next; nobody types the `docker compose -f` chain by hand. The scripts share `scripts/lib/common.{sh,ps1}`, and their tests run each half against the fakes in `tests/scripts/fakes/`.
