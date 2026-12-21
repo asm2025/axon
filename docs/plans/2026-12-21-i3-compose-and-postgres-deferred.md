@@ -1,0 +1,7 @@
+# I3 deferred
+
+## F4 `user_changes` proxy tests time out with a `localhost` `DATABASE_URL`
+
+- **Issue:** `cargo test -p axon-data` against `postgres://localhost:5433/axon` fails five tests in `backend/crates/data/tests/repos/user_changes.rs`: `a_connection_that_stops_answering_is_replaced`, `a_probe_abandoned_at_any_point_loses_nothing`, `a_reconnection_whose_listen_goes_unanswered_is_retried`, `a_replacement_abandoned_while_its_spare_opens_is_not_asked_again` and `failed_reconnections_back_off_even_when_abandoned`, with `ConnectTimeout` or five-second `Elapsed(())` errors. The same suite passes against `postgres://127.0.0.1:5433/axon` (11 + 9 + 83 passed, 0 failed). Those tests build a `127.0.0.1` proxy whose target is the host from `PgConnectOptions` (`localhost` on this URL), while the compose overlay publishes Postgres on `127.0.0.1:5433` only, as contract 03 requires.
+- **Why not fixed in I3:** I3 changes only the compose script, compose files, the non-secret template and the shared script library; Task 6 states there are no Rust code changes in I3, and the failing tests belong to F4.
+- **Trigger:** I5 `db test` (which points `DATABASE_URL` at the development server), or the next plan that touches `backend/crates/data/tests/repos/user_changes.rs`. Fix by connecting the test proxy to `127.0.0.1` (or an IPv4 address from the options) so the suite passes with the contract's `localhost:5433` URL too.

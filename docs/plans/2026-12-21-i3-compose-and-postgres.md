@@ -1,6 +1,6 @@
 # I3: Compose and Postgres Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver the `compose` operator script (`compose.{sh,ps1}`), the Docker/compose/confirmation helpers in `scripts/lib/common.{sh,ps1}`, the base Docker Compose file (`docker/docker-compose.yml`), the development overlay exposing `axon-postgres` on port 5433 (`docker/docker-compose.development.yml`), and the non-secret deployment template (`docker/.env.example`), so `./compose.sh up` (or `./compose.ps1 up`) starts a healthy Postgres 18 database with the vault's credentials.
 
@@ -74,7 +74,7 @@ AGENTS.md                                  # add compose to operator scripts & t
 **Files:**
 - Create: `docs/plans/2026-12-21-i3-compose-and-postgres.md`
 
-- [ ] **Step 1: Commit**
+- [x] **Step 1: Commit**
 
 ```bash
 git add docs/plans/2026-12-21-i3-compose-and-postgres.md
@@ -114,7 +114,7 @@ printf 'CWD=%s\n' "$(pwd -P)"
 
 - `lib.sh` gains `canon_path <path>`: resolves `p=$(cd "$1" && pwd -P)` first (following symlinks/junctions on every platform), then prints `cygpath -m "$p"` when `cygpath` exists (one spelling for `/tmp/...`, `/c/...` and `C:\...`), else `printf '%s\n' "$p"`. Test files compare every working directory through it.
 
-- [ ] **Step 1: Write `spy-docker-env.sh` (`chmod +x` it so `exec "$real"` works on Linux/macOS before commit) and add failing cases to `tests/scripts/test_harness.sh`**
+- [x] **Step 1: Write `spy-docker-env.sh` (`chmod +x` it so `exec "$real"` works on Linux/macOS before commit) and add failing cases to `tests/scripts/test_harness.sh`**
 
 ```bash
 fake_subcommand_responses() {
@@ -185,21 +185,21 @@ check_twin_values() {
 
 Register both with `t_case`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run (Git Bash): `bash tests/scripts/run.sh harness`
 Expected: FAIL on the new cases.
 
-- [ ] **Step 3: Implement `_core.sh`, `lib.sh` (`twin_run` isolation and `canon_path`) updates**
+- [x] **Step 3: Implement `_core.sh`, `lib.sh` (`twin_run` isolation and `canon_path`) updates**
 
 Keep both files strictly Bash 3.2 compatible (`test_bash32.sh` covers them).
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `bash tests/scripts/run.sh`
 Expected: all files PASS, `0 failed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x tests/scripts/fakes/_core.sh tests/scripts/lib.sh tests/scripts/test_harness.sh tests/scripts/fixtures/spy-docker-env.sh
@@ -229,7 +229,7 @@ git commit -m "test(scripts): add per-subcommand fake responses and AXON_DOCKER 
 
 Extend `call-common.{sh,ps1}` with ops: `find-docker`, `compose-files <env>`, `compose <env> [args...]`, `compose-restore <env> [args...]` (invokes `axon_compose` / `Invoke-AxonCompose`, preserves its exit code, and prints `AFTER_ENV=<AXON_ENV or __UNSET__>` and `AFTER_CWD=<cwd>` afterward so tests verify restoration), `docker-exec [args...]`, `confirm <expected>` (prompt `Type '<expected>' to confirm`), `check-postgres-env <expected>`. In `call-common.ps1`, the `compose` and `docker-exec` ops call the helper as a statement and then `exit $LASTEXITCODE`, never `$rc = Invoke-...`.
 
-- [ ] **Step 1: Extend `call-common.{sh,ps1}` and add failing cases to `tests/scripts/test_common.sh`**
+- [x] **Step 1: Extend `call-common.{sh,ps1}` and add failing cases to `tests/scripts/test_common.sh`**
 
 Cases to add to `test_common.sh`:
 ```bash
@@ -277,21 +277,21 @@ check_postgres_env_guards()          # docker.inspect.exit=1 -> RC 0 (absent);
                                      # log in both halves matches 'docker\tinspect\t--type\tcontainer\t--format\t{{index .Config.Labels "axon.env"}}\taxon-postgres'
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `bash tests/scripts/run.sh common`
 Expected: FAIL (helpers not implemented yet).
 
-- [ ] **Step 3: Implement the helpers in `scripts/lib/common.sh` and `scripts/lib/common.ps1`**
+- [x] **Step 3: Implement the helpers in `scripts/lib/common.sh` and `scripts/lib/common.ps1`**
 
 Ensure in `common.ps1` that `Invoke-AxonCompose` and `Invoke-AxonDockerExec` emit nothing to the success stream themselves and never assign, pipe or `return` Docker's output (see Review Focus), that `Invoke-AxonCompose` does not pass an empty array weirdly when `$Arguments` is empty, and that `Test-AxonPostgresEnvironment` does not throw on nonzero `$LASTEXITCODE` under `$ErrorActionPreference = 'Stop'` (suppress stderr carefully: `2>$null` on native command in PowerShell 7 without tripping `$ErrorActionPreference` by capturing stdout with `& $docker ... 2>$null` or checking `$LASTEXITCODE` — verify in tests!).
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `bash tests/scripts/run.sh`
 Expected: all files PASS, `0 failed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x scripts/lib/common.sh tests/scripts/fixtures/call-common.sh tests/scripts/test_common.sh
@@ -366,7 +366,7 @@ MORE
   docs/scripts.md
 ```
 
-- [ ] **Step 1: Write `tests/scripts/test_compose.sh` (the failing tests)**
+- [x] **Step 1: Write `tests/scripts/test_compose.sh` (the failing tests)**
 
 Helper `seed_compose_files`: creates empty stub files `$SEED/docker/docker-compose.yml` and `$SEED/docker/docker-compose.{development,qa,production}.yml`.
 
@@ -409,21 +409,21 @@ down_volumes_refuses_other_env_pg()   # docker.inspect.stdout="qa" + down develo
                                       # docker.inspect.exit=1 + down development --volumes --force -> RC 0, compose down runs
 ```
 
-- [ ] **Step 2: Run to see it fail**
+- [x] **Step 2: Run to see it fail**
 
 Run: `bash tests/scripts/run.sh compose`
 Expected: FAIL (`compose.sh` missing).
 
-- [ ] **Step 3: Implement `compose.sh` and `compose.ps1`**
+- [x] **Step 3: Implement `compose.sh` and `compose.ps1`**
 
 In `compose.ps1`, call `Invoke-AxonCompose` as a statement and finish with `exit $LASTEXITCODE`; never `$rc = Invoke-AxonCompose ...`, which would swallow Docker's output (Review Focus).
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `bash tests/scripts/run.sh`
 Expected: all files PASS, `0 failed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add --chmod=+x compose.sh tests/scripts/test_compose.sh
@@ -454,11 +454,11 @@ git commit -m "feat(scripts): add the compose operator script"
     - Sections for: public URLs & CORS (`AXON__SERVER__PUBLIC_URL`, `AXON__SERVER__WEB_URL`, optional `AXON__SERVER__CORS__ALLOWED_ORIGINS`, which falls back to `web_url`'s origin when blank), reverse proxy (`AXON__SERVER__TRUSTED_PROXIES=172.31.0.1/32`), auth/OIDC (`AXON__AUTH__OIDC__ISSUER`, `AXON__AUTH__OIDC__AUDIENCES`, `AXON__AUTH__OIDC__WEB_CLIENT_ID`, `AXON__AUTH__OIDC__APP_CLIENT_ID`, `AXON__AUTH__OIDC__CLI_CLIENT_ID` — noting at least one client id is required — and the mutually exclusive, first-boot-only `AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL` / `AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT`, left blank and annotated so copying `.env.example` never sets both), web container (`AXON_WEB_API_BASE_URL`, optional `AXON_WEB_IDP_ORIGIN`, blank in `api_key` mode), and production-only images (`AXON_SERVER_IMAGE`, `AXON_WEB_IMAGE`).
     - Not in the template: `AXON__AUTH__MODE` (`oidc` is already the default in `default.toml`) and `AXON__DATABASE__URL` (`postgres://axon-postgres:5432/axon` is fixed inside `axon-net`, so the I6 compose files set it inline, as the development `app` profile does; it is not a value the contract lists for the operator to set).
 
-- [ ] **Step 1: Write the three files**
+- [x] **Step 1: Write the three files**
 
 Ensure LF line endings (`*.yml` is `eol=lf` in `.gitattributes`) and 2-space YAML indentation (`.editorconfig`).
 
-- [ ] **Step 2: Verify `compose config` and secret redaction against real Docker Compose**
+- [x] **Step 2: Verify `compose config` and secret redaction against real Docker Compose**
 
 Run (Git Bash, from the repository root where `!ref/vault/development/postgres.env` is unpacked). The password is never printed and never a process argument: `grep -f -` reads it as a pattern from standard input (`printf` is a builtin, so it spawns no process).
 ```bash
@@ -476,7 +476,7 @@ cfg=$(pwsh -NoProfile -File ./compose.ps1 config development) && check_config "$
 ```
 Expected: `sh-ok` and `ps-ok` (`axon-development-pgdata` and `postgres.env` present, password non-empty and absent). Record the `docker compose version` output in this task's commit message body and in the Task 6 result (`--no-env-resolution` was first checked on Docker Compose v5.7.1 while reviewing this plan).
 
-- [ ] **Step 3: Verify `compose up` starts a healthy `axon-postgres` on 5433 and accepts the vault's credentials**
+- [x] **Step 3: Verify `compose up` starts a healthy `axon-postgres` on 5433 and accepts the vault's credentials**
 
 Run:
 ```bash
@@ -501,7 +501,7 @@ docker port axon-postgres 5432/tcp
 ```
 Expected: `healthy development`; `docker port` prints only `127.0.0.1:5433`; the `psql` subshell prints `axon` and exits 0 (credentials from `!ref/vault/development/postgres.env` accepted over TCP on 5433); `./compose.sh down` stops and removes the container cleanly. Task 6 Step 4 repeats the host-side check with `#[sqlx::test]`.
 
-- [ ] **Step 4: Verify `git ls-files --eol`**
+- [x] **Step 4: Verify `git ls-files --eol`**
 
 ```bash
 git add docker/docker-compose.yml docker/docker-compose.development.yml docker/.env.example
@@ -509,7 +509,7 @@ git ls-files --eol docker/docker-compose.yml docker/docker-compose.development.y
 ```
 Expected: `i/lf` for both `*.yml` files.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git commit -m "feat(docker): add base compose file, dev postgres overlay and env example" \
@@ -523,24 +523,24 @@ git commit -m "feat(docker): add base compose file, dev postgres overlay and env
 **Files:**
 - Modify: `docs/contracts/03. Infrastructure and tooling.md`, `AGENTS.md`
 
-- [ ] **Step 1: Align contract 03 with the decisions of I3**
+- [x] **Step 1: Align contract 03 with the decisions of I3**
 
 1. [Docker -> Names](../contracts/03.%20Infrastructure%20and%20tooling.md#files): note that `axon-postgres` carries the label `axon.env` set to `${AXON_ENV:?}`, which destructive scripts inspect to reject cross-environment operations.
 2. [Operator scripts](../contracts/03.%20Infrastructure%20and%20tooling.md#operator-scripts) table, `compose` row: update `down [env] [--volumes]` to `down [env] [--volumes] [--force]` (matching "Rules every script keeps").
 3. [Rules every script keeps](../contracts/03.%20Infrastructure%20and%20tooling.md#rules-every-script-keeps): after `` `compose config` shows vault files as paths ``, note `(`--no-env-resolution`)` (Task 4 confirmed it on the Docker Compose version recorded there; otherwise record what was verified).
 4. Same section, the guard sentence: change "Both refuse when the running `axon-postgres` belongs to another environment than the one named" to "an existing `axon-postgres`, running or stopped,", since I3's guard (and I5's `db`, which reuses `axon_check_postgres_env`) inspects the container whatever its state, which also protects a stopped stack of another environment.
 
-- [ ] **Step 2: Update `AGENTS.md`**
+- [x] **Step 2: Update `AGENTS.md`**
 
 1. Under **Commands** (Script tests): add `bash tests/scripts/run.sh compose` alongside `vault`.
 2. Under **Operator scripts**: update the sentence to name `compose` (`./compose.sh` or `./compose.ps1`: `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`) alongside `vault`, reinforcing that nobody types the `docker compose -f` chain by hand.
 
-- [ ] **Step 3: Verify links and spelling**
+- [x] **Step 3: Verify links and spelling**
 
 Run: `grep -n -i 'colour\|behaviour\|licence\|organis' AGENTS.md "docs/contracts/03. Infrastructure and tooling.md" docs/plans/2026-12-21-i3-*`
 Expected: no match.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add "docs/contracts/03. Infrastructure and tooling.md" AGENTS.md
@@ -556,7 +556,7 @@ git commit -m "docs: record the compose script in the contract and the agent gui
 
 No Rust code changes in I3, though Step 4 exercises `#[sqlx::test]` against the running dev Postgres to prove the contract's claim ("This is all 02 F4 needs for `#[sqlx::test]`").
 
-- [ ] **Step 1: Run the full script suite in a fresh clone, with both halves**
+- [x] **Step 1: Run the full script suite in a fresh clone, with both halves**
 
 ```bash
 clone="$(mktemp -d)/i3-clone"; git clone -q . "$clone"
@@ -565,7 +565,7 @@ git -C "$clone" status --short --untracked-files=all
 ```
 Expected: every file PASS (`6 passed, 0 skipped, 0 failed`), no `pwsh not found` note; `git status` prints nothing.
 
-- [ ] **Step 2: Check executable modes**
+- [x] **Step 2: Check executable modes**
 
 ```bash
 git ls-files -s -- '*.sh' 'tests/scripts/fakes/*' | grep -v '\.ps1$' | grep -v '^100755'
@@ -573,7 +573,7 @@ git ls-files -s -- '*.sh' 'tests/scripts/fakes/*' | grep -v '\.ps1$' | wc -l
 ```
 Expected: no output from the first; `23` from the second (I2's 20 plus `compose.sh`, `tests/scripts/test_compose.sh`, `tests/scripts/fixtures/spy-docker-env.sh`).
 
-- [ ] **Step 3: Run the Bash halves under Bash 3.2 on Linux**
+- [x] **Step 3: Run the Bash halves under Bash 3.2 on Linux**
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$clone"):/repo" -w /repo bash:3.2 \
@@ -581,7 +581,7 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$clone"):/repo" -w /repo ba
 ```
 Expected: `version 3.2.57`, `6 passed, 0 skipped, 0 failed` (with the `pwsh not found` note). Remove `$clone` afterwards.
 
-- [ ] **Step 4: Live stack check (`compose up`, healthy Postgres on 5433, vault credentials, `#[sqlx::test]`, `compose config` redaction, `compose down`)**
+- [x] **Step 4: Live stack check (`compose up`, healthy Postgres on 5433, vault credentials, `#[sqlx::test]`, `compose config` redaction, `compose down`)**
 
 From the main working tree (where `!ref/vault/development/postgres.env` is unpacked; never echo any secret):
 1. `./compose.sh up` -> exits 0; `docker inspect --type container --format '{{.State.Health.Status}} {{index .Config.Labels "axon.env"}}' axon-postgres` prints `healthy development`.
@@ -589,7 +589,7 @@ From the main working tree (where `!ref/vault/development/postgres.env` is unpac
 3. Run a focused `#[sqlx::test]` check against `postgres://localhost:5433/axon` using `POSTGRES_USER` and `POSTGRES_PASSWORD` read in a subshell via `axon_vault_get` (for example `cargo test -p axon-data` in `backend/` with `DATABASE_URL` exported only inside the subshell, never printed) -> PASS.
 4. `./compose.ps1 ps` lists `axon-postgres` as healthy; `./compose.sh down` stops and removes the container cleanly.
 
-- [ ] **Step 5: Record the result and commit**
+- [x] **Step 5: Record the result and commit**
 
 Under this task add a `**Result:**` line naming the commit the gate ran on and what each step printed.
 
@@ -599,3 +599,5 @@ git commit -m "docs: record the I3 exit gate"
 ```
 
 I3 needs no `-verification.md` or `-verification-deferred.md`: every check runs here, and cross-platform macOS / Linux-PowerShell script verification is already tracked in `docs/plans/2026-12-20-i2-script-library-and-vault-verification-deferred.md`. Any issue found that cannot be fixed within I3 goes to `docs/plans/2026-12-21-i3-compose-and-postgres-deferred.md` with a trigger.
+
+**Result:** Gate ran on 884df31. Step 1: fresh clone `bash tests/scripts/run.sh` printed `6 passed, 0 skipped, 0 failed`, all six files PASS, `git status --short --untracked-files=all` empty. Step 2: no non-755 script modes; count `23`. Step 3: Linux `bash:3.2` reported `GNU bash, version 3.2.57(1)-release`, `note: pwsh not found; PowerShell halves skipped`, `6 passed, 0 skipped, 0 failed`. Step 4: `./compose.sh up` started `axon-postgres`; inspect printed `healthy development`; both `compose config` halves passed redaction with `sh-config-ok` and `ps-config-ok` on `Docker Compose version v5.7.1`; `cargo test -p axon-data` with `DATABASE_URL` at `127.0.0.1:5433` printed 11, 9 and 83 passed with 0 failed (the same suite with `localhost:5433` fails five pre-existing `user_changes` proxy tests, recorded in the deferred file); `pwsh -NoProfile -File ./compose.ps1 ps` (Git Bash cannot execute a `.ps1` directly) listed `axon-postgres` healthy; `./compose.sh down` removed the container and network cleanly.
