@@ -463,6 +463,41 @@ check_pg_env_mismatch() {
        "$(cat "$(half_log)")" "$HALF postgres inspect call"
 }
 
+missing_docker_requests() {
+  missing_docker_request sh find-docker
+  missing_docker_request sh compose development ps
+  missing_docker_request sh docker-exec axon-postgres ps
+  missing_docker_request sh check-postgres-env development
+  if [ "$HAVE_PWSH" = 1 ]; then
+    missing_docker_request ps find-docker
+    missing_docker_request ps compose development ps
+    missing_docker_request ps docker-exec axon-postgres ps
+    missing_docker_request ps check-postgres-env development
+  fi
+}
+
+missing_docker_request() {
+  local half=$1
+  shift
+  local sh_bin ps_bin native rc=0 out_file err_file
+  out_file="$T_TMP/nd-$half.out"
+  err_file="$T_TMP/nd-$half.err"
+  if [ "$half" = sh ]; then
+    sh_bin=$(command -v bash)
+    PATH="/usr/bin:/bin" "$sh_bin" "$REPO/tests/scripts/fixtures/call-common.sh" "$@" \
+      > "$out_file" 2> "$err_file" || rc=$?
+  else
+    ps_bin=$(command -v pwsh)
+    native=$(twin_native_path "$REPO/tests/scripts/fixtures/call-common.ps1")
+    PATH="/usr/bin:/bin" "$ps_bin" -NoProfile -NonInteractive -File "$native" "$@" \
+      > "$out_file" 2> "$err_file" || rc=$?
+  fi
+  t_eq 1 "$rc" "$half missing docker ($*): exit"
+  t_eq "" "$(cat "$out_file")" "$half missing docker ($*): stdout"
+  t_match "docker not found: install Docker or set AXON_DOCKER" \
+    "$(tr -d '\r' < "$err_file")" "$half missing docker ($*): stderr"
+}
+
 find_7z_prefers_override() {
   t_sandbox
   TWIN_AXON_7Z=/some/7z
@@ -553,4 +588,5 @@ t_case docker_exec_preserves_paths docker_exec_preserves_paths
 t_case docker_exec_passes_stdout_through docker_exec_passes_stdout_through
 t_case confirm_matches_exact_text confirm_matches_exact_text
 t_case check_postgres_env_guards check_postgres_env_guards
+t_case missing_docker_requests missing_docker_requests
 t_done
