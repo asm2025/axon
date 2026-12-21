@@ -12,6 +12,8 @@ case "$op" in
   cwd-sha256) ( cd "${1-}" && axon_sha256 "${2-}" ); exit $? ;;
   find-7z) axon_find_7z; exit $? ;;
   find-docker) axon_docker; exit $? ;;
+  cert-dir) axon_cert_dir; exit $? ;;
+  find-openssl) axon_find_openssl; exit $? ;;
   compose-files) axon_compose_files "${1-}"; exit $? ;;
   compose) axon_compose ${@+"$@"}; exit $? ;;
   compose-restore)

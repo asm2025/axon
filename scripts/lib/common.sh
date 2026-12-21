@@ -139,6 +139,36 @@ axon_find_7z() {
   return 1
 }
 
+axon_cert_dir() {
+  if [ -n "${AXON_CERT_DIR:-}" ]; then
+    printf '%s\n' "$AXON_CERT_DIR"
+    return 0
+  fi
+  printf '%s\n' "$AXON_DOCKER_DIR/shared/nginx/certs"
+}
+
+axon_find_openssl() {
+  if [ -n "${AXON_OPENSSL:-}" ]; then
+    printf '%s\n' "$AXON_OPENSSL"
+    return 0
+  fi
+  local found candidate
+  if found=$(command -v openssl 2>/dev/null) && [ -n "$found" ]; then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  if [ -n "${PROGRAMFILES:-}" ] && command -v cygpath >/dev/null 2>&1; then
+    for candidate in "$PROGRAMFILES/Git/usr/bin/openssl.exe" "$PROGRAMFILES/Git/mingw64/bin/openssl.exe"; do
+      if [ -f "$candidate" ]; then
+        cygpath -u "$candidate"
+        return 0
+      fi
+    done
+  fi
+  axon_err "openssl not found: install OpenSSL (or Git for Windows) or set AXON_OPENSSL"
+  return 1
+}
+
 axon_read_password() {
   local prompt=$1
   local password=""

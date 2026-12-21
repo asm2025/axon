@@ -71,6 +71,17 @@ switch ($op) {
         Write-Output $result
         exit 0
     }
+    'cert-dir' {
+        $result = Get-AxonCertDir
+        Write-Output $result
+        exit 0
+    }
+    'find-openssl' {
+        $result = Find-AxonOpenSsl
+        if ($null -eq $result) { exit 1 }
+        Write-Output $result
+        exit 0
+    }
     'compose-files' {
         $result = Get-AxonComposeFiles -Environment ([string]$rest[0])
         if ($null -eq $result) { exit 1 }

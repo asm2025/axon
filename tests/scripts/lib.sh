@@ -10,8 +10,11 @@ T_RAN=0
 T_PS_RAN=0
 mkdir -p "$T_TMP/cwd"
 
+TWIN_BASH_BIN=$BASH
+TWIN_PWSH_BIN=""
 if command -v pwsh >/dev/null 2>&1; then
   HAVE_PWSH=1
+  TWIN_PWSH_BIN=$(command -v pwsh)
 else
   HAVE_PWSH=0
 fi
@@ -24,7 +27,7 @@ fi
 export AXON_TEST_BASH
 
 if command -v timeout >/dev/null 2>&1; then
-  TIMEOUT_BIN=timeout
+  TIMEOUT_BIN=$(command -v timeout)
 else
   TIMEOUT_BIN=""
 fi
@@ -215,23 +218,93 @@ canon_path() {
   fi
 }
 
+twin_replace_spellings() {
+  local text=$1
+  local target=$2
+  local repl=$3
+  local w m b
+  text=$(twin_replace_all "$text" "$target" "$repl")
+  if command -v cygpath >/dev/null 2>&1; then
+    w=$(cygpath -w "$target" 2>/dev/null || true)
+    m=$(cygpath -m "$target" 2>/dev/null || true)
+    if [ -n "$w" ]; then
+      text=$(twin_replace_all "$text" "$w" "$repl")
+    fi
+    if [ -n "$m" ]; then
+      text=$(twin_replace_all "$text" "$m" "$repl")
+    fi
+  fi
+  b=$(printf '%s' "$target" | tr '/' '\\')
+  if [ "$b" != "$target" ]; then
+    text=$(twin_replace_all "$text" "$b" "$repl")
+  fi
+  printf '%s' "$text"
+}
+
 twin_norm_log() {
   local log=$1
   local root=$2
-  local text w m
+  local text
   text=$(cat "$log")
-  text=$(twin_replace_all "$text" "$root" '<root>')
-  if command -v cygpath >/dev/null 2>&1; then
-    w=$(cygpath -w "$root" 2>/dev/null || true)
-    m=$(cygpath -m "$root" 2>/dev/null || true)
-    if [ -n "$w" ]; then
-      text=$(twin_replace_all "$text" "$w" '<root>')
-    fi
-    if [ -n "$m" ]; then
-      text=$(twin_replace_all "$text" "$m" '<root>')
-    fi
-  fi
+  text=$(twin_replace_spellings "$text" "$root" '<root>')
+  text=$(twin_replace_spellings "$text" "$T_TMP/home-sh" '<HOME>')
+  text=$(twin_replace_spellings "$text" "$T_TMP/home-ps" '<HOME>')
   printf '%s' "$text"
+}
+
+twin_shell_quote() {
+  local s=$1
+  local out="'"
+  while :; do
+    case "$s" in
+      *\'*)
+        out="$out${s%%\'*}'\\''"
+        s=${s#*\'}
+        ;;
+      *)
+        out="$out$s'"
+        break
+        ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+twin_fake() {
+  local dir=$1
+  local name=$2
+  local bash_q core_q name_q
+  mkdir -p "$dir"
+  bash_q=$(twin_shell_quote "$TWIN_BASH_BIN")
+  core_q=$(twin_shell_quote "$REPO/tests/scripts/fakes/_core.sh")
+  name_q=$(twin_shell_quote "$name")
+  {
+    printf '#!%s\n' "$TWIN_BASH_BIN"
+    printf 'exec %s %s %s "$@"\n' "$bash_q" "$core_q" "$name_q"
+  } > "$dir/$name"
+  chmod +x "$dir/$name"
+  {
+    printf '%s\n' "\$env:MSYS_NO_PATHCONV = '1'"
+    printf '%s\n' "\$input | & \$env:AXON_TEST_BASH (Join-Path \$PSScriptRoot '$name') @args"
+    printf '%s\n' 'exit $LASTEXITCODE'
+  } > "$dir/$name.ps1"
+}
+
+twin_sysbin() {
+  local dir=$1
+  shift
+  local tool found q
+  mkdir -p "$dir"
+  for tool in "$@"; do
+    found=$(command -v "$tool" 2>/dev/null) || continue
+    [ -n "$found" ] || continue
+    q=$(twin_shell_quote "$found")
+    {
+      printf '#!%s\n' "$TWIN_BASH_BIN"
+      printf 'exec %s "$@"\n' "$q"
+    } > "$dir/$tool"
+    chmod +x "$dir/$tool"
+  done
 }
 
 twin_run() {
@@ -251,7 +324,7 @@ twin_run() {
   : > "$PS_ERR"
   : > "$PS_LOG"
 
-  mkdir -p "$T_TMP/cwd"
+  mkdir -p "$T_TMP/cwd" "$T_TMP/home-sh" "$T_TMP/home-ps"
   if [ -n "${TWIN_STDIN-}" ]; then
     printf '%s' "$TWIN_STDIN" > "$T_TMP/twin-stdin"
     stdin_src="$T_TMP/twin-stdin"
@@ -276,13 +349,42 @@ twin_run() {
       AXON_ENV=$TWIN_AXON_ENV
       export AXON_ENV
     fi
+    unset AXON_OPENSSL
+    if [ "${TWIN_AXON_OPENSSL+x}" = x ]; then
+      AXON_OPENSSL=$TWIN_AXON_OPENSSL
+      export AXON_OPENSSL
+    fi
+    unset AXON_CERT_DIR
+    if [ "${TWIN_AXON_CERT_DIR+x}" = x ]; then
+      AXON_CERT_DIR=$TWIN_AXON_CERT_DIR
+      export AXON_CERT_DIR
+    fi
+    if [ -n "${TWIN_CERT_DIR_REL-}" ]; then
+      AXON_CERT_DIR="$SB_SH/$TWIN_CERT_DIR_REL"
+      export AXON_CERT_DIR
+    fi
+    unset AXON_OS
+    if [ "${TWIN_AXON_OS+x}" = x ]; then
+      AXON_OS=$TWIN_AXON_OS
+      export AXON_OS
+    fi
+    unset AXON_SUDO
+    if [ "${TWIN_AXON_SUDO+x}" = x ]; then
+      AXON_SUDO=$TWIN_AXON_SUDO
+      export AXON_SUDO
+    fi
     unset MSYS_NO_PATHCONV
-    export PATH="$REPO/tests/scripts/fakes:$PATH"
+    export HOME="$T_TMP/home-sh"
+    if [ "${TWIN_PATH+x}" = x ]; then
+      export PATH="$TWIN_PATH"
+    else
+      export PATH="$REPO/tests/scripts/fakes:$PATH"
+    fi
     export AXON_FAKE_LOG="$SH_LOG"
     if [ -n "$TIMEOUT_BIN" ]; then
-      "$TIMEOUT_BIN" 120 bash "$SB_SH/$script.sh" ${sh_args[@]+"${sh_args[@]}"}
+      "$TIMEOUT_BIN" 120 "$TWIN_BASH_BIN" "$SB_SH/$script.sh" ${sh_args[@]+"${sh_args[@]}"}
     else
-      bash "$SB_SH/$script.sh" ${sh_args[@]+"${sh_args[@]}"}
+      "$TWIN_BASH_BIN" "$SB_SH/$script.sh" ${sh_args[@]+"${sh_args[@]}"}
     fi
   ) < "$stdin_src" > "$SH_OUT" 2> "$SH_ERR"
   SH_RC=$?
@@ -313,15 +415,44 @@ twin_run() {
         AXON_ENV=$TWIN_AXON_ENV
         export AXON_ENV
       fi
+      unset AXON_OPENSSL
+      if [ "${TWIN_AXON_OPENSSL+x}" = x ]; then
+        AXON_OPENSSL=$TWIN_AXON_OPENSSL
+        export AXON_OPENSSL
+      fi
+      unset AXON_CERT_DIR
+      if [ "${TWIN_AXON_CERT_DIR+x}" = x ]; then
+        AXON_CERT_DIR=$TWIN_AXON_CERT_DIR
+        export AXON_CERT_DIR
+      fi
+      if [ -n "${TWIN_CERT_DIR_REL-}" ]; then
+        AXON_CERT_DIR="$(twin_native_path "$SB_PS/$TWIN_CERT_DIR_REL")"
+        export AXON_CERT_DIR
+      fi
+      unset AXON_OS
+      if [ "${TWIN_AXON_OS+x}" = x ]; then
+        AXON_OS=$TWIN_AXON_OS
+        export AXON_OS
+      fi
+      unset AXON_SUDO
+      if [ "${TWIN_AXON_SUDO+x}" = x ]; then
+        AXON_SUDO=$TWIN_AXON_SUDO
+        export AXON_SUDO
+      fi
       unset MSYS_NO_PATHCONV
-      export PATH="$REPO/tests/scripts/fakes:$PATH"
+      export HOME="$(twin_native_path "$T_TMP/home-ps")"
+      if [ "${TWIN_PATH+x}" = x ]; then
+        export PATH="$TWIN_PATH"
+      else
+        export PATH="$REPO/tests/scripts/fakes:$PATH"
+      fi
       export AXON_FAKE_LOG="$PS_LOG"
       if [ -n "$TIMEOUT_BIN" ]; then
         MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*' \
-          "$TIMEOUT_BIN" 120 pwsh -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
+          "$TIMEOUT_BIN" 120 "$TWIN_PWSH_BIN" -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
       else
         MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*' \
-          pwsh -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
+          "$TWIN_PWSH_BIN" -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}
       fi
     ) < "$stdin_src" > "$PS_OUT" 2> "$PS_ERR"
     PS_RC=$?

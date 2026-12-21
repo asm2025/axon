@@ -21,7 +21,9 @@ fi
 sub=""
 if [ -n "${AXON_FAKE_DIR-}" ] && [ $# -ge 1 ]; then
   case "$1" in
-    -*) ;;
+    -*)
+      sub=$(printf '%s' "$1" | sed 's/^-*//; s/[^A-Za-z0-9_-]//g' | tr '[:upper:]' '[:lower:]')
+      ;;
     */*) ;;
     *\\*) ;;
     *)

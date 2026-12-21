@@ -4,7 +4,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 fakes_exist() {
-  for n in docker sqlx cargo psql pnpm 7z curl; do
+  for n in docker sqlx cargo psql pnpm 7z curl openssl; do
     t_file "$REPO/tests/scripts/fakes/$n"
     t_file "$REPO/tests/scripts/fakes/$n.ps1"
   done
@@ -127,6 +127,178 @@ t_case_catches_nonzero_exit() {
   t_match '^FAILED=1$' "$out" "t_case increments T_FAILED"
 }
 
+half_log() {
+  if [ "$HALF" = sh ]; then
+    printf '%s' "$SH_LOG"
+  else
+    printf '%s' "$PS_LOG"
+  fi
+}
+
+openssl_fake_logs_and_obeys_responses() {
+  local d log rc out
+  d="$T_TMP/openssl-fake-dir"
+  mkdir -p "$d"
+  log="$T_TMP/openssl-fake.log"
+  : > "$log"
+  printf 'fake-cert\n' > "$d/openssl.x509.stdout"
+  printf '3' > "$d/openssl.x509.exit"
+  rc=0
+  out=$(AXON_FAKE_REAL_OPENSSL= AXON_FAKE_LOG="$log" AXON_FAKE_DIR="$d" \
+    bash "$REPO/tests/scripts/fakes/openssl" x509 -noout 2>/dev/null) || rc=$?
+  t_eq 3 "$rc" "openssl fake exit from openssl.x509.exit"
+  t_eq fake-cert "$out" "openssl fake stdout from openssl.x509.stdout"
+  t_eq "$(printf 'openssl\tx509\t-noout')" "$(cat "$log")" "openssl fake logs its arguments"
+  printf 'generic\n' > "$d/openssl.stdout"
+  rm -f "$d/openssl.x509.exit"
+  rc=0
+  out=$(AXON_FAKE_REAL_OPENSSL= AXON_FAKE_LOG="$log" AXON_FAKE_DIR="$d" \
+    bash "$REPO/tests/scripts/fakes/openssl" version 2>/dev/null) || rc=$?
+  t_eq 0 "$rc" "openssl fake default exit"
+  t_eq generic "$out" "openssl fake falls back to openssl.stdout"
+}
+
+flag_first_fake_responses() {
+  local bin d log rc out
+  bin="$T_TMP/flag-fake-bin"
+  d="$T_TMP/flag-fake-dir"
+  log="$T_TMP/flag-fake.log"
+  mkdir -p "$d"
+  : > "$log"
+  twin_fake "$bin" certutil
+  t_file "$bin/certutil"
+  t_file "$bin/certutil.ps1"
+  printf '7' > "$d/certutil.addstore.exit"
+  printf 'added\n' > "$d/certutil.addstore.stdout"
+  rc=0
+  out=$(AXON_FAKE_LOG="$log" AXON_FAKE_DIR="$d" "$bin/certutil" -addstore Root x 2>/dev/null) || rc=$?
+  t_eq 7 "$rc" "flag-first fake exit from certutil.addstore.exit"
+  t_eq added "$out" "flag-first fake stdout from certutil.addstore.stdout"
+  printf '4' > "$d/certutil.exit"
+  rc=0
+  out=$(AXON_FAKE_LOG="$log" AXON_FAKE_DIR="$d" "$bin/certutil" -delstore Root "Axon Development CA" 2>/dev/null) || rc=$?
+  t_eq 4 "$rc" "flag without per-flag files falls back to certutil.exit"
+  t_eq "" "$out" "flag without per-flag stdout prints nothing"
+  t_eq "$(printf 'certutil\t-addstore\tRoot\tx\ncertutil\t-delstore\tRoot\tAxon Development CA')" \
+       "$(cat "$log")" "flag-first fake logs both calls"
+}
+
+twin_isolates_cert_env() {
+  local empty
+  empty="$T_TMP/empty-cert-path"
+  mkdir -p "$empty"
+  t_sandbox
+  TWIN_PATH="$empty" AXON_OPENSSL=/ambient/openssl AXON_CERT_DIR=/ambient/certs \
+    AXON_OS=windows AXON_SUDO=/ambient/sudo \
+    twin tests/scripts/fixtures/probe-env
+  each_half check_cert_env_cleared
+  TWIN_PATH="$empty" TWIN_AXON_OPENSSL=/twin/openssl TWIN_AXON_CERT_DIR=/twin/certs \
+    TWIN_AXON_OS=linux TWIN_AXON_SUDO=sudo \
+    twin_continue tests/scripts/fixtures/probe-env
+  each_half check_cert_env_twin
+  TWIN_PATH="$empty" TWIN_AXON_SUDO= twin_continue tests/scripts/fixtures/probe-env
+  each_half check_cert_env_sudo_empty
+  TWIN_PATH="$empty" TWIN_CERT_DIR_REL=custom-certs twin_continue tests/scripts/fixtures/probe-env
+  each_half check_cert_dir_rel
+}
+
+check_cert_env_cleared() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_match '^AXON_OPENSSL=$' "$out" "$HALF ambient AXON_OPENSSL is cleared"
+  t_match '^AXON_CERT_DIR=$' "$out" "$HALF ambient AXON_CERT_DIR is cleared"
+  t_match '^AXON_OS=$' "$out" "$HALF ambient AXON_OS is cleared"
+  t_match '^AXON_SUDO=$' "$out" "$HALF ambient AXON_SUDO is cleared"
+  t_match '^AXON_SUDO_SET=no$' "$out" "$HALF ambient AXON_SUDO is unset"
+}
+
+check_cert_env_twin() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_match '^AXON_OPENSSL=/twin/openssl$' "$out" "$HALF TWIN_AXON_OPENSSL is exported"
+  t_match '^AXON_CERT_DIR=/twin/certs$' "$out" "$HALF TWIN_AXON_CERT_DIR is exported"
+  t_match '^AXON_OS=linux$' "$out" "$HALF TWIN_AXON_OS is exported"
+  t_match '^AXON_SUDO=sudo$' "$out" "$HALF TWIN_AXON_SUDO is exported"
+  t_match '^AXON_SUDO_SET=yes$' "$out" "$HALF TWIN_AXON_SUDO is set"
+}
+
+check_cert_env_sudo_empty() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_match '^AXON_SUDO=$' "$out" "$HALF empty TWIN_AXON_SUDO is exported empty"
+  t_match '^AXON_SUDO_SET=yes$' "$out" "$HALF empty TWIN_AXON_SUDO is set"
+}
+
+check_cert_dir_rel() {
+  local out v
+  out=$(tr -d '\r' < "$OUT")
+  v=$(printf '%s\n' "$out" | sed -n 's/^AXON_CERT_DIR=//p' | head -1)
+  mkdir -p "$SB/custom-certs"
+  t_eq "$(canon_path "$SB/custom-certs")" "$(canon_path "$v")" "$HALF TWIN_CERT_DIR_REL sets AXON_CERT_DIR under its sandbox"
+}
+
+twin_gives_each_half_a_sandbox_home() {
+  local empty
+  empty="$T_TMP/empty-home-path"
+  mkdir -p "$empty"
+  t_sandbox
+  TWIN_PATH="$empty" twin tests/scripts/fixtures/probe-env
+  each_half check_sandbox_home
+}
+
+check_sandbox_home() {
+  local out h expected
+  out=$(tr -d '\r' < "$OUT")
+  h=$(printf '%s\n' "$out" | sed -n 's/^HOME=//p' | head -1)
+  expected="$T_TMP/home-$HALF"
+  t_true "$HALF sandbox home exists" test -d "$expected"
+  t_eq "$(canon_path "$expected")" "$(canon_path "$h")" "$HALF HOME is its sandbox home"
+  t_true "$HALF HOME is not the ambient HOME" test "$(canon_path "$h")" != "$(canon_path "$HOME")"
+}
+
+twin_norm_log_normalizes_both_homes() {
+  local log got
+  mkdir -p "$T_TMP/home-sh" "$T_TMP/home-ps"
+  log="$T_TMP/norm-homes.log"
+  printf 'sql:%s/.pki/nssdb\n' "$T_TMP/home-sh" > "$log"
+  got=$(twin_norm_log "$log" "$T_TMP/cwd")
+  t_eq 'sql:<HOME>/.pki/nssdb' "$got" "sh home normalized"
+  printf 'sql:%s\\nssdb\n' "$(twin_native_path "$T_TMP/home-ps")" > "$log"
+  got=$(twin_norm_log "$log" "$T_TMP/cwd")
+  t_eq 'sql:<HOME>\nssdb' "$got" "ps home normalized"
+  printf 'sql:%s/sub\n' "$(twin_native_path "$T_TMP/home-sh" | tr '\\' '/')" > "$log"
+  got=$(twin_norm_log "$log" "$T_TMP/cwd")
+  t_eq 'sql:<HOME>/sub' "$got" "forward-slash home normalized"
+}
+
+twin_path_controls_visible_tools() {
+  local sysbin fakebin
+  t_sandbox
+  sysbin="$T_TMP/sysbin-core"
+  twin_sysbin "$sysbin" dirname tr sed cat
+  t_file "$sysbin/dirname"
+  TWIN_PATH="$sysbin" twin tests/scripts/fixtures/probe-env
+  each_half check_certutil_absent
+  fakebin="$T_TMP/trust-bin"
+  twin_fake "$fakebin" certutil
+  TWIN_PATH="$fakebin:$sysbin" twin_continue tests/scripts/fixtures/probe-env
+  each_half check_certutil_found
+}
+
+check_certutil_absent() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_match '^CERTUTIL_FOUND=no$' "$out" "$HALF certutil absent on a restricted PATH"
+  t_eq "" "$(cat "$(half_log)")" "$HALF no tool calls when certutil is absent"
+}
+
+check_certutil_found() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_match '^CERTUTIL_FOUND=yes$' "$out" "$HALF certutil found on a restricted PATH"
+  t_eq "$(printf 'certutil\t-probe')" "$(cat "$(half_log)")" "$HALF fake certutil found and logged"
+}
+
 t_case fakes_exist fakes_exist
 t_case fakes_log_alike_from_both_halves fakes_log_alike_from_both_halves
 t_case fake_exit_code_is_configurable fake_exit_code_is_configurable
@@ -135,4 +307,10 @@ t_case twin_runs_outside_the_repo twin_runs_outside_the_repo
 t_case fake_subcommand_responses fake_subcommand_responses
 t_case twin_isolates_docker_and_env twin_isolates_docker_and_env
 t_case t_case_catches_nonzero_exit t_case_catches_nonzero_exit
+t_case openssl_fake_logs_and_obeys_responses openssl_fake_logs_and_obeys_responses
+t_case flag_first_fake_responses flag_first_fake_responses
+t_case twin_isolates_cert_env twin_isolates_cert_env
+t_case twin_gives_each_half_a_sandbox_home twin_gives_each_half_a_sandbox_home
+t_case twin_norm_log_normalizes_both_homes twin_norm_log_normalizes_both_homes
+t_case twin_path_controls_visible_tools twin_path_controls_visible_tools
 t_done

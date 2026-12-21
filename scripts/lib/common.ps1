@@ -132,6 +132,44 @@ function Find-Axon7Zip {
     return $null
 }
 
+function Get-AxonCertDir {
+    if (-not [string]::IsNullOrEmpty($env:AXON_CERT_DIR)) {
+        return $env:AXON_CERT_DIR
+    }
+    return (Join-Path $AxonDockerDir 'shared/nginx/certs')
+}
+
+function Find-AxonOpenSsl {
+    if (-not [string]::IsNullOrEmpty($env:AXON_OPENSSL)) {
+        return $env:AXON_OPENSSL
+    }
+    $command = Get-Command -Name 'openssl' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    if ($null -ne $command) {
+        return $command.Source
+    }
+    $roots = @()
+    if (-not [string]::IsNullOrEmpty($env:ProgramFiles)) {
+        $roots += $env:ProgramFiles
+    }
+    if (-not [string]::IsNullOrEmpty($env:ProgramW6432)) {
+        if ($roots -notcontains $env:ProgramW6432) {
+            $roots += $env:ProgramW6432
+        }
+    }
+    foreach ($root in $roots) {
+        foreach ($rel in @('Git/usr/bin/openssl.exe', 'Git/mingw64/bin/openssl.exe')) {
+            $candidate = Join-Path $root $rel
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                return $candidate
+            }
+        }
+    }
+    Write-AxonError -Message 'openssl not found: install OpenSSL (or Git for Windows) or set AXON_OPENSSL'
+    return $null
+}
+
 function Read-AxonPassword {
     param([Parameter(Mandatory)][string]$Prompt)
     $line = $null

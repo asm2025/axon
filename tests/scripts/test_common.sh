@@ -566,6 +566,72 @@ check_password_prompt() {
   t_eq "Password: " "$(cat "$ERR")" "$HALF password prompt format"
 }
 
+cert_dir_default_and_override() {
+  t_sandbox
+  twin tests/scripts/fixtures/call-common cert-dir
+  each_half check_cert_dir_default
+  TWIN_CERT_DIR_REL=alt/certs twin_continue tests/scripts/fixtures/call-common cert-dir
+  each_half check_cert_dir_override
+}
+
+check_cert_dir_default() {
+  local v
+  v=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF cert-dir default exit"
+  mkdir -p "$SB/docker/shared/nginx/certs"
+  t_eq "$(canon_path "$SB/docker/shared/nginx/certs")" "$(canon_path "$v")" "$HALF cert-dir default"
+}
+
+check_cert_dir_override() {
+  local v
+  v=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF cert-dir override exit"
+  mkdir -p "$SB/alt/certs"
+  t_eq "$(canon_path "$SB/alt/certs")" "$(canon_path "$v")" "$HALF cert-dir override"
+}
+
+find_openssl_prefers_override() {
+  t_sandbox
+  TWIN_AXON_OPENSSL=/some/openssl
+  twin tests/scripts/fixtures/call-common find-openssl
+  unset TWIN_AXON_OPENSSL
+  expected_rc=0; expected_out="/some/openssl"; label="find-openssl override"
+  each_half assert_rc_out
+
+  export AXON_OPENSSL=/some/openssl
+  twin_continue tests/scripts/fixtures/call-common find-openssl
+  unset AXON_OPENSSL
+  each_half check_fake_openssl_path
+}
+
+check_fake_openssl_path() {
+  local v
+  v=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF find-openssl exit"
+  case "$v" in
+    */fakes/openssl|*/fakes/openssl.ps1|*\\fakes\\openssl|*\\fakes\\openssl.ps1) ;;
+    *) t_fail "$HALF find-openssl: expected a path under fakes/ ending in openssl or openssl.ps1, actual '$v'" ;;
+  esac
+}
+
+find_openssl_missing_errors() {
+  local sysbin empty
+  t_sandbox
+  sysbin="$T_TMP/openssl-missing-bin"
+  twin_sysbin "$sysbin" dirname cygpath
+  empty="$T_TMP/empty-programs"
+  mkdir -p "$empty"
+  TWIN_PATH="$sysbin" PROGRAMFILES="$empty" ProgramFiles="$empty" ProgramW6432="$empty" \
+    twin tests/scripts/fixtures/call-common find-openssl
+  each_half check_openssl_missing
+}
+
+check_openssl_missing() {
+  t_eq 1 "$RC" "$HALF find-openssl missing exit"
+  t_eq "" "$(cat "$OUT")" "$HALF find-openssl missing stdout"
+  t_match "openssl not found" "$(cat "$ERR")" "$HALF find-openssl missing error"
+}
+
 t_case env_accepts_the_three env_accepts_the_three
 t_case env_rejects_others env_rejects_others
 t_case vault_get_reads_data vault_get_reads_data
@@ -589,4 +655,7 @@ t_case docker_exec_passes_stdout_through docker_exec_passes_stdout_through
 t_case confirm_matches_exact_text confirm_matches_exact_text
 t_case check_postgres_env_guards check_postgres_env_guards
 t_case missing_docker_requests missing_docker_requests
+t_case cert_dir_default_and_override cert_dir_default_and_override
+t_case find_openssl_prefers_override find_openssl_prefers_override
+t_case find_openssl_missing_errors find_openssl_missing_errors
 t_done
