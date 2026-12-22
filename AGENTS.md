@@ -25,7 +25,7 @@ All commands run in `backend/`:
 cargo fmt --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 # Needs DATABASE_URL pointing at a Postgres server where the user may create databases, for #[sqlx::test]; never print it.
-cargo test --workspace
+cargo test --workspace --exclude axon-server
 # Run in its own invocation: a combined run unifies axon-api's testkit feature (docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md).
 cargo test -p axon-server
 cargo deny check

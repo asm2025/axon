@@ -28,24 +28,26 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
 - `sqlx-cli` (matching the workspace's `sqlx` version)
 - 7-Zip (`7z` or `7zz`)
 - OpenSSL (Git for Windows bundles one and `cert` finds it automatically)
-- Node.js (LTS) and pnpm — only for the React web client (`web/`, arriving with contract 04) and TypeScript OpenAPI generation (`doctor` reports a `WARN` if absent)
-- Flutter and platform toolchains (e.g., Android SDK) — only for the desktop and mobile client (`app/`, arriving with contract 04; `doctor` reports a `WARN` if absent)
+- Node.js (LTS) and pnpm — only for the React web client (`web/`) and TypeScript OpenAPI generation (`doctor` reports a `WARN` if absent)
+- Flutter and platform toolchains (e.g., Android SDK) — only for the desktop and mobile client (`app/`; `doctor` reports a `WARN` if absent)
 
 ### First-run sequence
 
-1. **Unpack the secrets vault** (extracts `!ref/vault.7z` into git-ignored `!ref/vault/<env>/`):
+1. **Set up the development secrets** in the git-ignored `!ref/vault/development/`, in one of two ways.
 
-   ```bash
-   ./vault.sh unpack
-   ```
-
-   If you do not have the vault password, generate new development secrets instead. `--force` is needed because the repository already contains an archive:
+   New contributors, without the vault password, generate their own. `--force` is needed because the repository already contains an archive:
 
    ```bash
    ./vault.sh init development --force
    ```
 
-   `./vault.sh pack` still asks for the existing archive's password. To keep your own secrets in an archive, move the committed `!ref/vault.7z` away first, then pack.
+   Maintainers, with the vault password, extract the committed `!ref/vault.7z`:
+
+   ```bash
+   ./vault.sh unpack
+   ```
+
+   `./vault.sh pack` asks for the existing archive's password. To keep your own secrets in an archive, move the committed `!ref/vault.7z` away first, then pack.
 
 2. **Generate and trust the development TLS certificate** (run PowerShell elevated on Windows for the OS root store step):
 
@@ -94,6 +96,8 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
    cargo serve
    ```
 
+   To confirm that it works, open `https://axon.local:44410/ready`, then browse the API at `https://axon.local:44410/docs`.
+
 ### Development endpoints
 
 | Service    | Address                    | Notes                                                                    |
@@ -126,8 +130,6 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 | Web client       | React, TypeScript (strict), Vite, Tailwind CSS, shadcn/ui, React Router, TanStack Query, `openapi-fetch`, `oidc-client-ts`, i18next, pnpm     |
 | Desktop & mobile | Flutter (Windows, macOS, Linux, Android, iOS), `flutter_rust_bridge` over `axon-client`, Riverpod, GoRouter, `gen_l10n`                       |
 | Infrastructure   | Docker Compose (explicit `-f` overlays), nginx TLS front doors and Zitadel v4 + Login V2 (dev), 7-Zip secrets vault, Bash + PowerShell twins  |
-
-The React web client (`web/`) and the Flutter desktop/mobile client (`app/`) arrive with [contract 04](docs/contracts/04.%20Client%20shells.md).
 
 ### Repository layout
 
@@ -176,8 +178,11 @@ cargo check -p axon --no-default-features --features cli
 cargo deny check
 cargo xtask openapi --check
 
-# Database-backed tests and SQLx offline cache (from repo root, with Postgres running)
-./db.sh test --workspace
+# SQLx offline cache check (in backend/, with DATABASE_URL set to a running Postgres)
+cargo sqlx prepare --workspace --check
+
+# Database-backed tests, and regenerating the SQLx offline cache (from repo root, with Postgres running)
+./db.sh test --workspace --exclude axon-server
 ./db.sh test -p axon-server
 ./db.sh prepare
 
@@ -185,7 +190,7 @@ cargo xtask openapi --check
 bash tests/scripts/run.sh
 ```
 
-`cargo test -p axon-server` runs in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it.
+`axon-server` is tested in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it.
 
 ## Documentation
 
