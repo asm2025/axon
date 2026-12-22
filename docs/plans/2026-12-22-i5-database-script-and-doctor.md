@@ -10,7 +10,7 @@
 
 **Spec:** [Contract 03 I5](../contracts/03.%20Infrastructure%20and%20tooling.md#i5-database-script-and-doctor), especially [operator scripts](../contracts/03.%20Infrastructure%20and%20tooling.md#operator-scripts), [vault layout](../contracts/03.%20Infrastructure%20and%20tooling.md#layout), [Docker](../contracts/03.%20Infrastructure%20and%20tooling.md#docker) and [phase risks](../contracts/03.%20Infrastructure%20and%20tooling.md#risks-and-checks-at-phase-start). Read [01 ownership](../contracts/01.%20Vision%20and%20architecture.md#dry-and-ownership) and [02 Foundation](../contracts/02.%20Foundation.md) on configuration, migrations and offline builds.
 
-I4 recorded its exit at `fbc6d20`. F4 supplies `backend/crates/data/migrations/0001_InitialSchema.sql`. The [I3 proxy follow-up](2026-12-21-i3-compose-and-postgres-deferred.md) falls due in Task 4. Postgres still publishes only IPv4 in `docker/docker-compose.development.yml`. The dual loopback binding is for nginx. I4's human trust and sign-in checks remain separate. I6 owns deployment overlays, I7 CI, I8 operator docs and `js`, and 04 the clients. No migration edits, `db migrate`, new images or client scaffolding here.
+I4 recorded its exit at `fbc6d20`. F4 supplies `backend/crates/data/migrations/0001_InitialSchema.sql`. The [I3 proxy follow-up](2026-12-21-i3-compose-and-postgres-deferred-done.md) falls due in Task 4. Postgres still publishes only IPv4 in `docker/docker-compose.development.yml`. The dual loopback binding is for nginx. I4's human trust and sign-in checks remain separate. I6 owns deployment overlays, I7 CI, I8 operator docs and `js`, and 04 the clients. No migration edits, `db migrate`, new images or client scaffolding here.
 
 ## Global Constraints
 
@@ -243,10 +243,31 @@ Expect 0, the same axon OID, exactly one non-system schema named `public`, no us
 - `tests/scripts/test_doctor_cli.sh` both halves: passed all 3 cases.
 - `tests/scripts/test_doctor_vault.sh` both halves: passed both matrices (every vault key blank/omitted, copied pairs, schema-looking values, deployment variables and precedence).
 - `tests/scripts/test_doctor_stack.sh` both halves: passed all 7 cases.
-- Complete `bash tests/scripts/run.sh` harness with both halves and all existing suites: not completed in this session; the targeted suites above cover the touched areas and the new scripts, and this remains a verification gap.
+- The first session did not complete the full `bash tests/scripts/run.sh` harness. The follow-up review below did.
 
-### Live gate and deferred checks
+### Follow-up review and live gate (2026-12-22)
 
-- The disposable Postgres 18 stack checks (Task 4 step 7 and Task 7 steps 3–5) were not run: this host has existing `axon-development-pgdata` and `axon-development-zitadel-login` volumes on the only Docker engine, no isolated Docker context, and Docker Desktop WSL integration is off. They are recorded with a trigger in `docs/plans/2026-12-22-i5-database-script-and-doctor-verification-deferred.md`.
-- `docs/plans/2026-12-21-i3-compose-and-postgres-deferred.md` stays open until that live stack verification can run (`user_changes.rs` is fixed and compiled, and the listener unit test passes).
-- I5 is not marked complete as a phase exit because the empty-`public`/untouched-Zitadel live reset and forced-production live behavior were not exercised; the forced-production refusal is covered by the fake suite.
+Reviewed at `18db150`; the fixes below are on top of it. Tools: Docker 29, PostgreSQL 18, `sqlx-cli` 0.9.1 (installed in a scratch folder), Rust 1.100.1, PowerShell 7, Git Bash on Windows 11.
+
+**Isolation.** The live checks ran in a throwaway `docker:dind` engine with its own volumes, against a scratch clone with a fresh `vault init` and `cert gen`. The host engine's `axon-development-*` volumes were never used, and the engine was removed afterwards.
+
+**Found and fixed:**
+
+- `db test` failed on Windows: the URL said `localhost`, Postgres is published on IPv4 loopback only, and each connection first lost about two seconds on `::1`. Seven `axon-api` tests failed. `db test` and `db prepare` now write `localhost` as `127.0.0.1`.
+- `db.ps1 drop` exited 0 after a failed stop or a failed reset when compose wrote to standard output, because that output joined the function's return value.
+- `Invoke-AxonProcessStream` added a broken-pipe exception to the child's own error when a child failed without reading its input.
+- `doctor`'s `zitadel-bootstrap` row failed on the inline-table and quoted-key forms of `local.toml` that `cargo xtask zitadel-bootstrap` preserves. The Bash `identity` row also misread an issuer followed by a comment.
+- `doctor` help showed `[check] [env]` although `check` is required, and the PowerShell help showed Bash environment syntax.
+- The backup collision test covered only 18 seconds, so it failed on a loaded machine. It now covers three minutes.
+
+**Results:**
+
+- Harness: all 15 `test_*.sh` files passed with both halves and no skips, one process per file in parallel. `test_doctor_cli.sh` was rerun after its help comparison was adjusted. The new cases fail against the old code.
+- `./db.sh test --workspace --exclude axon-server`: 727 passed, 0 failed, including the five I3 tests. `./db.ps1 test -p axon-server`: 43 passed, 0 failed.
+- `prepare` in both halves: exit 0, no `backend/.sqlx/` difference, no `axon_prepare` left.
+- `doctor` in both halves: `SKIP` on an empty database, `PASS` after migrating, `FAIL` with the reset fix after a comment was added to the migration, `PASS` after reverting it. The offline rows match.
+- Reset: an exception at the end of the block rolled everything back. `drop development --force` exited 0 in both halves, kept the axon database OID and left only a `public` schema with a fresh database's owner and grants. Zitadel's OID, schemas and users were unchanged and it stayed healthy.
+- Dumps: the Bash dump restored through PowerShell and the PowerShell dump through Bash, with equal marker data. A truncated dump exited 1 and rolled back.
+- `drop production --force` was refused.
+
+The I5 exit gate is met. Certificate trust, the hosts entry and sign-in stay with the I4 human checks.
