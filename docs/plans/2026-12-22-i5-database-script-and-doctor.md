@@ -238,7 +238,7 @@ Expect 0, the same axon OID, exactly one non-system schema named `public`, no us
 - `tests/scripts/test_db_cli.sh` Bash-only run: passed all 9 cases; PowerShell half smoke-tested for help, local psql, stdin, and admin success.
 - `tests/scripts/test_compose.sh` Bash-only run: passed all 14 cases.
 - `tests/scripts/test_db_archive.sh` both halves: passed all 4 cases.
-- `tests/scripts/test_db_drop.sh` Bash half: passed all 3 cases; PowerShell flag spellings and dev drop smoke-tested. Full two-half run was not re-run after the flag fix before this record.
+- `tests/scripts/test_db_drop.sh` both halves: passed all 3 cases (guard matrix, one statement, recovery) after the PowerShell flag spelling fix.
 - `tests/scripts/test_db_sqlx.sh` both halves: passed all 5 cases.
 - `tests/scripts/test_doctor_cli.sh` both halves: passed all 3 cases.
 - `tests/scripts/test_doctor_vault.sh` both halves: passed both matrices (every vault key blank/omitted, copied pairs, schema-looking values, deployment variables and precedence).
