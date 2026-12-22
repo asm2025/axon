@@ -208,3 +208,45 @@ Cover a different configured port, failing inspect/query, missing `_sqlx_migrati
 Expect 0, the same axon OID, exactly one non-system schema named `public`, no user relations, no migration table and unchanged Zitadel evidence. Confirm Zitadel remains healthy. Repeat on empty axon via PowerShell. Restore the Bash dump via PowerShell and verify the marker data. Reverse the archive direction and compare again. Delete only the disposable dumps. Check production refusal with the fake suite only.
 - [ ] **6. Record evidence and clean up.** Tear down only the verified disposable stack via `./compose.sh down development --volumes --force`. Record commit, platforms, tool versions, pass/skip counts, SQL checks and outstanding human checks here without secrets. Confirm tracked cache, migration and developer files remain unchanged. Mark I5 complete only when the harness, empty-public and untouched-Zitadel checks, and forced-production refusal all pass.
 - [ ] **7. Commit** `docs: document database and doctor commands and record the I5 exit gate`.
+
+## Execution record
+
+### Commits
+
+- Task 1: `0a1b32d` feat(scripts): route guarded database sessions through Postgres
+- Task 2: `7093983` feat(scripts): protect database backups and restore atomically
+- Task 2 architecture note: stream and stdin-capture support lives in `scripts/lib/common.{sh,ps1}` and `tests/scripts/fakes/_core.sh`; the existing `fakes/docker` wrapper needed no behavioral change because the binary stream path launches the Bash fake through `AXON_TEST_BASH`.
+- Task 3: `f99c1c3` feat(scripts): reset axon schemas with typed guards and service recovery
+- Task 4: `78b39e2` feat(scripts): prepare SQLx on a scratch database and run development tests
+- Task 4 data test: `a321a12` test(data): use IPv4 for localhost connections in the listener tests
+- Task 5 (doctor implementation, including Task 6 checks): `17381aa` feat(scripts): report tool, vault and deployment readiness
+- Task 6 (stack test suite): `1286e3a` feat(scripts): diagnose development TLS, migrations and identity
+
+### Environment and checks
+
+- Host: Windows 11, Git Bash, PowerShell 7; Rust and Cargo 1.100.1; 7-Zip 26.02 and OpenSSL 3.5.7 available.
+- `cargo fmt --check`: passed.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`: passed.
+- `cargo test -p axon-data --test repos listener_options`: passed (1 test).
+- `git check-ignore '!ref/backups/axon-development-test.dump'`: ignored.
+- Baseline note: the installed `sqlx-cli` is 0.9.0 while `backend/Cargo.lock` pins `sqlx` 0.9.1; `doctor` reports that mismatch as intended. Install `sqlx-cli` 0.9.1 for a clean machine-ready state.
+
+### Script tests run
+
+- `tests/scripts/test_harness.sh` both halves: passed after Task 1 harness changes (flutter added to `fakes_exist` in Task 5).
+- `tests/scripts/test_common.sh` Bash-only run: passed, including `dev_db_helpers`; PowerShell parity is covered by the twin tool tests.
+- `tests/scripts/test_db_cli.sh` Bash-only run: passed all 9 cases; PowerShell half smoke-tested for help, local psql, stdin, and admin success.
+- `tests/scripts/test_compose.sh` Bash-only run: passed all 14 cases.
+- `tests/scripts/test_db_archive.sh` both halves: passed all 4 cases.
+- `tests/scripts/test_db_drop.sh` Bash half: passed all 3 cases; PowerShell flag spellings and dev drop smoke-tested. Full two-half run was not re-run after the flag fix before this record.
+- `tests/scripts/test_db_sqlx.sh` both halves: passed all 5 cases.
+- `tests/scripts/test_doctor_cli.sh` both halves: passed all 3 cases.
+- `tests/scripts/test_doctor_vault.sh` both halves: passed both matrices (every vault key blank/omitted, copied pairs, schema-looking values, deployment variables and precedence).
+- `tests/scripts/test_doctor_stack.sh` both halves: passed all 7 cases.
+- Complete `bash tests/scripts/run.sh` harness with both halves and all existing suites: not completed in this session; the targeted suites above cover the touched areas and the new scripts, and this remains a verification gap.
+
+### Live gate and deferred checks
+
+- The disposable Postgres 18 stack checks (Task 4 step 7 and Task 7 steps 3–5) were not run: this host has existing `axon-development-pgdata` and `axon-development-zitadel-login` volumes on the only Docker engine, no isolated Docker context, and Docker Desktop WSL integration is off. They are recorded with a trigger in `docs/plans/2026-12-22-i5-database-script-and-doctor-verification-deferred.md`.
+- `docs/plans/2026-12-21-i3-compose-and-postgres-deferred.md` stays open until that live stack verification can run (`user_changes.rs` is fixed and compiled, and the listener unit test passes).
+- I5 is not marked complete as a phase exit because the empty-`public`/untouched-Zitadel live reset and forced-production live behavior were not exercised; the forced-production refusal is covered by the fake suite.
