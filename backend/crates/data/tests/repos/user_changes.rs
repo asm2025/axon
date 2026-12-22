@@ -42,11 +42,21 @@ async fn terminate_listener(pool: &PgPool) {
     assert_eq!(terminated, [true]);
 }
 
+/// Maps only the host `localhost` to `127.0.0.1`; the compose overlay publishes
+/// Postgres on IPv4 loopback only, so `::1` would waste the short listener timeouts.
+fn listener_options(options: &PgConnectOptions) -> PgConnectOptions {
+    if options.get_host() == "localhost" {
+        options.clone().host("127.0.0.1")
+    } else {
+        options.clone()
+    }
+}
+
 /// A pool of its own for a listener, so that changing where it connects touches nothing else.
 async fn pool_for_the_listener(pool: &PgPool) -> PgPool {
     PgPoolOptions::new()
         .max_connections(2)
-        .connect_with((*pool.connect_options()).clone())
+        .connect_with(listener_options(&pool.connect_options()))
         .await
         .unwrap()
 }
@@ -179,12 +189,12 @@ async fn a_failed_reconnection_is_retried(pool: PgPool) {
     let listening = pool_for_the_listener(&pool).await;
     let mut changes = UserChanges::listen(&listening).await.unwrap();
 
-    listening.set_connect_options((*options).clone().database("axon_no_such_database"));
+    listening.set_connect_options(listener_options(&options).database("axon_no_such_database"));
     terminate_listener(&pool).await;
     let error = receive(&mut changes).await.unwrap_err();
     assert!(matches!(error, DataError::Query(_)), "{error:?}");
 
-    listening.set_connect_options((*options).clone());
+    listening.set_connect_options(listener_options(&options));
     assert_eq!(
         receive(&mut changes).await.unwrap(),
         UserChange::Reconnected
@@ -205,11 +215,11 @@ async fn an_abandoned_reconnection_is_still_reported(pool: PgPool) {
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = silent.local_addr().unwrap().port();
 
-    listening.set_connect_options((*options).clone().host("127.0.0.1").port(port));
+    listening.set_connect_options(listener_options(&options).host("127.0.0.1").port(port));
     terminate_listener(&pool).await;
     expect_nothing(&mut changes).await;
 
-    listening.set_connect_options((*options).clone());
+    listening.set_connect_options(listener_options(&options));
     assert_eq!(
         receive(&mut changes).await.unwrap(),
         UserChange::Reconnected
@@ -237,9 +247,7 @@ async fn failed_reconnections_back_off_even_when_abandoned(pool: PgPool) {
     let listening = pool_for_the_listener(&pool).await;
     let mut changes = UserChanges::listen(&listening).await.unwrap();
     listening.set_connect_options(
-        (*pool.connect_options())
-            .clone()
-            .database("axon_no_such_database"),
+        listener_options(&pool.connect_options()).database("axon_no_such_database"),
     );
     terminate_listener(&pool).await;
     receive(&mut changes).await.unwrap_err();
@@ -284,6 +292,7 @@ impl Proxy {
     async fn to(server: &PgConnectOptions) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let server = listener_options(server);
         let server = (server.get_host().to_owned(), server.get_port());
         let opened = Arc::new(AtomicUsize::new(0));
         let frozen = Arc::new(AtomicUsize::new(0));
@@ -603,7 +612,12 @@ async fn after(turns: u32) {
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_probe_abandoned_at_any_point_loses_nothing(pool: PgPool) {
-    let mut changes = UserChanges::listen(&pool)
+    let listening = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(listener_options(&pool.connect_options()))
+        .await
+        .unwrap();
+    let mut changes = UserChanges::listen(&listening)
         .await
         .unwrap()
         .with_probe(Duration::ZERO, Duration::from_secs(5));
@@ -640,4 +654,20 @@ async fn a_probe_abandoned_at_any_point_loses_nothing(pool: PgPool) {
 
     let expected: Vec<UserChange> = sent.iter().copied().map(UserChange::Changed).collect();
     assert_eq!(heard, expected);
+}
+
+#[test]
+fn listener_options_map_only_localhost() {
+    let mapped = listener_options(
+        &PgConnectOptions::new()
+            .host("localhost")
+            .port(5433)
+            .database("axon"),
+    );
+    assert_eq!(mapped.get_host(), "127.0.0.1");
+    assert_eq!(mapped.get_port(), 5433);
+    assert_eq!(mapped.get_database(), Some("axon"));
+
+    let other = listener_options(&PgConnectOptions::new().host("db.example.com"));
+    assert_eq!(other.get_host(), "db.example.com");
 }
