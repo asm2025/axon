@@ -20,7 +20,7 @@ function Show-DoctorHelp {
         'doctor: check whether this machine and an environment''s configuration are ready.',
         '',
         'USAGE',
-        '  ./doctor.ps1 [check] [env]',
+        '  ./doctor.ps1 <command> [env]',
         '',
         'COMMANDS',
         '  check [env]             Run the readiness checks (default environment: development).',
@@ -35,10 +35,10 @@ function Show-DoctorHelp {
         '  AXON_DOCTOR_OFFLINE     1 skips the postgres, migration and identity probes; 0 or empty runs them.',
         '',
         'EXAMPLES',
-        '  ./doctor.ps1',
+        '  ./doctor.ps1 check',
         '  ./doctor.ps1 check development',
-        '  AXON_DOCTOR_ONLY=tools,vault ./doctor.ps1 check development',
-        '  AXON_DOCTOR_OFFLINE=1 ./doctor.ps1 check development',
+        '  $env:AXON_DOCTOR_ONLY = ''tools,vault''; ./doctor.ps1 check development',
+        '  $env:AXON_DOCTOR_OFFLINE = ''1''; ./doctor.ps1 check development',
         '',
         'EXIT CODES',
         '  0  no FAIL row (WARN and SKIP rows included)',
@@ -933,36 +933,15 @@ function Test-DoctorMigration {
 }
 
 function Get-DoctorLocalIssuer {
-    $localToml = "$AxonRoot/backend/config/local.toml"
-    $devToml = "$AxonRoot/backend/config/development.toml"
-    $file = if ([System.IO.File]::Exists($localToml)) { $localToml } else { $devToml }
-    $issuer = ''
-    if ([System.IO.File]::Exists($file)) {
-        $section = ''
-        foreach ($raw in [System.IO.File]::ReadAllLines($file)) {
-            $line = $raw.TrimEnd("`r").Trim()
-            if ($line.Length -eq 0 -or $line.StartsWith('#')) {
-                continue
-            }
-            if ($line -match '^\[([^\]]*)\]') {
-                $section = $Matches[1].Trim()
-                continue
-            }
-            if ($section -ceq 'auth.oidc' -and $line -cmatch '^issuer\s*=') {
-                $value = $line.Substring($line.IndexOf('=') + 1).Trim()
-                if ($value.StartsWith('"')) {
-                    $end = $value.IndexOf('"', 1)
-                    if ($end -gt 0) { $issuer = $value.Substring(1, $end - 1) }
-                }
-                elseif ($value.StartsWith("'")) {
-                    $end = $value.IndexOf("'", 1)
-                    if ($end -gt 0) { $issuer = $value.Substring(1, $end - 1) }
-                }
+    $issuer = 'https://axon.local:44400'
+    foreach ($name in @('development.toml', 'local.toml')) {
+        $file = "$AxonRoot/backend/config/$name"
+        if ([System.IO.File]::Exists($file)) {
+            $found = (Read-DoctorAuthToml -Path $file)['auth.oidc.issuer']
+            if (-not [string]::IsNullOrEmpty($found)) {
+                $issuer = $found
             }
         }
-    }
-    if ([string]::IsNullOrEmpty($issuer)) {
-        return 'https://axon.local:44400'
     }
     return $issuer
 }
@@ -1116,78 +1095,121 @@ function Get-DoctorArrayItems {
     return $items
 }
 
+# Records one key of the auth tables. An inline table recurses with its own path.
+function Set-DoctorTomlValue {
+    param(
+        [Parameter(Mandatory)][hashtable]$Values,
+        [Parameter(Mandatory)][string]$Path,
+        [AllowEmptyString()][string]$Value
+    )
+    $path = $Path -replace '[\s"'']', ''
+    $value = $Value.Trim()
+    if ($value.StartsWith('{')) {
+        Read-DoctorInlineTable -Values $Values -Path $path -Body $value
+        return
+    }
+    if ($path -ceq 'auth.oidc.audiences') {
+        if ($value.StartsWith('[')) { $value = $value.Substring(1) }
+        if ($value.EndsWith(']')) { $value = $value.Substring(0, $value.Length - 1) }
+        # Any character left means a nonempty audience.
+        $Values[$path] = @(Get-DoctorArrayItems -Raw $value) -join ''
+        return
+    }
+    $Values[$path] = ConvertFrom-DoctorQuotedValue -Value $value
+}
+
+function Read-DoctorInlineTable {
+    param(
+        [Parameter(Mandatory)][hashtable]$Values,
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Body
+    )
+    $text = $Body.Substring(1)
+    if ($text.EndsWith('}')) { $text = $text.Substring(0, $text.Length - 1) }
+    $text += ','
+    $pair = ''
+    $quote = ''
+    $depth = 0
+    for ($i = 0; $i -lt $text.Length; $i++) {
+        $c = [string]$text[$i]
+        if ($quote.Length -gt 0) {
+            if ($c -ceq '\' -and $quote -ceq '"' -and ($i + 1) -lt $text.Length) {
+                $i += 1
+                $c += [string]$text[$i]
+            }
+            elseif ($c -ceq $quote) {
+                $quote = ''
+            }
+        }
+        elseif ($c -ceq '"' -or $c -ceq "'") {
+            $quote = $c
+        }
+        elseif ($c -ceq '[' -or $c -ceq '{') {
+            $depth += 1
+        }
+        elseif ($c -ceq ']' -or $c -ceq '}') {
+            $depth -= 1
+        }
+        elseif ($c -ceq ',' -and $depth -eq 0) {
+            $eq = $pair.IndexOf('=')
+            if ($eq -ge 0) {
+                Set-DoctorTomlValue -Values $Values -Path "$Path.$($pair.Substring(0, $eq))" -Value $pair.Substring($eq + 1)
+            }
+            $pair = ''
+            continue
+        }
+        $pair += $c
+    }
+}
+
+# Reads a TOML file's values by dotted path, from the table, dotted and inline forms.
+function Read-DoctorAuthToml {
+    param([Parameter(Mandatory)][string]$Path)
+    $values = [hashtable]::new([System.StringComparer]::Ordinal)
+    $lines = [System.IO.File]::ReadAllLines($Path)
+    $section = ''
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $trimmed = (Remove-DoctorTomlComment -InputText $lines[$i]).Trim()
+        if ($trimmed -match '^\[([^\]]*)\]') {
+            $section = $Matches[1].Trim()
+            continue
+        }
+        $eq = $trimmed.IndexOf('=')
+        if ($eq -lt 1) {
+            continue
+        }
+        $key = $trimmed.Substring(0, $eq)
+        $value = $trimmed.Substring($eq + 1).Trim()
+        if ($value.StartsWith('[')) {
+            while (-not (Test-DoctorArrayClosed -Value $value) -and ($i + 1) -lt $lines.Count) {
+                $i += 1
+                $value += "`n" + (Remove-DoctorTomlComment -InputText $lines[$i])
+            }
+        }
+        $full = if ($section.Length -gt 0) { "$section.$key" } else { $key }
+        Set-DoctorTomlValue -Values $values -Path $full -Value $value
+    }
+    return $values
+}
+
 function Test-DoctorZitadelBootstrap {
     $file = "$AxonRoot/backend/config/local.toml"
     if (-not [System.IO.File]::Exists($file)) {
         Write-DoctorRow -Name 'zitadel-bootstrap' -Status 'FAIL' -Detail 'backend/config/local.toml is missing; fix: cargo xtask zitadel-bootstrap'
         return
     }
-    $lines = [System.IO.File]::ReadAllLines($file)
-    $idx = 0
-    $total = $lines.Count
-    $section = ''
-    $web = ''
-    $app = ''
-    $cli = ''
-    $audSeen = $false
-    $audNonempty = $false
-    $email = ''
-    $subject = ''
-    while ($idx -lt $total) {
-        $line = $lines[$idx].TrimEnd("`r")
-        $idx += 1
-        $line = Remove-DoctorTomlComment -InputText $line
-        $trimmed = $line.Trim()
-        if ($trimmed.Length -eq 0) {
-            continue
-        }
-        if ($trimmed -match '^\[([^\]]*)\]') {
-            $section = $Matches[1].Trim()
-            continue
-        }
-        $eq = $trimmed.IndexOf('=')
-        if ($eq -lt 0) {
-            continue
-        }
-        $key = $trimmed.Substring(0, $eq).Trim()
-        $value = $trimmed.Substring($eq + 1)
-        $rawValue = $value
-        $valueTrim = $value.Trim()
-        if ($valueTrim.StartsWith('[') -and (-not (Test-DoctorArrayClosed -Value $valueTrim))) {
-            $combined = $valueTrim
-            while ($idx -lt $total -and (-not (Test-DoctorArrayClosed -Value $combined))) {
-                $more = Remove-DoctorTomlComment -InputText $lines[$idx].TrimEnd("`r")
-                $idx += 1
-                $combined = "$combined`n$more"
-            }
-            $value = $combined
-            $rawValue = $combined
-        }
-        $path = if ($section.Length -gt 0) { "$section.$key" } else { $key }
-        switch -CaseSensitive ($path) {
-            'auth.oidc.web_client_id' { $web = ConvertFrom-DoctorQuotedValue -Value $rawValue }
-            'auth.oidc.app_client_id' { $app = ConvertFrom-DoctorQuotedValue -Value $rawValue }
-            'auth.oidc.cli_client_id' { $cli = ConvertFrom-DoctorQuotedValue -Value $rawValue }
-            'auth.oidc.audiences' {
-                $audSeen = $true
-                $arr = $value.Trim()
-                if ($arr.StartsWith('[')) { $arr = $arr.Substring(1) }
-                if ($arr.EndsWith(']')) { $arr = $arr.Substring(0, $arr.Length - 1) }
-                foreach ($entry in (Get-DoctorArrayItems -Raw $arr)) {
-                    if ($entry.Length -gt 0) {
-                        $audNonempty = $true
-                    }
-                }
-            }
-            'auth.bootstrap.admin_email' { $email = ConvertFrom-DoctorQuotedValue -Value $rawValue }
-            'auth.bootstrap.admin_subject' { $subject = ConvertFrom-DoctorQuotedValue -Value $rawValue }
-        }
-    }
+    $values = Read-DoctorAuthToml -Path $file
+    $web = [string]$values['auth.oidc.web_client_id']
+    $app = [string]$values['auth.oidc.app_client_id']
+    $cli = [string]$values['auth.oidc.cli_client_id']
+    $audiences = [string]$values['auth.oidc.audiences']
+    $email = [string]$values['auth.bootstrap.admin_email']
+    $subject = [string]$values['auth.bootstrap.admin_subject']
     $issues = ''
     if ([string]::IsNullOrEmpty($web) -or [string]::IsNullOrEmpty($app) -or [string]::IsNullOrEmpty($cli)) {
         $issues = 'local.toml is missing one or more OIDC client ids; fix: cargo xtask zitadel-bootstrap'
     }
-    if ((-not $audSeen) -or (-not $audNonempty)) {
+    if ($audiences.Length -eq 0) {
         if ($issues.Length -gt 0) { $issues += '; ' }
         $issues += 'local.toml needs a nonempty auth.oidc.audiences list; fix: cargo xtask zitadel-bootstrap'
     }

@@ -462,12 +462,18 @@ function Invoke-AxonProcessStream {
         $stderrTask = $process.StandardError.BaseStream.CopyToAsync($errOutStream)
         if (-not [string]::IsNullOrEmpty($InputPath)) {
             $inStream = [System.IO.File]::OpenRead($InputPath)
-            $stdinTask = $inStream.CopyToAsync($process.StandardInput.BaseStream)
-            [void]$stdinTask.GetAwaiter().GetResult()
-            $inStream.Dispose()
-            $inStream = $null
         }
-        $process.StandardInput.Close()
+        # A child that fails early closes its stdin. Its own error and exit code are the answer
+        # then, not the broken pipe.
+        try {
+            if ($null -ne $inStream) {
+                [void]$inStream.CopyToAsync($process.StandardInput.BaseStream).GetAwaiter().GetResult()
+            }
+            $process.StandardInput.Close()
+        }
+        catch [System.IO.IOException] {
+            Write-Debug 'the child closed its input early'
+        }
         $process.WaitForExit()
         [void]$stdoutTask.GetAwaiter().GetResult()
         [void]$stderrTask.GetAwaiter().GetResult()

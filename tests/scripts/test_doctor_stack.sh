@@ -337,6 +337,16 @@ trusted_discovery() {
   TWIN_AXON_OS=linux AXON_FAKE_DIR="$d" TWIN_ENV_AXON_DOCTOR_ONLY=identity twin doctor check development
   run_discovery_case 'wrong issuer' 1 FAIL 'issuer does not match https://axon\.local:44400'
 
+  printf '{"issuer":"https://own.example"}\n' > "$d/curl.stdout"
+  local own
+  for own in $'[auth.oidc]\nissuer = "https://own.example" # mine\n' \
+    'auth = { oidc = { issuer = "https://own.example" } }'; do
+    t_sandbox
+    seed_local_toml "$own"
+    TWIN_AXON_OS=linux AXON_FAKE_DIR="$d" TWIN_ENV_AXON_DOCTOR_ONLY=identity twin doctor check development
+    run_discovery_case "own issuer: ${own%%$'\n'*}" 0 PASS 'discovery answers over trusted TLS'
+  done
+
   printf '{"issuer":"https://axon.local:44400"}\n' > "$d/curl.stdout"
   printf '60' > "$d/curl.exit"
   t_sandbox
@@ -488,6 +498,23 @@ admin_email = "admin#tag@axon.local" # comment
   seed_local_toml "$hash_email"
   TWIN_ENV_AXON_DOCTOR_ONLY=zitadel-bootstrap twin doctor check development
   run_bootstrap_case 'hash inside quoted bootstrap' 0 PASS 'local\.toml has the client ids'
+
+  # The inline and quoted-key forms zitadel-bootstrap preserves.
+  local ids='audiences = ["a,1", "}"], web_client_id = "web-id", app_client_id = "app-id", cli_client_id = "cli-id"' inline
+  for inline in \
+    "auth = { oidc = { $ids }, bootstrap = { admin_subject = 'sub-1' } }" \
+    $'[auth]\noidc = { '"$ids"$' } # comment\nbootstrap = { admin_subject = "sub-1" }' \
+    $'["auth" . oidc]\naudiences = ["a"]\nweb_client_id = "w"\napp_client_id = "a"\ncli_client_id = "c"\n[auth]\nbootstrap."admin_email" = "a@axon.local"'; do
+    t_sandbox
+    seed_local_toml "$inline"
+    TWIN_ENV_AXON_DOCTOR_ONLY=zitadel-bootstrap twin doctor check development
+    run_bootstrap_case "inline: ${inline%%$'\n'*}" 0 PASS 'local\.toml has the client ids'
+  done
+
+  t_sandbox
+  seed_local_toml 'auth = { oidc = { audiences = [""], web_client_id = "web-id" }, bootstrap = { admin_subject = "s" } }'
+  TWIN_ENV_AXON_DOCTOR_ONLY=zitadel-bootstrap twin doctor check development
+  run_bootstrap_case 'incomplete inline table' 1 FAIL 'client ids.*nonempty auth\.oidc\.audiences'
 }
 
 check_migration_rows() {

@@ -19,7 +19,7 @@ doctor_show_help() {
 doctor: check whether this machine and an environment's configuration are ready.
 
 USAGE
-  ./doctor.sh [check] [env]
+  ./doctor.sh <command> [env]
 
 COMMANDS
   check [env]             Run the readiness checks (default environment: development).
@@ -34,7 +34,7 @@ OPTIONS
   AXON_DOCTOR_OFFLINE     1 skips the postgres, migration and identity probes; 0 or empty runs them.
 
 EXAMPLES
-  ./doctor.sh
+  ./doctor.sh check
   ./doctor.sh check development
   AXON_DOCTOR_ONLY=tools,vault ./doctor.sh check development
   AXON_DOCTOR_OFFLINE=1 ./doctor.sh check development
@@ -240,18 +240,12 @@ doctor_check_docker() {
     doctor_row docker FAIL "docker not found; fix: $(doctor_install_hint docker)"
     return 0
   fi
-  if ! doctor_capture "$docker" --version; then
-    doctor_row docker FAIL "docker --version failed; fix: $(doctor_install_hint docker)"
-    return 0
-  fi
+  doctor_capture "$docker" --version
   if [ "$DOCTOR_RC" -ne 0 ]; then
     doctor_row docker FAIL "docker --version failed; fix: $(doctor_install_hint docker)"
     return 0
   fi
-  if ! doctor_capture "$docker" compose version; then
-    doctor_row docker FAIL "docker compose v2 not found; fix: $(doctor_install_hint docker)"
-    return 0
-  fi
+  doctor_capture "$docker" compose version
   if [ "$DOCTOR_RC" -ne 0 ]; then
     doctor_row docker FAIL "docker compose v2 not found; fix: $(doctor_install_hint docker)"
     return 0
@@ -874,50 +868,16 @@ doctor_check_migration() {
 }
 
 doctor_local_issuer() {
-  local local_toml="$AXON_ROOT/backend/config/local.toml"
-  local dev_toml="$AXON_ROOT/backend/config/development.toml"
-  local file=$local_toml issuer=""
-  if [ ! -f "$file" ]; then
-    file=$dev_toml
-  fi
-  if [ -f "$file" ]; then
-    local line trimmed section="" key value
-    while IFS= read -r line || [ -n "$line" ]; do
-      line=${line%$'\r'}
-      trimmed=$line
-      trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
-      case "$trimmed" in
-        ''|'#'*)
-          continue
-          ;;
-        '['*']'*)
-          local header=${trimmed#\[}
-          header=${header%%\]*}
-          header=${header%%[[:space:]]*}
-          section=$header
-          continue
-          ;;
-      esac
-      case "$trimmed" in
-        issuer=*|issuer[[:space:]]*=*)
-          if [ "$section" = "auth.oidc" ]; then
-            value=${trimmed#*=}
-            value=${value#"${value%%[![:space:]]*}"}
-            case "$value" in
-              \"*\") value=${value#\"}; value=${value%%\"*} ;;
-              \'*\') value=${value#\'}; value=${value%%\'*} ;;
-            esac
-            issuer=$value
-          fi
-          ;;
-      esac
-    done < "$file"
-  fi
-  if [ -n "$issuer" ]; then
-    printf '%s\n' "$issuer"
-  else
-    printf 'https://axon.local:44400\n'
-  fi
+  local file issuer="https://axon.local:44400"
+  for file in development.toml local.toml; do
+    if [ -f "$AXON_ROOT/backend/config/$file" ]; then
+      doctor_read_auth_toml "$AXON_ROOT/backend/config/$file"
+      if [ -n "$DOCTOR_TOML_ISSUER" ]; then
+        issuer=$DOCTOR_TOML_ISSUER
+      fi
+    fi
+  done
+  printf '%s\n' "$issuer"
 }
 
 doctor_fetch_identity() {
@@ -932,10 +892,6 @@ doctor_fetch_identity() {
     args+=(--ssl-revoke-best-effort)
   fi
   args+=("$url")
-  local only_curl=${DOCTOR_ONLY_CURL:-}
-  if [ -n "$only_curl" ]; then
-    :
-  fi
   out=$("$curl" "${args[@]}" </dev/null 2>/dev/null) || rc=$?
   if [ "$rc" -ne 0 ]; then
     doctor_row identity FAIL "Zitadel discovery failed over trusted TLS; fix: ./compose.sh up development, check hosts and ./cert.sh trust"
@@ -1073,123 +1029,128 @@ doctor_parse_array_items() {
   printf '%s' "$items"
 }
 
-doctor_check_zitadel_bootstrap() {
-  local file="$AXON_ROOT/backend/config/local.toml"
-  if [ ! -f "$file" ]; then
-    doctor_row zitadel-bootstrap FAIL "backend/config/local.toml is missing; fix: cargo xtask zitadel-bootstrap"
-    return 0
-  fi
-  local lines=() line
-  while IFS= read -r line || [ -n "$line" ]; do
-    line=${line%$'\r'}
-    lines[${#lines[@]}]=$line
-  done < "$file"
-  local idx=0 total=${#lines[@]} section="" existing=""
-  local web="" app="" cli="" aud_seen=0 aud_nonempty=0 email="" subject=""
-  local web_seen=0 app_seen=0 cli_seen=0 aud_value=""
-  while [ "$idx" -lt "$total" ]; do
-    line=${lines[$idx]}
-    idx=$((idx + 1))
-    line=$(doctor_strip_toml_comment "$line")
-    local trimmed
-    trimmed=$(doctor_trim "$line")
-    if [ -z "$trimmed" ]; then
+# Records one key of the auth tables. An inline table recurses with its own path.
+doctor_toml_assign() {
+  local path=$1 value
+  path=${path//[[:space:]\"\']/}
+  value=$(doctor_trim "$2")
+  case "$value" in
+    '{'*)
+      doctor_toml_inline_table "$path" "$value"
+      return 0
+      ;;
+  esac
+  case "$path" in
+    auth.oidc.issuer) DOCTOR_TOML_ISSUER=$(doctor_quoted_value "$value") ;;
+    auth.oidc.web_client_id) DOCTOR_TOML_WEB=$(doctor_quoted_value "$value") ;;
+    auth.oidc.app_client_id) DOCTOR_TOML_APP=$(doctor_quoted_value "$value") ;;
+    auth.oidc.cli_client_id) DOCTOR_TOML_CLI=$(doctor_quoted_value "$value") ;;
+    auth.oidc.audiences)
+      value=${value#\[}
+      value=${value%\]}
+      # One item per line, so any other character means a nonempty audience.
+      DOCTOR_TOML_AUDIENCES=$(doctor_parse_array_items "$value" | tr -d '\n')
+      ;;
+    auth.bootstrap.admin_email) DOCTOR_TOML_EMAIL=$(doctor_quoted_value "$value") ;;
+    auth.bootstrap.admin_subject) DOCTOR_TOML_SUBJECT=$(doctor_quoted_value "$value") ;;
+  esac
+}
+
+doctor_toml_inline_table() {
+  local path=$1 body=$2 pair="" i=0 len c quote="" depth=0
+  body=${body#\{}
+  body=${body%\}},
+  len=${#body}
+  while [ "$i" -lt "$len" ]; do
+    c=${body:$i:1}
+    i=$((i + 1))
+    if [ -n "$quote" ]; then
+      if [ "$c" = "\\" ] && [ "$quote" = '"' ]; then
+        c=$c${body:$i:1}
+        i=$((i + 1))
+      elif [ "$c" = "$quote" ]; then
+        quote=""
+      fi
+      pair=$pair$c
       continue
     fi
-    case "$trimmed" in
-      '['*']'*)
-        local header=${trimmed#\[}
-        header=${header%%\]*}
-        section=$(doctor_trim "$header")
-        continue
+    case "$c" in
+      '"'|"'") quote=$c ;;
+      '['|'{') depth=$((depth + 1)) ;;
+      ']'|'}') depth=$((depth - 1)) ;;
+      ',')
+        if [ "$depth" -eq 0 ]; then
+          case "$pair" in
+            *=*) doctor_toml_assign "$path.${pair%%=*}" "${pair#*=}" ;;
+          esac
+          pair=""
+          continue
+        fi
         ;;
     esac
+    pair=$pair$c
+  done
+}
+
+# Reads the auth keys doctor checks into DOCTOR_TOML_*, from the table, dotted and inline forms.
+doctor_read_auth_toml() {
+  local file=$1 line trimmed section="" key value first=1
+  DOCTOR_TOML_ISSUER=""
+  DOCTOR_TOML_WEB=""
+  DOCTOR_TOML_APP=""
+  DOCTOR_TOML_CLI=""
+  DOCTOR_TOML_AUDIENCES=""
+  DOCTOR_TOML_EMAIL=""
+  DOCTOR_TOML_SUBJECT=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$first" = 1 ]; then
+      line=${line#$'\xEF\xBB\xBF'}
+      first=0
+    fi
+    trimmed=$(doctor_trim "$(doctor_strip_toml_comment "${line%$'\r'}")")
     case "$trimmed" in
+      '['*']'*)
+        section=${trimmed#\[}
+        section=${section%%\]*}
+        continue
+        ;;
       *=*)
         ;;
       *)
         continue
         ;;
     esac
-    local key value raw_value
-    key=$(doctor_trim "${trimmed%%=*}")
-    value=${trimmed#*=}
-    raw_value=$value
-    if [ "${value#"${value%%[![:space:]]*}"}" != "${value#\[}" ] 2>/dev/null; then
-      :
-    fi
-    local value_trim
-    value_trim=$(doctor_trim "$value")
-    if [ "${value_trim:0:1}" = "[" ] && ! doctor_array_closed "$value_trim"; then
-      local combined=$value_trim
-      while [ "$idx" -lt "$total" ] && ! doctor_array_closed "$combined"; do
-        local more=${lines[$idx]}
-        idx=$((idx + 1))
-        more=$(doctor_strip_toml_comment "$more")
-        combined="$combined
-$more"
+    key=${trimmed%%=*}
+    value=$(doctor_trim "${trimmed#*=}")
+    if [ "${value:0:1}" = "[" ]; then
+      while ! doctor_array_closed "$value" && { IFS= read -r line || [ -n "$line" ]; }; do
+        value="$value
+$(doctor_strip_toml_comment "${line%$'\r'}")"
       done
-      value=$combined
-      raw_value=$combined
     fi
-    local path
-    if [ -n "$section" ]; then
-      path="$section.$key"
-    else
-      path=$key
-    fi
-    case "$path" in
-      auth.oidc.web_client_id)
-        web=$(doctor_quoted_value "$raw_value")
-        web_seen=1
-        ;;
-      auth.oidc.app_client_id)
-        app=$(doctor_quoted_value "$raw_value")
-        app_seen=1
-        ;;
-      auth.oidc.cli_client_id)
-        cli=$(doctor_quoted_value "$raw_value")
-        cli_seen=1
-        ;;
-      auth.oidc.audiences)
-        aud_seen=1
-        local arr
-        arr=$(doctor_trim "$value")
-        arr=${arr#\[}
-        arr=${arr%\]}
-        local entries
-        entries=$(doctor_parse_array_items "$arr")
-        local entry_line
-        local old_ifs=$IFS
-        IFS='
-'
-        for entry_line in $entries; do
-          if [ -n "$entry_line" ]; then
-            aud_nonempty=1
-          fi
-        done
-        IFS=$old_ifs
-        ;;
-      auth.bootstrap.admin_email)
-        email=$(doctor_quoted_value "$raw_value")
-        ;;
-      auth.bootstrap.admin_subject)
-        subject=$(doctor_quoted_value "$raw_value")
-        ;;
-    esac
-  done
+    doctor_toml_assign "${section:+$section.}$key" "$value"
+  done < "$file"
+}
+
+doctor_check_zitadel_bootstrap() {
+  local file="$AXON_ROOT/backend/config/local.toml"
+  if [ ! -f "$file" ]; then
+    doctor_row zitadel-bootstrap FAIL "backend/config/local.toml is missing; fix: cargo xtask zitadel-bootstrap"
+    return 0
+  fi
+  doctor_read_auth_toml "$file"
   local issues=""
-  if [ -z "$web" ] || [ -z "$app" ] || [ -z "$cli" ]; then
+  if [ -z "$DOCTOR_TOML_WEB" ] || [ -z "$DOCTOR_TOML_APP" ] || [ -z "$DOCTOR_TOML_CLI" ]; then
     issues="local.toml is missing one or more OIDC client ids; fix: cargo xtask zitadel-bootstrap"
   fi
-  if [ "$aud_seen" -ne 1 ] || [ "$aud_nonempty" -ne 1 ]; then
+  if [ -z "$DOCTOR_TOML_AUDIENCES" ]; then
     if [ -n "$issues" ]; then issues="$issues; "; fi
     issues="${issues}local.toml needs a nonempty auth.oidc.audiences list; fix: cargo xtask zitadel-bootstrap"
   fi
-  if [ -n "$email" ] && [ -n "$subject" ]; then
+  if [ -n "$DOCTOR_TOML_EMAIL" ] && [ -n "$DOCTOR_TOML_SUBJECT" ]; then
     if [ -n "$issues" ]; then issues="$issues; "; fi
     issues="${issues}local.toml sets both admin_email and admin_subject; keep exactly one by editing the file manually"
-  elif [ -z "$email" ] && [ -z "$subject" ]; then
+  elif [ -z "$DOCTOR_TOML_EMAIL" ] && [ -z "$DOCTOR_TOML_SUBJECT" ]; then
     if [ -n "$issues" ]; then issues="$issues; "; fi
     issues="${issues}local.toml needs exactly one nonempty admin_email or admin_subject; fix: cargo xtask zitadel-bootstrap"
   fi

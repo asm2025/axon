@@ -177,16 +177,20 @@ backup_failure_and_collision() {
   ensure_backup_dir "$SEED/!ref/backups"
   base_seconds=$(date -u +%s)
   : > "$T_TMP/collision-expected"
-  for offset in -2 -1 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    seconds=$((base_seconds + offset))
-    if date -u -d "@$seconds" +%Y >/dev/null 2>&1; then
-      stamp=$(date -u -d "@$seconds" +%Y%m%dT%H%M%SZ)
-    else
-      stamp=$(date -u -r "$seconds" +%Y%m%dT%H%M%SZ)
-    fi
-    printf 'keep-%s\n' "$offset" > "$SEED/!ref/backups/axon-development-$stamp.dump"
-    printf 'axon-development-%s.dump|keep-%s\n' "$stamp" "$offset" >> "$T_TMP/collision-expected"
-  done
+  # The scripts read the real clock, so cover every second a slow machine may reach.
+  COLLISION_FILES=183
+  for ((offset = -2; offset <= 180; offset++)); do
+    printf '@%s\n' "$((base_seconds + offset))"
+  done > "$T_TMP/collision-seconds"
+  if ! date -u -f "$T_TMP/collision-seconds" +%Y%m%dT%H%M%SZ > "$T_TMP/collision-stamps" 2>/dev/null; then
+    while IFS= read -r seconds; do
+      date -u -r "${seconds#@}" +%Y%m%dT%H%M%SZ
+    done < "$T_TMP/collision-seconds" > "$T_TMP/collision-stamps"
+  fi
+  while IFS= read -r stamp; do
+    printf 'keep-%s\n' "$stamp" > "$SEED/!ref/backups/axon-development-$stamp.dump"
+    printf 'axon-development-%s.dump|keep-%s\n' "$stamp" "$stamp" >> "$T_TMP/collision-expected"
+  done < "$T_TMP/collision-stamps"
   cp "$T_TMP/archive" "$d/docker.exec.stdout"
   AXON_FAKE_DIR="$d" twin db backup development
   each_half check_backup_collision
@@ -221,9 +225,10 @@ check_backup_collision() {
   t_match 'exists' "$(tr -d '\r' < "$ERR")" "$HALF collision message"
   dir="$SB/!ref/backups"
   files=$(find "$dir" -maxdepth 1 -type f -print 2>/dev/null | wc -l | tr -d '[:space:]')
-  t_eq 18 "$files" "$HALF collision adds no file"
+  t_eq "$COLLISION_FILES" "$files" "$HALF collision adds no file"
   while IFS='|' read -r fname expected; do
-    actual=$(cat "$dir/$fname" 2>/dev/null)
+    actual=""
+    IFS= read -r actual < "$dir/$fname"
     t_eq "$expected" "$actual" "$HALF collision preserves existing $fname"
   done < "$T_TMP/collision-expected"
   t_eq "" "$(find "$dir" -maxdepth 1 -name '.*' -type f -print 2>/dev/null)" \
@@ -248,6 +253,16 @@ restore_transaction() {
   AXON_FAKE_CAPTURE_STDIN=1 AXON_FAKE_DIR="$d" \
     twin_continue db restore development 'sub dir/backup copy.dump'
   each_half check_restore_child_failure
+
+  # The child fails without reading an archive larger than the pipe buffer.
+  dd if=/dev/zero of="$T_TMP/cwd/sub dir/backup copy.dump" bs=1024 count=2048 2>/dev/null
+  AXON_FAKE_DIR="$d" twin_continue db restore development 'sub dir/backup copy.dump'
+  each_half check_restore_unread_input
+}
+
+check_restore_unread_input() {
+  t_eq 1 "$RC" "$HALF restore unread archive exit"
+  t_eq 'restore-failed' "$(tr -d '\r' < "$ERR" | grep -v '^restore: ')" "$HALF restore unread archive shows only the native error"
 }
 
 check_restore_success() {

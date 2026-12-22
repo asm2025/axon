@@ -1185,12 +1185,17 @@ db_load_dev_credentials() {
 }
 
 db_dev_connection_url() {
-  local database=$1 user pass
+  local database=$1 user pass host=$AXON_DEV_DB_HOST
+  # Compose publishes Postgres on 127.0.0.1 only. On Windows `localhost` tries ::1 first and
+  # loses about 2 s per connection, which fails the tests that bound their waits.
+  case "$host" in
+    [Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]) host=127.0.0.1 ;;
+  esac
   db_percent_encode "$DB_DEV_USER"
   user=$DB_ENCODED
   db_percent_encode "$DB_DEV_PASSWORD"
   pass=$DB_ENCODED
-  DB_DEV_CONNECTION_URL="${AXON_DEV_DB_SCHEME}://${user}:${pass}@${AXON_DEV_DB_HOST}:${AXON_DEV_DB_PORT}/${database}"
+  DB_DEV_CONNECTION_URL="${AXON_DEV_DB_SCHEME}://${user}:${pass}@${host}:${AXON_DEV_DB_PORT}/${database}"
 }
 
 db_test_command() {

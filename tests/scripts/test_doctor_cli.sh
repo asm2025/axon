@@ -97,7 +97,8 @@ doctor_cli_help_and_usage() {
     each_half check_help_sections
     each_half check_help_alignment
     if [ "$HAVE_PWSH" = 1 ]; then
-      ps_norm=$(sed -e 's#\./doctor\.ps1#./doctor.sh#g' "$PS_OUT" | tr -s ' ' | tr -d '\r')
+      ps_norm=$(sed -e 's#\./doctor\.ps1#./doctor.sh#g' \
+        -e "s#[$]env:\([A-Z_]*\) = '\([^']*\)'; #\1=\2 #" "$PS_OUT" | tr -s ' ' | tr -d '\r')
       sh_norm=$(tr -s ' ' < "$SH_OUT" | tr -d '\r')
       t_eq "$sh_norm" "$ps_norm" "PowerShell help matches bash (${a:-no command})"
     fi

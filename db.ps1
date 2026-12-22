@@ -844,12 +844,13 @@ function Invoke-DbDrop {
     $script:DbDropRecovered = $false
     $script:DbDropServices = @()
     $failed = $false
+    # Out-Host keeps compose's output out of this function's return value, the exit code.
     try {
         if (($envName -ceq 'development') -and ($apps.Count -gt 0)) {
             $script:DbDropServices = @($apps)
             $script:DbDropStopped = $true
             $stopArgs = @('--profile', 'app', 'stop') + $script:DbDropServices
-            Invoke-AxonCompose -Environment 'development' -Arguments $stopArgs
+            Invoke-AxonCompose -Environment 'development' -Arguments $stopArgs | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 $joined = $script:DbDropServices -join ' '
                 Write-AxonError -Message "failed to stop app services: $joined"
@@ -874,7 +875,7 @@ function Invoke-DbDrop {
             $script:DbDropRecovered = $true
             if ($script:DbDropServices.Count -gt 0) {
                 $startArgs = @('--profile', 'app', 'start') + $script:DbDropServices
-                Invoke-AxonCompose -Environment 'development' -Arguments $startArgs
+                Invoke-AxonCompose -Environment 'development' -Arguments $startArgs | Out-Host
                 if ($LASTEXITCODE -ne 0) {
                     $joined = $script:DbDropServices -join ' '
                     Write-AxonError -Message "failed to restart app services: $joined; start them manually with ./compose.ps1 up development -App"
@@ -947,7 +948,13 @@ function Get-DbDevConnectionUrl {
     param([Parameter(Mandatory)][string]$Database)
     $encodedUser = ConvertTo-DbPercentEncoded -Value $script:DbDevUser
     $encodedPassword = ConvertTo-DbPercentEncoded -Value $script:DbDevPassword
-    return "$($global:AxonDevDbScheme)://$encodedUser`:$encodedPassword@$($global:AxonDevDbHost):$($global:AxonDevDbPort)/$Database"
+    # Compose publishes Postgres on 127.0.0.1 only. On Windows `localhost` tries ::1 first and
+    # loses about 2 s per connection, which fails the tests that bound their waits.
+    $hostName = [string]$global:AxonDevDbHost
+    if ($hostName -ieq 'localhost') {
+        $hostName = '127.0.0.1'
+    }
+    return "$($global:AxonDevDbScheme)://$encodedUser`:$encodedPassword@${hostName}:$($global:AxonDevDbPort)/$Database"
 }
 
 function Restore-DbEnvironmentVariable {

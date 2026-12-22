@@ -135,7 +135,7 @@ run_forward_case() {
   FORWARD_LABEL=$label
   FORWARD_LOG=$expected_log
   AXON_FAKE_REAL_CARGO="$T_TMP/env-spy" \
-    EXPECT_DATABASE_URL='postgres://postgres:synthetic-pass@localhost:5433/axon' \
+    EXPECT_DATABASE_URL='postgres://postgres:synthetic-pass@127.0.0.1:5433/axon' \
     EXPECT_SQLX_OFFLINE=true EXPECT_SQLX_WHEN_ARG=test EXPECT_BACKEND_CWD=1 \
     TWIN_ENV_DATABASE_URL='postgres://caller:leak@db.example.com/leak' \
     TWIN_ENV_SQLX_OFFLINE=false \
@@ -163,7 +163,7 @@ test_forwards_verbatim() {
   write_env_spy "$T_TMP/env-spy-crlf"
   FORWARD_LABEL='crlf config'
   FORWARD_LOG=$(printf 'cargo\ttest\t-p\taxon-data')
-  FORWARD_URL='postgres://postgres:synthetic-pass@localhost:5444/axon'
+  FORWARD_URL='postgres://postgres:synthetic-pass@127.0.0.1:5444/axon'
   AXON_FAKE_REAL_CARGO="$T_TMP/env-spy-crlf" \
     EXPECT_DATABASE_URL="$FORWARD_URL" EXPECT_SQLX_OFFLINE=true \
     EXPECT_SQLX_WHEN_ARG=test EXPECT_BACKEND_CWD=1 \
@@ -201,7 +201,7 @@ run_ps_session() {
     export AXON_FAKE_STATE="$T_TMP/fake-state-ps-session"
     export TWIN_SANDBOX_ROOT="$SB_PS"
     export AXON_FAKE_REAL_CARGO="$T_TMP/env-spy"
-    export EXPECT_DATABASE_URL='postgres://postgres:synthetic-pass@localhost:5433/axon'
+    export EXPECT_DATABASE_URL='postgres://postgres:synthetic-pass@127.0.0.1:5433/axon'
     export EXPECT_SQLX_OFFLINE=true
     export EXPECT_SQLX_WHEN_ARG=test
     export EXPECT_BACKEND_CWD=1
@@ -278,7 +278,7 @@ prepare_uses_scratch() {
   make_prepare_fake "$d" 'true|development' '127.0.0.1:5444'
   u='user%20name%40x%3Ay%2Fz'
   p='p%3Aa%40s%2Fs%3Fw%23d%251%262%2B3%3D4'
-  url="postgres://$u:$p@localhost:5444/axon_prepare"
+  url="postgres://$u:$p@127.0.0.1:5444/axon_prepare"
   AXON_FAKE_DIR="$d" AXON_FAKE_REAL_SQLX="$T_TMP/prepare-spy" \
     AXON_FAKE_REAL_CARGO="$T_TMP/prepare-spy" \
     EXPECT_DATABASE_URL="$url" EXPECT_SQLX_OFFLINE=false \

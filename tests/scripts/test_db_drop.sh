@@ -282,6 +282,8 @@ drop_recovery() {
   reset_drop_fake "$d" 'true|development' $'axon-nginx-app\naxon-server\n'
   printf '1' > "$d/docker.compose.3.exit"
   printf 'stop-failed\n' > "$d/docker.compose.stderr"
+  # Compose output must not become part of the exit code.
+  printf 'compose-output\n' > "$d/docker.compose.stdout"
   CASE_LABEL="failed stop"
   CASE_RC=1
   CASE_LOG=$(printf '%s\n%s\n%s\n%s' "$(inspect_log)" "$(ps_log)" \
@@ -299,6 +301,7 @@ drop_recovery() {
   reset_drop_fake "$d" 'true|development' $'axon-nginx-app\naxon-server\n'
   printf '1' > "$d/docker.exec.exit"
   printf 'reset-boom\n' > "$d/docker.exec.stderr"
+  printf 'compose-output\n' > "$d/docker.compose.stdout"
   CASE_LABEL="failed SQL"
   CASE_RC=1
   CASE_LOG=$(printf '%s\n%s\n%s\n%s\n%s\n%s' "$(inspect_log)" "$(ps_log)" \
