@@ -2,7 +2,7 @@
 
 <div align="center">
 <p><strong>Self-hosted AI gateway and agent-CLI manager.</strong> One server speaks OpenAI and Anthropic wire formats across providers, and one CLI manages the agent CLIs on your machine so work never stops at a limit.</p>
-<p><img src="https://img.shields.io/badge/Rust-1.100.1-f04f1c?style=flat-square&amp;labelColor=121012" alt="Rust 1.100.1"> <img src="https://img.shields.io/badge/PostgreSQL-18-5f565b?style=flat-square&amp;labelColor=121012" alt="PostgreSQL 18"> <img src="https://img.shields.io/badge/OpenAPI-3.1-5f565b?style=flat-square&amp;labelColor=121012" alt="OpenAPI 3.1"> <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5f565b?style=flat-square&amp;labelColor=121012" alt="License: MIT"></a></p>
+<p><img src="https://img.shields.io/badge/Rust-API_%2B_worker_%2B_CLI-f04f1c?style=flat-square&amp;logo=rust&amp;logoColor=white&amp;labelColor=121012" alt="Rust: API + worker + CLI"> <img src="https://img.shields.io/badge/React-web-f04f1c?style=flat-square&amp;logo=react&amp;logoColor=white&amp;labelColor=121012" alt="React: web"> <img src="https://img.shields.io/badge/Flutter-desktop_%2B_mobile-f04f1c?style=flat-square&amp;logo=flutter&amp;logoColor=white&amp;labelColor=121012" alt="Flutter: desktop + mobile"> <img src="https://img.shields.io/badge/PostgreSQL-18-5f565b?style=flat-square&amp;logo=postgresql&amp;logoColor=white&amp;labelColor=121012" alt="PostgreSQL 18"> <img src="https://img.shields.io/badge/OpenAPI-3.1-5f565b?style=flat-square&amp;logo=openapiinitiative&amp;logoColor=white&amp;labelColor=121012" alt="OpenAPI 3.1"> <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5f565b?style=flat-square&amp;labelColor=121012" alt="License: MIT"></a></p>
 <p><a href="#what-axon-does">Overview</a> · <a href="#getting-started">Getting started</a> · <a href="#operator-scripts">Operator scripts</a> · <a href="#architecture">Architecture</a> · <a href="#documentation">Documentation</a></p>
 </div>
 
@@ -28,6 +28,8 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
 - `sqlx-cli` (matching the workspace's `sqlx` version)
 - 7-Zip (`7z` or `7zz`)
 - OpenSSL (Git for Windows bundles one and `cert` finds it automatically)
+- Node.js (LTS) and pnpm — only for the React web client (`web/`, arriving with contract 04) and TypeScript OpenAPI generation (`doctor` reports a `WARN` if absent)
+- Flutter and platform toolchains (e.g., Android SDK) — only for the desktop and mobile client (`app/`, arriving with contract 04; `doctor` reports a `WARN` if absent)
 
 ### First-run sequence
 
@@ -116,6 +118,17 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 
 ## Architecture
 
+### Tech stack
+
+| Layer            | Stack                                                                                                                                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server & CLI     | Rust (edition 2024, pinned in [`backend/rust-toolchain.toml`](backend/rust-toolchain.toml)), Tokio, Axum, SQLx, PostgreSQL 18, `utoipa`, OIDC |
+| Web client       | React, TypeScript (strict), Vite, Tailwind CSS, shadcn/ui, React Router, TanStack Query, `openapi-fetch`, `oidc-client-ts`, i18next, pnpm     |
+| Desktop & mobile | Flutter (Windows, macOS, Linux, Android, iOS), `flutter_rust_bridge` over `axon-client`, Riverpod, GoRouter, `gen_l10n`                       |
+| Infrastructure   | Docker Compose (explicit `-f` overlays), nginx TLS front doors and Zitadel v4 + Login V2 (dev), 7-Zip secrets vault, Bash + PowerShell twins  |
+
+The React web client (`web/`) and the Flutter desktop/mobile client (`app/`) arrive with [contract 04](docs/contracts/04.%20Client%20shells.md).
+
 ### Repository layout
 
 ```text
@@ -126,8 +139,8 @@ axon/
   docs/         # Contracts, plans, specs, ADRs, deployment, security, design system
   scripts/lib/  # Shared Bash 3.2 and PowerShell 7 helpers for root operator scripts
   tests/scripts/# Cross-shell operator-script test suite and fake executables
-  web/          # React web client
-  app/          # Flutter client + Rust bridge crate
+  web/          # React web client (Vite, TypeScript, Tailwind CSS, shadcn/ui)
+  app/          # Flutter client (Windows, macOS, Linux, Android, iOS) + Rust bridge crate
   !ref/         # Committed encrypted vault.7z; git-ignored extracted vault/ and backups/
 ```
 
