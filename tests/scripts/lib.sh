@@ -307,6 +307,29 @@ twin_sysbin() {
   done
 }
 
+twin_prepare_env() {
+  local name target
+  for name in ADMIN_DATABASE_URL PGPASSWORD DATABASE_URL AXON_HOSTS_FILE; do
+    unset "$name"
+  done
+  for name in $(compgen -e); do
+    case "$name" in
+      AXON_DOCTOR_*|AXON__SERVER__*|AXON__AUTH__*|AXON_WEB_*|AXON_SERVER_IMAGE)
+        unset "$name"
+        ;;
+    esac
+  done
+  for name in $(compgen -e); do
+    case "$name" in
+      TWIN_ENV_*)
+        target=${name#TWIN_ENV_}
+        export "$target=${!name}"
+        unset "$name"
+        ;;
+    esac
+  done
+}
+
 twin_run() {
   local script=$1
   shift
@@ -325,6 +348,8 @@ twin_run() {
   : > "$PS_LOG"
 
   mkdir -p "$T_TMP/cwd" "$T_TMP/home-sh" "$T_TMP/home-ps"
+  rm -rf "$T_TMP/fake-state-sh" "$T_TMP/fake-state-ps"
+  mkdir -p "$T_TMP/fake-state-sh" "$T_TMP/fake-state-ps"
   if [ -n "${TWIN_STDIN-}" ]; then
     printf '%s' "$TWIN_STDIN" > "$T_TMP/twin-stdin"
     stdin_src="$T_TMP/twin-stdin"
@@ -334,6 +359,7 @@ twin_run() {
 
   (
     cd "$T_TMP/cwd" || exit 90
+    twin_prepare_env
     unset AXON_7Z
     if [ "${TWIN_AXON_7Z+x}" = x ]; then
       AXON_7Z=$TWIN_AXON_7Z
@@ -381,6 +407,7 @@ twin_run() {
       export PATH="$REPO/tests/scripts/fakes:$PATH"
     fi
     export AXON_FAKE_LOG="$SH_LOG"
+    export AXON_FAKE_STATE="$T_TMP/fake-state-sh"
     if [ -n "$TIMEOUT_BIN" ]; then
       "$TIMEOUT_BIN" 120 "$TWIN_BASH_BIN" "$SB_SH/$script.sh" ${sh_args[@]+"${sh_args[@]}"}
     else
@@ -400,6 +427,7 @@ twin_run() {
     native=$(twin_native_path "$ps_script")
     (
       cd "$T_TMP/cwd" || exit 90
+      twin_prepare_env
       unset AXON_7Z
       if [ "${TWIN_AXON_7Z+x}" = x ]; then
         AXON_7Z=$TWIN_AXON_7Z
@@ -447,6 +475,7 @@ twin_run() {
         export PATH="$REPO/tests/scripts/fakes:$PATH"
       fi
       export AXON_FAKE_LOG="$PS_LOG"
+      export AXON_FAKE_STATE="$T_TMP/fake-state-ps"
       if [ -n "$TIMEOUT_BIN" ]; then
         MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*' \
           "$TIMEOUT_BIN" 120 "$TWIN_PWSH_BIN" -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}

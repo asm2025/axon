@@ -117,9 +117,21 @@ switch ($op) {
         exit 1
     }
     'check-postgres-env' {
-        $ok = Test-AxonPostgresEnvironment -Expected ([string]$rest[0])
+        $required = $false
+        if ($rest.Count -gt 1 -and [string]$rest[1] -ceq 'required') {
+            $required = $true
+        }
+        $ok = Test-AxonPostgresEnvironment -Expected ([string]$rest[0]) -Required:$required
         if ($ok) { exit 0 }
         exit 1
+    }
+    'pg-local' {
+        $pgArgs = @()
+        if ($rest.Count -gt 2) {
+            $pgArgs = @($rest[2..($rest.Count - 1)])
+        }
+        Invoke-AxonLocalPostgres -Database ([string]$rest[0]) -Tool ([string]$rest[1]) -Arguments $pgArgs
+        exit $LASTEXITCODE
     }
     'password' {
         $result = Read-AxonPassword -Prompt 'Password'

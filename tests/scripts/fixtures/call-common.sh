@@ -33,7 +33,14 @@ case "$op" in
     axon_confirm "Type '$expected' to confirm" "$expected"
     exit $?
     ;;
-  check-postgres-env) axon_check_postgres_env "${1-}"; exit $? ;;
+  check-postgres-env) axon_check_postgres_env "${1-}" "${2-}"; exit $? ;;
+  pg-local)
+    db=${1-}
+    tool=${2-}
+    shift 2 || true
+    axon_pg_local "$db" "$tool" ${@+"$@"}
+    exit $?
+    ;;
   password) axon_read_password "Password"; exit $? ;;
   *) printf 'unknown op: %s\n' "$op" >&2; exit 2 ;;
 esac

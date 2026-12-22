@@ -299,6 +299,109 @@ check_certutil_found() {
   t_eq "$(printf 'certutil\t-probe')" "$(cat "$(half_log)")" "$HALF fake certutil found and logged"
 }
 
+
+twin_clears_database_and_doctor_env() {
+  local empty
+  empty="$T_TMP/empty-clear-path"
+  mkdir -p "$empty"
+  t_sandbox
+  export ADMIN_DATABASE_URL=ambient PGPASSWORD=ambient DATABASE_URL=ambient AXON_HOSTS_FILE=ambient
+  export AXON_DOCTOR_ONLY=tools AXON_DOCTOR_OFFLINE=1 AXON_DOCTOR_ANY=x
+  export AXON_SERVER_IMAGE=ambient AXON_WEB_IMAGE=ambient AXON__SERVER__PUBLIC_URL=ambient
+  export AXON__AUTH__OIDC__ISSUER=ambient AXON_WEB_API_BASE_URL=ambient
+  TWIN_PATH="$empty" twin tests/scripts/fixtures/probe-env
+  each_half check_database_and_doctor_env_cleared
+  unset ADMIN_DATABASE_URL PGPASSWORD DATABASE_URL AXON_HOSTS_FILE
+  unset AXON_DOCTOR_ONLY AXON_DOCTOR_OFFLINE AXON_DOCTOR_ANY
+  unset AXON_SERVER_IMAGE AXON_WEB_IMAGE AXON__SERVER__PUBLIC_URL AXON__AUTH__OIDC__ISSUER AXON_WEB_API_BASE_URL
+  TWIN_PATH="$empty" TWIN_ENV_ADMIN_DATABASE_URL='synthetic-target' \
+    TWIN_ENV_AXON_DOCTOR_ONLY=tools TWIN_ENV_AXON__SERVER__PUBLIC_URL='https://synthetic' \
+    twin_continue tests/scripts/fixtures/probe-env
+  each_half check_seeded_env
+}
+
+check_database_and_doctor_env_cleared() {
+  local out name
+  out=$(tr -d '\r' < "$OUT")
+  for name in ADMIN_DATABASE_URL PGPASSWORD DATABASE_URL AXON_HOSTS_FILE \
+              AXON_DOCTOR_ONLY AXON_DOCTOR_OFFLINE AXON_DOCTOR_ANY \
+              AXON_SERVER_IMAGE AXON_WEB_IMAGE AXON__SERVER__PUBLIC_URL \
+              AXON__AUTH__OIDC__ISSUER AXON_WEB_API_BASE_URL; do
+    t_match "^$name=\$" "$out" "$HALF $name is cleared"
+  done
+}
+
+check_seeded_env() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_match '^ADMIN_DATABASE_URL=synthetic-target$' "$out" "$HALF seeded ADMIN_DATABASE_URL"
+  t_match '^AXON_DOCTOR_ONLY=tools$' "$out" "$HALF seeded AXON_DOCTOR_ONLY"
+  t_match '^AXON__SERVER__PUBLIC_URL=https://synthetic$' "$out" "$HALF seeded deployment variable"
+}
+
+fake_numbered_responses() {
+  local d state log rc out
+  d="$T_TMP/numbered-fake"
+  state="$T_TMP/numbered-state"
+  log="$T_TMP/numbered.log"
+  mkdir -p "$d" "$state"
+  : > "$log"
+  printf 'first\n' > "$d/docker.inspect.1.stdout"
+  printf 'second\n' > "$d/docker.inspect.2.stdout"
+  printf 'tool-third\n' > "$d/docker.3.stdout"
+  printf 'generic\n' > "$d/docker.stdout"
+  rc=0
+  out=$(AXON_FAKE_STATE="$state" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+    bash "$REPO/tests/scripts/fakes/docker" inspect x 2>/dev/null) || rc=$?
+  t_eq 0 "$rc" "numbered call 1 exit"
+  t_eq first "$out" "numbered call 1 uses tool.subcommand.1"
+  rc=0
+  out=$(AXON_FAKE_STATE="$state" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+    bash "$REPO/tests/scripts/fakes/docker" inspect x 2>/dev/null) || rc=$?
+  t_eq second "$out" "numbered call 2 uses tool.subcommand.2"
+  rc=0
+  out=$(AXON_FAKE_STATE="$state" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+    bash "$REPO/tests/scripts/fakes/docker" inspect x 2>/dev/null) || rc=$?
+  t_eq tool-third "$out" "numbered call 3 uses tool.3"
+  rc=0
+  out=$(AXON_FAKE_STATE="$state" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+    bash "$REPO/tests/scripts/fakes/docker" inspect x 2>/dev/null) || rc=$?
+  t_eq generic "$out" "unnumbered call falls back to tool stdout"
+  printf 'by-subcommand\n' > "$d/docker.inspect.stdout"
+  rc=0
+  out=$(AXON_FAKE_STATE="$state" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+    bash "$REPO/tests/scripts/fakes/docker" inspect x 2>/dev/null) || rc=$?
+  t_eq by-subcommand "$out" "numbered fallback uses current subcommand behavior"
+  printf '7' > "$d/docker.exit"
+  rc=0
+  out=$(AXON_FAKE_STATE="$state" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+    bash "$REPO/tests/scripts/fakes/docker" inspect x 2>/dev/null) || rc=$?
+  t_eq 7 "$rc" "numbered fallback keeps tool exit"
+  t_eq "" "$(find "$d" -name '*.count' -print 2>/dev/null)" "counters stay outside AXON_FAKE_DIR"
+}
+
+twin_resets_fake_state() {
+  local d
+  d="$T_TMP/reset-fake"
+  mkdir -p "$d"
+  printf '9' > "$d/docker.compose.1.exit"
+  printf '0' > "$d/docker.compose.2.exit"
+  printf 'first\n' > "$d/docker.compose.1.stdout"
+  printf 'second\n' > "$d/docker.compose.2.stdout"
+  t_sandbox
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/calls-tools
+  t_eq 9 "$SH_RC" "first run uses invocation 1"
+  if [ "$T_PS_RAN" = 1 ]; then
+    t_eq 9 "$PS_RC" "PowerShell first run uses invocation 1"
+  fi
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/calls-tools
+  t_eq 9 "$SH_RC" "second run resets the invocation counter"
+  if [ "$T_PS_RAN" = 1 ]; then
+    t_eq 9 "$PS_RC" "PowerShell second run resets the invocation counter"
+  fi
+  t_eq "" "$(find "$d" -name '*.count' -print 2>/dev/null)" "twin does not write counters into AXON_FAKE_DIR"
+}
+
 t_case fakes_exist fakes_exist
 t_case fakes_log_alike_from_both_halves fakes_log_alike_from_both_halves
 t_case fake_exit_code_is_configurable fake_exit_code_is_configurable
@@ -313,4 +416,7 @@ t_case twin_isolates_cert_env twin_isolates_cert_env
 t_case twin_gives_each_half_a_sandbox_home twin_gives_each_half_a_sandbox_home
 t_case twin_norm_log_normalizes_both_homes twin_norm_log_normalizes_both_homes
 t_case twin_path_controls_visible_tools twin_path_controls_visible_tools
+t_case twin_clears_database_and_doctor_env twin_clears_database_and_doctor_env
+t_case fake_numbered_responses fake_numbered_responses
+t_case twin_resets_fake_state twin_resets_fake_state
 t_done

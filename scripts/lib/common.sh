@@ -264,9 +264,33 @@ axon_confirm() {
 
 axon_check_postgres_env() {
   local expected=$1
+  local required=${2-}
   local docker actual rc=0
   if ! docker=$(axon_docker); then
     return 1
+  fi
+  if [ "$required" = required ]; then
+    actual=$("$docker" inspect --type container --format '{{.State.Running}}|{{index .Config.Labels "axon.env"}}' axon-postgres </dev/null 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      axon_err "axon-postgres container not found; start the $expected stack with ./compose.sh up $expected"
+      return 1
+    fi
+    actual=$(printf '%s' "$actual" | tr -d '\r\n')
+    local running=${actual%%|*}
+    local label=${actual#*|}
+    if [ "$running" != "true" ]; then
+      axon_err "axon-postgres is not running; start the $expected stack with ./compose.sh up $expected"
+      return 1
+    fi
+    if [ -z "$label" ] || [ "$label" = "<no value>" ]; then
+      axon_err "axon-postgres has no axon.env label; recreate the $expected stack with ./compose.sh up $expected"
+      return 1
+    fi
+    if [ "$label" != "$expected" ]; then
+      axon_err "axon-postgres belongs to '$label', not '$expected'; stop that stack first"
+      return 1
+    fi
+    return 0
   fi
   actual=$("$docker" inspect --type container --format '{{index .Config.Labels "axon.env"}}' axon-postgres </dev/null 2>/dev/null) || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -278,4 +302,20 @@ axon_check_postgres_env() {
   fi
   axon_err "axon-postgres belongs to '$actual', not '$expected'; stop that stack first"
   return 1
+}
+
+axon_pg_local() {
+  local db=$1
+  local tool=$2
+  shift 2
+  local docker script
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  script='db="$1"; tool="$2"; shift 2; if [ "$tool" = psql ]; then exec psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" "$@"; fi; export PGUSER="$POSTGRES_USER" PGDATABASE="$db"; exec "$tool" "$@"'
+  if [ -t 0 ] && [ -t 1 ]; then
+    MSYS_NO_PATHCONV=1 "$docker" exec -i -t axon-postgres sh -c "$script" sh "$db" "$tool" ${@+"$@"}
+  else
+    MSYS_NO_PATHCONV=1 "$docker" exec -i axon-postgres sh -c "$script" sh "$db" "$tool" ${@+"$@"}
+  fi
 }

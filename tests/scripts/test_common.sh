@@ -468,11 +468,15 @@ missing_docker_requests() {
   missing_docker_request sh compose development ps
   missing_docker_request sh docker-exec axon-postgres ps
   missing_docker_request sh check-postgres-env development
+  missing_docker_request sh check-postgres-env development required
+  missing_docker_request sh pg-local axon psql
   if [ "$HAVE_PWSH" = 1 ]; then
     missing_docker_request ps find-docker
     missing_docker_request ps compose development ps
     missing_docker_request ps docker-exec axon-postgres ps
     missing_docker_request ps check-postgres-env development
+    missing_docker_request ps check-postgres-env development required
+    missing_docker_request ps pg-local axon psql
   fi
 }
 
@@ -632,6 +636,108 @@ check_openssl_missing() {
   t_match "openssl not found" "$(cat "$ERR")" "$HALF find-openssl missing error"
 }
 
+
+PG_LOCAL_SCRIPT='db="$1"; tool="$2"; shift 2; if [ "$tool" = psql ]; then exec psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" "$@"; fi; export PGUSER="$POSTGRES_USER" PGDATABASE="$db"; exec "$tool" "$@"'
+
+strict_inspect_log() {
+  printf 'docker\tinspect\t--type\tcontainer\t--format\t{{.State.Running}}|{{index .Config.Labels "axon.env"}}\taxon-postgres'
+}
+
+pg_local_log() {
+  local db=$1 tool=$2
+  shift 2
+  printf 'docker\texec\t-i\taxon-postgres\tsh\t-c\t%s\tsh\t%s\t%s' "$PG_LOCAL_SCRIPT" "$db" "$tool"
+  local a
+  for a in "$@"; do
+    printf '\t%s' "$a"
+  done
+}
+
+check_postgres_env_strict() {
+  local d
+  d="$T_TMP/fake-pg-strict"
+  mkdir -p "$d"
+  t_sandbox
+  printf 'true|development\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/call-common check-postgres-env development required
+  each_half check_pg_strict_ok
+
+  printf '1' > "$d/docker.inspect.exit"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development required
+  each_half check_pg_strict_error 'container not found'
+  rm -f "$d/docker.inspect.exit"
+
+  printf 'false|development\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development required
+  each_half check_pg_strict_error 'not running'
+
+  printf 'true|<no value>\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development required
+  each_half check_pg_strict_error 'no axon.env label'
+
+  printf 'true|\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development required
+  each_half check_pg_strict_error 'no axon.env label'
+
+  printf 'true|qa\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development required
+  each_half check_pg_strict_error "belongs to 'qa', not 'development'"
+
+  printf 'development\n' > "$d/docker.inspect.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common check-postgres-env development
+  each_half check_pg_legacy_ok
+}
+
+check_pg_strict_ok() {
+  t_eq 0 "$RC" "$HALF strict inspect exit"
+  t_eq "$(strict_inspect_log)" "$(cat "$(half_log)")" "$HALF strict inspect call"
+}
+
+check_pg_strict_error() {
+  t_eq 1 "$RC" "$HALF strict error ($1) exit"
+  t_match "$1" "$(tr -d '\r' < "$ERR")" "$HALF strict error ($1) message"
+  t_eq "$(strict_inspect_log)" "$(cat "$(half_log)")" "$HALF strict error ($1) only inspects"
+}
+
+check_pg_legacy_ok() {
+  t_eq 0 "$RC" "$HALF legacy inspect exit"
+  t_eq "$(printf 'docker\tinspect\t--type\tcontainer\t--format\t{{index .Config.Labels "axon.env"}}\taxon-postgres')" \
+       "$(cat "$(half_log)")" "$HALF legacy inspect format stays unchanged"
+}
+
+pg_local_runs_in_container() {
+  local d
+  d="$T_TMP/fake-pg-local"
+  mkdir -p "$d"
+  printf 'pg-out\n' > "$d/docker.exec.stdout"
+  t_sandbox
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/call-common pg-local axon psql
+  each_half check_pg_local_axon
+
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common pg-local postgres psql -c 'SELECT 1'
+  each_half check_pg_local_postgres
+
+  printf '7' > "$d/docker.exec.exit"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common pg-local axon psql
+  each_half check_pg_local_rc7
+}
+
+check_pg_local_axon() {
+  t_eq 0 "$RC" "$HALF pg-local exit"
+  t_eq "pg-out" "$(tr -d '\r' < "$OUT")" "$HALF pg-local stdout"
+  t_eq "$(pg_local_log axon psql)" "$(cat "$(half_log)")" "$HALF pg-local call"
+}
+
+check_pg_local_postgres() {
+  t_eq 0 "$RC" "$HALF pg-local postgres exit"
+  t_eq "$(pg_local_log postgres psql -c 'SELECT 1')" "$(cat "$(half_log)")" "$HALF pg-local postgres call"
+}
+
+check_pg_local_rc7() {
+  t_eq 7 "$RC" "$HALF pg-local native status"
+  t_eq "pg-out" "$(tr -d '\r' < "$OUT")" "$HALF pg-local stdout on failure"
+}
+
 t_case env_accepts_the_three env_accepts_the_three
 t_case env_rejects_others env_rejects_others
 t_case vault_get_reads_data vault_get_reads_data
@@ -654,6 +760,8 @@ t_case docker_exec_preserves_paths docker_exec_preserves_paths
 t_case docker_exec_passes_stdout_through docker_exec_passes_stdout_through
 t_case confirm_matches_exact_text confirm_matches_exact_text
 t_case check_postgres_env_guards check_postgres_env_guards
+t_case check_postgres_env_strict check_postgres_env_strict
+t_case pg_local_runs_in_container pg_local_runs_in_container
 t_case missing_docker_requests missing_docker_requests
 t_case cert_dir_default_and_override cert_dir_default_and_override
 t_case find_openssl_prefers_override find_openssl_prefers_override

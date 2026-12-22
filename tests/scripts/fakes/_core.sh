@@ -10,6 +10,20 @@ for arg in "$@"; do
 done
 printf '\n' >> "$log"
 
+inv=""
+if [ -n "${AXON_FAKE_STATE-}" ]; then
+  mkdir -p "$AXON_FAKE_STATE" 2>/dev/null || true
+  count_file="$AXON_FAKE_STATE/$name.count"
+  inv=1
+  if [ -f "$count_file" ]; then
+    prev=$(tr -dc '0-9' < "$count_file")
+    if [ -n "$prev" ]; then
+      inv=$((prev + 1))
+    fi
+  fi
+  printf '%s\n' "$inv" > "$count_file"
+fi
+
 upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9]/_/g')
 
 real_var="AXON_FAKE_REAL_$upper"
@@ -32,32 +46,53 @@ if [ -n "${AXON_FAKE_DIR-}" ] && [ $# -ge 1 ]; then
   esac
 fi
 
+pick_file() {
+  local kind=$1 candidate
+  if [ -z "${AXON_FAKE_DIR-}" ]; then
+    return 1
+  fi
+  if [ -n "$inv" ]; then
+    if [ -n "$sub" ]; then
+      candidate="$AXON_FAKE_DIR/$name.$sub.$inv.$kind"
+      if [ -f "$candidate" ]; then
+        printf '%s' "$candidate"
+        return 0
+      fi
+    fi
+    candidate="$AXON_FAKE_DIR/$name.$inv.$kind"
+    if [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  fi
+  if [ -n "$sub" ]; then
+    candidate="$AXON_FAKE_DIR/$name.$sub.$kind"
+    if [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  fi
+  candidate="$AXON_FAKE_DIR/$name.$kind"
+  if [ -f "$candidate" ]; then
+    printf '%s' "$candidate"
+    return 0
+  fi
+  return 1
+}
+
 stdout_file=""
-if [ -n "$sub" ] && [ -f "$AXON_FAKE_DIR/$name.$sub.stdout" ]; then
-  stdout_file="$AXON_FAKE_DIR/$name.$sub.stdout"
-elif [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.stdout" ]; then
-  stdout_file="$AXON_FAKE_DIR/$name.stdout"
-fi
-if [ -n "$stdout_file" ]; then
+if stdout_file=$(pick_file stdout); then
   cat "$stdout_file"
 fi
 
 stderr_file=""
-if [ -n "$sub" ] && [ -f "$AXON_FAKE_DIR/$name.$sub.stderr" ]; then
-  stderr_file="$AXON_FAKE_DIR/$name.$sub.stderr"
-elif [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.stderr" ]; then
-  stderr_file="$AXON_FAKE_DIR/$name.stderr"
-fi
-if [ -n "$stderr_file" ]; then
+if stderr_file=$(pick_file stderr); then
   cat "$stderr_file" >&2
 fi
 
 rc=""
-if [ -n "$sub" ] && [ -f "$AXON_FAKE_DIR/$name.$sub.exit" ]; then
-  rc=$(tr -d '[:space:]' < "$AXON_FAKE_DIR/$name.$sub.exit")
-fi
-if [ -z "$rc" ] && [ -n "${AXON_FAKE_DIR-}" ] && [ -f "$AXON_FAKE_DIR/$name.exit" ]; then
-  rc=$(tr -d '[:space:]' < "$AXON_FAKE_DIR/$name.exit")
+if rc_file=$(pick_file exit); then
+  rc=$(tr -d '[:space:]' < "$rc_file")
 fi
 if [ -z "$rc" ]; then
   exit_var="AXON_FAKE_EXIT_$upper"

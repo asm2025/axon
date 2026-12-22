@@ -326,13 +326,45 @@ function Confirm-AxonAction {
 }
 
 function Test-AxonPostgresEnvironment {
-    param([Parameter(Mandatory)][string]$Expected)
+    param(
+        [Parameter(Mandatory)][string]$Expected,
+        [switch]$Required
+    )
     $docker = Find-AxonDocker
     if ($null -eq $docker) {
         return $false
     }
     # Empty pipeline input gives docker a closed stdin, as `</dev/null` does in common.sh,
     # so it can never consume a confirmation line piped to the script.
+    if ($Required) {
+        $out = @() | & $docker 'inspect' '--type' 'container' '--format' '{{.State.Running}}|{{index .Config.Labels "axon.env"}}' 'axon-postgres' 2>$null
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            Write-AxonError -Message "axon-postgres container not found; start the $Expected stack with ./compose.ps1 up $Expected"
+            return $false
+        }
+        $actual = (@($out) -join "`n").TrimEnd("`r", "`n")
+        $index = $actual.IndexOf('|')
+        $running = ''
+        $label = ''
+        if ($index -ge 0) {
+            $running = $actual.Substring(0, $index)
+            $label = $actual.Substring($index + 1)
+        }
+        if ($running -cne 'true') {
+            Write-AxonError -Message "axon-postgres is not running; start the $Expected stack with ./compose.ps1 up $Expected"
+            return $false
+        }
+        if ([string]::IsNullOrEmpty($label) -or $label -ceq '<no value>') {
+            Write-AxonError -Message "axon-postgres has no axon.env label; recreate the $Expected stack with ./compose.ps1 up $Expected"
+            return $false
+        }
+        if ($label -cne $Expected) {
+            Write-AxonError -Message "axon-postgres belongs to '$label', not '$Expected'; stop that stack first"
+            return $false
+        }
+        return $true
+    }
     $out = @() | & $docker 'inspect' '--type' 'container' '--format' '{{index .Config.Labels "axon.env"}}' 'axon-postgres' 2>$null
     $code = $LASTEXITCODE
     if ($code -ne 0) {
@@ -344,4 +376,28 @@ function Test-AxonPostgresEnvironment {
     }
     Write-AxonError -Message "axon-postgres belongs to '$actual', not '$Expected'; stop that stack first"
     return $false
+}
+
+function Invoke-AxonLocalPostgres {
+    param(
+        [Parameter(Mandatory)][string]$Database,
+        [Parameter(Mandatory)][string]$Tool,
+        [string[]]$Arguments = @()
+    )
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $script = 'db="$1"; tool="$2"; shift 2; if [ "$tool" = psql ]; then exec psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" "$@"; fi; export PGUSER="$POSTGRES_USER" PGDATABASE="$db"; exec "$tool" "$@"'
+    $execArgs = @('exec', '-i')
+    if ((-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)) {
+        $execArgs += '-t'
+    }
+    $execArgs += @('axon-postgres', 'sh', '-c', $script, 'sh', $Database, $Tool)
+    if ($null -ne $Arguments) {
+        $execArgs += $Arguments
+    }
+    & $docker @execArgs
+    $global:LASTEXITCODE = $LASTEXITCODE
 }
