@@ -999,6 +999,141 @@ db_restore_command() {
 }
 
 
+DB_DROP_STOPPED=0
+DB_DROP_RECOVERED=0
+DB_DROP_SERVICES=""
+
+db_drop_recover() {
+  if [ "$DB_DROP_STOPPED" = 1 ] && [ "$DB_DROP_RECOVERED" = 0 ]; then
+    DB_DROP_RECOVERED=1
+    if [ -n "$DB_DROP_SERVICES" ]; then
+      if ! axon_compose development --profile app start $DB_DROP_SERVICES; then
+        axon_err "failed to restart app services: $DB_DROP_SERVICES; start them manually with ./compose.sh up development --app"
+        return 1
+      fi
+    fi
+  fi
+  return 0
+}
+
+db_drop_interrupt() {
+  db_drop_recover || true
+  exit 1
+}
+
+db_drop_command() {
+  if [ $# -eq 0 ]; then
+    db_usage_error "drop requires an environment: development, qa or production"
+  fi
+  local env_arg=$1
+  shift
+  case "$env_arg" in
+    -*)
+      db_usage_error "options must follow the environment"
+      ;;
+  esac
+  local env
+  if ! env=$(axon_parse_env "$env_arg" './db.sh'); then
+    exit 2
+  fi
+  local no_stop=0 force=0 seen_no_stop=0 seen_force=0 arg
+  while [ $# -gt 0 ]; do
+    arg=$1
+    shift
+    case "$arg" in
+      --no-stop)
+        if [ "$seen_no_stop" = 1 ]; then
+          db_usage_error "duplicate option '--no-stop' for drop"
+        fi
+        seen_no_stop=1
+        no_stop=1
+        ;;
+      --force)
+        if [ "$seen_force" = 1 ]; then
+          db_usage_error "duplicate option '--force' for drop"
+        fi
+        seen_force=1
+        force=1
+        ;;
+      -*)
+        db_usage_error "unknown option '$arg' for drop"
+        ;;
+      *)
+        db_usage_error "unexpected argument '$arg'"
+        ;;
+    esac
+  done
+  if [ "$env" = development ] && [ "$no_stop" = 1 ]; then
+    db_usage_error "--no-stop is not supported in development"
+  fi
+  if [ "${ADMIN_DATABASE_URL+x}" = x ]; then
+    axon_err "refusing drop while ADMIN_DATABASE_URL is set; unset ADMIN_DATABASE_URL and retry"
+    exit 1
+  fi
+  if [ "$env" = production ] && [ "$force" = 1 ]; then
+    axon_err "refusing to drop production with --force"
+    exit 1
+  fi
+  if [ "$env" != development ] && [ "$no_stop" = 0 ]; then
+    axon_err "$env requires --no-stop: stop the app services axon-api, axon-worker and axon-web first, then retry with --no-stop"
+    exit 1
+  fi
+  if ! axon_check_postgres_env "$env" required; then
+    exit 1
+  fi
+  local apps qrc=0
+  apps=$(db_running_apps "$env") || qrc=$?
+  if [ "$qrc" -ne 0 ]; then
+    axon_err "could not query running services; refusing to drop"
+    exit 1
+  fi
+  if [ "$env" != development ] && [ -n "$apps" ]; then
+    local joined
+    joined=$(printf '%s' "$apps" | tr '\n' ' ')
+    joined=${joined% }
+    axon_err "refusing to drop while app services are running: $joined; stop them before retrying"
+    exit 1
+  fi
+  if [ "$env" = development ]; then
+    printf 'reminder: if the server runs natively, restart it after the reset\n' >&2
+  else
+    printf 'stop any native or remote writers before resetting; --no-stop asserts they are stopped\n' >&2
+  fi
+  if [ "$force" = 0 ]; then
+    if ! axon_confirm "This resets the axon schemas in $env. Type 'axon' to confirm" "axon"; then
+      exit 1
+    fi
+  fi
+  DB_DROP_STOPPED=0
+  DB_DROP_RECOVERED=0
+  DB_DROP_SERVICES=""
+  if [ "$env" = development ] && [ -n "$apps" ]; then
+    DB_DROP_SERVICES=$(printf '%s' "$apps" | tr '\n' ' ')
+    DB_DROP_SERVICES=${DB_DROP_SERVICES% }
+    DB_DROP_STOPPED=1
+    trap db_drop_interrupt INT TERM HUP
+    if ! axon_compose development --profile app stop $DB_DROP_SERVICES; then
+      axon_err "failed to stop app services: $DB_DROP_SERVICES"
+      db_drop_recover || true
+      exit 1
+    fi
+  fi
+  if ! axon_check_postgres_env "$env" required; then
+    db_drop_recover || true
+    exit 1
+  fi
+  local rc=0
+  axon_pg_local_stream axon psql "$AXON_ROOT/scripts/lib/db-reset.sql" "" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    db_drop_recover || true
+    exit 1
+  fi
+  if ! db_drop_recover; then
+    exit 1
+  fi
+  exit 0
+}
+
 db_main() {
   local command=${1-}
   if [ $# -eq 0 ] || [ -z "$command" ]; then
@@ -1018,6 +1153,9 @@ db_main() {
       ;;
     restore)
       db_restore_command "$@"
+      ;;
+    drop)
+      db_drop_command "$@"
       ;;
     *)
       db_usage_error "unknown command '$command'"

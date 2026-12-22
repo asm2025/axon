@@ -740,6 +740,155 @@ function Invoke-DbRestore {
 }
 
 
+$script:DbDropStopped = $false
+$script:DbDropRecovered = $false
+$script:DbDropServices = @()
+
+function Invoke-DbDrop {
+    param([AllowEmptyCollection()][string[]]$CommandArgs = @())
+    if ($CommandArgs.Count -eq 0) {
+        Exit-DbUsage -Message 'drop requires an environment: development, qa or production'
+    }
+    $envArg = [string]$CommandArgs[0]
+    if ($envArg.StartsWith('-')) {
+        Exit-DbUsage -Message 'options must follow the environment'
+    }
+    $envName = Resolve-AxonEnvironment -Value $envArg -Script './db.ps1'
+    $noStop = $false
+    $force = $false
+    $seenNoStop = $false
+    $seenForce = $false
+    if ($CommandArgs.Count -gt 1) {
+        foreach ($arg in @($CommandArgs[1..($CommandArgs.Count - 1)])) {
+            $text = [string]$arg
+            $lower = $text.ToLowerInvariant()
+            switch -CaseSensitive ($lower) {
+                '--no-stop' {
+                    if ($seenNoStop) {
+                        Exit-DbUsage -Message "duplicate option '--no-stop' for drop"
+                    }
+                    $seenNoStop = $true
+                    $noStop = $true
+                }
+                '-nostop' {
+                    if ($seenNoStop) {
+                        Exit-DbUsage -Message "duplicate option '-NoStop' for drop"
+                    }
+                    $seenNoStop = $true
+                    $noStop = $true
+                }
+                '--force' {
+                    if ($seenForce) {
+                        Exit-DbUsage -Message "duplicate option '--force' for drop"
+                    }
+                    $seenForce = $true
+                    $force = $true
+                }
+                '-force' {
+                    if ($seenForce) {
+                        Exit-DbUsage -Message "duplicate option '-Force' for drop"
+                    }
+                    $seenForce = $true
+                    $force = $true
+                }
+                default {
+                    if ($text.StartsWith('-')) {
+                        Exit-DbUsage -Message "unknown option '$text' for drop"
+                    }
+                    Exit-DbUsage -Message "unexpected argument '$text'"
+                }
+            }
+        }
+    }
+    if (($envName -ceq 'development') -and $noStop) {
+        Exit-DbUsage -Message '--no-stop is not supported in development'
+    }
+    if (Test-Path -LiteralPath 'Env:ADMIN_DATABASE_URL') {
+        Write-AxonError -Message 'refusing drop while ADMIN_DATABASE_URL is set; unset ADMIN_DATABASE_URL and retry'
+        return 1
+    }
+    if (($envName -ceq 'production') -and $force) {
+        Write-AxonError -Message 'refusing to drop production with --force'
+        return 1
+    }
+    if (($envName -cne 'development') -and (-not $noStop)) {
+        Write-AxonError -Message "$envName requires --no-stop: stop the app services axon-api, axon-worker and axon-web first, then retry with --no-stop"
+        return 1
+    }
+    if (-not (Test-AxonPostgresEnvironment -Expected $envName -Required)) {
+        return 1
+    }
+    $apps = @(Get-DbRunningApps -Environment $envName)
+    $queryCode = $LASTEXITCODE
+    if ($queryCode -ne 0) {
+        Write-AxonError -Message 'could not query running services; refusing to drop'
+        return 1
+    }
+    if (($envName -cne 'development') -and ($apps.Count -gt 0)) {
+        $joined = $apps -join ' '
+        Write-AxonError -Message "refusing to drop while app services are running: $joined; stop them before retrying"
+        return 1
+    }
+    if ($envName -ceq 'development') {
+        [Console]::Error.WriteLine('reminder: if the server runs natively, restart it after the reset')
+    }
+    else {
+        [Console]::Error.WriteLine('stop any native or remote writers before resetting; --no-stop asserts they are stopped')
+    }
+    if (-not $force) {
+        if (-not (Confirm-AxonAction -Prompt "This resets the axon schemas in $envName. Type 'axon' to confirm" -Expected 'axon')) {
+            return 1
+        }
+    }
+    $script:DbDropStopped = $false
+    $script:DbDropRecovered = $false
+    $script:DbDropServices = @()
+    $failed = $false
+    try {
+        if (($envName -ceq 'development') -and ($apps.Count -gt 0)) {
+            $script:DbDropServices = @($apps)
+            $script:DbDropStopped = $true
+            $stopArgs = @('--profile', 'app', 'stop') + $script:DbDropServices
+            Invoke-AxonCompose -Environment 'development' -Arguments $stopArgs
+            if ($LASTEXITCODE -ne 0) {
+                $joined = $script:DbDropServices -join ' '
+                Write-AxonError -Message "failed to stop app services: $joined"
+                $failed = $true
+            }
+        }
+        if (-not $failed) {
+            if (-not (Test-AxonPostgresEnvironment -Expected $envName -Required)) {
+                $failed = $true
+            }
+        }
+        if (-not $failed) {
+            $sqlFile = Join-Path (Join-Path (Join-Path $AxonRoot 'scripts') 'lib') 'db-reset.sql'
+            Invoke-AxonLocalPostgresStream -Database 'axon' -Tool 'psql' -InputPath $sqlFile -Arguments @()
+            if ($LASTEXITCODE -ne 0) {
+                $failed = $true
+            }
+        }
+    }
+    finally {
+        if ($script:DbDropStopped -and (-not $script:DbDropRecovered)) {
+            $script:DbDropRecovered = $true
+            if ($script:DbDropServices.Count -gt 0) {
+                $startArgs = @('--profile', 'app', 'start') + $script:DbDropServices
+                Invoke-AxonCompose -Environment 'development' -Arguments $startArgs
+                if ($LASTEXITCODE -ne 0) {
+                    $joined = $script:DbDropServices -join ' '
+                    Write-AxonError -Message "failed to restart app services: $joined; start them manually with ./compose.ps1 up development -App"
+                    $failed = $true
+                }
+            }
+        }
+    }
+    if ($failed) {
+        return 1
+    }
+    return 0
+}
+
 $allArgs = @($args)
 if ($allArgs.Count -eq 0) {
     Show-DbHelp
@@ -764,6 +913,10 @@ switch -CaseSensitive ($command) {
     }
     'restore' {
         $code = Invoke-DbRestore -CommandArgs $commandArgs
+        exit $code
+    }
+    'drop' {
+        $code = Invoke-DbDrop -CommandArgs $commandArgs
         exit $code
     }
     default {
