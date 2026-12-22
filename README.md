@@ -1,0 +1,191 @@
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/axon-lockup-on-dark.svg"><source media="(prefers-color-scheme: light)" srcset="assets/axon-lockup-on-light.svg"><img src="assets/axon-lockup-on-light.svg" alt="axon" height="56"></picture></h1>
+
+<div align="center">
+<p><strong>Self-hosted AI gateway and agent-CLI manager.</strong> One server speaks OpenAI and Anthropic wire formats across providers, and one CLI manages the agent CLIs on your machine so work never stops at a limit.</p>
+<p><img src="https://img.shields.io/badge/Rust-1.100.1-f04f1c?style=flat-square&amp;labelColor=121012" alt="Rust 1.100.1"> <img src="https://img.shields.io/badge/PostgreSQL-18-5f565b?style=flat-square&amp;labelColor=121012" alt="PostgreSQL 18"> <img src="https://img.shields.io/badge/OpenAPI-3.1-5f565b?style=flat-square&amp;labelColor=121012" alt="OpenAPI 3.1"> <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5f565b?style=flat-square&amp;labelColor=121012" alt="License: MIT"></a></p>
+<p><a href="#what-axon-does">Overview</a> · <a href="#getting-started">Getting started</a> · <a href="#operator-scripts">Operator scripts</a> · <a href="#architecture">Architecture</a> · <a href="#documentation">Documentation</a></p>
+</div>
+
+## What axon does
+
+axon is personal-first, open-source software (MIT) for individuals and flat teams sharing keys, routes, conversations, and agent sessions. The relay mark represents a single request arriving once and fanning out to whichever healthy provider or agent can fulfill it.
+
+axon is under active development, and some of the features below are not available yet.
+
+- **One gateway across wire formats.** Serves OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Anthropic Messages (`/v1/messages`) over one normalized model, with capability-aware routing and fallback across providers (Groq, Google AI Studio, OpenRouter, Cloudflare Workers AI, Cohere, AI Horde, Ollama, OpenAI-compatible endpoints, and experimental Kaggle T4 compute, off by default).
+- **A manager for installed agent CLIs.** Detects Claude Code, Codex, OpenCode, Gemini CLI, and Qwen Code on your machine, runs them side by side in PTY tabs with isolated git worktrees, tracks per-CLI login profiles, follows your limit policy on `usage_limited` threads, hands threads across CLIs with budgeted history, and teleports sessions between devices.
+- **Native coding agent and chat clients.** `axon code` is a coding agent in the terminal. The React web client and the Flutter client (Windows, macOS, Linux, Android, iOS) are for chat, with a read-only view of coding sessions. The CLI and Flutter share the `axon-client` Rust crate; the web client is TypeScript.
+- **Security by construction.** Authenticates with OIDC or local `api_key` mode, issues hashed `axk_` gateway tokens scoped to `/v1/*`, seals provider credentials and agent transcripts with versioned AES-256-GCM envelope encryption, and scopes every query on owned content through `OwnerScope`.
+
+## Getting started
+
+Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at the repository root. Substitute `.\<script>.ps1` on PowerShell for `./<script>.sh` below.
+
+### Prerequisites
+
+- Docker with Compose
+- Rust (toolchain pinned in [`backend/rust-toolchain.toml`](backend/rust-toolchain.toml))
+- `sqlx-cli` (matching the workspace's `sqlx` version)
+- 7-Zip (`7z` or `7zz`)
+- OpenSSL (Git for Windows bundles one and `cert` finds it automatically)
+
+### First-run sequence
+
+1. **Unpack the secrets vault** (extracts `!ref/vault.7z` into git-ignored `!ref/vault/<env>/`):
+
+   ```bash
+   ./vault.sh unpack
+   ```
+
+   If you do not have the vault password, generate new development secrets instead. `--force` is needed because the repository already contains an archive:
+
+   ```bash
+   ./vault.sh init development --force
+   ```
+
+   `./vault.sh pack` still asks for the existing archive's password. To keep your own secrets in an archive, move the committed `!ref/vault.7z` away first, then pack.
+
+2. **Generate and trust the development TLS certificate** (run PowerShell elevated on Windows for the OS root store step):
+
+   ```bash
+   ./cert.sh setup
+   ```
+
+3. **Add the local hosts entry** pointing `axon.local` to loopback in `/etc/hosts` (or `C:\Windows\System32\drivers\etc\hosts` on Windows):
+
+   ```text
+   127.0.0.1 axon.local
+   ::1 axon.local
+   ```
+
+4. **Start the development infrastructure** (Postgres 18, Zitadel v4, Login V2, and `axon-nginx-infra`):
+
+   ```bash
+   ./compose.sh up
+   ```
+
+5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axon.local` test account, and `backend/config/local.toml`:
+
+   ```bash
+   cd backend
+   cargo xtask zitadel-bootstrap
+   cd ..
+   ```
+
+   Development seed credentials (local stack only):
+
+   | Role   | Email               | Initial password  | Notes                                       |
+   | ------ | ------------------- | ----------------- | ------------------------------------------- |
+   | Admin  | `admin@axon.local`  | `AxonDevAdmin1!`  | Password change required on first sign-in.  |
+   | Member | `member@axon.local` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
+
+6. **Verify the environment** with the read-only diagnostics script:
+
+   ```bash
+   ./doctor.sh check
+   ```
+
+7. **Run the server** natively over TLS (default role `all` runs both API and worker):
+
+   ```bash
+   cd backend
+   cargo serve
+   ```
+
+### Development endpoints
+
+| Service    | Address                    | Notes                                                                    |
+| ---------- | -------------------------- | ------------------------------------------------------------------------ |
+| Zitadel    | `https://axon.local:44400` | OIDC issuer, Login V2 UI, and management console.                        |
+| API        | `https://axon.local:44410` | `/api/v1/*`, `/v1/*`, `/docs`, `/api/openapi.json`, `/health`, `/ready`. |
+| Worker     | `https://axon.local:44411` | `/health` and `/ready` for background tasks.                             |
+| Web app    | `https://axon.local:44415` | React web client.                                                        |
+| PostgreSQL | `localhost:5433`           | Database `axon` for native runs, SQLx, and `#[sqlx::test]`.              |
+
+## Operator scripts
+
+Run any script with no arguments or `--help` for its usage, options, examples, and exit codes. Never pass `docker compose -f` chains by hand.
+
+| Script             | Purpose                          | Commands                                                    |
+| ------------------ | -------------------------------- | ----------------------------------------------------------- |
+| `vault.{sh,ps1}`   | Manage encrypted `!ref/vault.7z` | `init`, `unpack`, `pack`, `check`                           |
+| `cert.{sh,ps1}`    | Manage the `axon.local` dev CA   | `setup`, `gen`, `trust`                                     |
+| `compose.{sh,ps1}` | Run one environment's stack      | `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`    |
+| `db.{sh,ps1}`      | Operate on the Postgres database | `psql`, `backup`, `restore`, `drop`, `prepare`, `test`      |
+| `doctor.{sh,ps1}`  | Check tools, vault, and stack    | `check [env]` (`AXON_DOCTOR_ONLY`, `AXON_DOCTOR_OFFLINE=1`) |
+
+## Architecture
+
+### Repository layout
+
+```text
+axon/
+  assets/       # Brand mark, lockups (-on-dark / -on-light), and app icon SVGs
+  backend/      # Cargo workspace, config/<env>.toml, .sqlx/ offline cache, openapi.json
+  docker/       # Base Compose file and environment overlays, nginx, Zitadel steps
+  docs/         # Contracts, plans, specs, ADRs, deployment, security, design system
+  scripts/lib/  # Shared Bash 3.2 and PowerShell 7 helpers for root operator scripts
+  tests/scripts/# Cross-shell operator-script test suite and fake executables
+  web/          # React web client
+  app/          # Flutter client + Rust bridge crate
+  !ref/         # Committed encrypted vault.7z; git-ignored extracted vault/ and backups/
+```
+
+### Backend crates
+
+Dependencies point strictly downward; each concern has a single owner.
+
+| Crate         | Responsibility                                                               |
+| ------------- | ---------------------------------------------------------------------------- |
+| `axon-core`   | Ids, `OwnerScope`, shared `/api/v1` wire types, capabilities.                |
+| `axon-http`   | Sole `reqwest` client factory (rustls, retries, redaction).                  |
+| `axon-config` | Layered `default` / `<env>` / `local` / secrets config and redacted dump.    |
+| `axon-crypto` | Versioned AES-256-GCM envelope encryption for stored secrets.                |
+| `axon-data`   | PostgreSQL 18 pool, migrations, repositories, and `AuditLog`.                |
+| `axon-auth`   | OIDC JWT/JWKS verification, `axk_` gateway tokens, `api_key` mode, teams.    |
+| `axon-api`    | Axum HTTP surface, RFC 9457 `problem+json`, rate limiting, `utoipa` OpenAPI. |
+| `axon-server` | Server composition root (`api`, `worker`, or `all` process roles).           |
+| `axon-client` | Shared typed API client, sign-in flows, and token storage contract.          |
+| `axon-cli`    | CLI composition library.                                                     |
+| `axon`        | Unified binary with `server` and `cli` Cargo features.                       |
+| `xtask`       | OpenAPI export/check (`openapi`) and dev IdP setup (`zitadel-bootstrap`).    |
+
+## Development checks
+
+Run Rust checks from `backend/` and script tests from the repository root:
+
+```bash
+# Formatting, lints, supply chain, and OpenAPI parity (in backend/)
+cargo fmt --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo check -p axon --no-default-features --features server
+cargo check -p axon --no-default-features --features cli
+cargo deny check
+cargo xtask openapi --check
+
+# Database-backed tests and SQLx offline cache (from repo root, with Postgres running)
+./db.sh test --workspace
+./db.sh test -p axon-server
+./db.sh prepare
+
+# Operator-script twin tests (Bash and PowerShell halves, from repo root in Git Bash / Bash)
+bash tests/scripts/run.sh
+```
+
+`cargo test -p axon-server` runs in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it.
+
+## Documentation
+
+| Document                                                     | Contents                                                                |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| [CONTEXT.md](CONTEXT.md)                                     | Domain glossary of identity, gateway, agent, and operations terms.      |
+| [AGENTS.md](AGENTS.md)                                       | Engineering standards, rules, commands, and operator-script reference.  |
+| [docs/contracts/](docs/contracts/)                           | Architecture, decisions, and design contracts.                          |
+| [docs/deployment.md](docs/deployment.md)                     | Reverse proxy (`DELETE` bodies), `trusted_proxies`, and IdP redirects.  |
+| [docs/security.md](docs/security.md)                         | Trust boundary, credential handling, master keys, and accepted risks.   |
+| [docs/design/system/README.md](docs/design/system/README.md) | Visual system: logo usage, warm-neutral + vermilion tokens, typography. |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)             | Third-party licenses and attributions.                                  |
+
+## License
+
+MIT — see [LICENSE](LICENSE).
