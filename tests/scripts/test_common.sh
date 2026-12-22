@@ -470,6 +470,7 @@ missing_docker_requests() {
   missing_docker_request sh check-postgres-env development
   missing_docker_request sh check-postgres-env development required
   missing_docker_request sh pg-local axon psql
+  missing_docker_request sh dev-port 5433
   if [ "$HAVE_PWSH" = 1 ]; then
     missing_docker_request ps find-docker
     missing_docker_request ps compose development ps
@@ -477,6 +478,7 @@ missing_docker_requests() {
     missing_docker_request ps check-postgres-env development
     missing_docker_request ps check-postgres-env development required
     missing_docker_request ps pg-local axon psql
+    missing_docker_request ps dev-port 5433
   fi
 }
 
@@ -738,6 +740,94 @@ check_pg_local_rc7() {
   t_eq "pg-out" "$(tr -d '\r' < "$OUT")" "$HALF pg-local stdout on failure"
 }
 
+
+invalid_dev_url_case() {
+  local label=$1 content=$2 pattern=$3
+  t_sandbox
+  mkdir -p "$SEED/backend/config"
+  printf '%b' "$content" > "$SEED/backend/config/development.toml"
+  twin tests/scripts/fixtures/call-common dev-url
+  expected_rc=1
+  expected_err=$pattern
+  each_half assert_rc_err
+}
+
+check_dev_secret_hidden() {
+  t_not_contains 'pw-secret' "$(tr -d '\r' < "$ERR")" "$HALF development URL error hides credentials"
+}
+
+check_dev_port_ok() {
+  t_eq 0 "$RC" "$HALF dev-port exit"
+  t_eq "$(printf 'docker\tport\taxon-postgres\t5432/tcp')" "$(cat "$(half_log)")" "$HALF dev-port call"
+}
+
+check_dev_port_fail() {
+  t_eq 1 "$RC" "$HALF dev-port failure exit"
+  t_eq "$(printf 'docker\tport\taxon-postgres\t5432/tcp')" "$(cat "$(half_log)")" "$HALF dev-port failure call"
+}
+
+dev_db_helpers() {
+  local d
+  d="$T_TMP/fake-dev-port"
+  mkdir -p "$d"
+
+  t_sandbox
+  mkdir -p "$SEED/backend/config"
+  printf '[decoy]\r\nurl = "postgres://localhost:5999/decoy"\r\n\r\n[database]\r\nurl = "postgres://localhost:5433/axon"\r\n' \
+    > "$SEED/backend/config/development.toml"
+  twin tests/scripts/fixtures/call-common dev-url
+  expected_rc=0; expected_out="postgres://localhost:5433/axon"; label="dev-url CRLF decoy"
+  each_half assert_rc_out
+
+  t_sandbox
+  twin tests/scripts/fixtures/call-common dev-url
+  expected_rc=1; expected_err="development config not found"; label="dev-url missing file"
+  each_half assert_rc_err
+
+  invalid_dev_url_case "embedded credentials" \
+    '[database]\nurl = "postgres://user:pw-secret@localhost:5433/axon"\n' 'credentials'
+  each_half check_dev_secret_hidden
+  invalid_dev_url_case "non-loopback" \
+    '[database]\nurl = "postgres://db.example.com:5433/axon"\n' 'loopback'
+  invalid_dev_url_case "missing database section" \
+    '[decoy]\nurl = "postgres://localhost:5999/decoy"\n' 'missing'
+  invalid_dev_url_case "duplicate database section" \
+    '[database]\nurl = "postgres://localhost:5433/axon"\n[database]\nurl = "postgres://localhost:5434/axon"\n' 'ambiguous'
+  invalid_dev_url_case "duplicate url" \
+    '[database]\nurl = "postgres://localhost:5433/axon"\nurl = "postgres://localhost:5434/axon"\n' 'ambiguous'
+  invalid_dev_url_case "bad scheme" \
+    '[database]\nurl = "not-a-url"\n' 'postgres://'
+  invalid_dev_url_case "missing url" \
+    '[database]\nmax_connections = 10\n' 'missing'
+  invalid_dev_url_case "empty url" \
+    '[database]\nurl = ""\n' 'missing'
+
+  printf '127.0.0.1:5433\n' > "$d/docker.port.stdout"
+  t_sandbox
+  AXON_FAKE_DIR="$d" twin tests/scripts/fixtures/call-common dev-port 5433
+  each_half check_dev_port_ok
+
+  printf '[::1]:5433\n' > "$d/docker.port.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common dev-port 5433
+  each_half check_dev_port_ok
+
+  printf '127.0.0.1:54330\n127.0.0.1:5433\n' > "$d/docker.port.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common dev-port 5433
+  each_half check_dev_port_ok
+
+  printf '127.0.0.1:54330\n' > "$d/docker.port.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common dev-port 5433
+  each_half check_dev_port_fail
+
+  printf '0.0.0.0:5433\n' > "$d/docker.port.stdout"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common dev-port 5433
+  each_half check_dev_port_fail
+
+  printf '1' > "$d/docker.port.exit"
+  AXON_FAKE_DIR="$d" twin_continue tests/scripts/fixtures/call-common dev-port 5433
+  each_half check_dev_port_fail
+}
+
 t_case env_accepts_the_three env_accepts_the_three
 t_case env_rejects_others env_rejects_others
 t_case vault_get_reads_data vault_get_reads_data
@@ -760,6 +850,7 @@ t_case docker_exec_preserves_paths docker_exec_preserves_paths
 t_case docker_exec_passes_stdout_through docker_exec_passes_stdout_through
 t_case confirm_matches_exact_text confirm_matches_exact_text
 t_case check_postgres_env_guards check_postgres_env_guards
+t_case dev_db_helpers dev_db_helpers
 t_case check_postgres_env_strict check_postgres_env_strict
 t_case pg_local_runs_in_container pg_local_runs_in_container
 t_case missing_docker_requests missing_docker_requests

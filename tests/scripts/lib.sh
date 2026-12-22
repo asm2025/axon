@@ -336,8 +336,16 @@ twin_run() {
   local sh_args ps_args a ps_script native stdin_src
   sh_args=("$@")
   ps_args=()
+  local bypass_ps=0
+  if [ "$script" = db ] && [ $# -ge 1 ] && [ "${1-}" = test ]; then
+    bypass_ps=1
+  fi
   for a in "$@"; do
-    ps_args[${#ps_args[@]}]=$(twin_translate_arg "$a")
+    if [ "$bypass_ps" = 1 ]; then
+      ps_args[${#ps_args[@]}]="$a"
+    else
+      ps_args[${#ps_args[@]}]=$(twin_translate_arg "$a")
+    fi
   done
 
   : > "$SH_OUT"
@@ -408,6 +416,7 @@ twin_run() {
     fi
     export AXON_FAKE_LOG="$SH_LOG"
     export AXON_FAKE_STATE="$T_TMP/fake-state-sh"
+    export TWIN_SANDBOX_ROOT="$SB_SH"
     if [ -n "$TIMEOUT_BIN" ]; then
       "$TIMEOUT_BIN" 120 "$TWIN_BASH_BIN" "$SB_SH/$script.sh" ${sh_args[@]+"${sh_args[@]}"}
     else
@@ -476,6 +485,7 @@ twin_run() {
       fi
       export AXON_FAKE_LOG="$PS_LOG"
       export AXON_FAKE_STATE="$T_TMP/fake-state-ps"
+      export TWIN_SANDBOX_ROOT="$SB_PS"
       if [ -n "$TIMEOUT_BIN" ]; then
         MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*' \
           "$TIMEOUT_BIN" 120 "$TWIN_PWSH_BIN" -NoProfile -NonInteractive -File "$native" ${ps_args[@]+"${ps_args[@]}"}

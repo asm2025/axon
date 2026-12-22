@@ -125,6 +125,17 @@ switch ($op) {
         if ($ok) { exit 0 }
         exit 1
     }
+    'dev-url' {
+        $result = Get-AxonDevDbUrl
+        if ($null -eq $result) { exit 1 }
+        Write-Output $result
+        exit 0
+    }
+    'dev-port' {
+        $ok = Test-AxonDevPort -Port ([int]$rest[0])
+        if ($ok) { exit 0 }
+        exit 1
+    }
     'pg-local' {
         $pgArgs = @()
         if ($rest.Count -gt 2) {

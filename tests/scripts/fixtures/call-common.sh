@@ -34,6 +34,8 @@ case "$op" in
     exit $?
     ;;
   check-postgres-env) axon_check_postgres_env "${1-}" "${2-}"; exit $? ;;
+  dev-url) axon_dev_db_url; exit $? ;;
+  dev-port) axon_check_dev_port "${1-}"; exit $? ;;
   pg-local)
     db=${1-}
     tool=${2-}

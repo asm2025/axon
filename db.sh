@@ -1134,6 +1134,180 @@ db_drop_command() {
   exit 0
 }
 
+
+db_percent_encode() {
+  local value=$1 out="" i=0 len c code
+  local LC_ALL=C
+  export LC_ALL
+  len=${#value}
+  while [ "$i" -lt "$len" ]; do
+    c=${value:$i:1}
+    case "$c" in
+      [A-Za-z0-9._~-])
+        out="$out$c"
+        ;;
+      *)
+        printf -v code '%d' "'$c"
+        out="$out$(printf '%%%02X' "$code")"
+        ;;
+    esac
+    i=$((i + 1))
+  done
+  DB_ENCODED=$out
+}
+
+db_load_dev_credentials() {
+  local file="$AXON_VAULT_DIR/development/postgres.env"
+  if [ ! -f "$file" ]; then
+    axon_err "vault file not found: !ref/vault/development/postgres.env"
+    return 1
+  fi
+  local user pass
+  if ! user=$(axon_vault_get "$file" POSTGRES_USER); then
+    axon_err "missing POSTGRES_USER in !ref/vault/development/postgres.env"
+    return 1
+  fi
+  if [ -z "$user" ]; then
+    axon_err "POSTGRES_USER is empty in !ref/vault/development/postgres.env"
+    return 1
+  fi
+  if ! pass=$(axon_vault_get "$file" POSTGRES_PASSWORD); then
+    axon_err "missing POSTGRES_PASSWORD in !ref/vault/development/postgres.env"
+    return 1
+  fi
+  if [ -z "$pass" ]; then
+    axon_err "POSTGRES_PASSWORD is empty in !ref/vault/development/postgres.env"
+    return 1
+  fi
+  DB_DEV_USER=$user
+  DB_DEV_PASSWORD=$pass
+  return 0
+}
+
+db_dev_connection_url() {
+  local database=$1 user pass
+  db_percent_encode "$DB_DEV_USER"
+  user=$DB_ENCODED
+  db_percent_encode "$DB_DEV_PASSWORD"
+  pass=$DB_ENCODED
+  DB_DEV_CONNECTION_URL="${AXON_DEV_DB_SCHEME}://${user}:${pass}@${AXON_DEV_DB_HOST}:${AXON_DEV_DB_PORT}/${database}"
+}
+
+db_test_command() {
+  if ! axon_read_dev_db; then
+    exit 1
+  fi
+  if ! db_load_dev_credentials; then
+    exit 1
+  fi
+  db_dev_connection_url "$AXON_DEV_DB_DATABASE"
+  local conn=$DB_DEV_CONNECTION_URL
+  if ! command -v cargo >/dev/null 2>&1; then
+    axon_err "cargo not found: install Rust at https://rustup.rs"
+    exit 1
+  fi
+  local rc=0
+  (
+    cd "$AXON_ROOT/backend" || exit 1
+    export DATABASE_URL="$conn"
+    export SQLX_OFFLINE=true
+    cargo test ${@+"$@"}
+  ) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    exit 1
+  fi
+  exit 0
+}
+
+DB_PREPARE_CREATED=0
+DB_PREPARE_CLEANED=0
+
+db_prepare_cleanup() {
+  if [ "$DB_PREPARE_CREATED" = 1 ] && [ "$DB_PREPARE_CLEANED" = 0 ]; then
+    DB_PREPARE_CLEANED=1
+    local rc=0 err=""
+    err=$(axon_pg_local postgres psql -c 'DROP DATABASE IF EXISTS axon_prepare WITH (FORCE);' 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      axon_err "failed to drop the scratch database axon_prepare: $err"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+db_prepare_signal() {
+  db_prepare_cleanup || true
+  exit 1
+}
+
+db_prepare_command() {
+  if [ $# -gt 0 ]; then
+    case "$1" in
+      -*)
+        db_usage_error "unknown option '$1' for prepare"
+        ;;
+      *)
+        db_usage_error "unexpected argument '$1'"
+        ;;
+    esac
+  fi
+  if ! axon_read_dev_db; then
+    exit 1
+  fi
+  if ! db_load_dev_credentials; then
+    exit 1
+  fi
+  if ! axon_check_postgres_env development required; then
+    exit 1
+  fi
+  if ! axon_check_dev_port "$AXON_DEV_DB_PORT"; then
+    axon_err "development port $AXON_DEV_DB_PORT is not published from axon-postgres 5432/tcp"
+    exit 1
+  fi
+  db_dev_connection_url axon_prepare
+  local prepare_url=$DB_DEV_CONNECTION_URL
+  local rc=0 err=""
+  err=$(axon_pg_local postgres psql -c 'CREATE DATABASE axon_prepare' 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if printf '%s' "$err" | grep -Eiq 'already exists|42P04'; then
+      axon_err "scratch database axon_prepare already exists; another prepare may be running, or an earlier one was killed. If no other prepare is running, recover with: ./db.sh psql development, then DROP DATABASE axon_prepare;"
+    else
+      axon_err "could not create scratch database axon_prepare: $err"
+    fi
+    exit 1
+  fi
+  DB_PREPARE_CREATED=1
+  DB_PREPARE_CLEANED=0
+  trap db_prepare_cleanup EXIT
+  trap db_prepare_signal INT TERM HUP
+  local migrate_rc=0 prepare_rc=0 failed=0 cleanup_rc=0
+  (
+    cd "$AXON_ROOT/backend" || exit 1
+    export DATABASE_URL="$prepare_url"
+    sqlx migrate run --source crates/data/migrations
+  ) || migrate_rc=$?
+  if [ "$migrate_rc" -ne 0 ]; then
+    axon_err "sqlx migrate run failed"
+    failed=1
+  else
+    (
+      cd "$AXON_ROOT/backend" || exit 1
+      export DATABASE_URL="$prepare_url"
+      export SQLX_OFFLINE=false
+      cargo sqlx prepare --workspace
+    ) || prepare_rc=$?
+    if [ "$prepare_rc" -ne 0 ]; then
+      axon_err "cargo sqlx prepare failed"
+      failed=1
+    fi
+  fi
+  db_prepare_cleanup || cleanup_rc=$?
+  if [ "$failed" -ne 0 ] || [ "$cleanup_rc" -ne 0 ]; then
+    exit 1
+  fi
+  exit 0
+}
+
 db_main() {
   local command=${1-}
   if [ $# -eq 0 ] || [ -z "$command" ]; then
@@ -1156,6 +1330,12 @@ db_main() {
       ;;
     drop)
       db_drop_command "$@"
+      ;;
+    test)
+      db_test_command "$@"
+      ;;
+    prepare)
+      db_prepare_command "$@"
       ;;
     *)
       db_usage_error "unknown command '$command'"

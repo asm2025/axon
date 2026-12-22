@@ -408,7 +408,8 @@ function Invoke-AxonProcessStream {
         [Parameter(Mandatory)][string]$FilePath,
         [string[]]$Arguments = @(),
         [AllowEmptyString()][string]$InputPath = '',
-        [AllowEmptyString()][string]$OutputPath = ''
+        [AllowEmptyString()][string]$OutputPath = '',
+        [AllowEmptyString()][string]$ErrorPath = ''
     )
     $launchFile = $FilePath
     $launchArgs = @()
@@ -437,7 +438,9 @@ function Invoke-AxonProcessStream {
     $process.StartInfo = $startInfo
     $inStream = $null
     $outStream = $null
+    $errOutStream = $null
     $disposeOut = $false
+    $disposeErr = $false
     $code = 1
     try {
         [void]$process.Start()
@@ -448,9 +451,15 @@ function Invoke-AxonProcessStream {
         else {
             $outStream = [Console]::OpenStandardOutput()
         }
-        $errStream = [Console]::OpenStandardError()
+        if (-not [string]::IsNullOrEmpty($ErrorPath)) {
+            $errOutStream = [System.IO.File]::Open($ErrorPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            $disposeErr = $true
+        }
+        else {
+            $errOutStream = [Console]::OpenStandardError()
+        }
         $stdoutTask = $process.StandardOutput.BaseStream.CopyToAsync($outStream)
-        $stderrTask = $process.StandardError.BaseStream.CopyToAsync($errStream)
+        $stderrTask = $process.StandardError.BaseStream.CopyToAsync($errOutStream)
         if (-not [string]::IsNullOrEmpty($InputPath)) {
             $inStream = [System.IO.File]::OpenRead($InputPath)
             $stdinTask = $inStream.CopyToAsync($process.StandardInput.BaseStream)
@@ -471,6 +480,9 @@ function Invoke-AxonProcessStream {
         if ($null -ne $outStream -and $disposeOut) {
             $outStream.Dispose()
         }
+        if ($null -ne $errOutStream -and $disposeErr) {
+            $errOutStream.Dispose()
+        }
         $process.Dispose()
     }
     $global:LASTEXITCODE = $code
@@ -482,7 +494,8 @@ function Invoke-AxonLocalPostgresStream {
         [Parameter(Mandatory)][string]$Tool,
         [AllowEmptyString()][string]$InputPath = '',
         [AllowEmptyString()][string]$OutputPath = '',
-        [string[]]$Arguments = @()
+        [string[]]$Arguments = @(),
+        [AllowEmptyString()][string]$ErrorPath = ''
     )
     $docker = Find-AxonDocker
     if ($null -eq $docker) {
@@ -494,5 +507,254 @@ function Invoke-AxonLocalPostgresStream {
     if ($null -ne $Arguments) {
         $execArgs += $Arguments
     }
-    Invoke-AxonProcessStream -FilePath $docker -Arguments $execArgs -InputPath $InputPath -OutputPath $OutputPath
+    Invoke-AxonProcessStream -FilePath $docker -Arguments $execArgs -InputPath $InputPath -OutputPath $OutputPath -ErrorPath $ErrorPath
+}
+
+
+function Test-AxonDevLoopbackHost {
+    param([Parameter(Mandatory)][string]$HostName)
+    $hostText = $HostName.Trim()
+    if ($hostText.StartsWith('[') -and $hostText.EndsWith(']')) {
+        $hostText = $hostText.Substring(1, $hostText.Length - 2)
+    }
+    $lower = $hostText.ToLowerInvariant()
+    if ($lower -ceq 'localhost') {
+        return $true
+    }
+    $address = $null
+    if ([System.Net.IPAddress]::TryParse($hostText, [ref]$address)) {
+        return [System.Net.IPAddress]::IsLoopback($address)
+    }
+    return $false
+}
+
+function Read-AxonDevDb {
+    $file = Join-Path (Join-Path $AxonRoot 'backend') 'config/development.toml'
+    if (-not [System.IO.File]::Exists($file)) {
+        Write-AxonError -Message 'development config not found: backend/config/development.toml'
+        return $false
+    }
+    $text = [System.IO.File]::ReadAllText($file)
+    if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) {
+        $text = $text.Substring(1)
+    }
+    $inDb = $false
+    $seenDb = $false
+    $urlSeen = $false
+    $url = ''
+    foreach ($raw in ($text -split "`n")) {
+        $trimmed = $raw.TrimEnd("`r").Trim()
+        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) {
+            continue
+        }
+        if ($trimmed -cmatch '^\[([^\]]*)\]') {
+            $header = $Matches[1].Trim()
+            if ($header -ceq 'database') {
+                if ($seenDb) {
+                    Write-AxonError -Message 'ambiguous [database] section in backend/config/development.toml'
+                    return $false
+                }
+                $seenDb = $true
+                $inDb = $true
+            }
+            else {
+                $inDb = $false
+            }
+            continue
+        }
+        if ($inDb -and ($trimmed -cmatch '^url\s*=')) {
+            if ($urlSeen) {
+                Write-AxonError -Message 'ambiguous [database].url in backend/config/development.toml'
+                return $false
+            }
+            $value = $trimmed.Substring($trimmed.IndexOf('=') + 1).Trim()
+            $trailing = ''
+            if ($value.StartsWith('"')) {
+                $rest = $value.Substring(1)
+                $end = $rest.IndexOf('"')
+                if ($end -lt 0) {
+                    Write-AxonError -Message 'malformed [database].url in backend/config/development.toml'
+                    return $false
+                }
+                $url = $rest.Substring(0, $end)
+                $trailing = $rest.Substring($end + 1)
+            }
+            elseif ($value.StartsWith("'")) {
+                $rest = $value.Substring(1)
+                $end = $rest.IndexOf("'")
+                if ($end -lt 0) {
+                    Write-AxonError -Message 'malformed [database].url in backend/config/development.toml'
+                    return $false
+                }
+                $url = $rest.Substring(0, $end)
+                $trailing = $rest.Substring($end + 1)
+            }
+            else {
+                Write-AxonError -Message 'malformed [database].url in backend/config/development.toml'
+                return $false
+            }
+            if ($url.Contains('\')) {
+                Write-AxonError -Message 'malformed [database].url in backend/config/development.toml'
+                return $false
+            }
+            $trailing = $trailing.Trim()
+            if ($trailing.Length -gt 0 -and (-not $trailing.StartsWith('#'))) {
+                Write-AxonError -Message 'malformed [database].url in backend/config/development.toml'
+                return $false
+            }
+            $urlSeen = $true
+        }
+    }
+    if ((-not $seenDb) -or (-not $urlSeen) -or [string]::IsNullOrEmpty($url)) {
+        Write-AxonError -Message 'missing [database].url in backend/config/development.toml'
+        return $false
+    }
+    $scheme = ''
+    $rest = ''
+    if ($url.StartsWith('postgres://', [System.StringComparison]::Ordinal)) {
+        $scheme = 'postgres'
+        $rest = $url.Substring(11)
+    }
+    elseif ($url.StartsWith('postgresql://', [System.StringComparison]::Ordinal)) {
+        $scheme = 'postgresql'
+        $rest = $url.Substring(13)
+    }
+    else {
+        Write-AxonError -Message 'development database URL must use postgres:// or postgresql://'
+        return $false
+    }
+    if ($url.Contains('?') -or $url.Contains('#')) {
+        Write-AxonError -Message 'development database URL is malformed'
+        return $false
+    }
+    $slash = $rest.IndexOf('/')
+    if ($slash -lt 0) {
+        Write-AxonError -Message 'development database URL is malformed'
+        return $false
+    }
+    $authority = $rest.Substring(0, $slash)
+    $path = $rest.Substring($slash + 1)
+    if ($path.Length -eq 0 -or $path.Contains('/')) {
+        Write-AxonError -Message 'development database URL is malformed'
+        return $false
+    }
+    if ($authority.Contains('@')) {
+        Write-AxonError -Message 'development database URL must not include credentials'
+        return $false
+    }
+    $hostName = ''
+    $portText = ''
+    if ($authority.StartsWith('[')) {
+        $close = $authority.IndexOf(']')
+        if ($close -lt 0) {
+            Write-AxonError -Message 'development database URL is malformed'
+            return $false
+        }
+        $inside = $authority.Substring(1, $close - 1)
+        $hostName = "[$inside]"
+        $after = $authority.Substring($close + 1)
+        if ($after.Length -gt 0) {
+            if (-not $after.StartsWith(':')) {
+                Write-AxonError -Message 'development database URL is malformed'
+                return $false
+            }
+            $portText = $after.Substring(1)
+            if ($portText.Length -eq 0) {
+                Write-AxonError -Message 'development database URL has an invalid port'
+                return $false
+            }
+        }
+    }
+    else {
+        $firstColon = $authority.IndexOf(':')
+        if ($firstColon -ge 0) {
+            if ($authority.IndexOf(':', $firstColon + 1) -ge 0) {
+                Write-AxonError -Message 'development database URL is malformed'
+                return $false
+            }
+            $hostName = $authority.Substring(0, $firstColon)
+            $portText = $authority.Substring($firstColon + 1)
+            if ($portText.Length -eq 0) {
+                Write-AxonError -Message 'development database URL has an invalid port'
+                return $false
+            }
+        }
+        else {
+            $hostName = $authority
+        }
+    }
+    if ($hostName.Length -eq 0 -or $hostName -ceq '[]') {
+        Write-AxonError -Message 'development database URL has no host'
+        return $false
+    }
+    $portNumber = 5432
+    if ($portText.Length -gt 0) {
+        if ($portText -cnotmatch '^[0-9]{1,5}$') {
+            Write-AxonError -Message 'development database URL has an invalid port'
+            return $false
+        }
+        $portNumber = [int]$portText
+        if ($portNumber -lt 1 -or $portNumber -gt 65535) {
+            Write-AxonError -Message 'development database URL has an invalid port'
+            return $false
+        }
+    }
+    if (-not (Test-AxonDevLoopbackHost -HostName $hostName)) {
+        Write-AxonError -Message 'development database URL must use a loopback host'
+        return $false
+    }
+    if ($path -cnotmatch '^[A-Za-z0-9_][A-Za-z0-9_-]*$' -or $path.Length -gt 63) {
+        Write-AxonError -Message 'development database URL has an invalid database name'
+        return $false
+    }
+    $lowerDb = $path.ToLowerInvariant()
+    if ($lowerDb -ceq 'postgres' -or $lowerDb -ceq 'zitadel' -or $lowerDb.StartsWith('template', [System.StringComparison]::Ordinal)) {
+        Write-AxonError -Message 'development database URL names a reserved database'
+        return $false
+    }
+    $global:AxonDevDbScheme = $scheme
+    $global:AxonDevDbHost = $hostName
+    $global:AxonDevDbPort = $portNumber
+    $global:AxonDevDbDatabase = $path
+    $global:AxonDevDbUrl = $url
+    return $true
+}
+
+function Get-AxonDevDbUrl {
+    if (-not (Read-AxonDevDb)) {
+        return $null
+    }
+    return $global:AxonDevDbUrl
+}
+
+function Test-AxonDevPort {
+    param([Parameter(Mandatory)][int]$Port)
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        return $false
+    }
+    $out = @() | & $docker 'port' 'axon-postgres' '5432/tcp' 2>$null
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        return $false
+    }
+    foreach ($line in @($out)) {
+        $trimmed = ([string]$line).Trim()
+        if ($trimmed.Length -eq 0) {
+            continue
+        }
+        $colon = $trimmed.LastIndexOf(':')
+        if ($colon -lt 0) {
+            continue
+        }
+        $published = $trimmed.Substring($colon + 1)
+        if ($published -cne [string]$Port) {
+            continue
+        }
+        $hostName = $trimmed.Substring(0, $colon)
+        if (Test-AxonDevLoopbackHost -HostName $hostName) {
+            return $true
+        }
+    }
+    return $false
 }

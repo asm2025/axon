@@ -345,3 +345,350 @@ axon_pg_local_stream() {
   ) || rc=$?
   return "$rc"
 }
+
+axon_dev_host_loopback() {
+  local host=$1 lower
+  lower=$(printf '%s' "$host" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$lower" in
+    localhost|::1|0:0:0:0:0:0:0:1|\[::1\]|\[0:0:0:0:0:0:0:1\])
+      return 0
+      ;;
+  esac
+  case "$lower" in
+    127.[0-9]*.[0-9]*.[0-9]*)
+      local rest=$lower octet count=0
+      while :; do
+        case "$rest" in
+          *.*)
+            octet=${rest%%.*}
+            rest=${rest#*.}
+            ;;
+          *)
+            octet=$rest
+            rest=""
+            ;;
+        esac
+        case "$octet" in
+          ''|*[!0-9]*)
+            return 1
+            ;;
+        esac
+        if [ "${#octet}" -gt 3 ] || [ "$((10#$octet))" -gt 255 ]; then
+          return 1
+        fi
+        count=$((count + 1))
+        if [ "$count" -eq 1 ] && [ "$((10#$octet))" -ne 127 ]; then
+          return 1
+        fi
+        if [ -z "$rest" ]; then
+          break
+        fi
+        if [ "$count" -ge 4 ]; then
+          return 1
+        fi
+      done
+      if [ "$count" -eq 4 ]; then
+        return 0
+      fi
+      return 1
+      ;;
+  esac
+  return 1
+}
+
+axon_read_dev_db() {
+  local file="$AXON_ROOT/backend/config/development.toml"
+  if [ ! -f "$file" ]; then
+    axon_err "development config not found: backend/config/development.toml"
+    return 1
+  fi
+  local line trimmed first=1 in_db=0 seen_db=0 url_seen=0 url=""
+  local LC_ALL=C
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [ "$first" = 1 ]; then
+      line=${line#$'\xEF\xBB\xBF'}
+      first=0
+    fi
+    trimmed=$line
+    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
+    case "$trimmed" in
+      ''|'#'*)
+        continue
+        ;;
+    esac
+    case "$trimmed" in
+      '['*']'*)
+        local header=${trimmed#\[}
+        header=${header%%\]*}
+        header=${header%%[[:space:]]*}
+        if [ "$header" = "database" ]; then
+          if [ "$seen_db" = 1 ]; then
+            axon_err "ambiguous [database] section in backend/config/development.toml"
+            return 1
+          fi
+          seen_db=1
+          in_db=1
+        else
+          in_db=0
+        fi
+        continue
+        ;;
+    esac
+    if [ "$in_db" = 1 ]; then
+      case "$trimmed" in
+        url=*|url[[:space:]]*=*)
+          if [ "$url_seen" = 1 ]; then
+            axon_err "ambiguous [database].url in backend/config/development.toml"
+            return 1
+          fi
+          local value=${trimmed#*=}
+          value=${value#"${value%%[![:space:]]*}"}
+          local rest trailing
+          case "$value" in
+            \"*)
+              rest=${value#\"}
+              case "$rest" in
+                *\"*)
+                  url=${rest%%\"*}
+                  trailing=${rest#*\"}
+                  ;;
+                *)
+                  axon_err "malformed [database].url in backend/config/development.toml"
+                  return 1
+                  ;;
+              esac
+              ;;
+            \'*)
+              rest=${value#\'}
+              case "$rest" in
+                *\'*)
+                  url=${rest%%\'*}
+                  trailing=${rest#*\'}
+                  ;;
+                *)
+                  axon_err "malformed [database].url in backend/config/development.toml"
+                  return 1
+                  ;;
+              esac
+              ;;
+            *)
+              axon_err "malformed [database].url in backend/config/development.toml"
+              return 1
+              ;;
+          esac
+          case "$url" in
+            *\\*)
+              axon_err "malformed [database].url in backend/config/development.toml"
+              return 1
+              ;;
+          esac
+          trailing=${trailing#"${trailing%%[![:space:]]*}"}
+          case "$trailing" in
+            ''|'#'*)
+              ;;
+            *)
+              axon_err "malformed [database].url in backend/config/development.toml"
+              return 1
+              ;;
+          esac
+          url_seen=1
+          ;;
+      esac
+    fi
+  done < "$file"
+  if [ "$seen_db" != 1 ] || [ "$url_seen" != 1 ] || [ -z "$url" ]; then
+    axon_err "missing [database].url in backend/config/development.toml"
+    return 1
+  fi
+  local scheme rest authority path hostport host="" port="" after
+  case "$url" in
+    postgres://*)
+      scheme=postgres
+      rest=${url#postgres://}
+      ;;
+    postgresql://*)
+      scheme=postgresql
+      rest=${url#postgresql://}
+      ;;
+    *)
+      axon_err "development database URL must use postgres:// or postgresql://"
+      return 1
+      ;;
+  esac
+  case "$url" in
+    *'?'*|*'#'*)
+      axon_err "development database URL is malformed"
+      return 1
+      ;;
+  esac
+  case "$rest" in
+    */*)
+      ;;
+    *)
+      axon_err "development database URL is malformed"
+      return 1
+      ;;
+  esac
+  authority=${rest%%/*}
+  path=${rest#*/}
+  case "$path" in
+    */*|'')
+      axon_err "development database URL is malformed"
+      return 1
+      ;;
+  esac
+  case "$authority" in
+    *@*)
+      axon_err "development database URL must not include credentials"
+      return 1
+      ;;
+  esac
+  hostport=$authority
+  case "$hostport" in
+    '['*)
+      case "$hostport" in
+        *\]*)
+          host=${hostport#\[}
+          host=${host%%\]*}
+          after=${hostport#*\]}
+          case "$after" in
+            '')
+              port=""
+              ;;
+            :*)
+              port=${after#:}
+              ;;
+            *)
+              axon_err "development database URL is malformed"
+              return 1
+              ;;
+          esac
+          host="[$host]"
+          ;;
+        *)
+          axon_err "development database URL is malformed"
+          return 1
+          ;;
+      esac
+      ;;
+    *)
+      case "$hostport" in
+        *:*:*)
+          axon_err "development database URL is malformed"
+          return 1
+          ;;
+        *:*)
+          host=${hostport%%:*}
+          port=${hostport#*:}
+          ;;
+        *)
+          host=$hostport
+          ;;
+      esac
+      ;;
+  esac
+  if [ -z "$host" ] || [ "$host" = "[]" ]; then
+    axon_err "development database URL has no host"
+    return 1
+  fi
+  case "$hostport" in
+    *:)
+      axon_err "development database URL has an invalid port"
+      return 1
+      ;;
+  esac
+  if [ -n "$port" ]; then
+    case "$port" in
+      *[!0-9]*)
+        axon_err "development database URL has an invalid port"
+        return 1
+        ;;
+    esac
+    if [ "${#port}" -gt 5 ] || [ "$((10#$port))" -lt 1 ] || [ "$((10#$port))" -gt 65535 ]; then
+      axon_err "development database URL has an invalid port"
+      return 1
+    fi
+    port=$((10#$port))
+  else
+    port=5432
+  fi
+  if ! axon_dev_host_loopback "$host"; then
+    axon_err "development database URL must use a loopback host"
+    return 1
+  fi
+  local database=$path
+  case "$database" in
+    ''|-*|*[!A-Za-z0-9_-]*)
+      axon_err "development database URL has an invalid database name"
+      return 1
+      ;;
+  esac
+  if [ "${#database}" -gt 63 ]; then
+    axon_err "development database URL has an invalid database name"
+    return 1
+  fi
+  local lower_db
+  lower_db=$(printf '%s' "$database" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$lower_db" in
+    postgres|zitadel|template*)
+      axon_err "development database URL names a reserved database"
+      return 1
+      ;;
+  esac
+  AXON_DEV_DB_SCHEME=$scheme
+  AXON_DEV_DB_HOST=$host
+  AXON_DEV_DB_PORT=$port
+  AXON_DEV_DB_DATABASE=$database
+  AXON_DEV_DB_URL=$url
+  return 0
+}
+
+axon_dev_db_url() {
+  if ! axon_read_dev_db; then
+    return 1
+  fi
+  printf '%s\n' "$AXON_DEV_DB_URL"
+}
+
+axon_check_dev_port() {
+  local port=$1 docker out rc=0 line trimmed published host
+  case "$port" in
+    ''|*[!0-9]*)
+      return 1
+      ;;
+  esac
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  out=$("$docker" port axon-postgres 5432/tcp </dev/null 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return 1
+  fi
+  out=$(printf '%s' "$out" | tr -d '\r')
+  while IFS= read -r line; do
+    trimmed=${line#"${line%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    if [ -z "$trimmed" ]; then
+      continue
+    fi
+    case "$trimmed" in
+      *:*)
+        ;;
+      *)
+        continue
+        ;;
+    esac
+    published=${trimmed##*:}
+    if [ "$published" != "$port" ]; then
+      continue
+    fi
+    host=${trimmed%:*}
+    if axon_dev_host_loopback "$host"; then
+      return 0
+    fi
+  done <<EOF
+$out
+EOF
+  return 1
+}

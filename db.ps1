@@ -889,6 +889,269 @@ function Invoke-DbDrop {
     return 0
 }
 
+
+$script:DbDevUser = ''
+$script:DbDevPassword = ''
+$script:DbPrepareCreated = $false
+$script:DbPrepareCleaned = $false
+
+function ConvertTo-DbPercentEncoded {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Value)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value)
+    $builder = [System.Text.StringBuilder]::new()
+    foreach ($b in $bytes) {
+        $code = [int]$b
+        if (($code -ge 0x41 -and $code -le 0x5A) -or
+            ($code -ge 0x61 -and $code -le 0x7A) -or
+            ($code -ge 0x30 -and $code -le 0x39) -or
+            $code -eq 0x2D -or $code -eq 0x2E -or $code -eq 0x5F -or $code -eq 0x7E) {
+            [void]$builder.Append([char]$code)
+        }
+        else {
+            [void]$builder.Append(('%{0:X2}' -f $code))
+        }
+    }
+    return $builder.ToString()
+}
+
+function Invoke-DbLoadDevCredentials {
+    $file = Join-Path (Join-Path $AxonVaultDir 'development') 'postgres.env'
+    if (-not [System.IO.File]::Exists($file)) {
+        Write-AxonError -Message 'vault file not found: !ref/vault/development/postgres.env'
+        return $false
+    }
+    $user = Get-AxonVaultValue -Path $file -Key 'POSTGRES_USER'
+    if ($null -eq $user) {
+        Write-AxonError -Message 'missing POSTGRES_USER in !ref/vault/development/postgres.env'
+        return $false
+    }
+    if ($user.Length -eq 0) {
+        Write-AxonError -Message 'POSTGRES_USER is empty in !ref/vault/development/postgres.env'
+        return $false
+    }
+    $password = Get-AxonVaultValue -Path $file -Key 'POSTGRES_PASSWORD'
+    if ($null -eq $password) {
+        Write-AxonError -Message 'missing POSTGRES_PASSWORD in !ref/vault/development/postgres.env'
+        return $false
+    }
+    if ($password.Length -eq 0) {
+        Write-AxonError -Message 'POSTGRES_PASSWORD is empty in !ref/vault/development/postgres.env'
+        return $false
+    }
+    $script:DbDevUser = $user
+    $script:DbDevPassword = $password
+    return $true
+}
+
+function Get-DbDevConnectionUrl {
+    param([Parameter(Mandatory)][string]$Database)
+    $encodedUser = ConvertTo-DbPercentEncoded -Value $script:DbDevUser
+    $encodedPassword = ConvertTo-DbPercentEncoded -Value $script:DbDevPassword
+    return "$($global:AxonDevDbScheme)://$encodedUser`:$encodedPassword@$($global:AxonDevDbHost):$($global:AxonDevDbPort)/$Database"
+}
+
+function Restore-DbEnvironmentVariable {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [bool]$HadValue,
+        [AllowEmptyString()][string]$SavedValue = ''
+    )
+    if ($HadValue) {
+        Set-Item -Path "Env:$Name" -Value $SavedValue
+    }
+    else {
+        if (Test-Path -LiteralPath "Env:$Name") {
+            Remove-Item -LiteralPath "Env:$Name" -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-DbTest {
+    param([AllowEmptyCollection()][string[]]$CommandArgs = @())
+    if (-not (Read-AxonDevDb)) {
+        exit 1
+    }
+    if (-not (Invoke-DbLoadDevCredentials)) {
+        exit 1
+    }
+    $url = Get-DbDevConnectionUrl -Database $global:AxonDevDbDatabase
+    $cargo = Get-Command -Name 'cargo' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    if ($null -eq $cargo) {
+        Write-AxonError -Message 'cargo not found: install Rust at https://rustup.rs'
+        exit 1
+    }
+    $backend = Join-Path $AxonRoot 'backend'
+    $hadDb = Test-Path -LiteralPath 'Env:DATABASE_URL'
+    $savedDb = ''
+    if ($hadDb) {
+        $savedDb = [string]$env:DATABASE_URL
+    }
+    $hadOffline = Test-Path -LiteralPath 'Env:SQLX_OFFLINE'
+    $savedOffline = ''
+    if ($hadOffline) {
+        $savedOffline = [string]$env:SQLX_OFFLINE
+    }
+    $code = 1
+    $pushed = $false
+    try {
+        Push-Location -LiteralPath $backend
+        $pushed = $true
+        $env:DATABASE_URL = $url
+        $env:SQLX_OFFLINE = 'true'
+        $cargoArgs = @('test')
+        if ($null -ne $CommandArgs) {
+            $cargoArgs += $CommandArgs
+        }
+        & $cargo.Source @cargoArgs
+        $code = $LASTEXITCODE
+    }
+    finally {
+        if ($pushed) {
+            Pop-Location
+        }
+        Restore-DbEnvironmentVariable -Name 'DATABASE_URL' -HadValue $hadDb -SavedValue $savedDb
+        Restore-DbEnvironmentVariable -Name 'SQLX_OFFLINE' -HadValue $hadOffline -SavedValue $savedOffline
+    }
+    if ($code -ne 0) {
+        exit 1
+    }
+    exit 0
+}
+
+function Invoke-DbPrepare {
+    param([AllowEmptyCollection()][string[]]$CommandArgs = @())
+    if ($CommandArgs.Count -gt 0) {
+        $extra = [string]$CommandArgs[0]
+        if ($extra.StartsWith('-')) {
+            Exit-DbUsage -Message "unknown option '$extra' for prepare"
+        }
+        Exit-DbUsage -Message "unexpected argument '$extra'"
+    }
+    if (-not (Read-AxonDevDb)) {
+        exit 1
+    }
+    if (-not (Invoke-DbLoadDevCredentials)) {
+        exit 1
+    }
+    if (-not (Test-AxonPostgresEnvironment -Expected 'development' -Required)) {
+        exit 1
+    }
+    if (-not (Test-AxonDevPort -Port $global:AxonDevDbPort)) {
+        Write-AxonError -Message "development port $($global:AxonDevDbPort) is not published from axon-postgres 5432/tcp"
+        exit 1
+    }
+    $prepareUrl = Get-DbDevConnectionUrl -Database 'axon_prepare'
+    [void][System.IO.Directory]::CreateDirectory($AxonTmpDir)
+    $createErrFile = Join-Path $AxonTmpDir ('prepare-' + [System.Guid]::NewGuid().ToString('N') + '.err')
+    try {
+        Invoke-AxonLocalPostgresStream -Database 'postgres' -Tool 'psql' -Arguments @('-c', 'CREATE DATABASE axon_prepare') -ErrorPath $createErrFile
+        $createCode = $LASTEXITCODE
+        $createErr = ''
+        if (Test-Path -LiteralPath $createErrFile) {
+            $createErr = [System.IO.File]::ReadAllText($createErrFile).TrimEnd("`r", "`n")
+        }
+        if ($createCode -ne 0) {
+            if ($createErr -match 'already exists|42P04') {
+                Write-AxonError -Message 'scratch database axon_prepare already exists; another prepare may be running, or an earlier one was killed. If no other prepare is running, recover with: ./db.ps1 psql development, then DROP DATABASE axon_prepare;'
+            }
+            else {
+                Write-AxonError -Message "could not create scratch database axon_prepare: $createErr"
+            }
+            exit 1
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $createErrFile) {
+            Remove-Item -LiteralPath $createErrFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $script:DbPrepareCreated = $true
+    $script:DbPrepareCleaned = $false
+    $sqlx = Get-Command -Name 'sqlx' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    $cargo = Get-Command -Name 'cargo' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    $backend = Join-Path $AxonRoot 'backend'
+    $hadDb = Test-Path -LiteralPath 'Env:DATABASE_URL'
+    $savedDb = ''
+    if ($hadDb) {
+        $savedDb = [string]$env:DATABASE_URL
+    }
+    $hadOffline = Test-Path -LiteralPath 'Env:SQLX_OFFLINE'
+    $savedOffline = ''
+    if ($hadOffline) {
+        $savedOffline = [string]$env:SQLX_OFFLINE
+    }
+    $failed = $false
+    $pushed = $false
+    try {
+        Push-Location -LiteralPath $backend
+        $pushed = $true
+        $env:DATABASE_URL = $prepareUrl
+        if ($null -eq $sqlx) {
+            Write-AxonError -Message 'sqlx not found: install sqlx-cli'
+            $failed = $true
+        }
+        else {
+            & $sqlx.Source 'migrate' 'run' '--source' 'crates/data/migrations'
+            if ($LASTEXITCODE -ne 0) {
+                Write-AxonError -Message 'sqlx migrate run failed'
+                $failed = $true
+            }
+        }
+        if (-not $failed) {
+            if ($null -eq $cargo) {
+                Write-AxonError -Message 'cargo not found: install Rust at https://rustup.rs'
+                $failed = $true
+            }
+            else {
+                $env:SQLX_OFFLINE = 'false'
+                & $cargo.Source 'sqlx' 'prepare' '--workspace'
+                if ($LASTEXITCODE -ne 0) {
+                    Write-AxonError -Message 'cargo sqlx prepare failed'
+                    $failed = $true
+                }
+            }
+        }
+    }
+    finally {
+        if ($pushed) {
+            Pop-Location
+        }
+        Restore-DbEnvironmentVariable -Name 'DATABASE_URL' -HadValue $hadDb -SavedValue $savedDb
+        Restore-DbEnvironmentVariable -Name 'SQLX_OFFLINE' -HadValue $hadOffline -SavedValue $savedOffline
+        if ($script:DbPrepareCreated -and (-not $script:DbPrepareCleaned)) {
+            $script:DbPrepareCleaned = $true
+            $cleanErrFile = Join-Path $AxonTmpDir ('prepare-' + [System.Guid]::NewGuid().ToString('N') + '.err')
+            try {
+                Invoke-AxonLocalPostgresStream -Database 'postgres' -Tool 'psql' -Arguments @('-c', 'DROP DATABASE IF EXISTS axon_prepare WITH (FORCE);') -ErrorPath $cleanErrFile
+                $cleanCode = $LASTEXITCODE
+                $cleanErr = ''
+                if (Test-Path -LiteralPath $cleanErrFile) {
+                    $cleanErr = [System.IO.File]::ReadAllText($cleanErrFile).TrimEnd("`r", "`n")
+                }
+                if ($cleanCode -ne 0) {
+                    Write-AxonError -Message "failed to drop the scratch database axon_prepare: $cleanErr"
+                    $failed = $true
+                }
+            }
+            finally {
+                if (Test-Path -LiteralPath $cleanErrFile) {
+                    Remove-Item -LiteralPath $cleanErrFile -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+    if ($failed) {
+        exit 1
+    }
+    exit 0
+}
+
 $allArgs = @($args)
 if ($allArgs.Count -eq 0) {
     Show-DbHelp
@@ -918,6 +1181,12 @@ switch -CaseSensitive ($command) {
     'drop' {
         $code = Invoke-DbDrop -CommandArgs $commandArgs
         exit $code
+    }
+    'test' {
+        Invoke-DbTest -CommandArgs $commandArgs
+    }
+    'prepare' {
+        Invoke-DbPrepare -CommandArgs $commandArgs
     }
     default {
         Exit-DbUsage -Message "unknown command '$command'"
