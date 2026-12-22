@@ -324,6 +324,30 @@ check_linux_sudo_log() {
   t_eq "$expected" "$(norm_log)" "$HALF linux non-root uses sudo"
 }
 
+trust_linux_missing_id_uses_sudo() {
+  local sysbin bin n
+  t_sandbox
+  seed_ca
+  sysbin=$(cert_sysbin)
+  bin=$(new_fake_bin linux-no-id)
+  for n in sudo update-ca-certificates; do
+    twin_fake "$bin" "$n"
+  done
+  export TWIN_PATH="$bin:$sysbin" TWIN_AXON_OS=linux
+  unset TWIN_AXON_SUDO
+  twin cert trust
+  each_half check_linux_missing_id_sudo_log
+}
+
+check_linux_missing_id_sudo_log() {
+  local expected
+  t_eq 0 "$RC" "$HALF linux missing id exit"
+  expected=$(printf '%s\n%s' \
+    $'sudo\tinstall\t-m\t0644\t<root>/docker/shared/nginx/certs/axon-dev-ca.crt\t/usr/local/share/ca-certificates/axon-dev-ca.crt' \
+    $'sudo\tupdate-ca-certificates')
+  t_eq "$expected" "$(norm_log)" "$HALF linux missing id falls back to sudo"
+}
+
 trust_macos_calls_security() {
   local sysbin bin n
   t_sandbox
@@ -427,6 +451,7 @@ t_case trust_linux_debian_with_and_without_nss trust_linux_debian_with_and_witho
 t_case trust_linux_p11kit trust_linux_p11kit
 t_case trust_linux_no_system_tool trust_linux_no_system_tool
 t_case trust_linux_root_skips_sudo trust_linux_root_skips_sudo
+t_case trust_linux_missing_id_uses_sudo trust_linux_missing_id_uses_sudo
 t_case trust_macos_calls_security trust_macos_calls_security
 t_case trust_macos_delete_failure_is_quiet trust_macos_delete_failure_is_quiet
 t_case gen_all_present_checks_expiry_only gen_all_present_checks_expiry_only

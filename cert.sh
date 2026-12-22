@@ -220,6 +220,15 @@ cert_publish_server() {
   fi
 }
 
+cert_generate_fresh() {
+  local dir=$1
+  cert_find_openssl_or_exit
+  cert_generate_ca_files
+  cert_generate_server_files "$CERT_WORK_DIR/axon-dev-ca.crt" "$CERT_WORK_DIR/axon-dev-ca.key"
+  cert_publish_ca "$dir"
+  cert_publish_server "$dir"
+}
+
 cert_gen() {
   local force=$1
   local dir ca_crt ca_key have_ca_crt=0 have_ca_key=0
@@ -227,11 +236,7 @@ cert_gen() {
   ca_crt="$dir/axon-dev-ca.crt"
   ca_key="$dir/axon-dev-ca.key"
   if [ "$force" = 1 ]; then
-    cert_find_openssl_or_exit
-    cert_generate_ca_files
-    cert_generate_server_files "$CERT_WORK_DIR/axon-dev-ca.crt" "$CERT_WORK_DIR/axon-dev-ca.key"
-    cert_publish_ca "$dir"
-    cert_publish_server "$dir"
+    cert_generate_fresh "$dir"
     return 0
   fi
   if [ -f "$ca_crt" ]; then
@@ -262,11 +267,7 @@ cert_gen() {
     cert_publish_server "$dir"
     return 0
   fi
-  cert_find_openssl_or_exit
-  cert_generate_ca_files
-  cert_generate_server_files "$CERT_WORK_DIR/axon-dev-ca.crt" "$CERT_WORK_DIR/axon-dev-ca.key"
-  cert_publish_ca "$dir"
-  cert_publish_server "$dir"
+  cert_generate_fresh "$dir"
 }
 
 cert_run_privileged() {

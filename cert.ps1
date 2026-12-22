@@ -79,9 +79,16 @@ function Initialize-CertWorkDir {
             [System.IO.Directory]::CreateDirectory($script:CertWorkDir) | Out-Null
         }
         else {
+            [System.IO.Directory]::CreateDirectory($tmp) | Out-Null
             & mkdir '-m' '700' $script:CertWorkDir
+            if ($LASTEXITCODE -ne 0) {
+                Write-AxonError -Message "could not create scratch directory $script:CertWorkDir"
+                $script:CertOk = $false
+                return $false
+            }
         }
     }
+    return $true
 }
 
 function Remove-CertWorkDir {
@@ -186,16 +193,25 @@ function Publish-CertFile {
         [Parameter(Mandatory)][string]$Destination,
         [Parameter(Mandatory)][string]$Mode
     )
+    if (-not $script:CertOk) {
+        return
+    }
     if ($IsWindows) {
         [System.IO.File]::Copy($Source, $Destination, $true)
     }
     else {
         & install '-m' $Mode $Source $Destination
+        if ($LASTEXITCODE -ne 0) {
+            Write-AxonError -Message "could not install certificate file to $Destination"
+            $script:CertOk = $false
+        }
     }
 }
 
 function New-CertCaFiles {
-    Initialize-CertWorkDir
+    if (-not (Initialize-CertWorkDir)) {
+        return
+    }
     $work = $script:CertWorkDir
     $cnf = "$work/ca.cnf"
     Write-CertCaConfig -Path $cnf
@@ -216,7 +232,9 @@ function New-CertServerFiles {
         [Parameter(Mandatory)][string]$CaCrt,
         [Parameter(Mandatory)][string]$CaKey
     )
-    Initialize-CertWorkDir
+    if (-not (Initialize-CertWorkDir)) {
+        return
+    }
     $work = $script:CertWorkDir
     $cnf = "$work/server.cnf"
     Write-CertServerConfig -Path $cnf
@@ -277,27 +295,32 @@ function Publish-CertServer {
     Publish-CertFile -Source "$work/axon.local.crt" -Destination "$CertDir/axon.local.crt" -Mode '644'
 }
 
+function Invoke-CertGenFresh {
+    param([Parameter(Mandatory)][string]$CertDir)
+    if (-not (Initialize-CertOpenSsl)) {
+        $script:CertOk = $false
+        return
+    }
+    New-CertCaFiles
+    if (-not $script:CertOk) {
+        return
+    }
+    $work = $script:CertWorkDir
+    New-CertServerFiles -CaCrt "$work/axon-dev-ca.crt" -CaKey "$work/axon-dev-ca.key"
+    if (-not $script:CertOk) {
+        return
+    }
+    Publish-CertCa -CertDir $CertDir
+    Publish-CertServer -CertDir $CertDir
+}
+
 function Invoke-CertGen {
     param([bool]$UseForce)
     $certDir = Get-CertDirectory
     $caCrt = "$certDir/axon-dev-ca.crt"
     $caKey = "$certDir/axon-dev-ca.key"
     if ($UseForce) {
-        if (-not (Initialize-CertOpenSsl)) {
-            $script:CertOk = $false
-            return
-        }
-        New-CertCaFiles
-        if (-not $script:CertOk) {
-            return
-        }
-        $work = $script:CertWorkDir
-        New-CertServerFiles -CaCrt "$work/axon-dev-ca.crt" -CaKey "$work/axon-dev-ca.key"
-        if (-not $script:CertOk) {
-            return
-        }
-        Publish-CertCa -CertDir $certDir
-        Publish-CertServer -CertDir $certDir
+        Invoke-CertGenFresh -CertDir $certDir
         return
     }
     $haveCaCrt = [System.IO.File]::Exists($caCrt)
@@ -325,7 +348,9 @@ function Invoke-CertGen {
             New-CertServerFiles -CaCrt $caCrt -CaKey $caKey
             if ($script:CertOk) {
                 Publish-CertServer -CertDir $certDir
-                [Console]::Out.WriteLine('restart the running stack to pick up the new certificate: ./compose.ps1 restart')
+                if ($script:CertOk) {
+                    [Console]::Out.WriteLine('restart the running stack to pick up the new certificate: ./compose.ps1 restart')
+                }
             }
             return
         }
@@ -339,26 +364,15 @@ function Invoke-CertGen {
         }
         return
     }
-    if (-not (Initialize-CertOpenSsl)) {
-        $script:CertOk = $false
-        return
-    }
-    New-CertCaFiles
-    if (-not $script:CertOk) {
-        return
-    }
-    $work = $script:CertWorkDir
-    New-CertServerFiles -CaCrt "$work/axon-dev-ca.crt" -CaKey "$work/axon-dev-ca.key"
-    if (-not $script:CertOk) {
-        return
-    }
-    Publish-CertCa -CertDir $certDir
-    Publish-CertServer -CertDir $certDir
+    Invoke-CertGenFresh -CertDir $certDir
 }
 
 function Get-CertPrivilege {
     if (Test-Path -LiteralPath 'Env:AXON_SUDO') {
         return ([string]$env:AXON_SUDO)
+    }
+    if (-not (Test-CertCommandExists -Name 'id')) {
+        return 'sudo'
     }
     $idExe = Find-CertExecutable -Name 'id'
     $idOut = @() | & $idExe '-u' 2>$null
@@ -548,7 +562,7 @@ function Resolve-CertForceFlag {
     )
     $useForce = $Initial
     foreach ($arg in $CommandArgs) {
-        if ($arg -ceq '-Force' -or $arg -ceq '--force') {
+        if ($arg -ceq '-Force') {
             $useForce = $true
         }
         elseif ($arg.StartsWith('-')) {
