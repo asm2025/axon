@@ -13,10 +13,6 @@ use crate::zitadel::BootstrapResult;
 const LOCAL_TOML: &str = "backend/config/local.toml";
 const ADMIN_EMAIL: &str = "admin@axon.local";
 
-/// Step 0 of the I4 plan found that Zitadel v4.22.1 already puts the project id in the access
-/// token's `aud` without the project-audience scope, so no `scopes` key is written.
-const WRITE_SCOPES: bool = false;
-
 /// Reads `path` when it exists and checks that it parses, so an unreadable file is reported before
 /// any Zitadel call. A missing file is `None`.
 ///
@@ -57,18 +53,9 @@ pub(crate) fn render_local_toml(
         set_string(oidc, "web_client_id", &result.web_client_id);
         set_string(oidc, "app_client_id", &result.app_client_id);
         set_string(oidc, "cli_client_id", &result.cli_client_id);
-        if WRITE_SCOPES {
-            let audience_scope =
-                format!("urn:zitadel:iam:org:project:id:{}:aud", result.project_id);
-            let scopes = [
-                "openid",
-                "profile",
-                "email",
-                "offline_access",
-                audience_scope.as_str(),
-            ];
-            set_string_array(oidc, "scopes", &scopes);
-        }
+        // Step 0 of the I4 plan found that Zitadel v4.22.1 already puts the project id in an app's
+        // JWT access token `aud` without the project-audience scope, so `default.toml`'s `scopes`
+        // list applies and no `scopes` key is written here.
     }
     let has_bootstrap = auth.contains_key("bootstrap");
     if !has_bootstrap {
@@ -120,7 +107,7 @@ pub(crate) fn update_local_toml_file(path: &Path, result: &BootstrapResult) -> R
 
 fn parse_document(text: &str) -> Result<DocumentMut> {
     text.parse::<DocumentMut>()
-        .map_err(|_| anyhow!("{LOCAL_TOML} is not valid TOML"))
+        .with_context(|| format!("{LOCAL_TOML} is not valid TOML"))
 }
 
 fn ensure_table<'a>(
@@ -366,10 +353,9 @@ email = \"mail\"
     #[test]
     fn unparsable_local_toml_is_an_error() {
         let error = render_local_toml(Some("[auth.oidc"), &result()).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("backend/config/local.toml"),
-            "{error:#}"
-        );
+        let rendered = format!("{error:#}");
+        assert!(rendered.contains("backend/config/local.toml"), "{rendered}");
+        assert!(rendered.contains("TOML parse error"), "{rendered}");
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("local.toml");
         fs::write(&path, "[auth.oidc").unwrap();

@@ -174,6 +174,17 @@ fn run_bootstrap_command(options: BootstrapOptions) -> Result<bool> {
         runtime.block_on(zitadel::run_bootstrap(&http, &issuer, &key, now))?
     };
     local_toml::write_local_toml(&output_path, existing.as_deref(), &result)?;
+    let status = |created| if created { "created" } else { "existing" };
+    let flags = result.created_flags;
+    println!(
+        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axon.local ({}); wrote {}",
+        status(flags.project),
+        status(flags.web),
+        status(flags.app),
+        status(flags.cli),
+        status(flags.member),
+        output_path.display()
+    );
     Ok(true)
 }
 
