@@ -32,6 +32,14 @@ if [ -n "$real" ]; then
   exec "$real" "$@"
 fi
 
+if [ -n "${AXON_FAKE_CAPTURE_STDIN-}" ] && [ "$name" = docker ] && [ -n "${AXON_FAKE_STATE-}" ] && [ $# -ge 1 ]; then
+  case "$1" in
+    exec|run)
+      cat > "$AXON_FAKE_STATE/stdin"
+      ;;
+  esac
+fi
+
 sub=""
 if [ -n "${AXON_FAKE_DIR-}" ] && [ $# -ge 1 ]; then
   case "$1" in

@@ -319,3 +319,29 @@ axon_pg_local() {
     MSYS_NO_PATHCONV=1 "$docker" exec -i axon-postgres sh -c "$script" sh "$db" "$tool" ${@+"$@"}
   fi
 }
+
+
+axon_pg_local_stream() {
+  local db=$1
+  local tool=$2
+  local input=$3
+  local output=$4
+  shift 4
+  local docker script rc=0
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  script='db="$1"; tool="$2"; shift 2; if [ "$tool" = psql ]; then exec psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" "$@"; fi; export PGUSER="$POSTGRES_USER" PGDATABASE="$db"; exec "$tool" "$@"'
+  (
+    if [ -n "$input" ]; then
+      exec < "$input"
+    else
+      exec < /dev/null
+    fi
+    if [ -n "$output" ]; then
+      exec > "$output"
+    fi
+    MSYS_NO_PATHCONV=1 "$docker" exec -i axon-postgres sh -c "$script" sh "$db" "$tool" ${@+"$@"}
+  ) || rc=$?
+  return "$rc"
+}

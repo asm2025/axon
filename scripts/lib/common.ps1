@@ -401,3 +401,98 @@ function Invoke-AxonLocalPostgres {
     & $docker @execArgs
     $global:LASTEXITCODE = $LASTEXITCODE
 }
+
+
+function Invoke-AxonProcessStream {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [AllowEmptyString()][string]$InputPath = '',
+        [AllowEmptyString()][string]$OutputPath = ''
+    )
+    $launchFile = $FilePath
+    $launchArgs = @()
+    if ($null -ne $Arguments) {
+        $launchArgs = @($Arguments)
+    }
+    if ((-not [string]::IsNullOrEmpty($env:AXON_TEST_BASH)) -and
+        $FilePath.EndsWith('.ps1', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $bashPath = $FilePath.Substring(0, $FilePath.Length - 4)
+        if ([System.IO.File]::Exists($bashPath)) {
+            $launchFile = $env:AXON_TEST_BASH
+            $launchArgs = @($bashPath) + $launchArgs
+        }
+    }
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $launchFile
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.CreateNoWindow = $true
+    foreach ($arg in $launchArgs) {
+        [void]$startInfo.ArgumentList.Add([string]$arg)
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    $inStream = $null
+    $outStream = $null
+    $disposeOut = $false
+    $code = 1
+    try {
+        [void]$process.Start()
+        if (-not [string]::IsNullOrEmpty($OutputPath)) {
+            $outStream = [System.IO.File]::Open($OutputPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            $disposeOut = $true
+        }
+        else {
+            $outStream = [Console]::OpenStandardOutput()
+        }
+        $errStream = [Console]::OpenStandardError()
+        $stdoutTask = $process.StandardOutput.BaseStream.CopyToAsync($outStream)
+        $stderrTask = $process.StandardError.BaseStream.CopyToAsync($errStream)
+        if (-not [string]::IsNullOrEmpty($InputPath)) {
+            $inStream = [System.IO.File]::OpenRead($InputPath)
+            $stdinTask = $inStream.CopyToAsync($process.StandardInput.BaseStream)
+            [void]$stdinTask.GetAwaiter().GetResult()
+            $inStream.Dispose()
+            $inStream = $null
+        }
+        $process.StandardInput.Close()
+        $process.WaitForExit()
+        [void]$stdoutTask.GetAwaiter().GetResult()
+        [void]$stderrTask.GetAwaiter().GetResult()
+        $code = $process.ExitCode
+    }
+    finally {
+        if ($null -ne $inStream) {
+            $inStream.Dispose()
+        }
+        if ($null -ne $outStream -and $disposeOut) {
+            $outStream.Dispose()
+        }
+        $process.Dispose()
+    }
+    $global:LASTEXITCODE = $code
+}
+
+function Invoke-AxonLocalPostgresStream {
+    param(
+        [Parameter(Mandatory)][string]$Database,
+        [Parameter(Mandatory)][string]$Tool,
+        [AllowEmptyString()][string]$InputPath = '',
+        [AllowEmptyString()][string]$OutputPath = '',
+        [string[]]$Arguments = @()
+    )
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $script = 'db="$1"; tool="$2"; shift 2; if [ "$tool" = psql ]; then exec psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" "$@"; fi; export PGUSER="$POSTGRES_USER" PGDATABASE="$db"; exec "$tool" "$@"'
+    $execArgs = @('exec', '-i', 'axon-postgres', 'sh', '-c', $script, 'sh', $Database, $Tool)
+    if ($null -ne $Arguments) {
+        $execArgs += $Arguments
+    }
+    Invoke-AxonProcessStream -FilePath $docker -Arguments $execArgs -InputPath $InputPath -OutputPath $OutputPath
+}

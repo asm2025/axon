@@ -662,6 +662,343 @@ db_psql_command() {
   exit 0
 }
 
+
+db_on_windows() {
+  case "$(uname -s 2>/dev/null || printf '')" in
+    MINGW*|MSYS*|CYGWIN*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+db_restrict_file() {
+  local file=$1
+  if db_on_windows; then
+    local who=/c/Windows/System32/whoami.exe out sid native
+    if [ ! -x "$who" ]; then
+      who=$(command -v whoami 2>/dev/null || true)
+    fi
+    if [ -z "$who" ]; then
+      axon_err "whoami not found: cannot restrict backup permissions"
+      return 1
+    fi
+    if ! out=$(MSYS_NO_PATHCONV=1 "$who" /user /fo csv /nh 2>/dev/null); then
+      axon_err "could not determine the current user SID"
+      return 1
+    fi
+    out=$(printf '%s' "$out" | tr -d '\r')
+    sid=${out##*,}
+    sid=$(printf '%s' "$sid" | tr -d '"\n ')
+    case "$sid" in
+      S-*)
+        ;;
+      *)
+        axon_err "could not determine the current user SID"
+        return 1
+        ;;
+    esac
+    if ! command -v icacls >/dev/null 2>&1; then
+      axon_err "icacls not found: cannot restrict backup permissions"
+      return 1
+    fi
+    native=$(cygpath -w "$file" 2>/dev/null || printf '%s' "$file")
+    if ! MSYS_NO_PATHCONV=1 icacls "$native" /inheritance:r /grant:r "*${sid}:(F)" >/dev/null 2>&1; then
+      axon_err "failed to restrict backup permissions"
+      return 1
+    fi
+    return 0
+  fi
+  if ! chmod 600 "$file"; then
+    axon_err "failed to restrict backup permissions"
+    return 1
+  fi
+  return 0
+}
+
+DB_TMP_FILE=""
+db_backup_cleanup() {
+  if [ -n "${DB_TMP_FILE:-}" ]; then
+    rm -f "$DB_TMP_FILE"
+    DB_TMP_FILE=""
+  fi
+}
+
+db_backup_interrupt() {
+  db_backup_cleanup
+  exit 1
+}
+
+db_running_apps() {
+  local env=$1 docker out rc=0 svc line found allowed
+  if ! docker=$(axon_docker); then
+    return 2
+  fi
+  out=$("$docker" ps --filter 'label=com.docker.compose.project=axon' --format '{{.Label "com.docker.compose.service"}}' </dev/null 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return 2
+  fi
+  out=$(printf '%s' "$out" | tr -d '\r')
+  case "$env" in
+    development)
+      allowed="axon-server axon-web axon-nginx-app"
+      ;;
+    qa|production)
+      allowed="axon-api axon-worker axon-web"
+      ;;
+    *)
+      return 2
+      ;;
+  esac
+  for svc in $allowed; do
+    found=0
+    while IFS= read -r line; do
+      if [ "$line" = "$svc" ]; then
+        found=1
+        break
+      fi
+    done <<EOF
+$out
+EOF
+    if [ "$found" -eq 1 ]; then
+      printf '%s\n' "$svc"
+    fi
+  done
+  return 0
+}
+
+db_admin_stream() {
+  local tool=$1 input=$2 output=$3
+  shift 3
+  local docker args=() n=0 a rc=0
+  if ! docker=$(axon_docker); then
+    return 1
+  fi
+  args[$n]=run
+  n=$((n + 1))
+  args[$n]=--rm
+  n=$((n + 1))
+  args[$n]=-i
+  n=$((n + 1))
+  args[$n]=--env
+  n=$((n + 1))
+  args[$n]=PGPASSWORD
+  n=$((n + 1))
+  if [ -n "$DB_ADMIN_SSLMODE" ]; then
+    args[$n]=--env
+    n=$((n + 1))
+    args[$n]=PGSSLMODE
+    n=$((n + 1))
+  fi
+  args[$n]=postgres:18
+  n=$((n + 1))
+  args[$n]=$tool
+  n=$((n + 1))
+  for a in "$@"; do
+    args[$n]=$a
+    n=$((n + 1))
+  done
+  args[$n]="--host=$DB_ADMIN_HOST"
+  n=$((n + 1))
+  if [ -n "$DB_ADMIN_PORT" ]; then
+    args[$n]="--port=$DB_ADMIN_PORT"
+    n=$((n + 1))
+  fi
+  args[$n]="--username=$DB_ADMIN_USER"
+  n=$((n + 1))
+  args[$n]="--dbname=$DB_ADMIN_DATABASE"
+  n=$((n + 1))
+  (
+    export PGPASSWORD="$DB_ADMIN_PASSWORD"
+    if [ -n "$DB_ADMIN_SSLMODE" ]; then
+      export PGSSLMODE="$DB_ADMIN_SSLMODE"
+    else
+      unset PGSSLMODE
+    fi
+    if [ -n "$input" ]; then
+      exec < "$input"
+    else
+      exec < /dev/null
+    fi
+    if [ -n "$output" ]; then
+      exec > "$output"
+    fi
+    MSYS_NO_PATHCONV=1 "$docker" "${args[@]}"
+  ) || rc=$?
+  return "$rc"
+}
+
+db_backup_command() {
+  if [ $# -eq 0 ]; then
+    db_usage_error "backup requires an environment: development, qa or production"
+  fi
+  local env_arg=$1
+  shift
+  if [ $# -gt 0 ]; then
+    case "$1" in
+      -*)
+        db_usage_error "unknown option '$1' for backup"
+        ;;
+      *)
+        db_usage_error "unexpected argument '$1'"
+        ;;
+    esac
+  fi
+  local env
+  if ! env=$(axon_parse_env "$env_arg" './db.sh'); then
+    exit 2
+  fi
+  if [ "${ADMIN_DATABASE_URL+x}" = x ]; then
+    if ! db_admin_load; then
+      exit 1
+    fi
+  else
+    if ! axon_check_postgres_env "$env" required; then
+      exit 1
+    fi
+  fi
+  umask 077
+  local backup_dir="$AXON_ROOT/!ref/backups"
+  if ! mkdir -p "$backup_dir"; then
+    axon_err "cannot create backup directory: $backup_dir"
+    exit 1
+  fi
+  local tmp
+  if ! tmp=$(mktemp "$backup_dir/.axon-${env}.XXXXXX"); then
+    axon_err "cannot create a temporary dump file"
+    exit 1
+  fi
+  DB_TMP_FILE=$tmp
+  trap db_backup_cleanup EXIT
+  trap db_backup_interrupt INT TERM HUP
+  if ! db_restrict_file "$tmp"; then
+    db_backup_cleanup
+    exit 1
+  fi
+  local rc=0
+  if [ "${ADMIN_DATABASE_URL+x}" = x ]; then
+    db_admin_stream pg_dump "" "$tmp" --format=custom || rc=$?
+  else
+    axon_pg_local_stream axon pg_dump "" "$tmp" --format=custom || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    db_backup_cleanup
+    exit 1
+  fi
+  if [ ! -s "$tmp" ]; then
+    axon_err "pg_dump produced an empty dump"
+    db_backup_cleanup
+    exit 1
+  fi
+  local stamp dst
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  dst="$backup_dir/axon-${env}-${stamp}.dump"
+  if ! ln "$tmp" "$dst" 2>/dev/null; then
+    if [ -e "$dst" ]; then
+      axon_err "backup file already exists: $dst"
+    else
+      axon_err "failed to publish backup: $dst"
+    fi
+    db_backup_cleanup
+    exit 1
+  fi
+  rm -f "$tmp"
+  DB_TMP_FILE=""
+  printf '%s\n' "$dst"
+  printf "warning: %s contains unencrypted user data; delete it when done: rm '%s'\n" "$dst" "$dst" >&2
+  exit 0
+}
+
+db_restore_explanation() {
+  printf 'restore: this replaces archived objects in the target database; it requires trusted dumps and stopped writers; unrelated objects are left alone\n' >&2
+}
+
+db_restore_command() {
+  if [ $# -eq 0 ]; then
+    db_usage_error "restore requires an environment and a dump file"
+  fi
+  local env_arg=$1
+  shift
+  if [ $# -eq 0 ]; then
+    db_usage_error "restore requires a dump file"
+  fi
+  local file=$1
+  shift
+  if [ $# -gt 0 ]; then
+    case "$1" in
+      -*)
+        db_usage_error "unknown option '$1' for restore"
+        ;;
+      *)
+        db_usage_error "unexpected argument '$1'"
+        ;;
+    esac
+  fi
+  local env
+  if ! env=$(axon_parse_env "$env_arg" './db.sh'); then
+    exit 2
+  fi
+  if [ ! -f "$file" ]; then
+    axon_err "backup file not found: $file"
+    exit 1
+  fi
+  if [ ! -r "$file" ]; then
+    axon_err "backup file is not readable: $file"
+    exit 1
+  fi
+  local dir base dir_abs input
+  dir=$(dirname -- "$file")
+  base=$(basename -- "$file")
+  if ! dir_abs=$(cd -- "$dir" 2>/dev/null && pwd -P); then
+    axon_err "cannot resolve backup file directory: $dir"
+    exit 1
+  fi
+  input="$dir_abs/$base"
+  local rc=0
+  if [ "${ADMIN_DATABASE_URL+x}" = x ]; then
+    if ! db_admin_load; then
+      exit 1
+    fi
+    db_restore_explanation
+    printf 'warning: local service checks cannot see remote writers\n' >&2
+    local target="${DB_ADMIN_HOST}/${DB_ADMIN_DATABASE}"
+    printf 'target: %s\n' "$target" >&2
+    if ! axon_confirm "Type '$target' to confirm restoring to $target" "$target"; then
+      exit 1
+    fi
+    db_admin_stream pg_restore "$input" "" --single-transaction --exit-on-error --clean --if-exists --no-owner || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      exit 1
+    fi
+    exit 0
+  fi
+  if ! axon_check_postgres_env "$env" required; then
+    exit 1
+  fi
+  local apps qrc=0
+  apps=$(db_running_apps "$env") || qrc=$?
+  if [ "$qrc" -ne 0 ]; then
+    axon_err "could not query running services; refusing to restore"
+    exit 1
+  fi
+  if [ -n "$apps" ]; then
+    local joined
+    joined=$(printf '%s' "$apps" | tr '\n' ' ')
+    joined=${joined% }
+    axon_err "refusing to restore while app services are running: $joined; stop them before restoring"
+    exit 1
+  fi
+  db_restore_explanation
+  axon_pg_local_stream axon pg_restore "$input" "" --single-transaction --exit-on-error --clean --if-exists --no-owner --dbname=axon || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    exit 1
+  fi
+  exit 0
+}
+
+
 db_main() {
   local command=${1-}
   if [ $# -eq 0 ] || [ -z "$command" ]; then
@@ -675,6 +1012,12 @@ db_main() {
       ;;
     psql)
       db_psql_command "$@"
+      ;;
+    backup)
+      db_backup_command "$@"
+      ;;
+    restore)
+      db_restore_command "$@"
       ;;
     *)
       db_usage_error "unknown command '$command'"

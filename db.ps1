@@ -433,6 +433,313 @@ function Invoke-DbPsql {
     exit 0
 }
 
+
+function Get-DbRunningApps {
+    param([Parameter(Mandatory)][string]$Environment)
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        $global:LASTEXITCODE = 2
+        return @()
+    }
+    $out = @() | & $docker 'ps' '--filter' 'label=com.docker.compose.project=axon' '--format' '{{.Label "com.docker.compose.service"}}' 2>$null
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        $global:LASTEXITCODE = 2
+        return @()
+    }
+    $services = @()
+    foreach ($line in @($out)) {
+        $services += ([string]$line).TrimEnd("`r", "`n")
+    }
+    $allowed = @()
+    switch -CaseSensitive ($Environment) {
+        'development' {
+            $allowed = @('axon-server', 'axon-web', 'axon-nginx-app')
+        }
+        'qa' {
+            $allowed = @('axon-api', 'axon-worker', 'axon-web')
+        }
+        'production' {
+            $allowed = @('axon-api', 'axon-worker', 'axon-web')
+        }
+        default {
+            $global:LASTEXITCODE = 2
+            return @()
+        }
+    }
+    $result = @()
+    foreach ($service in $allowed) {
+        if ($services -ccontains $service) {
+            $result += $service
+        }
+    }
+    $global:LASTEXITCODE = 0
+    return $result
+}
+
+function Set-DbOwnerOnly {
+    param([Parameter(Mandatory)][string]$Path)
+    if ($IsWindows) {
+        try {
+            $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+                $sid,
+                [System.Security.AccessControl.FileSystemRights]::FullControl,
+                [System.Security.AccessControl.AccessControlType]::Allow)
+            $acl = Get-Acl -LiteralPath $Path
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($existing in @($acl.Access)) {
+                [void]$acl.RemoveAccessRule($existing)
+            }
+            [void]$acl.AddAccessRule($rule)
+            Set-Acl -LiteralPath $Path -AclObject $acl
+        }
+        catch {
+            Write-AxonError -Message 'failed to restrict backup permissions'
+            return $false
+        }
+        return $true
+    }
+    $chmod = Get-Command -Name 'chmod' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    if ($null -eq $chmod) {
+        Write-AxonError -Message 'chmod not found: cannot restrict backup permissions'
+        return $false
+    }
+    & $chmod.Source '600' $Path
+    if ($LASTEXITCODE -ne 0) {
+        Write-AxonError -Message 'failed to restrict backup permissions'
+        return $false
+    }
+    return $true
+}
+
+function Invoke-DbAdminStream {
+    param(
+        [Parameter(Mandatory)][string]$Tool,
+        [AllowEmptyString()][string]$InputPath = '',
+        [AllowEmptyString()][string]$OutputPath = '',
+        [string[]]$Arguments = @()
+    )
+    $docker = Find-AxonDocker
+    if ($null -eq $docker) {
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $runArgs = [System.Collections.Generic.List[string]]::new()
+    foreach ($arg in @('run', '--rm', '-i', '--env', 'PGPASSWORD')) {
+        $runArgs.Add($arg)
+    }
+    if ($script:DbAdminSslMode.Length -gt 0) {
+        $runArgs.Add('--env')
+        $runArgs.Add('PGSSLMODE')
+    }
+    $runArgs.Add('postgres:18')
+    $runArgs.Add($Tool)
+    if ($null -ne $Arguments) {
+        foreach ($arg in $Arguments) {
+            $runArgs.Add([string]$arg)
+        }
+    }
+    $runArgs.Add("--host=$($script:DbAdminHost)")
+    if ($script:DbAdminPort.Length -gt 0) {
+        $runArgs.Add("--port=$($script:DbAdminPort)")
+    }
+    $runArgs.Add("--username=$($script:DbAdminUser)")
+    $runArgs.Add("--dbname=$($script:DbAdminDatabase)")
+    $hadPassword = Test-Path -LiteralPath 'Env:PGPASSWORD'
+    $savedPassword = $null
+    if ($hadPassword) {
+        $savedPassword = [string]$env:PGPASSWORD
+    }
+    $hadSsl = Test-Path -LiteralPath 'Env:PGSSLMODE'
+    $savedSsl = $null
+    if ($hadSsl) {
+        $savedSsl = [string]$env:PGSSLMODE
+    }
+    try {
+        $env:PGPASSWORD = $script:DbAdminPassword
+        if ($script:DbAdminSslMode.Length -gt 0) {
+            $env:PGSSLMODE = $script:DbAdminSslMode
+        }
+        elseif ($hadSsl) {
+            Remove-Item -LiteralPath 'Env:PGSSLMODE' -ErrorAction SilentlyContinue
+        }
+        Invoke-AxonProcessStream -FilePath $docker -Arguments $runArgs.ToArray() -InputPath $InputPath -OutputPath $OutputPath
+    }
+    finally {
+        if ($hadPassword) {
+            $env:PGPASSWORD = $savedPassword
+        }
+        else {
+            Remove-Item -LiteralPath 'Env:PGPASSWORD' -ErrorAction SilentlyContinue
+        }
+        if ($hadSsl) {
+            $env:PGSSLMODE = $savedSsl
+        }
+        else {
+            Remove-Item -LiteralPath 'Env:PGSSLMODE' -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-DbBackup {
+    param([AllowEmptyCollection()][string[]]$CommandArgs = @())
+    if ($CommandArgs.Count -eq 0) {
+        Exit-DbUsage -Message 'backup requires an environment: development, qa or production'
+    }
+    $envArg = [string]$CommandArgs[0]
+    if ($CommandArgs.Count -gt 1) {
+        $extra = [string]$CommandArgs[1]
+        if ($extra.StartsWith('-')) {
+            Exit-DbUsage -Message "unknown option '$extra' for backup"
+        }
+        Exit-DbUsage -Message "unexpected argument '$extra'"
+    }
+    $envName = Resolve-AxonEnvironment -Value $envArg -Script './db.ps1'
+    $isAdmin = Test-Path -LiteralPath 'Env:ADMIN_DATABASE_URL'
+    if ($isAdmin) {
+        if (-not (Get-DbAdminConfig)) {
+            return 1
+        }
+    }
+    else {
+        if (-not (Test-AxonPostgresEnvironment -Expected $envName -Required)) {
+            return 1
+        }
+    }
+    $backupDir = Join-Path (Join-Path $AxonRoot '!ref') 'backups'
+    try {
+        [void][System.IO.Directory]::CreateDirectory($backupDir)
+    }
+    catch {
+        Write-AxonError -Message "cannot create backup directory: $backupDir"
+        return 1
+    }
+    $tmp = Join-Path $backupDir ('.axon-' + $envName + '-' + [System.Guid]::NewGuid().ToString('N') + '.tmp')
+    $published = $false
+    try {
+        $stream = [System.IO.File]::Open($tmp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $stream.Dispose()
+        if (-not (Set-DbOwnerOnly -Path $tmp)) {
+            return 1
+        }
+        if ($isAdmin) {
+            Invoke-DbAdminStream -Tool 'pg_dump' -OutputPath $tmp -Arguments @('--format=custom')
+        }
+        else {
+            Invoke-AxonLocalPostgresStream -Database 'axon' -Tool 'pg_dump' -OutputPath $tmp -Arguments @('--format=custom')
+        }
+        if ($LASTEXITCODE -ne 0) {
+            return 1
+        }
+        $info = [System.IO.FileInfo]::new($tmp)
+        if ($info.Length -le 0) {
+            Write-AxonError -Message 'pg_dump produced an empty dump'
+            return 1
+        }
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+        $dst = Join-Path $backupDir "axon-$envName-$stamp.dump"
+        try {
+            [System.IO.File]::Move($tmp, $dst)
+        }
+        catch [System.IO.IOException] {
+            if (Test-Path -LiteralPath $dst) {
+                Write-AxonError -Message "backup file already exists: $dst"
+            }
+            else {
+                Write-AxonError -Message "failed to publish backup: $dst"
+            }
+            return 1
+        }
+        $published = $true
+        [Console]::Out.WriteLine($dst)
+        [Console]::Error.WriteLine("warning: $dst contains unencrypted user data; delete it when done: Remove-Item -LiteralPath '$dst'")
+        return 0
+    }
+    finally {
+        if ((-not $published) -and (Test-Path -LiteralPath $tmp)) {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Write-DbRestoreExplanation {
+    [Console]::Error.WriteLine('restore: this replaces archived objects in the target database; it requires trusted dumps and stopped writers; unrelated objects are left alone')
+}
+
+function Invoke-DbRestore {
+    param([AllowEmptyCollection()][string[]]$CommandArgs = @())
+    if ($CommandArgs.Count -eq 0) {
+        Exit-DbUsage -Message 'restore requires an environment and a dump file'
+    }
+    $envArg = [string]$CommandArgs[0]
+    if ($CommandArgs.Count -lt 2) {
+        Exit-DbUsage -Message 'restore requires a dump file'
+    }
+    $file = [string]$CommandArgs[1]
+    if ($CommandArgs.Count -gt 2) {
+        $extra = [string]$CommandArgs[2]
+        if ($extra.StartsWith('-')) {
+            Exit-DbUsage -Message "unknown option '$extra' for restore"
+        }
+        Exit-DbUsage -Message "unexpected argument '$extra'"
+    }
+    $envName = Resolve-AxonEnvironment -Value $envArg -Script './db.ps1'
+    $resolved = Resolve-AxonPath -Path $file
+    if (-not [System.IO.File]::Exists($resolved)) {
+        Write-AxonError -Message "backup file not found: $file"
+        return 1
+    }
+    try {
+        $probe = [System.IO.File]::OpenRead($resolved)
+        $probe.Dispose()
+    }
+    catch {
+        Write-AxonError -Message "backup file is not readable: $file"
+        return 1
+    }
+    if (Test-Path -LiteralPath 'Env:ADMIN_DATABASE_URL') {
+        if (-not (Get-DbAdminConfig)) {
+            return 1
+        }
+        Write-DbRestoreExplanation
+        [Console]::Error.WriteLine('warning: local service checks cannot see remote writers')
+        $target = "$($script:DbAdminHost)/$($script:DbAdminDatabase)"
+        [Console]::Error.WriteLine("target: $target")
+        if (-not (Confirm-AxonAction -Prompt "Type '$target' to confirm restoring to $target" -Expected $target)) {
+            return 1
+        }
+        Invoke-DbAdminStream -Tool 'pg_restore' -InputPath $resolved -Arguments @('--single-transaction', '--exit-on-error', '--clean', '--if-exists', '--no-owner')
+        if ($LASTEXITCODE -ne 0) {
+            return 1
+        }
+        return 0
+    }
+    if (-not (Test-AxonPostgresEnvironment -Expected $envName -Required)) {
+        return 1
+    }
+    $apps = @(Get-DbRunningApps -Environment $envName)
+    $queryCode = $LASTEXITCODE
+    if ($queryCode -ne 0) {
+        Write-AxonError -Message 'could not query running services; refusing to restore'
+        return 1
+    }
+    if ($apps.Count -gt 0) {
+        $joined = $apps -join ' '
+        Write-AxonError -Message "refusing to restore while app services are running: $joined; stop them before restoring"
+        return 1
+    }
+    Write-DbRestoreExplanation
+    Invoke-AxonLocalPostgresStream -Database 'axon' -Tool 'pg_restore' -InputPath $resolved -Arguments @('--single-transaction', '--exit-on-error', '--clean', '--if-exists', '--no-owner', '--dbname=axon')
+    if ($LASTEXITCODE -ne 0) {
+        return 1
+    }
+    return 0
+}
+
+
 $allArgs = @($args)
 if ($allArgs.Count -eq 0) {
     Show-DbHelp
@@ -450,6 +757,14 @@ if ($command -ceq 'help' -or $command -ceq '-h' -or $command -ceq '--help') {
 switch -CaseSensitive ($command) {
     'psql' {
         Invoke-DbPsql -CommandArgs $commandArgs
+    }
+    'backup' {
+        $code = Invoke-DbBackup -CommandArgs $commandArgs
+        exit $code
+    }
+    'restore' {
+        $code = Invoke-DbRestore -CommandArgs $commandArgs
+        exit $code
     }
     default {
         Exit-DbUsage -Message "unknown command '$command'"
