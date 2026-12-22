@@ -1,0 +1,19 @@
+{
+  "default": true,
+  "MD013": false,
+  "MD033": {
+    "allowed_elements": [
+      "h1",
+      "div",
+      "p",
+      "picture",
+      "source",
+      "img",
+      "a",
+      "strong"
+    ]
+  },
+  "MD060": {
+    "style": "aligned"
+  }
+}
