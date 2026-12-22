@@ -4,7 +4,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 fakes_exist() {
-  for n in docker sqlx cargo psql pnpm 7z curl openssl; do
+  for n in docker sqlx cargo psql pnpm flutter 7z curl openssl; do
     t_file "$REPO/tests/scripts/fakes/$n"
     t_file "$REPO/tests/scripts/fakes/$n.ps1"
   done

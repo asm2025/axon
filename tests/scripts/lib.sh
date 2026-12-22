@@ -137,6 +137,14 @@ t_sandbox() {
   cp -R "$REPO/tests/scripts/fixtures" "$SEED/tests/scripts/fixtures"
   mkdir -p "$SEED/!tmp"
   : > "$SEED/!tmp/.gitkeep"
+  if [ -f "$REPO/backend/Cargo.lock" ]; then
+    mkdir -p "$SEED/backend"
+    cp "$REPO/backend/Cargo.lock" "$SEED/backend/Cargo.lock"
+  fi
+  if [ -f "$REPO/backend/crates/data/migrations/0001_InitialSchema.sql" ]; then
+    mkdir -p "$SEED/backend/crates/data/migrations"
+    cp "$REPO/backend/crates/data/migrations/0001_InitialSchema.sql"       "$SEED/backend/crates/data/migrations/0001_InitialSchema.sql"
+  fi
 }
 
 twin_translate_arg() {
