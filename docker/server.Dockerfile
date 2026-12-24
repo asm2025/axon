@@ -24,6 +24,9 @@ RUN apt-get update \
     && groupadd --gid 10001 axon \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin axon
 
+# Create /etc/axon explicitly: COPY --chmod=644 would otherwise create it without +x.
+RUN install -d -m 755 /etc/axon
+
 COPY --from=builder /src/target/dist/axon /usr/local/bin/axon
 COPY --chmod=644 backend/config/default.toml /etc/axon/default.toml
 COPY --chmod=644 backend/config/development.toml /etc/axon/development.toml
