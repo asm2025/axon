@@ -1,0 +1,89 @@
+# Smoke stack for CI and local verification: no vault, no certificate, no real IdP.
+# All secrets below are fixed throwaway values used nowhere else.
+name: axon-smoke
+
+x-smoke-server-env: &smoke-server-env
+  AXON_ENV: development
+  AXON__SERVER__TLS__ENABLED: "false"
+  AXON__SERVER__API_BIND: "0.0.0.0:8080"
+  AXON__SERVER__WORKER_BIND: "0.0.0.0:8081"
+  AXON__HTTP__EXTRA_CA_FILES: ""
+  AXON__SERVER__TRUSTED_PROXIES: ""
+  AXON__DATABASE__URL: postgres://axon-postgres:5432/axon
+  AXON__DATABASE__USERNAME: postgres
+  AXON__DATABASE__PASSWORD: smoke-only
+  AXON__CRYPTO__KEYS: "v1:YXhvbi1zbW9rZS1vbmx5LXRocm93YXdheS1rZXktISE="
+  AXON__SERVER__PUBLIC_URL: http://127.0.0.1:8080
+  AXON__SERVER__WEB_URL: http://127.0.0.1:8082
+  AXON__AUTH__MODE: oidc
+  AXON__AUTH__OIDC__ISSUER: http://axon-oidc:8080
+  AXON__AUTH__OIDC__AUDIENCES: axon-smoke
+  AXON__AUTH__OIDC__WEB_CLIENT_ID: axon-smoke-web
+
+services:
+  axon-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: smoke-only
+      POSTGRES_DB: axon
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d axon"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  axon-oidc:
+    image: wiremock/wiremock:3.13.2
+    volumes:
+      - ./oidc:/home/wiremock:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/jwks >/dev/null || wget -q -O /dev/null http://127.0.0.1:8080/jwks"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  axon-api:
+    image: axon-server:smoke
+    build:
+      context: ../..
+      dockerfile: docker/server.Dockerfile
+    environment:
+      <<: *smoke-server-env
+      AXON_ROLE: api
+    ports:
+      - "127.0.0.1::8080"
+    depends_on:
+      axon-postgres:
+        condition: service_healthy
+      axon-oidc:
+        condition: service_healthy
+
+  axon-worker:
+    image: axon-server:smoke
+    environment:
+      <<: *smoke-server-env
+      AXON_ROLE: worker
+    ports:
+      - "127.0.0.1::8081"
+    depends_on:
+      axon-postgres:
+        condition: service_healthy
+      axon-oidc:
+        condition: service_healthy
+
+  axon-web:
+    image: axon-web:smoke
+    build:
+      context: ../..
+      dockerfile: docker/web.Dockerfile
+    environment:
+      AXON_WEB_API_BASE_URL: http://127.0.0.1:8080
+      AXON_WEB_ENV: development
+      AXON_WEB_IDP_ORIGIN: http://axon-oidc:8080
+    ports:
+      - "127.0.0.1::8082"

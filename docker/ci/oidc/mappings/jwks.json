@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/jwks"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "keys": [
+        {
+          "kty": "RSA",
+          "use": "sig",
+          "alg": "RS256",
+          "kid": "axon-smoke",
+          "e": "AQAB",
+          "n": "tCp3w2-zr7Z9rH_JUVN1r2g4gqOmXdU3EmPyuHcW8cq7g0ASV_Slnmrwc6R7Nb3vq09Hi_rjljGJZkigMnuB0Ae8jq_pNzqcZ3bsJrdowKs1zBRhCf3ocPl6KWESY75Px97Wbcqku7znsJNdAOBSPCxRYgvcMCaU8SBdlS6yLH7z8Vxb08S3XiryjjJ6BA-Ch4ssR9R-WQK3Lra6sc1LBhor2860f7cGCMDZBfvbpTAtWqfhTV_ug6oykMHA_HUM3bx2G8G2s9mMrc_uAnRv46l5Id_0D-s53-fyE-rPjAtaE4PahYz8BtxgZgq329r4tlOgv-nJVQ2IFs7tgSk06Q"
+        }
+      ]
+    }
+  }
+}
