@@ -47,7 +47,8 @@ if ! command -v oasdiff >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! oasdiff breaking --fail-on ERR --severity-levels "$CI_DIR/oasdiff-levels.txt" "$base" "$REPO/backend/openapi.json"; then
+# WARN, because oasdiff rates a removed request parameter or property as a warning.
+if ! oasdiff breaking --fail-on WARN --severity-levels "$CI_DIR/oasdiff-levels.txt" "$base" "$REPO/backend/openapi.json"; then
   printf 'error: breaking OpenAPI changes detected against %s\n' "$tag" >&2
   exit 1
 fi

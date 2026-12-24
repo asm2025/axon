@@ -5,7 +5,7 @@
 git_commit_in() {
   local dir=$1 msg=$2
   (
-    cd "$dir"
+    cd "$dir" || exit 1
     git -c core.autocrlf=false add -A
     git -c user.name=axon-test -c user.email=axon-test@example.com -c commit.gpgsign=false commit -q -m "$msg"
   )
@@ -14,7 +14,7 @@ git_commit_in() {
 git_tag_in() {
   local dir=$1 tag=$2
   (
-    cd "$dir"
+    cd "$dir" || exit 1
     git tag "$tag"
   )
 }
@@ -156,6 +156,31 @@ testkit_present_fails() {
 
   t_eq 1 "$rc" "testkit present exit"
   t_match '^error: .*cli' "$(cat "$err")" "testkit present names cli"
+}
+
+# The real server tree is over 200 KB, more than a pipe holds.
+testkit_early_in_a_large_tree_fails() {
+  local d log out err rc
+  d="$T_TMP/testkit-large"
+  log="$T_TMP/testkit-large.log"
+  out="$T_TMP/testkit-large.out"
+  err="$T_TMP/testkit-large.err"
+  mkdir -p "$d"
+  : > "$log"
+  awk 'BEGIN {
+    print "axon-api feature \"testkit\""
+    for (i = 0; i < 6000; i++) print "|   |-- some-dependency feature \"default\" (*)"
+  }' > "$d/cargo.tree.stdout"
+
+  rc=0
+  (
+    cd "$T_TMP/cwd"
+    PATH="$REPO/tests/scripts/fakes:$PATH" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+      "$TWIN_BASH_BIN" "$REPO/scripts/ci/testkit-free.sh"
+  ) > "$out" 2> "$err" || rc=$?
+
+  t_eq 1 "$rc" "testkit early in a large tree exit"
+  t_match '^error: .*server' "$(cat "$err")" "testkit early in a large tree names server"
 }
 
 testkit_tree_failure_fails() {
@@ -349,6 +374,37 @@ openapi_breaking_fails() {
   t_match '^error: ' "$(cat "$err")" "breaking stderr"
 }
 
+# oasdiff rates a removed request parameter or property as a warning, and any
+# removal after a deprecation as information.
+openapi_removals_are_breaking() {
+  local repo bin d log rc id levels
+  repo="$T_TMP/openapi-removals"
+  bin="$T_TMP/openapi-removals.bin"
+  d="$T_TMP/openapi-removals.dir"
+  log="$T_TMP/openapi-removals.log"
+  mkdir -p "$d"
+  : > "$log"
+  make_oasdiff_bin "$bin"
+  make_ci_repo "$repo"
+  printf '{"tag":"v1.0.0"}\n' > "$repo/backend/openapi.json"
+  git_commit_in "$repo" "v1"
+  git_tag_in "$repo" v1.0.0
+
+  rc=0
+  (
+    cd "$T_TMP/cwd"
+    PATH="$bin:$PATH" AXON_FAKE_DIR="$d" AXON_FAKE_LOG="$log" \
+      "$TWIN_BASH_BIN" "$repo/scripts/ci/openapi-breaking.sh"
+  ) > /dev/null 2>&1 || rc=$?
+
+  t_eq 0 "$rc" "removals exit"
+  t_match "$(printf '^oasdiff\tbreaking\t--fail-on\tWARN\t--severity-levels\t')" "$(cat "$log")" "oasdiff fails on warnings"
+  levels=$(cat "$REPO/scripts/ci/oasdiff-levels.txt")
+  for id in api-removed api-path-removed request-parameter-removed request-property-removed response-required-property-removed; do
+    t_match "^$id-with-deprecation err\$" "$levels" "$id after a deprecation is an error"
+  done
+}
+
 openapi_tag_without_a_document_fails() {
   local repo bin d log out err rc
   repo="$T_TMP/openapi-nodoc"
@@ -403,6 +459,14 @@ ci_runners_are_exact() {
   t_not_contains '-latest' "$(cat "$wf")" "ci.yml uses exact runner labels"
 }
 
+ci_cancels_only_pull_requests() {
+  local wf="$REPO/.github/workflows/ci.yml"
+  t_file "$wf"
+  [ -f "$wf" ] || return 0
+  # A run id is unique, so a push shares its group with no other run.
+  t_match '^  group: ci-\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}$' "$(grep -E '^  group:' "$wf" || true)" "ci.yml concurrency group"
+}
+
 ci_tests_the_server_alone() {
   local wf="$REPO/.github/workflows/ci.yml" server_lines ws_lines line
   t_file "$wf"
@@ -430,6 +494,7 @@ t_case clippy_failure_is_kept clippy_failure_is_kept
 t_case clippy_unresolved_path_fails clippy_unresolved_path_fails
 t_case testkit_absent_passes testkit_absent_passes
 t_case testkit_present_fails testkit_present_fails
+t_case testkit_early_in_a_large_tree_fails testkit_early_in_a_large_tree_fails
 t_case testkit_tree_failure_fails testkit_tree_failure_fails
 t_case testkit_empty_tree_fails testkit_empty_tree_fails
 t_case openapi_no_tag_is_a_notice openapi_no_tag_is_a_notice
@@ -437,8 +502,10 @@ t_case openapi_shallow_clone_fails openapi_shallow_clone_fails
 t_case openapi_picks_the_newest_tag openapi_picks_the_newest_tag
 t_case openapi_release_beats_its_candidate openapi_release_beats_its_candidate
 t_case openapi_breaking_fails openapi_breaking_fails
+t_case openapi_removals_are_breaking openapi_removals_are_breaking
 t_case openapi_tag_without_a_document_fails openapi_tag_without_a_document_fails
 t_case actions_are_pinned actions_are_pinned
 t_case ci_runners_are_exact ci_runners_are_exact
+t_case ci_cancels_only_pull_requests ci_cancels_only_pull_requests
 t_case ci_tests_the_server_alone ci_tests_the_server_alone
 t_done

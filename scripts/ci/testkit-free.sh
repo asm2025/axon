@@ -22,8 +22,12 @@ for feature in server cli; do
     exit 1
   fi
 
-  if printf '%s\n' "$out" | grep -Fq 'testkit'; then
-    printf 'error: feature %s includes testkit in its dependency tree\n' "$feature" >&2
-    exit 1
-  fi
+  # No `printf | grep -q` here: grep exits at the first match, printf then dies
+  # on the closed pipe, and pipefail turns the match into "not found".
+  case "$out" in
+    *testkit*)
+      printf 'error: feature %s includes testkit in its dependency tree\n' "$feature" >&2
+      exit 1
+      ;;
+  esac
 done
