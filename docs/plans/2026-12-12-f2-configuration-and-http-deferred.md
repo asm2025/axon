@@ -20,3 +20,4 @@
 - **Issue:** `aws-lc-sys` compiles C. It builds natively on Windows without NASM, but it has not been built in the `rust:<version>-slim-trixie` builder of `server.Dockerfile`, nor for Android or iOS through the Flutter bridge, which may need CMake or NDK settings.
 - **Why not now:** neither the Dockerfile nor the bridge crate exists yet.
 - **Trigger:** 03 I6 (`server.Dockerfile`) and 04 C5 (the Rust bridge). Build for each target and add any tool the build needs to the image, `doctor` and CI.
+- **Server-image part resolved:** I6 Task 3 (`docs/plans/2026-12-24-i6-images-qa-and-production.md`): `aws-lc-sys` builds in `rust:1.100.1-slim-trixie` with no extra OS packages. The mobile half stays open for 04 C5.
