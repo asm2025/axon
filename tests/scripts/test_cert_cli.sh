@@ -219,7 +219,8 @@ check_linux_deb_with_nss() {
     $'certutil\t-d\tsql:<HOME>/.pki/nssdb\t-A\t-t\tC,,\t-n\tAxon Development CA\t-i\t<root>/docker/shared/nginx/certs/axon-dev-ca.crt')
   t_eq "$expected" "$(norm_log)" "$HALF linux debian with NSS log"
   t_true "$HALF sandbox NSS database directory created" test -d "$T_TMP/home-$HALF/.pki/nssdb"
-  t_not_contains "$HOME" "$(cat "$(half_log)")" "$HALF NSS calls do not use the real home"
+  # Only the database path: the sandbox itself may lie under the real home, as on a Windows runner.
+  t_not_contains "sql:$HOME/.pki" "$(cat "$(half_log)")" "$HALF NSS calls do not use the real home"
 }
 
 check_linux_deb_without_nss() {
