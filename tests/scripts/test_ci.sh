@@ -378,6 +378,53 @@ openapi_tag_without_a_document_fails() {
   t_match '^error: .*v1\.0\.0' "$(cat "$err")" "tag without document names tag"
 }
 
+actions_are_pinned() {
+  local wf lines line count=0
+  for wf in "$REPO"/.github/workflows/*.yml; do
+    [ -e "$wf" ] || continue
+    count=$((count + 1))
+    lines=$(grep -En '^[[:space:]]*-?[[:space:]]*uses:' "$wf" || true)
+    t_true "$(basename "$wf") has uses: lines" test -n "$lines"
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      t_match '@[0-9a-f]{40} # v[0-9]' "$line" "$(basename "$wf") pinned action: $line"
+    done <<EOF_USES
+$lines
+EOF_USES
+  done
+  t_true "found at least one workflow file" test "$count" -gt 0
+}
+
+ci_runners_are_exact() {
+  local wf="$REPO/.github/workflows/ci.yml"
+  t_file "$wf"
+  [ -f "$wf" ] || return 0
+  t_match 'runs-on:' "$(cat "$wf")" "ci.yml defines runs-on"
+  t_not_contains '-latest' "$(cat "$wf")" "ci.yml uses exact runner labels"
+}
+
+ci_tests_the_server_alone() {
+  local wf="$REPO/.github/workflows/ci.yml" server_lines ws_lines line
+  t_file "$wf"
+  [ -f "$wf" ] || return 0
+  server_lines=$(grep -En 'cargo test.*-p axon-server' "$wf" || true)
+  t_true "ci.yml runs cargo test -p axon-server" test -n "$server_lines"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    t_match ':[[:space:]]*(run:[[:space:]]*)?cargo test -p axon-server[[:space:]]*$' "$line" "axon-server runs alone: $line"
+  done <<EOF_SERVER
+$server_lines
+EOF_SERVER
+  ws_lines=$(grep -En 'cargo test.*--workspace' "$wf" || true)
+  t_true "ci.yml runs cargo test --workspace" test -n "$ws_lines"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    t_match '--exclude axon-server' "$line" "workspace test excludes axon-server: $line"
+  done <<EOF_WS
+$ws_lines
+EOF_WS
+}
+
 t_case clippy_passes_through clippy_passes_through
 t_case clippy_failure_is_kept clippy_failure_is_kept
 t_case clippy_unresolved_path_fails clippy_unresolved_path_fails
@@ -391,4 +438,7 @@ t_case openapi_picks_the_newest_tag openapi_picks_the_newest_tag
 t_case openapi_release_beats_its_candidate openapi_release_beats_its_candidate
 t_case openapi_breaking_fails openapi_breaking_fails
 t_case openapi_tag_without_a_document_fails openapi_tag_without_a_document_fails
+t_case actions_are_pinned actions_are_pinned
+t_case ci_runners_are_exact ci_runners_are_exact
+t_case ci_tests_the_server_alone ci_tests_the_server_alone
 t_done

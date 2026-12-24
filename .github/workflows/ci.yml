@@ -1,0 +1,197 @@
+name: CI
+
+on:
+  push:
+    branches: [main, stage]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its old run; pushes to a branch never cancel each other.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: axon
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d axon"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/axon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: backend
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Check formatting
+        working-directory: backend
+        run: cargo fmt --check
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+      - name: Check dependencies with cargo-deny
+        working-directory: backend
+        run: cargo deny check
+      - name: Run clippy
+        run: bash scripts/ci/clippy.sh
+      - name: Check single-feature builds
+        working-directory: backend
+        run: |
+          cargo check -p axon --no-default-features --features server
+          cargo check -p axon --no-default-features --features cli
+      - name: Verify testkit is absent from release trees
+        run: bash scripts/ci/testkit-free.sh
+      - name: Install sqlx-cli
+        working-directory: backend
+        run: cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+      - name: Run migrations
+        working-directory: backend
+        run: sqlx migrate run --source crates/data/migrations
+      - name: Check SQLx offline cache
+        working-directory: backend
+        env:
+          SQLX_OFFLINE: "false"
+        run: cargo sqlx prepare --workspace --check
+      - name: Run workspace tests (excluding axon-server)
+        working-directory: backend
+        run: cargo test --workspace --exclude axon-server
+      - name: Run axon-server tests
+        working-directory: backend
+        run: cargo test -p axon-server
+
+  server-windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: backend
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Check workspace
+        working-directory: backend
+        run: cargo check --workspace
+      - name: Run clippy
+        shell: bash
+        run: bash scripts/ci/clippy.sh
+
+  cli-macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: backend
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Check CLI build
+        working-directory: backend
+        run: cargo check -p axon --no-default-features --features cli
+      - name: Test axon-client library
+        working-directory: backend
+        run: cargo test -p axon-client --lib
+
+  contract:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: backend
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Check OpenAPI document
+        working-directory: backend
+        run: cargo xtask openapi --check
+      - name: Install oasdiff
+        env:
+          VERSION: 1.46.0
+          SHA256: f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/oasdiff.tar.gz" "https://github.com/oasdiff/oasdiff/releases/download/v$VERSION/oasdiff_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/oasdiff.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/bin" && tar -xzf "$RUNNER_TEMP/oasdiff.tar.gz" -C "$RUNNER_TEMP/bin" oasdiff
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check OpenAPI breaking changes
+        run: bash scripts/ci/openapi-breaking.sh
+
+  docker:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check build context and compose config
+        run: bash docker/ci/check.sh
+      - name: Run smoke stack
+        run: bash docker/ci/smoke.sh
+
+  scripts:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-26.04, shard: 1/1 }
+          - { os: macos-26, shard: 1/1 }
+          - { os: windows-2025, shard: 1/4 }
+          - { os: windows-2025, shard: 2/4 }
+          - { os: windows-2025, shard: 3/4 }
+          - { os: windows-2025, shard: 4/4 }
+    env:
+      AXON_TEST_JOBS: 4
+      AXON_TEST_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use stock Bash and 7zz only
+        if: runner.os == 'macOS'
+        run: |
+          brew uninstall --ignore-dependencies p7zip
+          brew install sevenzip
+          command -v 7zz
+          if command -v 7z; then echo "7z is still installed" >&2; exit 1; fi
+          case "$(bash -c 'echo "$BASH_VERSION"')" in 3.2.*) ;; *) echo "bash on PATH is not 3.2" >&2; exit 1 ;; esac
+      - name: Run script tests
+        shell: bash
+        run: bash tests/scripts/run.sh
