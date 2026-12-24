@@ -402,6 +402,150 @@ twin_resets_fake_state() {
   t_eq "" "$(find "$d" -name '*.count' -print 2>/dev/null)" "twin does not write counters into AXON_FAKE_DIR"
 }
 
+make_run_sandbox() {
+  local dir=$1
+  mkdir -p "$dir"
+  cp "$REPO/tests/scripts/run.sh" "$dir/run.sh"
+  chmod +x "$dir/run.sh"
+}
+
+run_reports_all_outcomes_in_parallel() {
+  local dir out rc jobs
+  dir="$T_TMP/run-outcomes"
+  make_run_sandbox "$dir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/test_a.sh"
+  printf '#!/usr/bin/env bash\nprintf "why\\n"\nexit 77\n' > "$dir/test_b.sh"
+  printf '#!/usr/bin/env bash\nprintf "boom\\n"\nexit 1\n' > "$dir/test_c.sh"
+
+  for jobs in 3 unset; do
+    rc=0
+    out=$(
+      unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+      if [ "$jobs" != unset ]; then
+        export AXON_TEST_JOBS="$jobs"
+      fi
+      "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+    ) || rc=$?
+    t_eq 1 "$rc" "jobs=$jobs exit"
+    t_match '^PASS test_a\.sh \([0-9]+s\)$' "$out" "jobs=$jobs PASS line"
+    t_match '^SKIP \(why\) test_b\.sh \([0-9]+s\)$' "$out" "jobs=$jobs SKIP line"
+    t_match '^FAIL test_c\.sh \([0-9]+s\)$' "$out" "jobs=$jobs FAIL line"
+    t_match 'boom' "$out" "jobs=$jobs includes failure output"
+    t_eq '1 passed, 1 skipped, 1 failed' "$(printf '%s\n' "$out" | tail -n 1)" "jobs=$jobs summary line"
+  done
+}
+
+run_shards_cover_every_file_once() {
+  local dir out1 out2 rc1 rc2 names all unique
+  dir="$T_TMP/run-shards"
+  make_run_sandbox "$dir"
+  local i
+  for i in 1 2 3 4 5; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/test_${i}.sh"
+  done
+
+  rc1=0
+  out1=$(
+    unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+    export AXON_TEST_SHARD=1/2
+    "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+  ) || rc1=$?
+  rc2=0
+  out2=$(
+    unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+    export AXON_TEST_SHARD=2/2
+    "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+  ) || rc2=$?
+
+  t_eq 0 "$rc1" "shard 1/2 exit"
+  t_eq 0 "$rc2" "shard 2/2 exit"
+  names=$(printf '%s\n%s\n' "$out1" "$out2" | grep -Eo 'test_[1-5]\.sh')
+  all=$(printf '%s\n' "$names" | LC_ALL=C sort)
+  unique=$(printf '%s\n' "$names" | LC_ALL=C sort -u)
+  t_eq 5 "$(printf '%s\n' "$names" | grep -c '^test_')" "shards run 5 total files"
+  t_eq "$unique" "$all" "shards do not repeat files"
+  t_eq "$(printf 'test_1.sh\ntest_2.sh\ntest_3.sh\ntest_4.sh\ntest_5.sh')" "$unique" "shards cover all 5 files"
+}
+
+run_refuses_bad_settings() {
+  local dir bad rc out
+  dir="$T_TMP/run-bad"
+  make_run_sandbox "$dir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/test_only.sh"
+
+  for bad in 0/2 3/2 x 1/; do
+    rc=0
+    out=$(
+      unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+      export AXON_TEST_SHARD="$bad"
+      "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+    ) || rc=$?
+    t_eq 2 "$rc" "bad AXON_TEST_SHARD=$bad exit"
+  done
+
+  for bad in 0 x; do
+    rc=0
+    out=$(
+      unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+      export AXON_TEST_JOBS="$bad"
+      "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+    ) || rc=$?
+    t_eq 2 "$rc" "bad AXON_TEST_JOBS=$bad exit"
+  done
+}
+
+run_refuses_an_empty_selection() {
+  local dir out rc
+  dir="$T_TMP/run-empty"
+  make_run_sandbox "$dir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/test_only.sh"
+
+  rc=0
+  out=$(
+    unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+    "$TWIN_BASH_BIN" "$dir/run.sh" does_not_match 2>&1
+  ) || rc=$?
+  t_eq 1 "$rc" "empty filter exit"
+  t_match 'no test file' "$out" "empty filter message"
+
+  rc=0
+  out=$(
+    unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+    export AXON_TEST_SHARD=2/2
+    "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+  ) || rc=$?
+  t_eq 1 "$rc" "empty shard exit"
+  t_match 'no test file' "$out" "empty shard message"
+}
+
+run_needs_pwsh_in_ci() {
+  local dir sysbin out rc
+  dir="$T_TMP/run-pwsh"
+  sysbin="$T_TMP/run-pwsh-sysbin"
+  make_run_sandbox "$dir"
+  twin_sysbin "$sysbin" bash dirname basename mktemp rm sort xargs cat
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/test_only.sh"
+
+  rc=0
+  out=$(
+    unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+    export CI=true PATH="$sysbin"
+    "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+  ) || rc=$?
+  t_eq 1 "$rc" "missing pwsh in CI exit"
+  t_match 'pwsh' "$out" "missing pwsh in CI message"
+
+  rc=0
+  out=$(
+    unset AXON_TEST_JOBS AXON_TEST_SHARD CI
+    export PATH="$sysbin"
+    "$TWIN_BASH_BIN" "$dir/run.sh" 2>&1
+  ) || rc=$?
+  t_eq 0 "$rc" "missing pwsh outside CI exit"
+  t_match 'note: pwsh not found; PowerShell halves skipped' "$out" "missing pwsh outside CI note"
+  t_match '^PASS test_only\.sh' "$out" "missing pwsh outside CI still runs test"
+}
+
 t_case fakes_exist fakes_exist
 t_case fakes_log_alike_from_both_halves fakes_log_alike_from_both_halves
 t_case fake_exit_code_is_configurable fake_exit_code_is_configurable
@@ -419,4 +563,9 @@ t_case twin_path_controls_visible_tools twin_path_controls_visible_tools
 t_case twin_clears_database_and_doctor_env twin_clears_database_and_doctor_env
 t_case fake_numbered_responses fake_numbered_responses
 t_case twin_resets_fake_state twin_resets_fake_state
+t_case run_reports_all_outcomes_in_parallel run_reports_all_outcomes_in_parallel
+t_case run_shards_cover_every_file_once run_shards_cover_every_file_once
+t_case run_refuses_bad_settings run_refuses_bad_settings
+t_case run_refuses_an_empty_selection run_refuses_an_empty_selection
+t_case run_needs_pwsh_in_ci run_needs_pwsh_in_ci
 t_done
