@@ -26,7 +26,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 # Needs DATABASE_URL pointing at a Postgres server where the user may create databases, for #[sqlx::test]; never print it.
 cargo test --workspace --exclude axon-server
-# Run in its own invocation: a combined run unifies axon-api's testkit feature (docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md).
+# Run in its own invocation: a combined run unifies axon-api's testkit feature (docs/plans/2026-12-13-f6-api-server-and-worker-deferred-done.md).
 cargo test -p axon-server
 cargo deny check
 # Also needs DATABASE_URL: it checks the queries against a live database.
@@ -44,9 +44,13 @@ Script tests and Docker checks run from the repository root, in Git Bash on Wind
 
 ```bash
 bash tests/scripts/run.sh
+AXON_TEST_JOBS=8 bash tests/scripts/run.sh
 bash tests/scripts/run.sh vault
 bash tests/scripts/run.sh compose
 bash tests/scripts/run.sh cert
+bash scripts/ci/clippy.sh
+bash scripts/ci/testkit-free.sh
+bash scripts/ci/openapi-breaking.sh
 bash docker/ci/check.sh
 bash docker/ci/smoke.sh
 ```

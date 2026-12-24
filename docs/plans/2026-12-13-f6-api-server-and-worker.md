@@ -681,7 +681,7 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 
 - [ ] **Step 3: Fix every issue found, then commit**
 
-  Every issue found in this phase, minor ones included, is fixed here. Only an issue that cannot be fixed inside F6 goes to `docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md` (issue, why not now, trigger). Commit the docs, the rename and the verification file: `git commit -m "docs: record the F6 deferred and verification items"`.
+  Every issue found in this phase, minor ones included, is fixed here. Only an issue that cannot be fixed inside F6 goes to `docs/plans/2026-12-13-f6-api-server-and-worker-deferred-done.md` (issue, why not now, trigger). Commit the docs, the rename and the verification file: `git commit -m "docs: record the F6 deferred and verification items"`.
 
 ## Risks and checks at task start
 

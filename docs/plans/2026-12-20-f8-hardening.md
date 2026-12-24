@@ -14,10 +14,10 @@
 
 **Carried-over work:**
 
-- `2026-12-13-f6-api-server-and-worker-deferred.md`, "Deployment guide: DELETE bodies and the Swagger redirect URL" (trigger "03 I8 / F8, when `docs/deployment.md` is written"): pulled in. Task 7 creates `docs/deployment.md` with those two sections and the trusted-proxy note of Task 5, and marks the entry resolved. 03 I8 extends the file later; it does not rewrite these sections.
+- `2026-12-13-f6-api-server-and-worker-deferred-done.md`, "Deployment guide: DELETE bodies and the Swagger redirect URL" (trigger "03 I8 / F8, when `docs/deployment.md` is written"): pulled in. Task 7 creates `docs/deployment.md` with those two sections and the trusted-proxy note of Task 5, and marks the entry resolved. 03 I8 extends the file later; it does not rewrite these sections.
 - The same file, "CI: run the `axon-server` tests in their own `cargo test` invocation": stays open (trigger 03 I6 / I7). Since that entry remains, the file keeps its `-deferred.md` name.
 - `2026-12-12-f2-configuration-and-http-deferred.md`, "Build `aws-lc-sys` in the server image and for mobile targets": not F8's (03 I6, 04 C5).
-- `2026-12-12-f1-workspace-and-core-deferred.md`, "Fail CI on an unresolved `clippy.toml` path": not F8's (03 I7).
+- `2026-12-12-f1-workspace-and-core-deferred-done.md`, "Fail CI on an unresolved `clippy.toml` path": not F8's (03 I7).
 - No `*-verification.md` entry has an F8 trigger.
 
 **Decisions made by this plan (review them before execution):**
@@ -84,7 +84,7 @@ docs/
   security.md                                 # new
   deployment.md                               # new: reverse proxy, trusted proxy, IdP redirects
   plans/2026-12-20-f8-hardening.md            # this plan: the ledger
-  plans/2026-12-13-f6-api-server-and-worker-deferred.md   # entry resolved
+  plans/2026-12-13-f6-api-server-and-worker-deferred-done.md   # entry resolved
 ```
 
 ---
@@ -236,7 +236,7 @@ Checklist:
 **Files:**
 - Create: `docs/security.md`
 - Create: `docs/deployment.md`
-- Modify: `docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md`
+- Modify: `docs/plans/2026-12-13-f6-api-server-and-worker-deferred-done.md`
 - Modify: `docs/plans/2026-12-20-f8-hardening.md` (ledger complete)
 
 **Interfaces:**
@@ -268,7 +268,7 @@ Checklist:
 - [ ] **Step 6: Commit**
 
   ```bash
-  git add docs/security.md docs/deployment.md docs/plans/2026-12-13-f6-api-server-and-worker-deferred.md docs/plans/2026-12-20-f8-hardening.md
+  git add docs/security.md docs/deployment.md docs/plans/2026-12-13-f6-api-server-and-worker-deferred-done.md docs/plans/2026-12-20-f8-hardening.md
   git commit -m "docs: add the security and deployment guides and close the F8 review" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   ```
 

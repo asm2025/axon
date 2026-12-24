@@ -10,7 +10,7 @@
 
 **Spec:** `docs/contracts/02. Foundation.md` (phase F1), with `docs/contracts/01. Vision and architecture.md` ([Rust practices](../contracts/01.%20Vision%20and%20architecture.md#rust-practices), [Crate dependencies](../contracts/01.%20Vision%20and%20architecture.md#crate-dependencies), [Data model](../contracts/01.%20Vision%20and%20architecture.md#data-model)).
 
-**Carried-over work:** `docs/plans/` holds no `*-deferred.md`, `*-verification.md` or `*-verification-deferred.md` file yet, so no entry is pulled into this plan. F1 itself writes one entry to `docs/plans/2026-12-12-f1-workspace-and-core-deferred.md` (the `chrono` advisory, Task 3).
+**Carried-over work:** `docs/plans/` holds no `*-deferred.md`, `*-verification.md` or `*-verification-deferred.md` file yet, so no entry is pulled into this plan. F1 itself writes one entry to `docs/plans/2026-12-12-f1-workspace-and-core-deferred-done.md` (the `chrono` advisory, Task 3).
 
 ## Global Constraints
 
@@ -287,7 +287,7 @@ backend/
   Run: `cargo test -p axon-core`, `cargo clippy -p axon-core --all-targets -- -D warnings` and `cargo deny check` (`uuid` and `chrono` enter the dependency graph here, so a new license or duplicate version shows up at this task, not at the exit gate)
   Expected: 6 tests pass; no warnings; `cargo deny check` exits 0.
 
-  Outcome: `cargo deny check advisories` reported `chrono` as unmaintained (RUSTSEC-2026-0543; no vulnerability, no upgrade). The `Clock` interface fixes `chrono`, so `deny.toml` ignores that advisory with a reason, and `docs/plans/2026-12-12-f1-workspace-and-core-deferred.md` hands the choice of a date-time crate to F4.
+  Outcome: `cargo deny check advisories` reported `chrono` as unmaintained (RUSTSEC-2026-0543; no vulnerability, no upgrade). The `Clock` interface fixes `chrono`, so `deny.toml` ignores that advisory with a reason, and `docs/plans/2026-12-12-f1-workspace-and-core-deferred-done.md` hands the choice of a date-time crate to F4.
 
 - [x] **Step 5: Commit**
 
@@ -447,6 +447,6 @@ backend/
 
 - [x] **Step 4: Fix every issue found, then commit any fixes**
 
-  Every issue found in this phase, minor ones included, is fixed here. Only an issue that cannot be fixed inside F1 goes to `docs/plans/2026-12-12-f1-workspace-and-core-deferred.md` (issue, why not now, trigger). F1 has no human checks, so no `-verification.md` is expected.
+  Every issue found in this phase, minor ones included, is fixed here. Only an issue that cannot be fixed inside F1 goes to `docs/plans/2026-12-12-f1-workspace-and-core-deferred-done.md` (issue, why not now, trigger). F1 has no human checks, so no `-verification.md` is expected.
 
   Outcome: the branch review found that cargo warned about the unused `axon-server` and `axon-cli` dependencies of `axon` and about eight unused internal workspace dependencies, and that any crate could build an `Actor` or a team `OwnerScope`. Fixed by the `use … as _` links (Task 2), the narrowed `[workspace.dependencies]` (Task 1), and the `disallowed-methods` entries with their guard test (Task 5); a first text-only guard missed type aliases and `<Actor>::new`, so clippy's name resolution replaced it. The deferred file keeps the `chrono` entry and adds one for I7: CI must fail when clippy reports a `clippy.toml` path it cannot resolve. All exit checks above pass.
