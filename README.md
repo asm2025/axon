@@ -59,7 +59,6 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
 
    ```text
    127.0.0.1 axon.local
-   ::1 axon.local
    ```
 
 4. **Start the development infrastructure** (Postgres 18, Zitadel v4, Login V2, and `axon-nginx-infra`):

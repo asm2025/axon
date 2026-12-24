@@ -744,7 +744,7 @@ doctor_check_certificate_trusted() {
 }
 
 doctor_check_hosts() {
-  local file line stripped token address found_v4=0 found_v6=0 rest
+  local file line stripped token address found=0 rest
   if [ -n "${AXON_HOSTS_FILE:-}" ]; then
     file=$AXON_HOSTS_FILE
   else
@@ -762,7 +762,7 @@ doctor_check_hosts() {
     esac
   fi
   if [ ! -r "$file" ]; then
-    doctor_row hosts FAIL "hosts file is not readable: $file; add '127.0.0.1 axon.local' and '::1 axon.local'"
+    doctor_row hosts FAIL "hosts file is not readable: $file; add '127.0.0.1 axon.local'"
     return 0
   fi
   while IFS= read -r line || [ -n "$line" ]; do
@@ -776,19 +776,15 @@ doctor_check_hosts() {
     address=${stripped%%[[:space:]]*}
     rest=${stripped#"$address"}
     for token in $rest; do
-      if [ "$token" = "axon.local" ]; then
-        if [ "$address" = "127.0.0.1" ]; then
-          found_v4=1
-        elif [ "$address" = "::1" ]; then
-          found_v6=1
-        fi
+      if [ "$token" = "axon.local" ] && [ "$address" = "127.0.0.1" ]; then
+        found=1
       fi
     done
   done < "$file"
-  if [ "$found_v4" -ne 1 ] || [ "$found_v6" -ne 1 ]; then
-    doctor_row hosts FAIL "hosts is missing an axon.local entry; add both '127.0.0.1 axon.local' and '::1 axon.local' to $file"
+  if [ "$found" -ne 1 ]; then
+    doctor_row hosts FAIL "hosts is missing an axon.local entry; add '127.0.0.1 axon.local' to $file"
   else
-    doctor_row hosts PASS "hosts maps axon.local to 127.0.0.1 and ::1"
+    doctor_row hosts PASS "hosts maps axon.local to 127.0.0.1"
   fi
 }
 

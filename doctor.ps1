@@ -771,16 +771,15 @@ function Test-DoctorHosts {
         $file = '/etc/hosts'
     }
     if (-not [System.IO.File]::Exists($file)) {
-        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axon.local' and '::1 axon.local'"
+        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axon.local'"
         return
     }
-    $foundV4 = $false
-    $foundV6 = $false
+    $found = $false
     try {
         $lines = [System.IO.File]::ReadAllLines($file)
     }
     catch {
-        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axon.local' and '::1 axon.local'"
+        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axon.local'"
         return
     }
     foreach ($raw in $lines) {
@@ -799,21 +798,16 @@ function Test-DoctorHosts {
         }
         $address = $parts[0]
         foreach ($token in $parts[1..($parts.Count - 1)]) {
-            if ($token -ceq 'axon.local') {
-                if ($address -ceq '127.0.0.1') {
-                    $foundV4 = $true
-                }
-                elseif ($address -ceq '::1') {
-                    $foundV6 = $true
-                }
+            if (($token -ceq 'axon.local') -and ($address -ceq '127.0.0.1')) {
+                $found = $true
             }
         }
     }
-    if (-not $foundV4 -or -not $foundV6) {
-        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts is missing an axon.local entry; add both '127.0.0.1 axon.local' and '::1 axon.local' to $file"
+    if (-not $found) {
+        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts is missing an axon.local entry; add '127.0.0.1 axon.local' to $file"
     }
     else {
-        Write-DoctorRow -Name 'hosts' -Status 'PASS' -Detail 'hosts maps axon.local to 127.0.0.1 and ::1'
+        Write-DoctorRow -Name 'hosts' -Status 'PASS' -Detail 'hosts maps axon.local to 127.0.0.1'
     }
 }
 

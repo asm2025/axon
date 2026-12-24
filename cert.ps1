@@ -509,9 +509,8 @@ function Invoke-CertTrustMacos {
 }
 
 function Show-CertHosts {
-    [Console]::Out.WriteLine('Add these entries to your hosts file (cert does not modify it):')
+    [Console]::Out.WriteLine('Add this entry to your hosts file (cert does not modify it):')
     [Console]::Out.WriteLine('  127.0.0.1 axon.local')
-    [Console]::Out.WriteLine('  ::1 axon.local')
 }
 
 function Invoke-CertTrust {

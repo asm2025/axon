@@ -362,9 +362,8 @@ cert_trust_macos() {
 }
 
 cert_print_hosts() {
-  printf 'Add these entries to your hosts file (cert does not modify it):\n'
+  printf 'Add this entry to your hosts file (cert does not modify it):\n'
   printf '  127.0.0.1 axon.local\n'
-  printf '  ::1 axon.local\n'
 }
 
 cert_trust() {

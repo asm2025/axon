@@ -237,24 +237,24 @@ certificate_and_hosts() {
 
   # Hosts parsing cases.
   t_sandbox
-  write_hosts $'127.0.0.1 localhost axon.local\n::1 axon.local # dev\n'
+  write_hosts $'127.0.0.1 localhost axon.local # dev\n'
   TWIN_ENV_AXON_HOSTS_FILE=hosts TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts pass' 0 PASS 'maps axon.local'
+  run_hosts_case 'hosts pass' 0 PASS 'maps axon\.local to 127\.0\.0\.1$'
   t_eq "" "$(cat "$(half_log)")" "$HALF hosts no tool calls"
 
   t_sandbox
-  write_hosts $'127.0.0.1 localhost myaxon.local\n# ::1 axon.local\n127.0.0.1 myaxon.local\n'
+  write_hosts $'127.0.0.1 localhost myaxon.local\n# 127.0.0.1 axon.local\n127.0.0.1 myaxon.local\n'
   TWIN_ENV_AXON_HOSTS_FILE=hosts TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts partial and commented' 1 FAIL "127\.0\.0\.1 axon\.local.*::1 axon\.local"
+  run_hosts_case 'hosts partial and commented' 1 FAIL "; add '127\.0\.0\.1 axon\.local'( to |$)"
 
   t_sandbox
-  write_hosts $'127.0.0.1 axon.local\n::1 other.local\n'
+  write_hosts $'127.0.0.1 other.local\n::1 axon.local\n'
   TWIN_ENV_AXON_HOSTS_FILE=hosts TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts missing v6' 1 FAIL "127\.0\.0\.1 axon\.local.*::1 axon\.local"
+  run_hosts_case 'hosts IPv6 entry only' 1 FAIL "; add '127\.0\.0\.1 axon\.local'( to |$)"
 
   t_sandbox
   TWIN_ENV_AXON_HOSTS_FILE=missing-hosts-file TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts missing file' 1 FAIL "127\.0\.0\.1 axon\.local.*::1 axon\.local"
+  run_hosts_case 'hosts missing file' 1 FAIL "; add '127\.0\.0\.1 axon\.local'( to |$)"
 }
 
 check_cert_logs_pass() {

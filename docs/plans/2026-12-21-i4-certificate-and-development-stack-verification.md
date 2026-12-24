@@ -3,7 +3,7 @@
 ## Dev certificate trust, hosts entry, and trusted Zitadel discovery (I4 exit)
 
 - **Item:** from a fresh Windows machine, following the README yields a trusted `https://axon.local:44400/.well-known/openid-configuration`, Zitadel sign-in for both seed users, and a populated `local.toml`:
-  1. As Administrator, add `127.0.0.1 axon.local` and `::1 axon.local` to the system hosts file (`C:\Windows\System32\drivers\etc\hosts`).
+  1. As Administrator, add `127.0.0.1 axon.local` to the system hosts file (`C:\Windows\System32\drivers\etc\hosts`).
   2. In an elevated terminal, run `./cert.ps1 setup` (or `./cert.sh setup` in Git Bash) so `axon-dev-ca.crt` is in the Windows Root store.
   3. Run `./compose.sh up`, then in `backend/` run `cargo xtask zitadel-bootstrap`.
   4. Open `https://axon.local:44400/.well-known/openid-configuration` in a browser: TLS is trusted and the JSON has `"issuer":"https://axon.local:44400"`. `curl https://axon.local:44400/.well-known/openid-configuration` without `--cacert` answers the same after the CA is trusted and the hosts entry exists.
