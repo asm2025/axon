@@ -402,6 +402,30 @@ twin_resets_fake_state() {
   t_eq "" "$(find "$d" -name '*.count' -print 2>/dev/null)" "twin does not write counters into AXON_FAKE_DIR"
 }
 
+# Git exports GIT_DIR to hooks and to `rebase --exec` in a linked worktree. A
+# test that inherits it would commit to that repository, not to its sandbox.
+lib_drops_the_callers_git_repository() {
+  local outer inner
+  outer="$T_TMP/git-outer"
+  inner="$T_TMP/git-inner"
+  mkdir -p "$outer" "$inner"
+  ( cd "$outer" && git init -q ) || return 1
+  printf 'x\n' > "$inner/only"
+  (
+    GIT_DIR="$(canon_path "$outer")/.git"
+    export GIT_DIR
+    "$TWIN_BASH_BIN" -c '
+      . "$1/tests/scripts/lib.sh"
+      cd "$2" || exit 1
+      git init -q
+      git -c core.autocrlf=false add -A
+      git -c user.name=axon-test -c user.email=axon-test@example.com -c commit.gpgsign=false commit -q -m sandbox
+    ' _ "$REPO" "$inner"
+  ) > /dev/null 2>&1
+  t_eq "" "$(cd "$outer" && git for-each-ref)" "the caller's repository gets no commit"
+  t_eq sandbox "$(cd "$inner" && git log -1 --format=%s 2>/dev/null)" "the sandbox gets the commit"
+}
+
 make_run_sandbox() {
   local dir=$1
   mkdir -p "$dir"
@@ -563,6 +587,7 @@ t_case twin_path_controls_visible_tools twin_path_controls_visible_tools
 t_case twin_clears_database_and_doctor_env twin_clears_database_and_doctor_env
 t_case fake_numbered_responses fake_numbered_responses
 t_case twin_resets_fake_state twin_resets_fake_state
+t_case lib_drops_the_callers_git_repository lib_drops_the_callers_git_repository
 t_case run_reports_all_outcomes_in_parallel run_reports_all_outcomes_in_parallel
 t_case run_shards_cover_every_file_once run_shards_cover_every_file_once
 t_case run_refuses_bad_settings run_refuses_bad_settings

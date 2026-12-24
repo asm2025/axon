@@ -3,6 +3,10 @@
 # runner that runs the Bash and PowerShell halves of an operator script alike.
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Git exports GIT_DIR and others to hooks and to `rebase --exec` in a linked worktree. They win over
+# the current folder, so a test would commit to that repository instead of its sandbox.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 T_TMP=$(mktemp -d)
 T_FAILURES="$T_TMP/failures"
 T_FAILED=0
