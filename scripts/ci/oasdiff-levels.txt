@@ -1,0 +1,2 @@
+api-removed-with-deprecation err
+api-path-removed-with-deprecation err
