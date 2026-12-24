@@ -1,0 +1,30 @@
+# Keyed on the status, so the 404 of a missing asset is never cached as immutable.
+map "$status:$uri" $axon_cache_control {
+    default                     "no-cache";
+    "~^(200|206|304):/assets/"  "public, max-age=31536000, immutable";
+}
+
+server {
+    listen 8082;
+    listen [::]:8082;
+    server_tokens off;
+    root /usr/share/nginx/html;
+
+    # Every header is set here. An add_header inside a location would drop all of these.
+    add_header Cache-Control $axon_cache_control always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src @AXON_WEB_CONNECT_SRC@; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    location / {
+        try_files $uri /index.html;
+    }
+
+    location = /config.json {
+        try_files $uri =404;
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+    }
+}
