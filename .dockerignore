@@ -1,0 +1,26 @@
+# An allowlist: only what the two image builds read. `*` also covers the `!ref` and `!tmp`
+# folders, which cannot be named here because a leading `!` includes a path again.
+*
+!backend
+!web
+!docker/web
+
+# Secrets, build output and caches inside the folders above.
+**/.env
+**/.env.*
+**/*.env
+**/*.key
+**/*.pem
+**/*.crt
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+backend/config/local.toml
+**/target
+**/mutants.out*
+web/node_modules
+web/dist
+web/coverage
+web/test-results
+web/playwright-report

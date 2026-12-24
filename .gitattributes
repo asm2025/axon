@@ -9,6 +9,9 @@ tests/scripts/fakes/** text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.conf text eol=lf
+*.template text eol=lf
+.dockerignore text eol=lf
+*.env.example text eol=lf
 *.sql text eol=lf
 *Dockerfile text eol=lf
 
