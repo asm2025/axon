@@ -30,13 +30,13 @@ Tried on 2026-12-25 at `5b01b10`, on Windows:
 - `pnpm clean` runs a `clean` script when `package.json` has one, otherwise it only empties `node_modules`. `js clean` therefore deletes a fixed list itself.
 - `rm -rf` (Git Bash) and `Remove-Item -Recurse -Force` (PowerShell 7.7) remove a junction without touching its target, both for a junction inside `web/node_modules` and for one that is `web/dist` itself.
 - `web/` is an empty, untracked folder. A fresh clone does not have it.
-- `./doctor.sh check` here gives three `FAIL` rows, `certificate-trusted`, `hosts` and `identity`. All three need the user's elevated terminal (`i4-verification`).
+- `./doctor.sh check` here, run again at `c606dea`, exits 0 with no `FAIL` row: the hosts entry and the trusted CA are in place. Only `web-packages` is `SKIP`.
 - `lycheeverse/lychee` 0.24.2 with `--offline --include-fragments` finds no broken link or anchor in the current documents.
 - Keycloak 26.8.4 documentation: **Valid Redirect URIs** match exactly, with a wildcard only at the end; `http://127.0.0.1` allows any port; the device flow toggle is **OAuth 2.0 Device Authorization Grant**; **PKCE method** can require `S256`; the audience comes from an Audience mapper; **Revoke Refresh Token** in the realm settings turns on rotation; `offline_access` is an optional client scope by default. It does not say whether `http://127.0.0.1` with a path also allows any port.
 
 ## Global Constraints
 
-- US English everywhere. Conventional Commits. Never merge to `main`. Do not push, open a pull request or create extra branches without the user's word.
+- US English everywhere. Conventional Commits. Work and commit directly on local `stage`; create no work branch. Never merge to `main`. Do not push or open a pull request without the user's word.
 - `*.sh` files are LF, mode `100755` (`git update-index --chmod=+x`), and Bash 3.2 only. A change to a `.sh` operator script is matched in its `.ps1` half: same commands, exit codes and help, apart from flag spellings.
 - Help sections, in order: `USAGE`, `COMMANDS`, `OPTIONS`, `EXAMPLES`, `EXIT CODES`, `MORE`. Every description in `COMMANDS` and `OPTIONS` starts in column 27.
 - Exit codes: `0` success, `1` refusal or failure, `2` usage error.
@@ -75,7 +75,7 @@ Tried on 2026-12-25 at `5b01b10`, on Windows:
 
 **Files:**
 - Create: `js.sh`, `js.ps1`, `tests/scripts/test_js.sh`, `tests/scripts/fixtures/print-cwd.sh`
-- Modify: `doctor.sh:1202`, `doctor.ps1:1261`, `tests/scripts/test_doctor_stack.sh:707`, `docs/contracts/03. Infrastructure and tooling.md`, `docs/contracts/04. Client shells.md`
+- Modify: `doctor.sh:189,1198`, `doctor.ps1:182,1255`, `tests/scripts/test_doctor_stack.sh:707`, `docs/contracts/03. Infrastructure and tooling.md`, `docs/contracts/04. Client shells.md`
 
 **Interfaces:**
 - Consumes: `axon_err`, `axon_usage_error`, `AXON_ROOT`; `Write-AxonError`, `Exit-AxonUsage`, `$AxonRoot`.
@@ -117,12 +117,12 @@ Structure and naming follow `compose.{sh,ps1}` (`js_*` functions; `Verb-Js*` fun
 
 - Order of checks: usage, then `web/package.json`, then `pnpm`. `clean` needs no `pnpm`.
 - Run `pnpm` with `web/` as the working directory, not with `--dir`, so version managers that read the current folder also see the pin. In PowerShell restore the location in `finally`.
-- Find `pnpm` with `command -v pnpm`, and in PowerShell the way `Find-AxonDocker` finds Docker (`Application` or `ExternalScript`). The missing-tool message ends with `(winget install pnpm.pnpm, brew install pnpm, corepack enable pnpm)`.
+- Find `pnpm` with `command -v pnpm`, and in PowerShell the way `Find-AxonDocker` finds Docker (`Application` or `ExternalScript`). The missing-tool message ends with `(winget install pnpm.pnpm, brew install pnpm, npm install -g pnpm)`; Node ships no Corepack since v25.
 - Any nonzero code from `pnpm` becomes `1`. The help says for `outdated` and `audit` that `1` also means something was found.
 - No command takes an option or a second argument. The `OPTIONS` section holds the line `none`.
 - `clean` prints `removed web/<name>` for each folder it removes.
 
-- [ ] **Step 4: Point `doctor` at `js`.** The `web-packages` fix becomes `./js.sh install` in `doctor.sh` and `./js.ps1 install` in `doctor.ps1`. In `test_doctor_stack.sh:707` the pattern becomes `fix: \./js\.(sh|ps1) install`.
+- [ ] **Step 4: Point `doctor` at `js`.** The `web-packages` fix becomes `./js.sh install` in `doctor.sh` and `./js.ps1 install` in `doctor.ps1`. The Linux install hint for `pnpm` (`doctor.sh:189`, `doctor.ps1:182`) becomes `npm install -g pnpm`, because Node ships no Corepack since v25. In `test_doctor_stack.sh:707` the pattern becomes `fix: \./js\.(sh|ps1) install`.
 
 - [ ] **Step 5: Run the tests**
 
@@ -157,7 +157,11 @@ fn variables(value: &serde_json::Value, name: &str, into: &mut BTreeSet<String>)
     match value.as_object() {
         Some(table) => {
             for (key, value) in table {
-                variables(value, &format!("{name}__{}", key.to_ascii_uppercase()), into);
+                variables(
+                    value,
+                    &format!("{name}__{}", key.to_ascii_uppercase()),
+                    into,
+                );
             }
         }
         None => {
@@ -172,13 +176,19 @@ fn configuration_md_lists_every_setting() {
     let mut expected = BTreeSet::new();
     variables(&settings.redacted(), "AXON", &mut expected);
 
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/configuration.md");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/configuration.md"
+    );
     let text = fs::read_to_string(path).unwrap();
     // The key and the variable are the first two cells of a row.
     let rows: Vec<(String, String)> = text
         .lines()
         .filter_map(|line| {
-            let mut cells = line.strip_prefix('|')?.split('|').map(|cell| cell.trim().trim_matches('`'));
+            let mut cells = line
+                .strip_prefix('|')?
+                .split('|')
+                .map(|cell| cell.trim().trim_matches('`'));
             let (key, variable) = (cells.next()?, cells.next()?);
             variable
                 .starts_with("AXON__")
@@ -206,9 +216,9 @@ Import `std::collections::BTreeSet`. Cells are trimmed because the repository's 
 4. **Settings:** one table per top-level section, columns Setting, Variable, Default, Notes. Defaults come from `default.toml`; write "none" where it has none. Notes carry each rule of `validate.rs` that touches the setting, its allowed values from `settings.rs`, and mark the four secrets (`database.username`, `database.password`, `auth.api_key`, `crypto.keys`).
 5. **Per environment:** what `development.toml`, `qa.toml` and `production.toml` change, and Swagger UI off in production.
 6. **Web container:** `AXON_WEB_ENV`, `AXON_WEB_API_BASE_URL`, `AXON_WEB_IDP_ORIGIN`, from `docker/web/30-axon-web.sh`.
-7. **Where to set them:** development (`local.toml`, the vault), Compose (`docker/.env`, the vault), without Compose (`deploy/env/<env>.env`). Invalid configuration stops the start with the key and the layer it came from; the effective configuration is logged with secrets redacted.
+7. **Where to set them:** development (`local.toml`, the vault), Compose (`docker/.env` for the settings the overlays pass, the vault for secrets), without Compose (`deploy/env/<env>.env`). Invalid configuration stops the start with the key and the layer it came from; the effective configuration is logged with secrets redacted. Under Compose, `docker/.env` only fills the `${VAR}` references of the compose files, so list the `AXON__…` variables that `x-axon-server-env` in the qa and production overlays takes from it, and say that any other one (`AXON__LOG__LEVEL`, `AXON__RATE_LIMIT__…`) is silently ignored there and needs a line in the overlay.
 
-- [ ] **Step 4: Run the test**, then `cargo fmt --check` and `cargo clippy -p axon-config --all-targets -- -D warnings`. Expected: PASS and no output. Then prove the guard: rename one variable in the document, see the test fail and name it, and restore it.
+- [ ] **Step 4: Run the test**, then `cargo fmt`, `cargo fmt --check` and `cargo clippy -p axon-config --all-targets -- -D warnings`. Expected: PASS and no output. Then prove the guard: rename one variable in the document, see the test fail and name it, and restore it.
 
 - [ ] **Step 5: Commit** `docs: document every setting and guard the list with a test`
 
@@ -242,7 +252,7 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
 - **Tool overrides:** `AXON_DOCKER`, `AXON_7Z`, `AXON_OPENSSL`.
 - **Trust stores** (under `cert`), from `i4-deferred`:
   - p11-kit distributions: `trust anchor --store` keeps the older CA after `./cert.sh setup --force`. Find it with `trust list --filter=ca-anchors`, remove it with `sudo trust anchor --remove '<its pkcs11: URI>'`, then run `./cert.sh trust`. Two entries carry the same label, so remove both.
-  - Firefox: on Windows and macOS, `security.enterprise_roots.enabled` in `about:config` makes it read the system store. On Linux, add the CA to the profile: `certutil -d "sql:<profile folder>" -A -t "C,," -n "Axon Development CA" -i docker/shared/nginx/certs/axon-dev-ca.crt`; profiles are under `~/.mozilla/firefox/`, and for the snap under `~/snap/firefox/common/.mozilla/firefox/`.
+  - Firefox: on Windows and macOS, `security.enterprise_roots.enabled` in `about:config` makes it read the system store. On Linux, add the CA to the profile: `certutil -d "sql:<profile folder>" -A -t "C,," -n "Axon Development CA" -i docker/shared/nginx/certs/axon-dev-ca.crt`; profiles are under `~/.mozilla/firefox/` where that folder exists, under `~/.config/mozilla/firefox/` for new profiles since Firefox 147, and for the snap under `~/snap/firefox/common/.mozilla/firefox/`.
 - **Tests:** `bash tests/scripts/run.sh`, a name filter, `AXON_TEST_JOBS`, `AXON_TEST_SHARD`.
 
 - [ ] **Step 4: Write the skill.** Front matter: `name: scripts`, and a `description` that triggers on running, stopping, building or inspecting the stack, the database, the vault, certificates, machine checks or web packages in this repository. Under 80 lines of body: which script owns what, the one-line form of each common command, and these rules, each with its reason: never type `docker compose -f`; one environment per host, because container names are shared; ask the user before `down --volumes`, `db drop` or `db restore`; never print vault values; use `db test` and `db prepare` instead of setting `DATABASE_URL`; use `pnpm exec vitest run <path>` in `web/` for a scoped test, because `js check` runs the whole gate. Name the compose files and the `axon-` naming, and link `docs/scripts.md` for the rest.
@@ -283,7 +293,7 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
 10. **Database:** the bundled Postgres runs as its superuser. A managed Postgres needs a role that owns the `axon` database and, only if axon should create that database, `CREATEDB`; give the `CREATE ROLE` and `CREATE DATABASE … OWNER` statements with a placeholder password. The compose files fix `AXON__DATABASE__URL` to `axon-postgres`, so a managed database means running without Compose.
 11. **Without Compose:** build with `cargo build --locked --profile dist -p axon --no-default-features --features server`; copy the four TOML files to `/etc/axon`; fill `deploy/env/<env>.env.example`; put the secrets in the file `AXON_SECRETS_FILE` names, readable by the service user only; a short systemd unit with `EnvironmentFile=`, `ExecStart=… serve` and `TimeoutStopSec=40`.
 12. **Backups:** `db backup`, off-host and encrypted storage, deleting the local dump. A backup is useless without the `crypto.keys` that sealed its values, so keep the vault with it. Restore: `docker stop axon-api axon-worker axon-web`, `db restore`, `compose up`.
-13. **Upgrades:** back up, build or pin the new images, `compose up`. Every role migrates at startup under one lock. Releases expand, then contract, so the previous release still runs on the new schema and a rollback is the old pin. Until the first `v*` tag the schema file is edited in place instead: a checksum mismatch stops the start, and the fix is `db drop <env>`, which deletes all data.
+13. **Upgrades:** back up, build or pin the new images, `compose up`. Every role migrates at startup under one lock. Releases expand, then contract, so a process of the previous release that is already running keeps working on the new schema. It cannot start again there: `MIGRATOR` keeps sqlx's `ignore_missing: false`, so a binary that lacks an applied migration stops with `VersionMissing`. A rollback is therefore: stop the app services, check that the backup made before the upgrade is there, `db drop <env> --no-stop` (`db restore` leaves objects that are not in the dump, so the new release's tables would stay), `db restore` that backup, set the old pin, `compose up`; what was written since that backup is lost. Until the first `v*` tag the schema file is edited in place instead: a checksum mismatch stops the start, and the fix is `db drop <env>`, which deletes all data.
 14. **Rotating secrets:** a numbered procedure for each of these.
     - **Master key:** put a new highest version in front (`v2:…,v1:…`), pack the vault, `compose up`. Keep every older version until the re-wrap task has re-sealed the stored values; this server has no such task yet, so never remove a version now. Removing one early makes its values unreadable for good.
     - **Database password:** Postgres ignores a new `POSTGRES_PASSWORD` on an existing volume, so first change it with `\password postgres` in `db psql <env>`, then in `postgres.env` and `axon.env`, pack, `compose up`.
@@ -330,10 +340,11 @@ Expected: both pass.
 - `i4-deferred`: mark both entries **Resolved** with this plan's task numbers, `git mv` it to `…-deferred-done.md`, and correct the links that `git grep -l` finds.
 - `i4-verification-deferred`: split "Linux and macOS trust" into a Linux entry (trigger: the first Linux developer machine) and a macOS entry (trigger: a macOS machine is available).
 - `…-i8-…-deferred.md`: **Master key rotation text.** `docs/deployment.md` says never to remove an old key version, because the re-wrap task does not exist. Trigger: the contract 05 plan that adds the task.
-- `…-i8-…-verification.md`: **Follow the README on this Windows machine** (the I8 exit): with the hosts entry and the elevated `./cert.ps1 setup` done, `./doctor.ps1 check` shows no `FAIL` row and `https://axon.local:44410/ready` answers in the browser. An agent cannot, because both steps need an administrator. It shares its steps with `i4-verification`, so name that file. Trigger: I8 exit.
+- `…-i8-…-deferred.md`: **Rollback without a restore.** After an upgrade that adds a migration, the previous release does not start on the new schema (`VersionMissing`), so a rollback needs the backup. Decide whether `axon-data` sets `ignore_missing`, and update `docs/deployment.md`. Why not now: there is one migration and no release, and it changes server code. Trigger: the contract that makes the first release.
+- `…-i8-…-verification.md`: **Follow the README on this Windows machine** (the I8 exit): `./doctor.ps1 check` shows no `FAIL` row, and with `cargo serve` running, `https://axon.local:44410/ready` answers in the browser without a certificate warning. The hosts entry and the trusted CA are already in place. An agent cannot, because a person must confirm the README reads through and the browser trusts the page. It shares steps with `i4-verification`, so name that file. Trigger: I8 exit.
 - `…-i8-…-verification-deferred.md`: **Follow `docs/deployment.md` on a real host**, once per auth mode, and try the Keycloak loopback redirect with a path. Trigger: the user can deploy qa.
 
-- [ ] **Step 5: Walk through what a fresh clone can do.** Clone the working branch into a new folder in the scratchpad and follow `README.md` there, without touching Docker:
+- [ ] **Step 5: Walk through what a fresh clone can do.** Clone local `stage`, with the commits of this plan, into a new folder in the scratchpad and follow `README.md` there, without touching Docker:
 
 ```bash
 ./vault.sh init development --force
@@ -356,7 +367,7 @@ Expected: lychee reports `0 Errors`; every test passes (`test_d` selects the `db
 
 - [ ] **Step 7: Commit** `docs: finish the README and record the I8 exit`
 
-- [ ] **Step 8: Report** the open companion entries to the user, human checks apart from agent work, and ask whether to merge into local `stage`. The `scripts` CI job runs `test_js.sh` and `test_docs.sh` on Linux and macOS for the first time after the user pushes `stage`; say so.
+- [ ] **Step 8: Report** the open companion entries to the user, human checks apart from agent work. The commits are already on local `stage`, so there is nothing to merge. The `scripts` CI job runs `test_js.sh` and `test_docs.sh` on Linux and macOS for the first time after the user pushes `stage`; say so.
 
 ## Out of scope
 
