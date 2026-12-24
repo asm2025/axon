@@ -4,7 +4,7 @@
 
 **Goal:** Build the `axon-server` and `axon-web` images, run them in qa and production through the existing `compose` scripts, and prove them with a smoke stack that needs no vault, certificate or identity provider.
 
-**Architecture:** Both images build from the repository root behind an allowlist `.dockerignore`, so a new secret file is left out unless someone lets it in. One image promotes unchanged: the server reads `AXON__…` variables, and the web container writes `config.json` and its CSP at start. `compose build` is the only command that builds qa and production images; `compose up` for them never builds.
+**Architecture:** Both images build from the repository root behind an allowlist `.dockerignore`: anything new outside `backend/`, `web/` and `docker/web/` is left out unless someone lets it in, and inside them the file types that hold secrets are excluded. One image promotes unchanged: the server reads `AXON__…` variables, and the web container writes `config.json` and its CSP at start. `compose build` is the only command that builds qa and production images; `compose up` for them never builds.
 
 **Tech Stack:** Docker BuildKit and Compose v5, Rust 1.100.1 on `slim-trixie`, `cargo-chef` 0.1.79, `debian:trixie-slim`, `nginx:alpine` (1.31), `wiremock/wiremock:3.13.2`, `postgres:18`, Bash 3.2 and PowerShell 7.
 
@@ -27,6 +27,7 @@ These were tried on this machine on 2026-12-24 with throwaway images, so tasks m
 - `!ref/` cannot be named safely in `.dockerignore`, because a leading `!` means "include again". An allowlist starting with `*` covers it. From the real repository it sent 2.1 MB and no secret path.
 - When an image is missing, Compose **builds it silently** from a `build:` block, with `pull_policy: missing` too. `up --no-build` still pulls a pinned image, and fails with `No such image` when it cannot.
 - `docker compose config --no-env-resolution` works without the vault files and still enforces `${VAR:?…}`.
+- Compose resolves the whole file for every command, so a missing `${VAR:?…}` also stops `build`, `ps`, `logs` and `down`, not only `up`.
 - In nginx 1.31, one `map "$status:$uri"` sets `Cache-Control` correctly for the SPA fallback and for 404s, and server-level headers reach every location as long as no location has its own `add_header`.
 - A failing script in `/docker-entrypoint.d/` stops the nginx container with exit 1.
 - `/ready` answers 200 against a `wiremock` issuer with a public-key-only JWKS. SIGTERM exits 0.
@@ -39,7 +40,7 @@ These were tried on this machine on 2026-12-24 with throwaway images, so tasks m
 - `stop_grace_period: 40s` and `restart: unless-stopped` on all three services in qa and production.
 - Secrets arrive only through `env_file: ["../!ref/vault/<env>/axon.env"]`. The smoke stack's secrets are inline throwaway values used nowhere else.
 - Settings required in both auth modes pass as `${VAR:?…}`. `AXON__AUTH__MODE` passes as `${AXON__AUTH__MODE:-oidc}`. The OIDC settings, required in `oidc` mode only, and the optional ones pass as `${VAR:-}`.
-- `*.sh` files are LF and committed with mode `100755` (`git update-index --chmod=+x`). Operator scripts keep to Bash 3.2, and every change to a `.sh` half is matched in its `.ps1` half.
+- `*.sh` files are LF and committed with mode `100755` (`git update-index --chmod=+x`). Operator scripts and `docker/ci/*.sh` keep to Bash 3.2, and every change to a `.sh` half is matched in its `.ps1` half.
 - `0001_InitialSchema.sql`, `openapi.json` and `.sqlx/` do not change in this phase.
 - Never print a vault value. Never touch containers, volumes or images this plan did not create (the machine runs an unrelated `postit` stack).
 - Run only the tests each task names.
@@ -47,7 +48,7 @@ These were tried on this machine on 2026-12-24 with throwaway images, so tasks m
 ## Review Focus
 
 1. A mistyped or unpullable `AXON_SERVER_IMAGE` in production: `up` fails; it never builds the checkout under that name. (Task 4)
-2. A secret file nobody listed (`backend/.env`, `web/.env.local`, a new folder at the root): it stays out of the build context. (Task 1)
+2. A secret file nobody listed (`backend/.env`, `backend/qa.env`, `backend/dev.key`, `web/.env.local`, a new folder at the root): it stays out of the build context. (Task 1)
 3. `AXON_WEB_API_BASE_URL` with a trailing slash, a path, a quote or a `;`: slash trimmed, path kept in `config.json` but dropped from the CSP, bad characters refused, so nothing is injected into JSON or the CSP. (Task 2)
 4. `AXON_WEB_IDP_ORIGIN` holding a whole issuer URL such as `https://id.example.com/realms/axon`: only the origin reaches the CSP, since a CSP path would block the token endpoint. (Task 2)
 5. A request for a missing asset, as after a deployment: 404 with `no-cache`, never `index.html` and never cached for a year. (Tasks 2 and 5)
@@ -78,7 +79,7 @@ There is no `deploy/env/development.env.example`: `development.toml`, `local.tom
 
 **Files:**
 - Create: `.dockerignore`, `docker/ci/check.sh`
-- Modify: `.gitattributes`
+- Modify: `.gitattributes`, `tests/scripts/test_bash32.sh`
 
 **Interfaces:**
 - Produces: `bash docker/ci/check.sh [context|config]`; no argument runs both. Exit 0 or 1, one `ok <name>` or `FAIL <name>: <detail>` line per check. Task 4 adds `config`; until then only `context` exists.
@@ -93,7 +94,10 @@ Must be absent from `out/`:
 !ref/vault.7z   !ref/vault/qa/axon.env   !ref/backups/a.dump   !tmp/x   .git/x   .env
 docker/.env   docker/shared/nginx/certs/axon.local.key   docker/zitadel/machinekey/axon-bootstrap.json
 backend/config/local.toml   backend/.env   backend/target/x   backend/crates/core/target/x
-web/node_modules/x   web/dist/x   web/.env.local   app/x   deploy/env/qa.env   new-secret-folder/x
+backend/qa.env   backend/dev.key   backend/crates/core/a.pem   backend/a.crt   backend/mutants.out/x
+web/a.p12   web/a.pfx   web/a.jks   web/a.keystore   web/coverage/x   web/test-results/x
+web/playwright-report/x   web/node_modules/x   web/dist/x   web/.env.local   app/x
+deploy/env/qa.env   new-secret-folder/x
 ```
 
 Must be present:
@@ -122,19 +126,33 @@ Run: `bash docker/ci/check.sh context`. Expected: `FAIL context`, since `.docker
 # Secrets, build output and caches inside the folders above.
 **/.env
 **/.env.*
-**/target
+**/*.env
+**/*.key
+**/*.pem
+**/*.crt
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
 backend/config/local.toml
+**/target
+**/mutants.out*
 web/node_modules
 web/dist
+web/coverage
+web/test-results
+web/playwright-report
 ```
 
 - [ ] **Step 4: Update `.gitattributes`**
 
-Next to the Docker and nginx entries add `*.template text eol=lf` and `.dockerignore text eol=lf`.
+Next to the Docker and nginx entries add `*.template text eol=lf`, `.dockerignore text eol=lf` and `*.env.example text eol=lf` (a shell on Linux keeps the CR of a CRLF line in the value).
 
 - [ ] **Step 5: Run it and see it pass**
 
-Run: `bash docker/ci/check.sh context`. Expected: `ok context`, exit 0.
+In `test_bash32.sh`, add every `*.sh` under `docker/ci/` to the scanned files, when that folder exists; `docker/web/30-axon-web.sh` is POSIX `sh` and stays out.
+
+Run: `bash docker/ci/check.sh context` and `bash tests/scripts/run.sh bash32`. Expected: `ok context` and exit 0; `1 passed, 0 skipped, 0 failed`.
 
 - [ ] **Step 6: Commit** `feat(docker): add the build context allowlist and its check`
 
@@ -267,7 +285,7 @@ Run in the background, since a cold build takes minutes: `docker build -f docker
 - `docker run --rm axon-server:dev` exits 1 with `AXON_ENV is required in a release build`.
 - `docker run --rm --entrypoint id axon-server:dev` shows uid and gid 10001.
 - `docker run --rm --entrypoint ls axon-server:dev /etc/axon` lists exactly `default.toml development.toml production.toml qa.toml`.
-- Touch one file in `backend/crates/server/src` and rebuild: the `cargo chef cook` layer is `CACHED`. Restore the file.
+- Add a comment line to one file in `backend/crates/server/src` and rebuild: the `cargo chef cook` layer is `CACHED`, and the `COPY` of `backend/` and the `cargo build` after it run again. A bare `touch` proves nothing, because BuildKit ignores timestamps. Remove the line; `git diff` shows the file unchanged.
 
 - [ ] **Step 5: Mark the server-image half of the F2 entry resolved**
 
@@ -280,20 +298,22 @@ Record that no extra tool was needed. The mobile half stays open for 04 C5.
 ### Task 4: QA and production overlays
 
 **Files:**
-- Create: `docker/docker-compose.qa.yml`, `docker/docker-compose.production.yml`, `deploy/env/qa.env.example`, `deploy/env/production.env.example`
-- Modify: `compose.sh`, `compose.ps1`, `doctor.sh`, `doctor.ps1`, `docker/.env.example`, `docker/ci/check.sh`, `tests/scripts/test_compose.sh`, `tests/scripts/test_doctor_vault.sh`, `tests/scripts/test_docker_files.sh`, `tests/scripts/fixtures/spy-docker-env.sh`
+- Create: `docker/docker-compose.qa.yml`, `docker/docker-compose.production.yml`, `deploy/env/qa.env.example`, `deploy/env/production.env.example`, `tests/scripts/fixtures/build-restore.sh`, `tests/scripts/fixtures/build-restore.ps1`
+- Modify: `compose.sh`, `compose.ps1`, `doctor.sh`, `doctor.ps1`, `docker/.env.example`, `backend/config/qa.toml`, `backend/config/production.toml`, `docker/ci/check.sh`, `tests/scripts/test_compose.sh`, `tests/scripts/test_doctor_vault.sh`, `tests/scripts/test_docker_files.sh`, `tests/scripts/lib.sh`, `tests/scripts/fixtures/spy-docker-env.sh`
 - Test: `backend/crates/config/tests/load.rs`
 
 **Interfaces:**
 - Consumes: the two Dockerfiles, and `check.sh` from Task 1.
-- Produces: `compose build <env>` exports `AXON_VERSION` (the `[workspace.package]` version in `backend/Cargo.toml`) and `AXON_GIT_SHA` (12 characters, plus `-dirty` when tracked files are modified, `unknown` outside a Git checkout) to `docker compose`. `compose up qa|production` runs `up -d --wait --no-build`.
+- Produces: `compose build <env>` exports `AXON_VERSION` and `AXON_GIT_SHA` to `docker compose`. `compose up qa|production` runs `up -d --wait --no-build`.
+- `AXON_VERSION`: the `[workspace.package]` version in `backend/Cargo.toml`, or `unversioned` when the file or the version is missing. The build still runs.
+- `AXON_GIT_SHA`: the first 12 characters of the commit, or `unknown` without Git or outside a checkout. It gains `-dirty` when a build input differs from the commit, untracked files included, because the build copies those too (an untracked migration would otherwise ship under a clean SHA). Use `git status --porcelain --untracked-files=normal -- backend web docker/web docker/server.Dockerfile docker/web.Dockerfile .dockerignore`. Do not use `git diff-index`: it reports a file whose timestamp alone changed.
 
 **Images:**
 
 | Environment | `image` | Extra `build.tags` |
 | --- | --- | --- |
 | qa | `axon-server:qa`, `axon-web:qa` | `<name>:${AXON_VERSION:-unversioned}` and `<name>:${AXON_GIT_SHA:-unknown}` |
-| production | `${AXON_SERVER_IMAGE:?…}`, `${AXON_WEB_IMAGE:?…}` | none, so a laptop rebuild moves only the tag the operator named |
+| production | `${AXON_SERVER_IMAGE:?…}`, `${AXON_WEB_IMAGE:?…}` | none, so a laptop rebuild moves only the tag the operator named. It does move that one, a `<git-sha>` tag included, so `build production` is for a laptop, with a name used nowhere else such as `axon-server:local` |
 
 `axon-api` carries the `build:` block; `axon-worker` uses the same image without one.
 
@@ -302,10 +322,10 @@ Record that no extra tool was needed. The mobile half stays open for 04 C5.
 In `test_compose.sh`:
 
 - `up qa` and `up production` log `up -d --wait --no-build`; development logs stay as they are.
-- New case `build_exports_version_and_sha`: seed `backend/Cargo.toml` with workspace version `9.8.7` and make the sandbox a Git repository with one commit. With the spy, `compose build qa` shows `AXON_VERSION=9.8.7` and `AXON_GIT_SHA=<12 hex>` in both halves; after modifying a tracked file, `<12 hex>-dirty`; without `.git`, `unknown`.
-- A caller's own `AXON_VERSION` is overridden during the build, and the PowerShell half restores it afterward.
+- New case `build_exports_version_and_sha`: seed `backend/Cargo.toml` with workspace version `9.8.7` and make the sandbox a Git repository with one commit, made with `git -c user.name=axon-test -c user.email=axon-test@example.com -c commit.gpgsign=false commit`, since a CI runner has no Git identity and the commit would fail. With the spy, `compose build qa` shows `AXON_VERSION=9.8.7` and `AXON_GIT_SHA=<12 hex>` in both halves; after modifying a tracked file in `backend/`, and after adding an untracked one there, `<12 hex>-dirty`; after changing only `docs/`, no suffix; without `.git`, `unknown`; without `backend/Cargo.toml`, `unversioned` and exit 0.
+- New case `build_restores_the_callers_variables`, through the new `build-restore` fixture pair, since `twin compose` ends the process before anything could be observed. Each half runs the sandbox's `compose build qa` as a child script (`& …/compose.ps1 build qa` in PowerShell, which keeps the process), then prints `AFTER_VERSION` and `AFTER_SHA`, or `__UNSET__`. With the caller's own values set (`TWIN_ENV_AXON_VERSION`, `TWIN_ENV_AXON_GIT_SHA`), the spy shows the build's values and the `AFTER_` lines the caller's; with neither set, both are `__UNSET__`.
 
-Add `AXON_VERSION` and `AXON_GIT_SHA` lines to `spy-docker-env.sh`.
+Add `AXON_VERSION` and `AXON_GIT_SHA` lines to `spy-docker-env.sh`, and unset both in `twin_prepare_env` (`lib.sh`), so a developer's own values never reach a test.
 
 In `test_doctor_vault.sh`, extend `deployment_matrix`:
 
@@ -347,13 +367,15 @@ Both wait for `axon-postgres` to be healthy. `axon-web` gets `AXON_WEB_ENV` (lit
 
 - [ ] **Step 5: Change `compose` and `doctor` in both halves**
 
-Add the two exports to `build`, scoped to that one call, and `--no-build` to `up` outside development. Help text, both halves: `up` says qa and production use images that already exist; `build` says it tags qa images with the version and the Git commit. Keep the description column at 27.
+Add the two exports to `build`, scoped to that one call, and `--no-build` to `up` outside development. Help text, both halves: `up` says qa and production use images that already exist; `build` says it tags qa images with the version and the Git commit, and that `build production` replaces the images `AXON_SERVER_IMAGE` and `AXON_WEB_IMAGE` name, so it never runs on a deployment host; both halves also say that every qa and production command needs the settings of `docker/.env`. Keep the description column at 27.
 
 In `doctor`'s `deployment` check, read `AXON__AUTH__MODE` like the other settings (process environment first, then `docker/.env`; blank means `oidc`). Require the issuer, the audiences and a client id only in `oidc` mode, and fail on a value other than `oidc` and `api_key`.
 
-- [ ] **Step 6: Update `docker/.env.example`**
+- [ ] **Step 6: Update `docker/.env.example` and the two TOML headers**
 
-Say that `./compose.sh build qa` also tags `axon-server:<version>` and `axon-server:<git-sha>` (and `axon-web`), that production pins one of those or a registry image, and that `up` never builds. Add `AXON__AUTH__MODE=oidc` above the OIDC block: `api_key` serves one local user with the key in the vault's `axon.env` and needs no identity provider. Mark the issuer, the audiences and the client ids as required in `oidc` mode only.
+Say that `./compose.sh build qa` also tags `axon-server:<version>` and `axon-server:<git-sha>` (and `axon-web`), that `up` never builds, and that every qa and production command, `build` included, needs the required settings. Production pins a `<git-sha>` tag without `-dirty`, or a registry image by digest or release tag. It never pins the local `<version>` tag: the version does not change between releases, so the next `build qa` moves that tag, and `up production` on the same host would run an image nobody promoted. `build production` moves the pinned tag in the same way, whatever is checked out: never run it on a deployment host, and to reproduce production on a laptop name the images `axon-server:local` and `axon-web:local` first. Replace the current `axon-server:1.2.3` example accordingly. Add `AXON__AUTH__MODE=oidc` above the OIDC block: `api_key` serves one local user with the key in the vault's `axon.env` and needs no identity provider. Mark the issuer, the audiences and the client ids as required in `oidc` mode only.
+
+Correct the header comments of `backend/config/qa.toml` and `backend/config/production.toml` in the same way: the issuer, the audiences, a client id and the bootstrap rule are needed in `oidc` mode only, and `AXON__AUTH__MODE=api_key` needs `AXON__AUTH__API_KEY` instead. Only comments change.
 
 - [ ] **Step 7: Run the checks from Step 3 again.** Expected: all pass. Also run `bash tests/scripts/run.sh doctor_vault` and `bash tests/scripts/run.sh bash32`.
 
@@ -371,7 +393,7 @@ Run: `cargo test -p axon-config --test load deploy_env_examples`. Expected: FAIL
 
 Plain `KEY=value` with no quotes, readable by both systemd's `EnvironmentFile` and a shell. The header says to copy it to the git-ignored `deploy/env/<env>.env`, that secrets stay in the file `AXON_SECRETS_FILE` names, and that the web container's settings are not here.
 
-Set: `AXON_ENV=<env>`, `AXON_ROLE=all`, `AXON_CONFIG_DIR=/etc/axon`, `AXON_SECRETS_FILE=/etc/axon/axon.env`, `AXON__SERVER__API_BIND=127.0.0.1:8080`, `AXON__SERVER__WORKER_BIND=127.0.0.1:8081` (the environment's TOML binds `0.0.0.0`, which is right only inside a container), `AXON__SERVER__TRUSTED_PROXIES=127.0.0.1/32` (the proxy on the same host), `AXON__DATABASE__URL=postgres://127.0.0.1:5432/axon`, `AXON__AUTH__MODE=oidc` (written out, because nothing here turns a blank mode into the default). Leave blank the same required and optional server settings as `docker/.env.example`.
+Set: `AXON_ENV=<env>`, `AXON_ROLE=all`, `AXON_CONFIG_DIR=/etc/axon`, `AXON_SECRETS_FILE=/etc/axon/axon.env`, `AXON__SERVER__API_BIND=127.0.0.1:8080`, `AXON__SERVER__WORKER_BIND=127.0.0.1:8081` (the environment's TOML binds `0.0.0.0`, which is right only inside a container), `AXON__SERVER__TRUSTED_PROXIES=127.0.0.1/32` (the proxy on the same host), `AXON__DATABASE__URL=postgres://127.0.0.1:5432/axon`, `AXON__AUTH__MODE=oidc` (written out so the operator sees the choice; a blank mode counts as unset and `default.toml` supplies `oidc`). Leave blank the same required and optional server settings as `docker/.env.example`.
 
 - [ ] **Step 10: Run the test and see it pass**, then `cargo fmt --check` and `cargo clippy -p axon-config --all-targets -- -D warnings`.
 
@@ -431,19 +453,19 @@ Temporarily point `jwks_uri` at `/nope` and run `bash docker/ci/smoke.sh --no-bu
 
 - [ ] **Step 1: Development exit**
 
-If any `axon-*` container already exists, stop and ask the user. Otherwise run `./compose.sh build`, then `./compose.sh up --app`. With `curl --cacert docker/shared/nginx/certs/axon-dev-ca.crt --resolve axon.local:<port>:127.0.0.1` check: `/health` and `/ready` on 44410 and 44411 answer 200; 44415 serves the placeholder page, and its `/config.json` has `https://axon.local:44410`. Then run `./compose.sh down`, **without** `--volumes`: the development data stays.
+If any `axon-*` container already exists, stop and ask the user. Otherwise run `./compose.sh build`, then `./compose.sh up --app`. With `curl --cacert docker/shared/nginx/certs/axon-dev-ca.crt --resolve axon.local:<port>:127.0.0.1` (on Windows also `--ssl-revoke-best-effort`, as in `doctor.sh`: Schannel otherwise refuses the dev CA, which has no revocation list) check: `/health` and `/ready` on 44410 and 44411 answer 200; 44415 serves the placeholder page, and its `/config.json` has `https://axon.local:44410`. If the server refuses to start because the applied migration's checksum differs, the existing `axon-development-pgdata` is older than the migration: stop and ask the user, and never run `db drop` for them. Then run `./compose.sh down`, **without** `--volumes`: the development data stays.
 
 - [ ] **Step 2: QA rehearsal**
 
-Continue only if `docker volume ls` shows no `axon-qa-pgdata` and `docker/.env` does not exist; otherwise record the reason and skip. Run `./compose.sh build qa`. Pass the settings as process variables, with issuer `https://idp.invalid` and a bootstrap email, and run `./compose.sh up qa`. Check:
+Continue only if `docker volume ls` shows no `axon-qa-pgdata` and `docker/.env` does not exist; otherwise record the reason and skip. Export the settings as process variables first, with issuer `https://idp.invalid` and a bootstrap email, because `build` needs them too. Then run `./compose.sh build qa` and `./compose.sh up qa`. Check:
 
 - All services are healthy. API `/health` on `127.0.0.1:8080` answers 200, and `/ready` answers 503, because the issuer does not exist.
 - `docker port` shows nothing for the worker and Postgres.
-- `axon-server` has the tags `qa`, `<version>` and `<git-sha>`.
+- `axon-server` and `axon-web` each have the tags `qa`, `<version>` and `<git-sha>`.
 
 Next, `api_key` mode: set `AXON__AUTH__MODE=api_key`, blank the issuer, the audiences, the client ids and the bootstrap email, and run `./compose.sh up qa` again. `/ready` answers 200 with no identity provider, and `GET /api/v1/auth/config` reports the `api_key` mode. Do not read or send the key itself.
 
-Then, with the same variables still set (Compose resolves the file for `down` too), run `./compose.sh down qa --volumes --force`, which removes only the empty volume this step created.
+Then, with the same variables still set (Compose resolves the file for `down` too), run `./compose.sh down qa --volumes --force`, which removes only the volume this step created, with the rehearsal's database in it.
 
 - [ ] **Step 3: Production refusals**
 
@@ -452,10 +474,11 @@ Then, with the same variables still set (Compose resolves the file for `down` to
 - [ ] **Step 4: Update the contracts**
 
 - 03 Files: add `docker/web/`; name `check.sh` beside `smoke.sh` in `ci/`.
-- 03 QA and production (its auth-mode text is already current): `up` never builds outside development, and why; qa image names and tags; both exports of `compose build`.
-- 03 Images: `.dockerignore` is an allowlist, and why `!ref` forces that; the tags row; `ENTRYPOINT` and user id; the `build` stage 04 replaces.
+- 03 QA and production (its auth-mode text is already current): `up` never builds outside development, and why; qa image names and tags; both exports of `compose build`, with their fallbacks and what `-dirty` covers; every qa and production command needs the required settings; production pins a clean `<git-sha>` tag or a registry image, never the local `<version>` tag; `build production` replaces the pinned tag, so it is for a laptop with `:local` names, never for a deployment host.
+- 03 Images: `.dockerignore` is an allowlist, and why `!ref` forces that; the secret file types it excludes inside the allowed folders; the tags row; `ENTRYPOINT` and user id; the `build` stage 04 replaces.
 - 03 CI, `docker` job: it runs `docker/ci/check.sh` too, and `smoke.sh` builds the images.
 - 03 I6: `deploy/env/` covers qa and production, with the reason.
+- 03 Repository files, `.gitattributes`: `*.template`, `.dockerignore` and `*.env.example`.
 - 01 Repository layout: add `web/` to the `docker/` line.
 
 - [ ] **Step 5: Update `AGENTS.md` and `README.md`**
