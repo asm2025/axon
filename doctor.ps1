@@ -567,12 +567,21 @@ function Test-DoctorDeployment {
         'AXON__SERVER__PUBLIC_URL',
         'AXON__SERVER__WEB_URL',
         'AXON__SERVER__TRUSTED_PROXIES',
-        'AXON__AUTH__OIDC__ISSUER',
-        'AXON__AUTH__OIDC__AUDIENCES',
         'AXON_WEB_API_BASE_URL'
     )
     if ($envName -ceq 'production') {
         $required += @('AXON_SERVER_IMAGE', 'AXON_WEB_IMAGE')
+    }
+    $mode = Get-DoctorEffectiveValue -Key 'AXON__AUTH__MODE'
+    if ($null -eq $mode -or $mode.Length -eq 0) {
+        $mode = 'oidc'
+    }
+    $issues = ''
+    if ($mode -ceq 'oidc') {
+        $required += @('AXON__AUTH__OIDC__ISSUER', 'AXON__AUTH__OIDC__AUDIENCES')
+    }
+    elseif ($mode -cne 'api_key') {
+        $issues = 'AXON__AUTH__MODE must be oidc or api_key; fix: set AXON__AUTH__MODE to oidc or api_key in docker/.env or the environment'
     }
     $missing = @()
     foreach ($key in $required) {
@@ -580,21 +589,25 @@ function Test-DoctorDeployment {
             $missing += $key
         }
     }
-    $issues = ''
     if ($missing.Count -gt 0) {
-        $issues = 'missing required settings: ' + ($missing -join ', ') + '; fix: copy docker/.env.example to docker/.env and set them'
-    }
-    $clientAny = $false
-    foreach ($key in @('AXON__AUTH__OIDC__WEB_CLIENT_ID', 'AXON__AUTH__OIDC__APP_CLIENT_ID', 'AXON__AUTH__OIDC__CLI_CLIENT_ID')) {
-        if (Test-DoctorNonEmptyValue -Key $key) {
-            $clientAny = $true
-        }
-    }
-    if (-not $clientAny) {
         if ($issues.Length -gt 0) {
             $issues += '; '
         }
-        $issues += 'at least one of AXON__AUTH__OIDC__WEB_CLIENT_ID, AXON__AUTH__OIDC__APP_CLIENT_ID or AXON__AUTH__OIDC__CLI_CLIENT_ID is required; fix: set one in docker/.env or the environment'
+        $issues += 'missing required settings: ' + ($missing -join ', ') + '; fix: copy docker/.env.example to docker/.env and set them'
+    }
+    if ($mode -ceq 'oidc') {
+        $clientAny = $false
+        foreach ($key in @('AXON__AUTH__OIDC__WEB_CLIENT_ID', 'AXON__AUTH__OIDC__APP_CLIENT_ID', 'AXON__AUTH__OIDC__CLI_CLIENT_ID')) {
+            if (Test-DoctorNonEmptyValue -Key $key) {
+                $clientAny = $true
+            }
+        }
+        if (-not $clientAny) {
+            if ($issues.Length -gt 0) {
+                $issues += '; '
+            }
+            $issues += 'at least one of AXON__AUTH__OIDC__WEB_CLIENT_ID, AXON__AUTH__OIDC__APP_CLIENT_ID or AXON__AUTH__OIDC__CLI_CLIENT_ID is required; fix: set one in docker/.env or the environment'
+        }
     }
     $email = Get-DoctorEffectiveValue -Key 'AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL'
     $subject = Get-DoctorEffectiveValue -Key 'AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT'

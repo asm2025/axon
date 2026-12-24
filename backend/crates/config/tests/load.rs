@@ -565,3 +565,99 @@ fn a_misspelled_secrets_file_entry_is_named_as_it_was_written() {
         format!("secrets file {path} AXON__DATABSE__PASSWORD")
     );
 }
+
+#[test]
+fn deploy_env_examples_are_complete() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for env_name in ["qa", "production"] {
+        let dir = config_dir();
+        let example_path = repo_root
+            .join("deploy/env")
+            .join(format!("{env_name}.env.example"));
+        let base = base_vars(&dir);
+        let mut vars = common::Vars::new();
+        for item in dotenvy::from_path_iter(&example_path).unwrap() {
+            let (key, value) = item.unwrap();
+            vars.insert(key, value);
+        }
+        vars.remove("AXON_SECRETS_FILE");
+        set(&mut vars, "AXON_CONFIG_DIR", dir.path().to_str().unwrap());
+        for key in [
+            "AXON__DATABASE__USERNAME",
+            "AXON__DATABASE__PASSWORD",
+            "AXON__CRYPTO__KEYS",
+        ] {
+            set(&mut vars, key, base.get(key).unwrap());
+        }
+
+        let err = failure(&vars);
+        let mut issue_keys: Vec<String> = common::issues(&err)
+            .into_iter()
+            .map(|issue| issue.key)
+            .collect();
+        issue_keys.sort();
+        assert_eq!(
+            issue_keys,
+            [
+                "auth.oidc.audiences",
+                "auth.oidc.issuer",
+                "auth.oidc.web_client_id",
+                "server.public_url",
+                "server.web_url",
+            ],
+            "{env_name}: unexpected issues for unmodified example"
+        );
+
+        let mut oidc_vars = vars.clone();
+        set(
+            &mut oidc_vars,
+            "AXON__SERVER__PUBLIC_URL",
+            "https://api.example.com",
+        );
+        set(
+            &mut oidc_vars,
+            "AXON__SERVER__WEB_URL",
+            "https://app.example.com",
+        );
+        set(
+            &mut oidc_vars,
+            "AXON__AUTH__OIDC__ISSUER",
+            "https://id.example.com",
+        );
+        set(&mut oidc_vars, "AXON__AUTH__OIDC__AUDIENCES", "axon-api");
+        set(
+            &mut oidc_vars,
+            "AXON__AUTH__OIDC__WEB_CLIENT_ID",
+            "axon-web",
+        );
+        let settings = loaded(&oidc_vars).settings;
+        assert!(settings.server.api_bind.ip().is_loopback(), "{env_name}");
+        assert!(settings.server.worker_bind.ip().is_loopback(), "{env_name}");
+        let proxies: Vec<String> = settings
+            .server
+            .trusted_proxies
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(proxies, ["127.0.0.1/32"], "{env_name}");
+
+        let mut api_key_vars = vars;
+        set(&mut api_key_vars, "AXON__AUTH__MODE", "api_key");
+        set(
+            &mut api_key_vars,
+            "AXON__AUTH__API_KEY",
+            "axk_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG",
+        );
+        set(
+            &mut api_key_vars,
+            "AXON__SERVER__PUBLIC_URL",
+            "https://api.example.com",
+        );
+        set(
+            &mut api_key_vars,
+            "AXON__SERVER__WEB_URL",
+            "https://app.example.com",
+        );
+        let _ = loaded(&api_key_vars);
+    }
+}

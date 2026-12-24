@@ -177,7 +177,12 @@ up_default_and_app() {
 
   label="up qa"
   twin compose up qa
-  expected_log=$(inspect_then_compose_log qa up -d --wait)
+  expected_log=$(inspect_then_compose_log qa up -d --wait --no-build)
+  each_half check_cmd_ok
+
+  label="up production"
+  twin compose up production
+  expected_log=$(inspect_then_compose_log production up -d --wait --no-build)
   each_half check_cmd_ok
 }
 
@@ -470,7 +475,7 @@ state_commands_refuse_other_env_pg() {
   each_half check_compose_ran
 
   label="up qa vs qa postgres"
-  expected_log=$(inspect_then_compose_log qa up -d --wait)
+  expected_log=$(inspect_then_compose_log qa up -d --wait --no-build)
   AXON_FAKE_DIR="$d" twin compose up qa
   each_half check_compose_ran
 }
@@ -491,6 +496,139 @@ inspect_never_reads_confirmation() {
   each_half check_compose_ran
 }
 
+seed_version_and_git() {
+  local dir=$1
+  mkdir -p "$dir/backend" "$dir/docs"
+  cat > "$dir/backend/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+
+[workspace.package]
+version = "9.8.7"
+EOF
+  printf 'hello\n' > "$dir/backend/app.rs"
+  printf 'doc\n' > "$dir/docs/note.md"
+  (
+    cd "$dir"
+    git init -q
+    git add backend docs
+    git -c user.name=axon-test -c user.email=axon-test@example.com -c commit.gpgsign=false commit -q -m init
+  )
+}
+
+build_exports_version_and_sha() {
+  local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
+  local sha
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+
+  label="clean checkout"
+  EXPECTED_VERSION=9.8.7
+  EXPECTED_SHA="$sha"
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+
+  label="tracked backend change"
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+  printf 'changed\n' >> "$SEED/backend/app.rs"
+  EXPECTED_VERSION=9.8.7
+  EXPECTED_SHA="${sha}-dirty"
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+
+  label="untracked backend file"
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+  printf 'new\n' > "$SEED/backend/untracked.rs"
+  EXPECTED_VERSION=9.8.7
+  EXPECTED_SHA="${sha}-dirty"
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+
+  label="docs-only change stays clean"
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+  printf 'doc edit\n' >> "$SEED/docs/note.md"
+  EXPECTED_VERSION=9.8.7
+  EXPECTED_SHA="$sha"
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+
+  label="no git directory"
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  rm -rf "$SEED/.git"
+  EXPECTED_VERSION=9.8.7
+  EXPECTED_SHA=unknown
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+
+  label="missing backend/Cargo.toml"
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+  rm -f "$SEED/backend/Cargo.toml"
+  EXPECTED_VERSION=unversioned
+  EXPECTED_SHA="${sha}-dirty"
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+}
+
+check_build_env() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF $label: exit"
+  t_match "^AXON_VERSION=${EXPECTED_VERSION}\$" "$out" "$HALF $label: AXON_VERSION"
+  t_match "^AXON_GIT_SHA=${EXPECTED_SHA}\$" "$out" "$HALF $label: AXON_GIT_SHA"
+}
+
+build_restores_the_callers_variables() {
+  local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
+  local sha
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+
+  label="caller values restored"
+  EXPECTED_BUILD_VERSION=9.8.7
+  EXPECTED_BUILD_SHA="$sha"
+  EXPECTED_AFTER_VERSION=caller-ver
+  EXPECTED_AFTER_SHA=caller-sha
+  TWIN_ENV_AXON_VERSION=caller-ver TWIN_ENV_AXON_GIT_SHA=caller-sha \
+    AXON_FAKE_REAL_DOCKER="$spy" twin tests/scripts/fixtures/build-restore
+  each_half check_build_restore
+
+  label="unset caller values stay unset"
+  EXPECTED_BUILD_VERSION=9.8.7
+  EXPECTED_BUILD_SHA="$sha"
+  EXPECTED_AFTER_VERSION=__UNSET__
+  EXPECTED_AFTER_SHA=__UNSET__
+  AXON_FAKE_REAL_DOCKER="$spy" twin tests/scripts/fixtures/build-restore
+  each_half check_build_restore
+}
+
+check_build_restore() {
+  local out
+  out=$(tr -d '\r' < "$OUT")
+  t_eq 0 "$RC" "$HALF $label: exit"
+  t_match "^AXON_VERSION=${EXPECTED_BUILD_VERSION}\$" "$out" "$HALF $label: build AXON_VERSION"
+  t_match "^AXON_GIT_SHA=${EXPECTED_BUILD_SHA}\$" "$out" "$HALF $label: build AXON_GIT_SHA"
+  t_match "^AFTER_VERSION=${EXPECTED_AFTER_VERSION}\$" "$out" "$HALF $label: after AXON_VERSION"
+  t_match "^AFTER_SHA=${EXPECTED_AFTER_SHA}\$" "$out" "$HALF $label: after AXON_GIT_SHA"
+}
+
 t_case help_everywhere help_everywhere
 t_case usage_errors usage_errors
 t_case missing_overlay_refuses missing_overlay_refuses
@@ -505,4 +643,6 @@ t_case down_volumes_production_rules down_volumes_production_rules
 t_case down_volumes_refuses_other_env_pg down_volumes_refuses_other_env_pg
 t_case state_commands_refuse_other_env_pg state_commands_refuse_other_env_pg
 t_case inspect_never_reads_confirmation inspect_never_reads_confirmation
+t_case build_exports_version_and_sha build_exports_version_and_sha
+t_case build_restores_the_callers_variables build_restores_the_callers_variables
 t_done

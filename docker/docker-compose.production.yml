@@ -1,0 +1,74 @@
+# Production overlay: axon-api (role api), axon-worker (role worker) and axon-web using
+# pinned promoted images behind an external reverse proxy on loopback ports 8080 and 8082.
+
+x-axon-server-env: &axon-server-env
+  AXON_ENV: production
+  AXON__DATABASE__URL: postgres://axon-postgres:5432/axon
+  AXON__SERVER__PUBLIC_URL: "${AXON__SERVER__PUBLIC_URL:?AXON__SERVER__PUBLIC_URL must be set in docker/.env}"
+  AXON__SERVER__WEB_URL: "${AXON__SERVER__WEB_URL:?AXON__SERVER__WEB_URL must be set in docker/.env}"
+  AXON__SERVER__CORS__ALLOWED_ORIGINS: "${AXON__SERVER__CORS__ALLOWED_ORIGINS:-}"
+  AXON__SERVER__TRUSTED_PROXIES: "${AXON__SERVER__TRUSTED_PROXIES:?AXON__SERVER__TRUSTED_PROXIES must be set in docker/.env}"
+  AXON__AUTH__MODE: "${AXON__AUTH__MODE:-oidc}"
+  AXON__AUTH__OIDC__ISSUER: "${AXON__AUTH__OIDC__ISSUER:-}"
+  AXON__AUTH__OIDC__AUDIENCES: "${AXON__AUTH__OIDC__AUDIENCES:-}"
+  AXON__AUTH__OIDC__WEB_CLIENT_ID: "${AXON__AUTH__OIDC__WEB_CLIENT_ID:-}"
+  AXON__AUTH__OIDC__APP_CLIENT_ID: "${AXON__AUTH__OIDC__APP_CLIENT_ID:-}"
+  AXON__AUTH__OIDC__CLI_CLIENT_ID: "${AXON__AUTH__OIDC__CLI_CLIENT_ID:-}"
+  AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL: "${AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL:-}"
+  AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT: "${AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT:-}"
+
+services:
+  axon-postgres:
+    restart: unless-stopped
+
+  axon-api:
+    image: "${AXON_SERVER_IMAGE:?AXON_SERVER_IMAGE must be set in docker/.env}"
+    container_name: axon-api
+    restart: unless-stopped
+    stop_grace_period: 40s
+    build:
+      context: ..
+      dockerfile: docker/server.Dockerfile
+    env_file: ["../!ref/vault/production/axon.env"]
+    environment:
+      <<: *axon-server-env
+      AXON_ROLE: api
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      axon-postgres:
+        condition: service_healthy
+    networks:
+      - axon-net
+
+  axon-worker:
+    image: "${AXON_SERVER_IMAGE:?AXON_SERVER_IMAGE must be set in docker/.env}"
+    container_name: axon-worker
+    restart: unless-stopped
+    stop_grace_period: 40s
+    env_file: ["../!ref/vault/production/axon.env"]
+    environment:
+      <<: *axon-server-env
+      AXON_ROLE: worker
+    depends_on:
+      axon-postgres:
+        condition: service_healthy
+    networks:
+      - axon-net
+
+  axon-web:
+    image: "${AXON_WEB_IMAGE:?AXON_WEB_IMAGE must be set in docker/.env}"
+    container_name: axon-web
+    restart: unless-stopped
+    stop_grace_period: 40s
+    build:
+      context: ..
+      dockerfile: docker/web.Dockerfile
+    environment:
+      AXON_WEB_ENV: production
+      AXON_WEB_API_BASE_URL: "${AXON_WEB_API_BASE_URL:?AXON_WEB_API_BASE_URL must be set in docker/.env}"
+      AXON_WEB_IDP_ORIGIN: "${AXON_WEB_IDP_ORIGIN:-}"
+    ports:
+      - "127.0.0.1:8082:8082"
+    networks:
+      - axon-net

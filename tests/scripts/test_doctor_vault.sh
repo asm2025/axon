@@ -369,6 +369,85 @@ deployment_matrix() {
   t_no_file "$T_TMP/cwd/pwned"
   t_no_file "$SB/pwned"
   t_not_contains '$(touch pwned)' "$(tr -d '\r' < "$OUT")" "$HALF deployment hides shell-looking value"
+
+  # api_key mode needs no OIDC settings in qa or production.
+  t_sandbox
+  write_dotenv qa_dotenv
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__ISSUER
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__AUDIENCES
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__WEB_CLIENT_ID
+  printf 'AXON__AUTH__MODE=api_key\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='api_key qa without oidc'
+  run_deployment qa
+  each_half check_deployment_pass
+
+  t_sandbox
+  write_dotenv production_dotenv
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__ISSUER
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__AUDIENCES
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__WEB_CLIENT_ID
+  printf 'AXON__AUTH__MODE=api_key\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='api_key production without oidc'
+  run_deployment production
+  each_half check_deployment_pass
+
+  # Mode blank and explicit oidc still require OIDC settings.
+  t_sandbox
+  write_dotenv qa_dotenv
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__ISSUER
+  printf 'AXON__AUTH__MODE=\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='blank mode requires issuer'
+  DEPLOY_PATTERN='AXON__AUTH__OIDC__ISSUER'
+  run_deployment qa
+  each_half check_deployment_fail
+
+  t_sandbox
+  write_dotenv qa_dotenv
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__AUDIENCES
+  printf 'AXON__AUTH__MODE=oidc\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='oidc mode requires audiences'
+  DEPLOY_PATTERN='AXON__AUTH__OIDC__AUDIENCES'
+  run_deployment qa
+  each_half check_deployment_fail
+
+  # api_key mode still requires URLs, trusted proxy and (in production) images.
+  t_sandbox
+  write_dotenv qa_dotenv
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__ISSUER
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__AUDIENCES
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__WEB_CLIENT_ID
+  remove_vault_key "$SEED/docker/.env" AXON__SERVER__PUBLIC_URL
+  remove_vault_key "$SEED/docker/.env" AXON__SERVER__TRUSTED_PROXIES
+  printf 'AXON__AUTH__MODE=api_key\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='api_key qa missing urls and proxy'
+  DEPLOY_PATTERN='AXON__SERVER__PUBLIC_URL.*AXON__SERVER__TRUSTED_PROXIES'
+  run_deployment qa
+  each_half check_deployment_fail
+
+  t_sandbox
+  write_dotenv qa_dotenv
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__ISSUER
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__AUDIENCES
+  remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__WEB_CLIENT_ID
+  printf 'AXON__AUTH__MODE=api_key\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='api_key production missing images'
+  DEPLOY_PATTERN='AXON_SERVER_IMAGE.*AXON_WEB_IMAGE'
+  run_deployment production
+  each_half check_deployment_fail
+
+  # Invalid mode names the variable and accepted values without echoing the bad value.
+  t_sandbox
+  write_dotenv qa_dotenv
+  printf 'AXON__AUTH__MODE=bogus-mode-sentinel\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='invalid auth mode'
+  DEPLOY_PATTERN='AXON__AUTH__MODE.*oidc.*api_key'
+  run_deployment qa
+  each_half check_deployment_fail
+  each_half check_no_mode_sentinel
+}
+
+check_no_mode_sentinel() {
+  t_not_contains 'bogus-mode-sentinel' "$(tr -d '\r' < "$OUT")" "$HALF deployment hides invalid auth mode"
 }
 
 check_production_image_fix() {

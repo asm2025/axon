@@ -24,18 +24,18 @@ function Show-ComposeHelp {
         '  ./compose.ps1 <command> [env] [options]',
         '',
         'COMMANDS',
-        '  up [env] [-App]         Start the stack in the background and wait until healthy.',
+        '  up [env] [-App]         Start the stack in the background and wait until healthy; qa and production use existing images only.',
         '  down [env] [-Volumes] [-Force]',
         '                          Stop and remove the stack''s containers (and volumes with -Volumes).',
         '  restart [env]           Restart running containers of the stack.',
         '  ps [env]                List containers of the stack.',
         '  logs [env] [service]    Follow container logs (one service, or all).',
         '  config [env]            Print the resolved compose configuration without expanding vault files.',
-        '  build [env]             Build the stack''s images.',
+        '  build [env]             Build the stack''s images (qa also tags version and Git commit; production replaces AXON_SERVER_IMAGE and AXON_WEB_IMAGE, so never run it on a deployment host).',
         '  help                    Show this help.',
         '',
         'OPTIONS',
-        '  env                     development (default), qa or production.',
+        '  env                     development (default), qa or production; every qa and production command needs the settings of docker/.env.',
         '  -App                    up (development only): also start the app profile (axon-server, axon-web, axon-nginx-app).',
         '  -Volumes                down: also remove named volumes; asks you to type the environment name.',
         '  -Force                  down -Volumes: skip the confirmation in development and qa; required in production (which still asks).',
@@ -130,6 +130,9 @@ function Invoke-ComposeUp {
         $arguments += @('--profile', 'app')
     }
     $arguments += @('up', '-d', '--wait')
+    if ($envName -cne 'development') {
+        $arguments += '--no-build'
+    }
     Invoke-AxonCompose -Environment $envName -Arguments $arguments
     exit $LASTEXITCODE
 }
@@ -252,6 +255,68 @@ function Invoke-ComposeConfig {
     exit $LASTEXITCODE
 }
 
+function Get-ComposeVersion {
+    $cargo = Join-Path (Join-Path $AxonRoot 'backend') 'Cargo.toml'
+    if (-not [System.IO.File]::Exists($cargo)) {
+        return 'unversioned'
+    }
+    $inPkg = $false
+    foreach ($raw in [System.IO.File]::ReadAllLines($cargo)) {
+        $trimmed = $raw.TrimEnd("`r").Trim()
+        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) {
+            continue
+        }
+        if ($trimmed.StartsWith('[')) {
+            $inPkg = ($trimmed -ceq '[workspace.package]')
+            continue
+        }
+        if ($inPkg -and $trimmed -cmatch '^version\s*=') {
+            $value = $trimmed.Substring($trimmed.IndexOf('=') + 1).Trim()
+            if ($value.Contains('#')) {
+                $value = $value.Substring(0, $value.IndexOf('#')).Trim()
+            }
+            if (($value.StartsWith('"') -and $value.EndsWith('"') -and $value.Length -ge 2) -or
+                ($value.StartsWith("'") -and $value.EndsWith("'") -and $value.Length -ge 2)) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+            if ($value.Length -gt 0) {
+                return $value
+            }
+        }
+    }
+    return 'unversioned'
+}
+
+function Get-ComposeGitSha {
+    $gitMarker = Join-Path $AxonRoot '.git'
+    if (-not (Test-Path -LiteralPath $gitMarker)) {
+        return 'unknown'
+    }
+    $git = Get-Command -Name 'git' -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandType -eq 'Application' -or $_.CommandType -eq 'ExternalScript' } |
+        Select-Object -First 1
+    if ($null -eq $git) {
+        return 'unknown'
+    }
+    $head = @() | & $git.Source '-C' $AxonRoot 'rev-parse' 'HEAD' 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        return 'unknown'
+    }
+    $sha = (@($head) -join '').Trim()
+    if ($sha.Length -eq 0) {
+        return 'unknown'
+    }
+    if ($sha.Length -gt 12) {
+        $sha = $sha.Substring(0, 12)
+    }
+    $status = @() | & $git.Source '-C' $AxonRoot 'status' '--porcelain' '--untracked-files=normal' '--' 'backend' 'web' 'docker/web' 'docker/server.Dockerfile' 'docker/web.Dockerfile' '.dockerignore' 2>$null
+    $dirty = (@($status) -join '').Trim()
+    if ($dirty.Length -gt 0) {
+        return "$sha-dirty"
+    }
+    return $sha
+}
+
 function Invoke-ComposeBuild {
     param([AllowEmptyCollection()][string[]]$CommandArgs = @())
     Confirm-ComposeOptions -Command 'build'
@@ -261,8 +326,33 @@ function Invoke-ComposeBuild {
         $arguments += @('--profile', 'app')
     }
     $arguments += @('build')
-    Invoke-AxonCompose -Environment $envName -Arguments $arguments
-    exit $LASTEXITCODE
+    $version = Get-ComposeVersion
+    $sha = Get-ComposeGitSha
+    $hadVersion = Test-Path -LiteralPath 'Env:AXON_VERSION'
+    $savedVersion = if ($hadVersion) { [string]$env:AXON_VERSION } else { $null }
+    $hadSha = Test-Path -LiteralPath 'Env:AXON_GIT_SHA'
+    $savedSha = if ($hadSha) { [string]$env:AXON_GIT_SHA } else { $null }
+    try {
+        $env:AXON_VERSION = $version
+        $env:AXON_GIT_SHA = $sha
+        Invoke-AxonCompose -Environment $envName -Arguments $arguments
+        $code = $LASTEXITCODE
+    }
+    finally {
+        if ($hadVersion) {
+            $env:AXON_VERSION = $savedVersion
+        }
+        else {
+            Remove-Item -LiteralPath 'Env:AXON_VERSION' -ErrorAction SilentlyContinue
+        }
+        if ($hadSha) {
+            $env:AXON_GIT_SHA = $savedSha
+        }
+        else {
+            Remove-Item -LiteralPath 'Env:AXON_GIT_SHA' -ErrorAction SilentlyContinue
+        }
+    }
+    exit $code
 }
 
 $restList = @()

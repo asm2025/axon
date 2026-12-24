@@ -555,11 +555,25 @@ doctor_deployment_value_nonempty() {
 }
 
 doctor_check_deployment() {
-  local env=$DOCTOR_ENV missing="" key value issues="" client_any=0 email subject
-  local required="AXON__SERVER__PUBLIC_URL AXON__SERVER__WEB_URL AXON__SERVER__TRUSTED_PROXIES AXON__AUTH__OIDC__ISSUER AXON__AUTH__OIDC__AUDIENCES AXON_WEB_API_BASE_URL"
+  local env=$DOCTOR_ENV missing="" key value issues="" client_any=0 email subject mode
+  local required="AXON__SERVER__PUBLIC_URL AXON__SERVER__WEB_URL AXON__SERVER__TRUSTED_PROXIES AXON_WEB_API_BASE_URL"
   if [ "$env" = "production" ]; then
     required="$required AXON_SERVER_IMAGE AXON_WEB_IMAGE"
   fi
+  mode=$(doctor_effective_value AXON__AUTH__MODE 2>/dev/null || true)
+  if [ -z "$mode" ]; then
+    mode=oidc
+  fi
+  case "$mode" in
+    oidc)
+      required="$required AXON__AUTH__OIDC__ISSUER AXON__AUTH__OIDC__AUDIENCES"
+      ;;
+    api_key)
+      ;;
+    *)
+      issues="AXON__AUTH__MODE must be oidc or api_key; fix: set AXON__AUTH__MODE to oidc or api_key in docker/.env or the environment"
+      ;;
+  esac
   for key in $required; do
     if ! doctor_deployment_value_nonempty "$key"; then
       if [ -n "$missing" ]; then
@@ -570,16 +584,19 @@ doctor_check_deployment() {
     fi
   done
   if [ -n "$missing" ]; then
-    issues="missing required settings: $missing; fix: copy docker/.env.example to docker/.env and set them"
-  fi
-  for key in AXON__AUTH__OIDC__WEB_CLIENT_ID AXON__AUTH__OIDC__APP_CLIENT_ID AXON__AUTH__OIDC__CLI_CLIENT_ID; do
-    if doctor_deployment_value_nonempty "$key"; then
-      client_any=1
-    fi
-  done
-  if [ "$client_any" -ne 1 ]; then
     if [ -n "$issues" ]; then issues="$issues; "; fi
-    issues="${issues}at least one of AXON__AUTH__OIDC__WEB_CLIENT_ID, AXON__AUTH__OIDC__APP_CLIENT_ID or AXON__AUTH__OIDC__CLI_CLIENT_ID is required; fix: set one in docker/.env or the environment"
+    issues="${issues}missing required settings: $missing; fix: copy docker/.env.example to docker/.env and set them"
+  fi
+  if [ "$mode" = oidc ]; then
+    for key in AXON__AUTH__OIDC__WEB_CLIENT_ID AXON__AUTH__OIDC__APP_CLIENT_ID AXON__AUTH__OIDC__CLI_CLIENT_ID; do
+      if doctor_deployment_value_nonempty "$key"; then
+        client_any=1
+      fi
+    done
+    if [ "$client_any" -ne 1 ]; then
+      if [ -n "$issues" ]; then issues="$issues; "; fi
+      issues="${issues}at least one of AXON__AUTH__OIDC__WEB_CLIENT_ID, AXON__AUTH__OIDC__APP_CLIENT_ID or AXON__AUTH__OIDC__CLI_CLIENT_ID is required; fix: set one in docker/.env or the environment"
+    fi
   fi
   email=$(doctor_effective_value AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL 2>/dev/null || true)
   subject=$(doctor_effective_value AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT 2>/dev/null || true)

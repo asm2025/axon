@@ -322,7 +322,7 @@ twin_prepare_env() {
   done
   for name in $(compgen -e); do
     case "$name" in
-      AXON_DOCTOR_*|AXON__SERVER__*|AXON__AUTH__*|AXON_WEB_*|AXON_SERVER_IMAGE)
+      AXON_DOCTOR_*|AXON__SERVER__*|AXON__AUTH__*|AXON_WEB_*|AXON_SERVER_IMAGE|AXON_VERSION|AXON_GIT_SHA)
         unset "$name"
         ;;
     esac
