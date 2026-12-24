@@ -101,6 +101,50 @@ deployment_variables_agree() {
   t_eq "$all_overlay" "$env_example_keys" "docker/.env.example keys match compose vars"
 }
 
+# A docker that logs its arguments and fails, so the CI scripts stop early and clean up.
+write_failing_docker() {
+  mkdir -p "$T_TMP/bin"
+  cat > "$T_TMP/bin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\\n' "\$*" >> "$T_TMP/docker.log"
+exit 1
+EOF
+  chmod +x "$T_TMP/bin/docker"
+  : > "$T_TMP/docker.log"
+}
+
+smoke_ignores_ambient_project() {
+  local rc=0 others
+  write_failing_docker
+  COMPOSE_PROJECT_NAME=other PATH="$T_TMP/bin:$PATH" bash "$REPO/docker/ci/smoke.sh" \
+    > "$T_TMP/smoke.out" 2>&1 || rc=$?
+  t_eq 1 "$rc" "smoke.sh exit with a failing docker"
+  t_match ' down --volumes --remove-orphans$' "$(cat "$T_TMP/docker.log")" "smoke.sh tears its stack down"
+  # -p outranks COMPOSE_PROJECT_NAME; the file's own name does not.
+  others=$(grep -v '^compose -p axon-smoke ' "$T_TMP/docker.log" || true)
+  t_eq "" "$others" "every smoke.sh compose call names its project"
+}
+
+check_removes_its_temp_folders() {
+  write_failing_docker
+  mkdir -p "$T_TMP/check-tmp"
+  TMPDIR="$T_TMP/check-tmp" PATH="$T_TMP/bin:$PATH" bash "$REPO/docker/ci/check.sh" \
+    > "$T_TMP/check.out" 2>&1 || true
+  t_match '^FAIL context' "$(cat "$T_TMP/check.out")" "check.sh ran the context check"
+  t_match '^FAIL config-production' "$(cat "$T_TMP/check.out")" "check.sh ran the config checks"
+  t_eq "" "$(ls -A "$T_TMP/check-tmp")" "check.sh leaves no temp folder"
+}
+
+# nginx refuses to start on an IPv6 listener when the kernel has IPv6 disabled.
+web_listens_on_ipv4_only() {
+  local listeners
+  listeners=$(tr -d '\r' < "$REPO/docker/web/web.conf.template" | sed -n 's/^[[:space:]]*listen[[:space:]]*//p')
+  t_eq "8082;" "$listeners" "web.conf.template listeners"
+}
+
 t_case rust_version_matches rust_version_matches
 t_case deployment_variables_agree deployment_variables_agree
+t_case smoke_ignores_ambient_project smoke_ignores_ambient_project
+t_case check_removes_its_temp_folders check_removes_its_temp_folders
+t_case web_listens_on_ipv4_only web_listens_on_ipv4_only
 t_done

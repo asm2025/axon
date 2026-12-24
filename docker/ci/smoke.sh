@@ -36,8 +36,10 @@ fail() {
   FAILED=1
 }
 
+# -p, because an exported COMPOSE_PROJECT_NAME outranks the file's `name:` and cleanup would
+# then remove the containers and volumes of that project.
 dc() {
-  ( cd "$CI_DIR" && docker compose -f docker-compose.smoke.yml "$@" )
+  ( cd "$CI_DIR" && docker compose -p axon-smoke -f docker-compose.smoke.yml "$@" )
 }
 
 cleanup() {

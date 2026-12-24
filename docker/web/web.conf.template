@@ -5,8 +5,9 @@ map "$status:$uri" $axon_cache_control {
 }
 
 server {
+    # IPv4 only: the port is published on 127.0.0.1, and nginx refuses to start on an IPv6
+    # listener when the host's kernel has IPv6 disabled.
     listen 8082;
-    listen [::]:8082;
     server_tokens off;
     root /usr/share/nginx/html;
 

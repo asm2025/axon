@@ -593,6 +593,24 @@ check_build_env() {
   t_match "^AXON_GIT_SHA=${EXPECTED_SHA}\$" "$out" "$HALF $label: AXON_GIT_SHA"
 }
 
+build_is_dirty_when_git_status_fails() {
+  local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
+  local sha
+  t_sandbox
+  seed_compose_files
+  seed_version_and_git "$SEED"
+  sha=$( ( cd "$SEED" && git rev-parse HEAD ) | cut -c1-12 )
+  printf 'changed\n' >> "$SEED/backend/app.rs"
+  # HEAD still resolves with a corrupt index, but status cannot say what changed.
+  printf 'garbage' > "$SEED/.git/index"
+
+  label="unreadable index"
+  EXPECTED_VERSION=9.8.7
+  EXPECTED_SHA="${sha}-dirty"
+  AXON_FAKE_REAL_DOCKER="$spy" twin compose build qa
+  each_half check_build_env
+}
+
 build_restores_the_callers_variables() {
   local spy="$REPO/tests/scripts/fixtures/spy-docker-env.sh"
   local sha
@@ -644,5 +662,6 @@ t_case down_volumes_refuses_other_env_pg down_volumes_refuses_other_env_pg
 t_case state_commands_refuse_other_env_pg state_commands_refuse_other_env_pg
 t_case inspect_never_reads_confirmation inspect_never_reads_confirmation
 t_case build_exports_version_and_sha build_exports_version_and_sha
+t_case build_is_dirty_when_git_status_fails build_is_dirty_when_git_status_fails
 t_case build_restores_the_callers_variables build_restores_the_callers_variables
 t_done

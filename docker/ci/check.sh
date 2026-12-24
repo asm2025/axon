@@ -30,9 +30,8 @@ check_context() {
     return
   fi
 
-  local tmp
-  tmp=$(mktemp -d)
-  TMP_DIR=$tmp
+  local tmp="$TMP_DIR/context"
+  mkdir -p "$tmp"
 
   cp "$REPO/.dockerignore" "$tmp/.dockerignore"
   cat > "$tmp/ctx.Dockerfile" <<'EOF'
@@ -184,9 +183,7 @@ check_config_env() {
     return
   fi
 
-  local tmp
-  tmp=$(mktemp -d)
-  TMP_DIR="$tmp"
+  local tmp="$TMP_DIR/$env"
   mkdir -p "$tmp/docker"
   cp "$base" "$tmp/docker/docker-compose.yml"
   cp "$overlay" "$tmp/docker/docker-compose.$env.yml"
@@ -199,8 +196,6 @@ check_config_env() {
   err="$tmp/err"
   if ! run_compose_config "$tmp" "$env" > "$out" 2> "$err"; then
     fail "$name" "full config failed to resolve: $(cat "$err")"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
 
@@ -208,27 +203,19 @@ check_config_env() {
   published_count=$(grep -c 'published:' "$out" || true)
   if [ "$published_count" -ne 2 ]; then
     fail "$name" "expected 2 published ports, found $published_count"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
   if ! grep -Eq 'published: *"8080"|published: *8080' "$out" || ! grep -Eq 'published: *"8082"|published: *8082' "$out"; then
     fail "$name" "expected published ports 8080 and 8082"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
   if [ "$(grep -c 'host_ip: 127.0.0.1' "$out" || true)" -ne 2 ]; then
     fail "$name" "expected both published ports bound to host_ip: 127.0.0.1"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
   grace_count=$(grep -c 'stop_grace_period: 40s' "$out" || true)
   if [ "$grace_count" -ne 3 ]; then
     fail "$name" "expected 3 stop_grace_period: 40s entries, found $grace_count"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
 
@@ -242,14 +229,10 @@ check_config_env() {
     blank_dotenv_keys "$dotenv" "$var"
     if run_compose_config "$tmp" "$env" > "$out" 2> "$err"; then
       fail "$name" "expected failure when $var is blank"
-      rm -rf "$tmp"
-      TMP_DIR=""
       return
     fi
     if ! grep -q "$var" "$err"; then
       fail "$name" "stderr did not name $var when blank: $(cat "$err")"
-      rm -rf "$tmp"
-      TMP_DIR=""
       return
     fi
   done
@@ -267,8 +250,6 @@ check_config_env() {
     AXON_WEB_IDP_ORIGIN
   if ! run_compose_config "$tmp" "$env" > "$out" 2> "$err"; then
     fail "$name" "failed with all optional vars blank: $(cat "$err")"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
 
@@ -276,14 +257,10 @@ check_config_env() {
   blank_dotenv_keys "$dotenv" AXON__AUTH__MODE
   if ! run_compose_config "$tmp" "$env" > "$out" 2> "$err"; then
     fail "$name" "failed with blank AXON__AUTH__MODE: $(cat "$err")"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
   if [ "$(grep -c '^      AXON__AUTH__MODE: oidc$' "$out" || true)" -ne 2 ]; then
     fail "$name" "expected AXON__AUTH__MODE: oidc for both server services when blank"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
 
@@ -299,19 +276,13 @@ check_config_env() {
   mv "$dotenv.tmp" "$dotenv"
   if ! run_compose_config "$tmp" "$env" > "$out" 2> "$err"; then
     fail "$name" "failed in api_key mode with blank OIDC vars: $(cat "$err")"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
   if [ "$(grep -c '^      AXON__AUTH__MODE: api_key$' "$out" || true)" -ne 2 ]; then
     fail "$name" "expected AXON__AUTH__MODE: api_key for both server services"
-    rm -rf "$tmp"
-    TMP_DIR=""
     return
   fi
 
-  rm -rf "$tmp"
-  TMP_DIR=""
   ok "$name"
 }
 
@@ -322,6 +293,7 @@ check_config() {
 
 main() {
   local target=${1:-all}
+  TMP_DIR=$(mktemp -d)
   case "$target" in
     context)
       check_context

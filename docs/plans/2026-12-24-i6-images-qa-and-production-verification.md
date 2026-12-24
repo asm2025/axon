@@ -8,7 +8,8 @@
 
   ```bash
   printf 'FROM busybox\nCOPY . /ctx\n' | docker build -f - -t axon-context-check .
-  docker run --rm axon-context-check find /ctx -type f
+  # Two slashes, because Git Bash on Windows rewrites /ctx to a Windows path.
+  docker run --rm axon-context-check find //ctx -type f
   docker rmi axon-context-check
   ```
 

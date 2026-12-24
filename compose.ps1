@@ -310,8 +310,10 @@ function Get-ComposeGitSha {
         $sha = $sha.Substring(0, 12)
     }
     $status = @() | & $git.Source '-C' $AxonRoot 'status' '--porcelain' '--untracked-files=normal' '--' 'backend' 'web' 'docker/web' 'docker/server.Dockerfile' 'docker/web.Dockerfile' '.dockerignore' 2>$null
+    # A failed status proves nothing about the tree, so it never earns a clean tag.
+    $statusFailed = $LASTEXITCODE -ne 0
     $dirty = (@($status) -join '').Trim()
-    if ($dirty.Length -gt 0) {
+    if ($statusFailed -or $dirty.Length -gt 0) {
         return "$sha-dirty"
     }
     return $sha

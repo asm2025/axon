@@ -507,8 +507,10 @@ doctor_check_vault() {
   fi
 }
 
+# The value Compose would use: the process environment, then docker/.env read by Compose's own
+# rules (the last duplicate wins, and an unquoted value ends at " #").
 doctor_effective_value() {
-  local key=$1 file="$AXON_ROOT/docker/.env" line cleaned value
+  local key=$1 file="$AXON_ROOT/docker/.env" line value="" found=1
   if printenv "$key" >/dev/null 2>&1; then
     printf '%s' "$(printenv "$key")"
     return 0
@@ -518,11 +520,7 @@ doctor_effective_value() {
   fi
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    case "$line" in
-      ''|'#'*)
-        continue
-        ;;
-    esac
+    line=${line#"${line%%[![:space:]]*}"}
     case "$line" in
       'export '*)
         line=${line#export }
@@ -530,18 +528,27 @@ doctor_effective_value() {
         ;;
     esac
     case "$line" in
-      "$key="*)
-        value=${line#*=}
-        case "$value" in
-          \"*\") value=${value#\"}; value=${value%\"} ;;
-          \'*\') value=${value#\'}; value=${value%\'} ;;
-        esac
-        printf '%s' "$value"
-        return 0
+      "$key"*) line=${line#"$key"} ;;
+      *) continue ;;
+    esac
+    line=${line#"${line%%[![:space:]]*}"}
+    case "$line" in
+      '='*) line=${line#=} ;;
+      *) continue ;;
+    esac
+    line=${line#"${line%%[![:space:]]*}"}
+    case "$line" in
+      \"*\"*) value=${line#\"}; value=${value%%\"*} ;;
+      \'*\'*) value=${line#\'}; value=${value%%\'*} ;;
+      *)
+        value=${line%%" #"*}
+        value=${value%"${value##*[![:space:]]}"}
         ;;
     esac
+    found=0
   done < "$file"
-  return 1
+  printf '%s' "$value"
+  return "$found"
 }
 
 doctor_deployment_value_nonempty() {

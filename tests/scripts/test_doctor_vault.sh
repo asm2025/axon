@@ -446,6 +446,32 @@ deployment_matrix() {
   each_half check_no_mode_sentinel
 }
 
+# doctor must read docker/.env as Compose does, or it judges another deployment.
+deployment_reads_dotenv_like_compose() {
+  local form
+  for form in 'AXON__AUTH__MODE=api_key # local key' 'AXON__AUTH__MODE=api_key  ' \
+              'AXON__AUTH__MODE="api_key" # local key' '  AXON__AUTH__MODE = api_key'; do
+    t_sandbox
+    write_dotenv qa_dotenv
+    remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__ISSUER
+    remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__AUDIENCES
+    remove_vault_key "$SEED/docker/.env" AXON__AUTH__OIDC__WEB_CLIENT_ID
+    # The appended line wins over this one.
+    printf 'AXON__AUTH__MODE=oidc\n%s\n' "$form" >> "$SEED/docker/.env"
+    DEPLOY_LABEL="form [$form]"
+    run_deployment qa
+    each_half check_deployment_pass
+  done
+
+  t_sandbox
+  write_dotenv qa_dotenv
+  printf 'AXON__SERVER__PUBLIC_URL=\n' >> "$SEED/docker/.env"
+  DEPLOY_LABEL='last duplicate is blank'
+  DEPLOY_PATTERN='AXON__SERVER__PUBLIC_URL'
+  run_deployment qa
+  each_half check_deployment_fail
+}
+
 check_no_mode_sentinel() {
   t_not_contains 'bogus-mode-sentinel' "$(tr -d '\r' < "$OUT")" "$HALF deployment hides invalid auth mode"
 }
@@ -459,4 +485,5 @@ check_production_image_fix() {
 
 t_case vault_matrix vault_matrix
 t_case deployment_matrix deployment_matrix
+t_case deployment_reads_dotenv_like_compose deployment_reads_dotenv_like_compose
 t_done

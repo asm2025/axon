@@ -310,9 +310,9 @@ compose_read_git_sha() {
     return 0
   fi
   head_sha=${head_sha:0:12}
-  dirty=$( ( cd "$AXON_ROOT" && git status --porcelain --untracked-files=normal -- \
-    backend web docker/web docker/server.Dockerfile docker/web.Dockerfile .dockerignore ) 2>/dev/null || true )
-  if [ -n "$dirty" ]; then
+  # A failed status proves nothing about the tree, so it never earns a clean tag.
+  if ! dirty=$( ( cd "$AXON_ROOT" && git status --porcelain --untracked-files=normal -- \
+    backend web docker/web docker/server.Dockerfile docker/web.Dockerfile .dockerignore ) 2>/dev/null ) || [ -n "$dirty" ]; then
     printf '%s-dirty\n' "$head_sha"
   else
     printf '%s\n' "$head_sha"

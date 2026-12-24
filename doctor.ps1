@@ -523,6 +523,8 @@ function Test-DoctorVault {
     }
 }
 
+# The value Compose would use: the process environment, then docker/.env read by Compose's own
+# rules (the last duplicate wins, and an unquoted value ends at " #").
 function Get-DoctorEffectiveValue {
     param([Parameter(Mandatory)][string]$Key)
     if (Test-Path -LiteralPath "Env:$Key") {
@@ -532,27 +534,23 @@ function Get-DoctorEffectiveValue {
     if (-not [System.IO.File]::Exists($file)) {
         return $null
     }
+    $found = $null
     foreach ($raw in [System.IO.File]::ReadAllLines($file)) {
-        $line = $raw.TrimEnd("`r")
-        $trimmed = $line.Trim()
-        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) {
+        if ($raw -cnotmatch "^\s*(?:export\s+)?$([regex]::Escape($Key))\s*=\s*(.*)$") {
             continue
         }
-        if ($trimmed.StartsWith('export ')) {
-            $trimmed = $trimmed.Substring(7).TrimStart()
+        $value = $Matches[1]
+        if ($value -cmatch '^"([^"]*)"' -or $value -cmatch "^'([^']*)'") {
+            $found = $Matches[1]
+            continue
         }
-        if ($trimmed.StartsWith("$Key=")) {
-            $value = $trimmed.Substring($Key.Length + 1)
-            if ($value.StartsWith('"') -and $value.EndsWith('"') -and $value.Length -ge 2) {
-                $value = $value.Substring(1, $value.Length - 2)
-            }
-            elseif ($value.StartsWith("'") -and $value.EndsWith("'") -and $value.Length -ge 2) {
-                $value = $value.Substring(1, $value.Length - 2)
-            }
-            return $value
+        $comment = $value.IndexOf(' #', [System.StringComparison]::Ordinal)
+        if ($comment -ge 0) {
+            $value = $value.Substring(0, $comment)
         }
+        $found = $value.TrimEnd()
     }
-    return $null
+    return $found
 }
 
 function Test-DoctorNonEmptyValue {

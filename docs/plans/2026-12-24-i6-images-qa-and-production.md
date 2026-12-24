@@ -503,3 +503,36 @@ Fix every review finding on this branch. Anything that truly cannot be fixed goe
 - `docs/deployment.md`, `docs/configuration.md`, `docs/scripts.md` and the scripts skill: I8.
 - The Node build stage of `web.Dockerfile`: 04 C2.
 - Publishing images to a registry: the contract that makes the first release.
+
+## Execution record
+
+The execution did not record its own gate results, and the step boxes above were not ticked. This record comes from the review of 2026-12-24, which covered `0c1592e..0a98676` and added the fixes below on top of it. Tools: Docker 29.10.2, Rust 1.100.1, PowerShell 7 and Git Bash on Windows 11.
+
+**Found and fixed:**
+
+- `smoke.sh` relied on the compose file's `name:`, which an exported `COMPOSE_PROJECT_NAME` outranks, so its cleanup could remove another project's containers and volumes. It now passes `-p axon-smoke`.
+- The web image listened on `[::]:8082`, so nginx refused to start on a host whose kernel has IPv6 disabled. It now listens on IPv4 only.
+- `compose build` gave a clean `<git-sha>` tag when `git status` itself failed. Both halves now add `-dirty`.
+- `doctor`'s `deployment` check read `docker/.env` differently from Compose (first duplicate, inline comments, trailing spaces). Both halves now follow Compose's rules.
+- `check.sh` left its context folder in the temporary directory.
+- The command in the verification file failed in Git Bash, which rewrites `/ctx` to a Windows path.
+
+The first five have regression tests that failed before the fix.
+
+**Results with the fixes:**
+
+- Script tests, both halves: every case of `compose`, `docker_files`, `web_entrypoint`, `doctor` (all three files) and `bash32` passed, most of them run one process per case.
+- `bash docker/ci/check.sh`: `ok context`, `ok config-qa`, `ok config-production`, and no temporary folder left.
+- `bash docker/ci/smoke.sh`, with `COMPOSE_PROJECT_NAME=other` exported: all 11 checks `ok`, exit 0, no container left. The web image also became healthy with IPv6 sockets blocked.
+
+**Results at `0a98676`, before the fixes:**
+
+- `cargo test -p axon-config --test load deploy_env_examples`: passed.
+- Server image: `axon 0.1.0 (features: server)`; exit 1 without `AXON_ENV`; uid and gid 10001; exactly the four TOML files in `/etc/axon`.
+- QA rehearsal, in a scratch clone with a decoy vault and the existing `axon-server:qa` and `axon-web:qa` images: all services healthy, and the worker and Postgres publish nothing. In `oidc` mode with an unreachable issuer, `/health` answered 200 and `/ready` 503. In `api_key` mode with no OIDC setting, `/ready` answered 200 and `/api/v1/auth/config` reported `api_key`.
+- Production: `config` without settings exited 1 and named the variables. `up` with an image tag that does not exist failed with `No such image` and built nothing.
+
+**Not observed by the review:**
+
+- Task 6 Step 1, the development exit (`compose up --app` on 44410, 44411 and 44415).
+- `compose build qa` itself. The images carry the tags `qa`, `0.1.0` and `35309c6a75b6-dirty`, so it ran before `54c94df` was committed.
