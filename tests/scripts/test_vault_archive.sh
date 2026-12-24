@@ -6,7 +6,7 @@
 REAL_7Z=$(
   (
     unset AXON_7Z
-    PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'tests/scripts/fakes' | paste -sd ':')
+    PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'tests/scripts/fakes' | paste -sd ':' -)
     export PATH
     . "$REPO/scripts/lib/common.sh"
     axon_find_7z

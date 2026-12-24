@@ -7,7 +7,7 @@ unset MSYS_NO_PATHCONV
 REAL_OPENSSL=$(
   (
     unset AXON_OPENSSL
-    PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'tests/scripts/fakes' | paste -sd ':')
+    PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'tests/scripts/fakes' | paste -sd ':' -)
     export PATH
     . "$REPO/scripts/lib/common.sh"
     axon_find_openssl

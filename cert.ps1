@@ -424,7 +424,7 @@ function Invoke-CertPrivilegedQuiet {
 
 function Invoke-CertTrustWindows {
     param([Parameter(Mandatory)][string]$CaPath)
-    $caNative = $CaPath -replace '/', '\'
+    $caNative = if ($IsWindows) { $CaPath -replace '/', '\' } else { $CaPath }
     $certutilExe = Find-CertExecutable -Name 'certutil'
     $null = (& $certutilExe '-delstore' 'Root' 'Axon Development CA' 2>$null)
     Invoke-CertCommand -CommandLine @('certutil', '-addstore', 'Root', $caNative)
