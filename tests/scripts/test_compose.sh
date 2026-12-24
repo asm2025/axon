@@ -25,7 +25,7 @@ half_log() {
 log_compose_line() {
   local env=$1
   shift
-  printf 'docker\tcompose\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.%s.yml' "$env"
+  printf 'docker\tcompose\t-p\taxon\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.%s.yml' "$env"
   local a
   for a in "$@"; do
     printf '\t%s' "$a"

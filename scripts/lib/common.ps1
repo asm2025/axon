@@ -264,7 +264,9 @@ function Invoke-AxonCompose {
     Push-Location -LiteralPath $AxonRoot
     try {
         $env:AXON_ENV = $Environment
-        $composeArgs = @('compose', '-f', 'docker/docker-compose.yml', '-f', "docker/docker-compose.$Environment.yml")
+        # -p, because an exported COMPOSE_PROJECT_NAME outranks the file's `name:` and `down`
+        # would then act on that project.
+        $composeArgs = @('compose', '-p', 'axon', '-f', 'docker/docker-compose.yml', '-f', "docker/docker-compose.$Environment.yml")
         if ($null -ne $Arguments) {
             $composeArgs += $Arguments
         }

@@ -293,7 +293,7 @@ check_compose_env_and_cwd() {
   if [ "$HALF" = sh ]; then
     t_match '^MSYS_NO_PATHCONV=$' "$out" "$HALF compose leaves MSYS_NO_PATHCONV unset"
   fi
-  t_eq "$(printf 'docker\tcompose\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.development.yml\tps')" \
+  t_eq "$(printf 'docker\tcompose\t-p\taxon\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.development.yml\tps')" \
        "$(cat "$(half_log)")" "$HALF compose tool log"
 }
 

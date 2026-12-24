@@ -28,7 +28,7 @@ sql_log() {
 compose_log() {
   local action=$1
   shift
-  printf 'docker\tcompose\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.development.yml\t--profile\tapp\t%s' "$action"
+  printf 'docker\tcompose\t-p\taxon\t-f\tdocker/docker-compose.yml\t-f\tdocker/docker-compose.development.yml\t--profile\tapp\t%s' "$action"
   local service
   for service in "$@"; do
     printf '\t%s' "$service"

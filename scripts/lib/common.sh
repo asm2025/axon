@@ -235,7 +235,9 @@ axon_compose() {
   if ! docker=$(axon_docker); then
     return 1
   fi
-  ( cd "$AXON_ROOT" && AXON_ENV="$env" "$docker" compose -f docker/docker-compose.yml -f "docker/docker-compose.$env.yml" ${@+"$@"} )
+  # -p, because an exported COMPOSE_PROJECT_NAME outranks the file's `name:` and `down` would
+  # then act on that project.
+  ( cd "$AXON_ROOT" && AXON_ENV="$env" "$docker" compose -p axon -f docker/docker-compose.yml -f "docker/docker-compose.$env.yml" ${@+"$@"} )
 }
 
 axon_docker_exec() {
