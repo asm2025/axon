@@ -7,7 +7,12 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # the current folder, so a test would commit to that repository instead of its sandbox.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars 2>/dev/null)
-T_TMP=$(mktemp -d)
+# PowerShell reports the real path of a folder, so the tests use it too. On macOS the temporary
+# folder is behind a link (/var), and on Windows a long account name gives a short one (RUNNER~1).
+T_TMP=$(cd "$(mktemp -d)" && pwd -P)
+if command -v cygpath >/dev/null 2>&1; then
+  T_TMP=$(cygpath -u "$(cygpath -lm "$T_TMP")")
+fi
 T_FAILURES="$T_TMP/failures"
 T_FAILED=0
 T_RAN=0

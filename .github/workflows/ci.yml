@@ -190,6 +190,8 @@ jobs:
         run: |
           brew uninstall --ignore-dependencies p7zip
           brew install sevenzip
+          # It also installs 7z, which the scripts try first. Without it they must find 7zz.
+          rm "$(brew --prefix)/bin/7z"
           command -v 7zz
           if command -v 7z; then echo "7z is still installed" >&2; exit 1; fi
           case "$(bash -c 'echo "$BASH_VERSION"')" in 3.2.*) ;; *) echo "bash on PATH is not 3.2" >&2; exit 1 ;; esac

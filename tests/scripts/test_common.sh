@@ -485,17 +485,20 @@ missing_docker_requests() {
 missing_docker_request() {
   local half=$1
   shift
-  local sh_bin ps_bin native rc=0 out_file err_file
+  local sh_bin ps_bin native rc=0 out_file err_file sysbin
+  # Not /usr/bin: on Linux it holds the real docker.
+  sysbin="$T_TMP/no-docker-bin"
+  [ -d "$sysbin" ] || twin_sysbin "$sysbin" dirname cygpath tr sed cat grep cut head
   out_file="$T_TMP/nd-$half.out"
   err_file="$T_TMP/nd-$half.err"
   if [ "$half" = sh ]; then
     sh_bin=$(command -v bash)
-    PATH="/usr/bin:/bin" "$sh_bin" "$REPO/tests/scripts/fixtures/call-common.sh" "$@" \
+    PATH="$sysbin" "$sh_bin" "$REPO/tests/scripts/fixtures/call-common.sh" "$@" \
       > "$out_file" 2> "$err_file" || rc=$?
   else
     ps_bin=$(command -v pwsh)
     native=$(twin_native_path "$REPO/tests/scripts/fixtures/call-common.ps1")
-    PATH="/usr/bin:/bin" "$ps_bin" -NoProfile -NonInteractive -File "$native" "$@" \
+    PATH="$sysbin" "$ps_bin" -NoProfile -NonInteractive -File "$native" "$@" \
       > "$out_file" 2> "$err_file" || rc=$?
   fi
   t_eq 1 "$rc" "$half missing docker ($*): exit"
