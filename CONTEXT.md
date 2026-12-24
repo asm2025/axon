@@ -4,7 +4,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 ## Identity and access
 
-**admin**: The user role that manages users (approve, disable, change role) and deployment settings; an admin never reads another owner's sealed secrets or private content. ([01 Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access-1))
+**admin**: The user role that manages users (approve, disable, change role), teams left without an active owner, and deployment settings; an admin never reads another owner's sealed secrets or private content. ([01 Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access-1))
 
 **api_key mode**: The auth mode with one synthetic, `active` `admin` user keyed `(issuer = "axon:api_key", sub = "local")`, whose local key comes from the vault and is accepted on every route, with no IdP needed. ([01 Decisions: Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access))
 
@@ -30,7 +30,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **team**: A flat group with no nesting and no IdP groups, whose members have role `owner` or `member`; a user can belong to many teams. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
-**team owner**: A team member with role `owner`, who manages membership, team keys, routes, quotas and the limit-policy default for team projects; a team must keep at least one owner. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
+**team owner**: A team member with role `owner`, who manages membership, team keys, routes, quotas and the limit-policy default for team projects; a team must keep at least one active owner, and an admin steps in only when disabling a user leaves it without one. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
 **tombstone user**: The fixed-id row created by `0001_InitialSchema.sql` (`issuer = "axon:tombstone"`, status `disabled`) that receives `created_by`/`updated_by` references when a user is deleted; it never signs in and is left out of user lists and admin counts. ([01 User deletion](docs/contracts/01.%20Vision%20and%20architecture.md#user-deletion))
 
@@ -64,7 +64,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **handoff**: Switching a thread mid-way to another CLI or model; the new agent receives a budgeted selection of the history (16k tokens by default) and can read the rest on demand. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
 
-**limit policy**: An ordered list of steps for a `usage_limited` thread (switch profile, continue through the gateway, hand off to another CLI, or hand off to `axon code`), each automatic or ask-first, also holding the handoff history budget, which profiles may be used, and whether to switch back when the original limit resets; set per user, per project and per thread, where the most specific wins. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
+**limit policy**: An ordered list of steps for a `usage_limited` thread (switch profile, continue through the gateway, hand off to another CLI, or hand off to `axon code`), each automatic or ask-first, also holding the handoff history budget, which profiles may be used, and whether to switch back when the original limit resets; set per thread, per project and as an owner's default (the team's for a team project, the user's for a personal one), where the most specific wins. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
 
 **profile**: A CLI plus a login home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …) plus a label, stored locally only. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
 
@@ -74,12 +74,14 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **session**: An interactive run of the real CLI in a PTY, shown unchanged in tabs or splits; chat conversations and `axon code` sessions are stored on the server and resumable from any device. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
 
+**thread**: One line of work in a project, which stays the same thread when a handoff moves it to another CLI or model; it becomes `usage_limited` when its CLI hits a limit, and the limit policy then applies to it. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
+
 **teleport**: Moving a session between devices with its session state and its git state, through a WIP commit pushed to a hidden `refs/axon/teleport/<id>` ref or, without a remote, a sealed, size-capped git bundle relayed by the server. ([01 Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager))
 
 ## Operations
 
 **environment**: The `AXON_ENV` selection of `development`, `qa` or `production`; any other value fails startup, and it selects `backend/config/<env>.toml` and that environment's vault folder. ([02 Environments and configuration](docs/contracts/02.%20Foundation.md#environments-and-configuration))
 
-**process role**: The `AXON_ROLE` value `api` (serves HTTP), `worker` (periodic tasks and health endpoints on `server.worker_bind`) or `all` (both in one process, the development default). ([02 Process roles](docs/contracts/02.%20Foundation.md#process-roles))
+**process role**: The `AXON_ROLE` value `api` (serves HTTP), `worker` (periodic tasks and health endpoints on `server.worker_bind`) or `all` (both in one process, the default when unset). ([02 Process roles](docs/contracts/02.%20Foundation.md#process-roles))
 
 **vault**: The git-ignored `!ref/vault/<env>/` folders holding one `KEY=value` file per consumer with secrets only, whose 7-Zip encrypted archive `!ref/vault.7z` is committed. ([03 Vault](docs/contracts/03.%20Infrastructure%20and%20tooling.md#vault))
