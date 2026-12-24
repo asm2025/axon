@@ -40,13 +40,15 @@ cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
 ```
 
-Script tests run from the repository root, in Git Bash on Windows:
+Script tests and Docker checks run from the repository root, in Git Bash on Windows:
 
 ```bash
 bash tests/scripts/run.sh
 bash tests/scripts/run.sh vault
 bash tests/scripts/run.sh compose
 bash tests/scripts/run.sh cert
+bash docker/ci/check.sh
+bash docker/ci/smoke.sh
 ```
 
 ## Rules
@@ -61,6 +63,7 @@ bash tests/scripts/run.sh cert
 - No blocking calls on runtime threads. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
 - `0001_InitialSchema.sql` is edited in place until the first release. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 - `[profile.dev] debug = "line-tables-only"` stays the committed default. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- `.dockerignore` is an allowlist: any new build input outside `backend/`, `web/` and `docker/web/` must be explicitly allowed there. ([03 Images](docs/contracts/03.%20Infrastructure%20and%20tooling.md#images))
 - Generated files (`backend/openapi.json`, `backend/.sqlx/`) are regenerated, never edited by hand. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
 - Commits are Conventional Commits.
 
@@ -76,4 +79,4 @@ outside condition) and their `-done` forms. ADRs live in `docs/adr/`.
 
 ## Operator scripts
 
-The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here. `vault` (`./vault.sh` or `./vault.ps1`: `init`, `unpack`, `pack`, `check`) is the first, `compose` (`./compose.sh` or `./compose.ps1`: `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`) the next, `cert` (`./cert.sh` or `./cert.ps1`: `setup`, `gen`, `trust`) after it, `db` (`./db.sh` or `./db.ps1`: `psql`, `backup`, `restore`, `drop`, `prepare`, `test`) next, and `doctor` (`./doctor.sh` or `./doctor.ps1`: `check [env]`, default environment development) after that. `db psql`, `db backup` and `db restore` take the explicit environment (`development`, `qa` or `production`); when `ADMIN_DATABASE_URL` is set they run an ephemeral `postgres:18` container without a local `axon-postgres` check, refuse loopback/unspecified hosts, and `db restore` asks for `<host>/<database>`; `db drop` always refuses a set `ADMIN_DATABASE_URL`, empties schemas in place with the database name `axon` typed (development/qa `--force` skips it; production refuses `--force`; `--no-stop` is required in qa and production and rejected in development), and restarts only the development app services it stopped. `db prepare` uses the scratch database `axon_prepare`; `db test` forwards every token after `test` unchanged to `cargo test` in `backend/`. `doctor` prints help with no arguments, `help`, `-h` or `--help`; filters with `AXON_DOCTOR_ONLY` (comma-separated exact names, no empty items; `tools` or an individual tool in development; `vault` or `deployment` in qa and production) and skips live probes with `AXON_DOCTOR_OFFLINE=1`. Backups in `!ref/backups/` are unencrypted user data and must be deleted when done; restore requires all writers stopped. Nobody types the `docker compose -f` chain by hand. The scripts share `scripts/lib/common.{sh,ps1}`, and their tests run each half against the fakes in `tests/scripts/fakes/`.
+The six root scripts (`compose`, `db`, `vault`, `doctor`, `cert`, `js`) arrive with contract 03 phases I2 to I8, each phase adds its script here. `vault` (`./vault.sh` or `./vault.ps1`: `init`, `unpack`, `pack`, `check`) is the first, `compose` (`./compose.sh` or `./compose.ps1`: `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`; run `compose build` before `compose up` in qa and production because `up` never builds there) the next, `cert` (`./cert.sh` or `./cert.ps1`: `setup`, `gen`, `trust`) after it, `db` (`./db.sh` or `./db.ps1`: `psql`, `backup`, `restore`, `drop`, `prepare`, `test`) next, and `doctor` (`./doctor.sh` or `./doctor.ps1`: `check [env]`, default environment development) after that. `db psql`, `db backup` and `db restore` take the explicit environment (`development`, `qa` or `production`); when `ADMIN_DATABASE_URL` is set they run an ephemeral `postgres:18` container without a local `axon-postgres` check, refuse loopback/unspecified hosts, and `db restore` asks for `<host>/<database>`; `db drop` always refuses a set `ADMIN_DATABASE_URL`, empties schemas in place with the database name `axon` typed (development/qa `--force` skips it; production refuses `--force`; `--no-stop` is required in qa and production and rejected in development), and restarts only the development app services it stopped. `db prepare` uses the scratch database `axon_prepare`; `db test` forwards every token after `test` unchanged to `cargo test` in `backend/`. `doctor` prints help with no arguments, `help`, `-h` or `--help`; filters with `AXON_DOCTOR_ONLY` (comma-separated exact names, no empty items; `tools` or an individual tool in development; `vault` or `deployment` in qa and production) and skips live probes with `AXON_DOCTOR_OFFLINE=1`. Backups in `!ref/backups/` are unencrypted user data and must be deleted when done; restore requires all writers stopped. Nobody types the `docker compose -f` chain by hand. The scripts share `scripts/lib/common.{sh,ps1}`, and their tests run each half against the fakes in `tests/scripts/fakes/`.

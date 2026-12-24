@@ -137,7 +137,8 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 axon/
   assets/       # Brand mark, lockups (-on-dark / -on-light), and app icon SVGs
   backend/      # Cargo workspace, config/<env>.toml, .sqlx/ offline cache, openapi.json
-  docker/       # Base Compose file and environment overlays, nginx, Zitadel steps
+  deploy/       # Environment file templates for running the server without Compose
+  docker/       # Base Compose file and environment overlays, images, nginx, Zitadel steps
   docs/         # Contracts, plans, specs, ADRs, deployment, security, design system
   scripts/lib/  # Shared Bash 3.2 and PowerShell 7 helpers for root operator scripts
   tests/scripts/# Cross-shell operator-script test suite and fake executables
