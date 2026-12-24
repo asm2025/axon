@@ -15,3 +15,4 @@
 
 - **Why an agent cannot:** the contract reserves checking real secret files in the build context for a person; `bash docker/ci/check.sh context` covers the same paths with decoys.
 - **Trigger:** I6 exit.
+- **Resolved:** 2026-12-24: the user asked an agent to run the commands above and accepted the result. The context held 263 files (260 in `backend/`, 3 in `docker/web/`) and none of the excluded paths or file types, with the unpacked vault, the development certificates and `backend/config/local.toml` on disk. `.env`, `docker/.env`, `web/node_modules/` and `web/dist/` did not exist on that machine and `app/` was empty, so the run did not exercise those rules.
