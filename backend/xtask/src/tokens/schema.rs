@@ -269,10 +269,60 @@ pub(crate) fn load(root: &Path) -> Result<Tokens> {
 pub(crate) fn parse(json: &str) -> Result<Tokens> {
     let tokens: Tokens =
         serde_json::from_str(json).context("cannot parse docs/design/system/tokens.json")?;
+    ensure_unique(
+        "color token",
+        tokens.color.tokens.iter().map(|token| token.name.as_str()),
+    )?;
+    ensure_unique(
+        "shadow token",
+        tokens.shadow.tokens.iter().map(|token| token.name.as_str()),
+    )?;
+    ensure_unique(
+        "spacing token",
+        tokens
+            .spacing
+            .tokens
+            .iter()
+            .map(|token| token.name.as_str()),
+    )?;
+    ensure_unique(
+        "radius token",
+        tokens.radius.tokens.iter().map(|token| token.name.as_str()),
+    )?;
+    ensure_unique(
+        "layout token",
+        tokens.layout.tokens.iter().map(|token| token.name.as_str()),
+    )?;
+    ensure_unique(
+        "font",
+        tokens
+            .typography
+            .fonts
+            .iter()
+            .map(|font| font.family.as_str()),
+    )?;
+    ensure_unique(
+        "type style",
+        tokens
+            .typography
+            .groups
+            .iter()
+            .flat_map(|group| group.styles.iter().map(|style| style.name.as_str())),
+    )?;
     for token in &tokens.color.tokens {
         resolve_color(&tokens, &token.name)?;
     }
     Ok(tokens)
+}
+
+fn ensure_unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            bail!("duplicate {kind} '{name}'");
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn resolve_color(tokens: &Tokens, name: &str) -> Result<ColorPair> {
@@ -606,6 +656,28 @@ mod tests {
             .replacen("\"value\": \"{accent}\"", "\"value\": \"{ink-logo}\"", 1);
         let error = parse(&cyclic).unwrap_err();
         assert!(format!("{error:#}").contains("cycle"), "{error:#}");
+    }
+
+    #[test]
+    fn rejects_duplicate_token_and_style_names() {
+        let json = real_tokens_json();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let duplicate_color = value["color"]["tokens"][0].clone();
+        value["color"]["tokens"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_color);
+        let error = parse(&value.to_string()).unwrap_err();
+        assert!(format!("{error:#}").contains("ground"), "{error:#}");
+
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let duplicate_style = value["type"]["groups"][0]["styles"][0].clone();
+        value["type"]["groups"][0]["styles"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_style);
+        let error = parse(&value.to_string()).unwrap_err();
+        assert!(format!("{error:#}").contains("display-xl"), "{error:#}");
     }
 
     #[test]

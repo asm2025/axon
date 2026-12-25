@@ -205,12 +205,17 @@ fn verify_hashed_file(source_path: &Path, checksum_path: &Path, expected_name: &
 
 fn check_png_header(path: &Path) -> bool {
     const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    const IEND: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
     let Ok(bytes) = fs::read(path) else {
         eprintln!("{} is missing or unreadable", path.display());
         return false;
     };
-    if bytes.len() < 24 || bytes[..8] != SIGNATURE {
+    if bytes.len() < SIGNATURE.len() || bytes[..8] != SIGNATURE {
         eprintln!("{} is not a PNG file", path.display());
+        return false;
+    }
+    if bytes.len() < 45 {
+        eprintln!("{} is truncated", path.display());
         return false;
     }
     if bytes[8..12] != 13u32.to_be_bytes() || &bytes[12..16] != b"IHDR" {
@@ -224,6 +229,19 @@ fn check_png_header(path: &Path) -> bool {
             "{} must be 1024x1024 pixels, got {width}x{height}",
             path.display()
         );
+        return false;
+    }
+    if bytes[24] != 8 || bytes[25] != 6 {
+        eprintln!(
+            "{} must be an 8-bit RGBA PNG, got bit depth {} and color type {}",
+            path.display(),
+            bytes[24],
+            bytes[25]
+        );
+        return false;
+    }
+    if !bytes.ends_with(&IEND) {
+        eprintln!("{} is missing its IEND chunk", path.display());
         return false;
     }
     true
@@ -420,6 +438,8 @@ mod tests {
         bytes.extend_from_slice(&width.to_be_bytes());
         bytes.extend_from_slice(&height.to_be_bytes());
         bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+        bytes.extend_from_slice(&[0x12, 0x34, 0x56, 0x78]);
+        bytes.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
         bytes
     }
 
@@ -482,6 +502,16 @@ mod tests {
         assert!(sync_woff2(root.path(), &tokens, true).unwrap());
         assert!(sync_logos(root.path(), true).unwrap());
 
+        fs::write(public.join("axon-extra.svg"), "<svg/>").unwrap();
+        assert!(!sync_logos(root.path(), true).unwrap());
+        assert!(sync_logos(root.path(), false).unwrap());
+        fs::remove_file(public.join("axon-mark.svg")).unwrap();
+        assert!(!sync_logos(root.path(), true).unwrap());
+        assert!(sync_logos(root.path(), false).unwrap());
+        fs::remove_file(assets.join("axon-mark.svg")).unwrap();
+        assert!(!sync_logos(root.path(), true).unwrap());
+        assert!(sync_logos(root.path(), false).unwrap());
+
         fs::write(public.join("axon-mark.svg"), "<svg>edited</svg>").unwrap();
         assert!(!sync_logos(root.path(), true).unwrap());
         assert!(sync_logos(root.path(), false).unwrap());
@@ -537,6 +567,37 @@ mod tests {
         fs::write(&sums_path, &original_sums).unwrap();
         fs::write(fonts_dir.join("Extra-Regular.ttf"), b"extra").unwrap();
         assert!(!verify_flutter_ttfs(root.path(), &tokens).unwrap());
+        fs::remove_file(fonts_dir.join("Extra-Regular.ttf")).unwrap();
+
+        fs::remove_file(&ttf_path).unwrap();
+        assert!(!verify_flutter_ttfs(root.path(), &tokens).unwrap());
+        fs::write(&ttf_path, &original).unwrap();
+
+        fs::remove_file(&sums_path).unwrap();
+        assert!(!verify_flutter_ttfs(root.path(), &tokens).unwrap());
+        let malformed = original_sums.replacen("  ", " ", 1);
+        fs::write(&sums_path, &malformed).unwrap();
+        assert!(!verify_flutter_ttfs(root.path(), &tokens).unwrap());
+        let first_line = original_sums.lines().next().unwrap();
+        let duplicate = format!("{original_sums}{first_line}\n");
+        fs::write(&sums_path, &duplicate).unwrap();
+        assert!(!verify_flutter_ttfs(root.path(), &tokens).unwrap());
+        fs::write(&sums_path, &original_sums).unwrap();
+
+        let mut changed = schema::load(root.path()).unwrap();
+        for group in &mut changed.typography.groups {
+            for style in &mut group.styles {
+                if style.name == "body" {
+                    style.font_weight = 300;
+                }
+            }
+        }
+        assert!(
+            schema::required_ttf_files(&changed)
+                .unwrap()
+                .contains("Onest-Light.ttf")
+        );
+        assert!(!verify_flutter_ttfs(root.path(), &changed).unwrap());
     }
 
     #[test]
@@ -563,6 +624,18 @@ mod tests {
         assert!(!verify_app_icon(root.path()));
 
         write_icon(root.path(), svg, &png_bytes(1024, 1024, false));
+        assert!(!verify_app_icon(root.path()));
+
+        let mut rgb = png_bytes(1024, 1024, true);
+        rgb[25] = 2;
+        write_icon(root.path(), svg, &rgb);
+        assert!(!verify_app_icon(root.path()));
+
+        write_icon(root.path(), svg, &png[..33]);
+        assert!(!verify_app_icon(root.path()));
+
+        write_icon(root.path(), svg, &png);
+        fs::remove_file(root.path().join("app/assets/icon/axon-app-icon.svg.sha256")).unwrap();
         assert!(!verify_app_icon(root.path()));
 
         let mut appended = png.clone();

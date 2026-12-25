@@ -58,6 +58,12 @@ fn run_with(
     render_ts: impl FnOnce(&str) -> Result<String>,
 ) -> Result<bool> {
     let expected_json = render_openapi_json()?;
+    let expected_ts = if options.rust_only {
+        None
+    } else {
+        let raw = render_ts(&expected_json)?;
+        Some(normalize(&raw))
+    };
     let mut current = true;
 
     let openapi_path = root.join(OPENAPI_PATH);
@@ -69,9 +75,7 @@ fn run_with(
         write_file(&openapi_path, &expected_json)?;
     }
 
-    if !options.rust_only {
-        let raw = render_ts(&expected_json)?;
-        let expected_ts = normalize(&raw);
+    if let Some(expected_ts) = expected_ts {
         let schema_path = root.join(SCHEMA_PATH);
         if options.check {
             if !check_file(&schema_path, &expected_ts, SCHEMA_PATH) {
@@ -271,6 +275,7 @@ mod tests {
         let message = format!("{error:#}");
         assert!(message.contains("./js.sh install"), "{message}");
         assert!(message.contains("--rust-only"), "{message}");
+        assert!(!root.path().join("backend/openapi.json").exists());
     }
 
     #[test]
@@ -289,6 +294,7 @@ mod tests {
         let message = format!("{error:#}");
         assert!(message.contains("node"), "{message}");
         assert!(message.contains("--rust-only"), "{message}");
+        assert!(!root.path().join("backend/openapi.json").exists());
     }
 
     #[test]

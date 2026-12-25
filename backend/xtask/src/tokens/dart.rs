@@ -235,10 +235,11 @@ fn render_layout(out: &mut String, tokens: &Tokens) -> Result<()> {
     writeln!(out, "abstract final class AxonLayout {{")?;
     for token in &tokens.layout.tokens {
         let field = camel_case(&token.name);
+        let value = parse_px(&token.value)?;
         writeln!(
             out,
             "  static const double {field} = {};",
-            token.value.strip_suffix("px").unwrap_or(&token.value)
+            format_number(value)
         )?;
     }
     writeln!(out, "}}")?;
@@ -441,5 +442,12 @@ mod tests {
                 "missing {class_name}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_malformed_layout_token() {
+        let mut tokens = real_tokens();
+        tokens.layout.tokens[0].value = "bogus".to_owned();
+        assert!(render(&tokens).is_err());
     }
 }
