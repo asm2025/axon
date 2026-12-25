@@ -2,9 +2,10 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{ErrorKind, Write as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
@@ -120,38 +121,40 @@ fn resolve_openapi_ts_bin(web_dir: &Path) -> Result<PathBuf> {
 
 fn render_typescript(web_dir: &Path, openapi_json: &str, node_bin: &OsStr) -> Result<String> {
     let cli = resolve_openapi_ts_bin(web_dir)?;
-    let mut input = tempfile::Builder::new()
-        .suffix(".json")
-        .tempfile()
-        .context("cannot create a temporary OpenAPI document")?;
-    input
-        .write_all(openapi_json.as_bytes())
-        .context("cannot write the temporary OpenAPI document")?;
-    input
-        .flush()
-        .context("cannot write the temporary OpenAPI document")?;
-    let output = Command::new(node_bin)
+    // The document goes through stdin because the CLI reads a path argument as a URL and
+    // percent-encodes it, so a path with a non-ASCII character is not found.
+    let mut child = Command::new(node_bin)
         .arg(&cli)
-        .arg(input.path())
         .current_dir(web_dir)
-        .output()
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                anyhow::anyhow!(
-                    "cannot start node ({}); install Node.js and run ./js.sh install, or pass --rust-only",
-                    node_bin.to_string_lossy()
-                )
-            } else {
-                anyhow::Error::new(error).context(format!(
-                    "cannot start node ({})",
-                    node_bin.to_string_lossy()
-                ))
-            }
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| {
+            format!(
+                "cannot start node ({}); install Node.js and run ./js.sh install, or pass --rust-only",
+                node_bin.to_string_lossy()
+            )
         })?;
+    let stdin = child.stdin.take();
+    // Written on its own thread, so a child that writes before it has read everything cannot block.
+    let (written, output) = thread::scope(|scope| {
+        let writer = scope.spawn(move || match stdin {
+            Some(mut stdin) => stdin.write_all(openapi_json.as_bytes()),
+            None => Ok(()),
+        });
+        let output = child.wait_with_output();
+        (writer.join(), output)
+    });
+    let output = output.context("cannot read the output of openapi-typescript")?;
+    // Checked before the write, because a CLI that fails early also breaks the pipe.
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!("openapi-typescript failed: {}", stderr.trim());
     }
+    written
+        .map_err(|_| anyhow::anyhow!("the thread that writes to openapi-typescript panicked"))?
+        .context("cannot send the OpenAPI document to openapi-typescript")?;
     String::from_utf8(output.stdout).context("openapi-typescript wrote invalid UTF-8")
 }
 
@@ -295,6 +298,38 @@ mod tests {
         assert!(message.contains("node"), "{message}");
         assert!(message.contains("--rust-only"), "{message}");
         assert!(!root.path().join("backend/openapi.json").exists());
+    }
+
+    /// Seeds a stand-in for Node and the CLI that copies stdin to stdout, and fails when it gets an
+    /// argument after the CLI path. Returns the program to start.
+    fn seed_echo_generator(root: &Path) -> PathBuf {
+        let package = root.join("web/node_modules/openapi-typescript");
+        fs::create_dir_all(package.join("bin")).unwrap();
+        fs::write(package.join("package.json"), r#"{"bin":"bin/cli.js"}"#).unwrap();
+        fs::write(package.join("bin/cli.js"), "[ $# -eq 0 ] && exec cat\n").unwrap();
+        if cfg!(windows) {
+            let program = root.join("node.cmd");
+            fs::write(
+                &program,
+                "@echo off\r\nif not \"%~2\"==\"\" exit /b 1\r\nfindstr \"^\"\r\n",
+            )
+            .unwrap();
+            program
+        } else {
+            PathBuf::from("sh")
+        }
+    }
+
+    /// The CLI reads a path argument as a URL and percent-encodes it, so a temporary folder with a
+    /// non-ASCII name would break it.
+    #[test]
+    fn typescript_generator_reads_the_document_from_stdin() {
+        let root = TempDir::new().unwrap();
+        let node = seed_echo_generator(root.path());
+        assert!(run(root.path(), &OpenApiOptions::default(), node.as_os_str()).unwrap());
+        let openapi = fs::read_to_string(root.path().join("backend/openapi.json")).unwrap();
+        let schema = fs::read_to_string(root.path().join("web/src/api/schema.d.ts")).unwrap();
+        assert!(schema == openapi, "the generator did not get the document");
     }
 
     #[test]

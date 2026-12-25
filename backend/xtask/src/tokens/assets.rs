@@ -106,8 +106,8 @@ pub(crate) fn verify_flutter_ttfs(root: &Path, tokens: &Tokens) -> Result<bool> 
         }
     }
 
+    let mut on_disk = BTreeSet::new();
     if let Ok(entries) = fs::read_dir(&dir) {
-        let mut on_disk = BTreeSet::new();
         for entry in entries {
             let entry = entry.with_context(|| format!("cannot read {}", dir.display()))?;
             let name = entry.file_name();
@@ -141,6 +141,11 @@ pub(crate) fn verify_flutter_ttfs(root: &Path, tokens: &Tokens) -> Result<bool> 
         };
         let path = dir.join(name);
         let Ok(bytes) = fs::read(&path) else {
+            // A font that is not there at all is already reported above.
+            if on_disk.contains(name) {
+                eprintln!("app/assets/fonts/{name} is unreadable");
+            }
+            ok = false;
             continue;
         };
         let actual = sha256_hex(&bytes)?;
@@ -330,10 +335,8 @@ fn sync_directory(
         return check_directory(dir, expected, managed, label);
     }
     fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    for (name, bytes) in expected {
-        let path = dir.join(name);
-        fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))?;
-    }
+    // Stale files go first: on a case-insensitive file system, writing a name that differs from an
+    // old one only in case keeps the old name, and removing that name would delete the new file.
     let entries = fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))?;
     for entry in entries {
         let entry = entry.with_context(|| format!("cannot read {}", dir.display()))?;
@@ -345,6 +348,10 @@ fn sync_directory(
             let path = entry.path();
             fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
         }
+    }
+    for (name, bytes) in expected {
+        let path = dir.join(name);
+        fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))?;
     }
     Ok(true)
 }
@@ -527,6 +534,30 @@ mod tests {
         )
         .unwrap();
         assert!(!sync_woff2(root.path(), &tokens, true).unwrap());
+    }
+
+    #[test]
+    fn sync_keeps_a_file_renamed_only_in_case() {
+        let root = TempDir::new().unwrap();
+        fs::write(root.path().join("Onest.woff2"), b"old").unwrap();
+        let expected = BTreeMap::from([("onest.woff2".to_owned(), b"new".to_vec())]);
+
+        assert!(sync_directory(root.path(), &expected, is_woff2, "fonts", false).unwrap());
+
+        assert!(sync_directory(root.path(), &expected, is_woff2, "fonts", true).unwrap());
+    }
+
+    #[test]
+    fn unreadable_required_ttf_fails_verification() {
+        let root = TempDir::new().unwrap();
+        test_support::seed_design_system(root.path());
+        test_support::seed_flutter_assets(root.path());
+        let tokens = schema::load(root.path()).unwrap();
+        let ttf_path = root.path().join("app/assets/fonts/Onest-Regular.ttf");
+        fs::remove_file(&ttf_path).unwrap();
+        fs::create_dir(&ttf_path).unwrap();
+
+        assert!(!verify_flutter_ttfs(root.path(), &tokens).unwrap());
     }
 
     #[test]

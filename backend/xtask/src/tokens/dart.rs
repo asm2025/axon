@@ -248,37 +248,44 @@ fn render_layout(out: &mut String, tokens: &Tokens) -> Result<()> {
 
 fn render_fonts(out: &mut String, tokens: &Tokens) -> Result<()> {
     writeln!(out, "abstract final class AxonFonts {{")?;
-    for (key, value) in tokens.typography.families.entries() {
-        let line = format!("  static const String {key} = '{}';", escape_dart(value));
-        if line.chars().count() <= 80 {
-            writeln!(out, "{line}")?;
-        } else {
-            writeln!(out, "  static const String {key} =")?;
-            writeln!(out, "      '{}';", escape_dart(value))?;
-        }
+    for (key, _) in tokens.typography.families.entries() {
+        let (primary, fallback) = font_stack(tokens, key)?;
+        writeln!(out, "  static const String {key} = '{primary}';")?;
+        writeln!(
+            out,
+            "  static const List<String> {key}Fallback = [{}];",
+            fallback.join(", ")
+        )?;
     }
     writeln!(out, "}}")?;
     Ok(())
 }
 
+/// The escaped primary family of a `type.families` entry, and its fallbacks as Dart string literals
+/// without the CSS-only keywords, which name no font in Flutter.
+fn font_stack(tokens: &Tokens, key: &str) -> Result<(String, Vec<String>)> {
+    let css = tokens
+        .typography
+        .families
+        .get(key)
+        .with_context(|| format!("unknown type family '{key}'"))?;
+    let stack = parse_families(css);
+    let primary = stack
+        .first()
+        .with_context(|| format!("type family '{key}' is empty"))?;
+    let fallback = stack
+        .iter()
+        .skip(1)
+        .filter(|family| !CSS_ONLY_FAMILIES.contains(&family.as_str()))
+        .map(|family| format!("'{}'", escape_dart(family)))
+        .collect();
+    Ok((escape_dart(primary), fallback))
+}
+
 fn render_typography(out: &mut String, tokens: &Tokens) -> Result<()> {
     writeln!(out, "abstract final class AxonTypography {{")?;
     for group in &tokens.typography.groups {
-        let css = tokens
-            .typography
-            .families
-            .get(&group.family)
-            .with_context(|| format!("unknown type family '{}'", group.family))?;
-        let stack = parse_families(css);
-        let primary = stack
-            .first()
-            .with_context(|| format!("type family '{}' is empty", group.family))?;
-        let fallback = stack
-            .iter()
-            .skip(1)
-            .filter(|family| !CSS_ONLY_FAMILIES.contains(&family.as_str()))
-            .map(|family| format!("'{}'", escape_dart(family)))
-            .collect::<Vec<_>>();
+        let (primary, fallback) = font_stack(tokens, &group.family)?;
         for style in &group.styles {
             let field = camel_case(&style.name);
             let size = parse_px(&style.font_size)?;
@@ -289,7 +296,7 @@ fn render_typography(out: &mut String, tokens: &Tokens) -> Result<()> {
                 None => "0".to_owned(),
             };
             writeln!(out, "  static const TextStyle {field} = TextStyle(")?;
-            writeln!(out, "    fontFamily: '{}',", escape_dart(primary))?;
+            writeln!(out, "    fontFamily: '{primary}',")?;
             if !fallback.is_empty() {
                 writeln!(out, "    fontFamilyFallback: [{}],", fallback.join(", "))?;
             }
@@ -442,6 +449,26 @@ mod tests {
                 "missing {class_name}"
             );
         }
+    }
+
+    #[test]
+    fn font_constants_hold_one_family_and_its_fallbacks() {
+        let rendered = render(&real_tokens()).unwrap();
+        let fonts = rendered
+            .split("abstract final class AxonFonts {\n")
+            .nth(1)
+            .and_then(|rest| rest.split("}\n").next())
+            .unwrap();
+        assert_eq!(
+            fonts,
+            "  static const String display = 'Bricolage Grotesque';
+  static const List<String> displayFallback = ['Onest'];
+  static const String sans = 'Onest';
+  static const List<String> sansFallback = ['Segoe UI'];
+  static const String mono = 'JetBrains Mono';
+  static const List<String> monoFallback = ['SF Mono', 'Menlo', 'Consolas'];
+"
+        );
     }
 
     #[test]

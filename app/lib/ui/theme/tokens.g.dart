@@ -196,12 +196,12 @@ abstract final class AxonLayout {
 }
 
 abstract final class AxonFonts {
-  static const String display =
-      '"Bricolage Grotesque", "Onest", system-ui, sans-serif';
-  static const String sans =
-      '"Onest", system-ui, -apple-system, "Segoe UI", sans-serif';
-  static const String mono =
-      '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  static const String display = 'Bricolage Grotesque';
+  static const List<String> displayFallback = ['Onest'];
+  static const String sans = 'Onest';
+  static const List<String> sansFallback = ['Segoe UI'];
+  static const String mono = 'JetBrains Mono';
+  static const List<String> monoFallback = ['SF Mono', 'Menlo', 'Consolas'];
 }
 
 abstract final class AxonTypography {

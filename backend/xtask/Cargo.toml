@@ -19,7 +19,6 @@ jsonwebtoken.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 toml_edit.workspace = true
@@ -28,6 +27,7 @@ url.workspace = true
 [dev-dependencies]
 axon-config.workspace = true
 aws-lc-rs.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 wiremock.workspace = true
 
