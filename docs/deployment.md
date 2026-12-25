@@ -53,7 +53,7 @@ Set one of `AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL` or `AXON__AUTH__BOOTSTRAP__ADMIN
 
 ## Reverse proxy
 
-Run axon behind a reverse proxy that terminates TLS for the public API and adds HSTS. The proxy must pass request bodies on `DELETE`: `DELETE /api/v1/me` carries `confirm_display_name` and `DELETE /api/v1/teams/{id}` carries `confirm_name`. Caddy and nginx pass `DELETE` bodies by default; a proxy that drops or refuses them breaks account and team deletion.
+Run axon behind a reverse proxy that terminates TLS for the public API and adds HSTS. The proxy must pass request bodies on `DELETE`: `DELETE /api/v1/me` carries `confirm_display_name`, and `DELETE /api/v1/teams/{id}` and `DELETE /api/v1/admin/teams/{id}` carry `confirm_name`. Caddy and nginx pass `DELETE` bodies by default; a proxy that drops or refuses them breaks account and team deletion.
 
 A minimal Caddy site for the published API port:
 

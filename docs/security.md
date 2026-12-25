@@ -17,6 +17,16 @@ axon never trusts:
 - The client address before the trusted-proxy walk. A peer outside `server.trusted_proxies` is the client whatever `X-Forwarded-For` says.
 - An identity provider answer until the issuer and endpoint checks in [02. Foundation](contracts/02.%20Foundation.md#axon-auth) have passed, or a userinfo answer whose `sub` differs from the verified token's.
 
+## Teams and administrators
+
+A team keeps at least one active owner through its members' own actions: its last active owner cannot leave, be demoted, be removed or be deleted. Disabling a user is never refused because of a team, so it can leave a team without an active owner.
+
+For a team without an active owner, and no other, an admin can see the team's name and its owners and active members (display name, email and role), make one of its active members an owner, or delete the team with everything it owns. While the team has an active owner, both actions are refused with 409 `conflict`.
+
+An admin cannot add anyone to a team, themselves included, so these actions never open a team's private content to them. An admin who already is an active member of the team can make themselves its owner.
+
+Both actions re-read the admin and the team's owners under the locks that a concurrent enabling or disabling also takes, and the audit log names the admin as the actor.
+
 ## Credentials
 
 ### OIDC access tokens
