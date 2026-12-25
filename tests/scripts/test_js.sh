@@ -7,14 +7,6 @@ seed_web() {
   printf '{"name":"web"}\n' > "$SEED/web/package.json"
 }
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 pnpm_log_line() {
   printf 'pnpm'
   local a
@@ -167,10 +159,10 @@ check_stops_at_the_first_failure() {
   AXON_FAKE_DIR="$d" twin js check
   expected_log="$(pnpm_log_line run typecheck)
 $(pnpm_log_line run lint)"
-  each_half check_check_stopped
+  each_half check_cmd_failed
 }
 
-check_check_stopped() {
+check_cmd_failed() {
   t_eq 1 "$RC" "$HALF $label: exit"
   t_eq "$expected_log" "$(cat "$(half_log)")" "$HALF $label: pnpm log"
 }
@@ -185,12 +177,7 @@ tool_codes_become_1() {
   label="build exits 2"
   AXON_FAKE_DIR="$d" twin js build
   expected_log=$(pnpm_log_line run build)
-  each_half check_tool_code
-}
-
-check_tool_code() {
-  t_eq 1 "$RC" "$HALF $label: exit"
-  t_eq "$expected_log" "$(cat "$(half_log)")" "$HALF $label: pnpm log"
+  each_half check_cmd_failed
 }
 
 runs_in_web() {
@@ -268,6 +255,19 @@ check_second_clean() {
   t_eq "" "$(cat "$(half_log)")" "$HALF $label: no pnpm calls"
 }
 
+# A script called in an open session leaves LASTEXITCODE alone unless it calls exit.
+clean_resets_the_session_exit_code() {
+  local code
+  if [ "$HAVE_PWSH" != 1 ]; then
+    return 0
+  fi
+  t_sandbox
+  seed_web
+  code=$(cd "$SEED" && "$TWIN_PWSH_BIN" -NoProfile -Command \
+    '$global:LASTEXITCODE = 1; ./js.ps1 clean; [Console]::Out.Write($LASTEXITCODE)' < /dev/null)
+  t_eq 0 "$code" "LASTEXITCODE after js.ps1 clean in a session"
+}
+
 no_web_client() {
   local command
   t_sandbox
@@ -315,6 +315,7 @@ t_case tool_codes_become_1 tool_codes_become_1
 t_case runs_in_web runs_in_web
 t_case clean_removes_only_generated_folders clean_removes_only_generated_folders
 t_case clean_twice_is_fine clean_twice_is_fine
+t_case clean_resets_the_session_exit_code clean_resets_the_session_exit_code
 t_case no_web_client no_web_client
 t_case missing_pnpm missing_pnpm
 t_done

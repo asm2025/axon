@@ -3,14 +3,6 @@
 # bootstrap and web packages.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 setup_stack_sysbin() {
   STACK_SYSBIN="$T_TMP/doctor-stack-sysbin"
   if [ ! -d "$STACK_SYSBIN" ]; then

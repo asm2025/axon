@@ -2,14 +2,6 @@
 # Tests for doctor.{sh,ps1}: vault and deployment matrices.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 seed_vault_env() {
   local env=$1
   local dir="$SEED/!ref/vault/$env"

@@ -197,3 +197,5 @@ switch -CaseSensitive ($command) {
         Exit-JsUsage -Message "unknown command '$command'"
     }
 }
+# Without this, a call in an open session keeps the exit code of an earlier command.
+exit 0

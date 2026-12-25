@@ -4,14 +4,6 @@
 
 PG_SCRIPT='db="$1"; tool="$2"; shift 2; if [ "$tool" = psql ]; then exec psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" "$@"; fi; export PGUSER="$POSTGRES_USER" PGDATABASE="$db"; exec "$tool" "$@"'
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 local_inspect_log() {
   printf 'docker\tinspect\t--type\tcontainer\t--format\t{{.State.Running}}|{{index .Config.Labels "axon.env"}}\taxon-postgres'
 }

@@ -33,14 +33,6 @@ seed_all_certs() {
   printf 'dummy-pfx\n' > "$SEED/$rel/axon.local.pfx"
 }
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 norm_log() {
   twin_norm_log "$(half_log)" "$SB" | tr '\\' '/'
 }

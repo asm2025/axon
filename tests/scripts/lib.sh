@@ -565,3 +565,12 @@ each_half() {
     "$fn"
   fi
 }
+
+# The tool log of the half that each_half is running.
+half_log() {
+  if [ "$HALF" = sh ]; then
+    printf '%s' "$SH_LOG"
+  else
+    printf '%s' "$PS_LOG"
+  fi
+}

@@ -14,14 +14,6 @@ seed_compose_files() {
   : > "$SEED/docker/docker-compose.production.yml"
 }
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 log_compose_line() {
   local env=$1
   shift

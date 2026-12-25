@@ -2,14 +2,6 @@
 # Tests for doctor.{sh,ps1}: help, selection, tools and status aggregation.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 setup_bins() {
   SYSBIN="$T_TMP/doctor-sysbin"
   TOOLBIN="$T_TMP/doctor-toolbin"

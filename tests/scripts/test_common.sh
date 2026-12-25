@@ -213,14 +213,6 @@ seed_compose_files() {
   : > "$SEED/docker/docker-compose.production.yml"
 }
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 find_docker_prefers_override() {
   t_sandbox
   TWIN_AXON_DOCKER=/some/docker

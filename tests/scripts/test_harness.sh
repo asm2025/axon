@@ -127,14 +127,6 @@ t_case_catches_nonzero_exit() {
   t_match '^FAILED=1$' "$out" "t_case increments T_FAILED"
 }
 
-half_log() {
-  if [ "$HALF" = sh ]; then
-    printf '%s' "$SH_LOG"
-  else
-    printf '%s' "$PS_LOG"
-  fi
-}
-
 openssl_fake_logs_and_obeys_responses() {
   local d log rc out
   d="$T_TMP/openssl-fake-dir"
