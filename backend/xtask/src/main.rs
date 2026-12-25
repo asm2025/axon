@@ -4,11 +4,14 @@
 //!   TypeScript API types to `web/src/api/schema.d.ts`; with `--check` it only compares, and exits
 //!   1 when a committed file is stale, missing or unreadable; `--rust-only` skips the TypeScript
 //!   step on a machine without Node.
+//! - `tokens` writes the web and Flutter design token files and mirrors the shared fonts and
+//!   logos; with `--check` it compares them and verifies the Flutter TTF and app icon checksums.
 //! - `zitadel-bootstrap` creates the development Zitadel project, OIDC applications and member
 //!   user idempotently, then writes their ids into `backend/config/local.toml`.
 
 mod local_toml;
 mod openapi;
+mod tokens;
 mod zitadel;
 
 use std::env;
@@ -21,7 +24,7 @@ use axon_http::{HttpClient, HttpOptions, RootSource};
 use time::OffsetDateTime;
 use url::Url;
 
-const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
+const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask tokens [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
 const DEFAULT_ISSUER: &str = "https://axon.local:44400";
 
 fn main() -> ExitCode {
@@ -30,6 +33,10 @@ fn main() -> ExitCode {
     match args.as_slice() {
         rest if rest.first() == Some(&"openapi") => match openapi::parse_args(&rest[1..]) {
             Ok(options) => report(run_openapi_command(&options)),
+            Err(message) => usage_error(&message),
+        },
+        rest if rest.first() == Some(&"tokens") => match tokens::parse_args(&rest[1..]) {
+            Ok(options) => report(run_tokens_command(&options)),
             Err(message) => usage_error(&message),
         },
         rest if rest.first() == Some(&"zitadel-bootstrap") => match parse_bootstrap(&rest[1..]) {
@@ -80,6 +87,10 @@ fn repo_root() -> Result<PathBuf> {
 
 fn run_openapi_command(options: &openapi::OpenApiOptions) -> Result<bool> {
     openapi::run(&repo_root()?, options, OsStr::new("node"))
+}
+
+fn run_tokens_command(options: &tokens::TokensOptions) -> Result<bool> {
+    tokens::run(&repo_root()?, options)
 }
 
 #[derive(Debug, Default)]
