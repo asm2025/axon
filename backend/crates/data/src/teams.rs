@@ -432,8 +432,8 @@ pub async fn has_active_owner(
 /// its `active` members, in the order they joined. The local `api_key` user is left out of the
 /// members.
 ///
-/// The statements are not one snapshot, so a team settled meanwhile can still appear, and its
-/// actions then answer 409 (`conflict`).
+/// The statements are not one snapshot, so a team settled meanwhile can still appear; its actions
+/// then answer 409 when it now has an active owner, or 404 when it is gone.
 ///
 /// # Errors
 ///

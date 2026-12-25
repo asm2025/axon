@@ -1,4 +1,4 @@
-//! `/api/v1/admin`: user administration and the audit log.
+//! `/api/v1/admin`: user administration, the audit log, and ownerless team administration.
 
 use axon_core::wire::{
     AuditPage, AuditQuery, DeleteTeamRequest, MakeTeamOwnerRequest, OwnerlessTeamPage,
