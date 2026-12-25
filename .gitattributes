@@ -27,3 +27,8 @@ web/src/styles/tokens.css text eol=lf
 app/lib/ui/theme/tokens.g.dart text eol=lf
 app/lib/bridge/** text eol=lf
 app/rust/src/frb_generated.rs text eol=lf
+app/assets/fonts/SHA256SUMS text eol=lf
+app/assets/icon/*.sha256 text eol=lf
+*.png binary
+*.ttf binary
+*.woff2 binary

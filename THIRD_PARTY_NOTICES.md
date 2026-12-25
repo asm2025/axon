@@ -4,9 +4,9 @@ axon is MIT-licensed (see `LICENSE`). It ships or adapts the third-party works b
 
 ## Fonts
 
-- **Bricolage Grotesque** — Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage). Upstream: https://github.com/ateliertriay/bricolage. License: SIL Open Font License, Version 1.1.
-- **Onest** — Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest). Upstream: https://github.com/simpals/onest. License: SIL Open Font License, Version 1.1.
-- **JetBrains Mono** — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono). Upstream: https://github.com/JetBrains/JetBrainsMono. License: SIL Open Font License, Version 1.1.
+- **Bricolage Grotesque** — Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage). Upstream: https://github.com/ateliertriay/bricolage, commit `84745e5b96261ae5f8c6c856e262fe78d1d6efdd` (font version 1.001; the project publishes no release or tag). License: SIL Open Font License, Version 1.1. axon ships the variable WOFF2 file (`web/src/assets/fonts/`, from `docs/design/system/fonts/`) and the static TTF weights (`app/assets/fonts/`).
+- **Onest** — Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest). Upstream: https://github.com/simpals/onest, release `2.001` (`onest-2.001.zip`). License: SIL Open Font License, Version 1.1. axon ships the variable WOFF2 file (`web/src/assets/fonts/`, from `docs/design/system/fonts/`) and the static TTF weights (`app/assets/fonts/`).
+- **JetBrains Mono** — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono). Upstream: https://github.com/JetBrains/JetBrainsMono, release `v2.304` (`JetBrainsMono-2.304.zip`). License: SIL Open Font License, Version 1.1. axon ships the variable WOFF2 file (`web/src/assets/fonts/`, from `docs/design/system/fonts/`) and the static TTF weights (`app/assets/fonts/`).
 
 The full license text follows.
 
