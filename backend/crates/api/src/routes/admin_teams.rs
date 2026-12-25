@@ -24,7 +24,7 @@ use crate::state::ApiState;
     security(("oidc" = []), ("bearer" = [])),
     params(OwnerlessTeamQuery),
     responses(
-        (status = 200, description = "The page of teams without an active owner.", body = OwnerlessTeamPage),
+        (status = 200, description = "The page of teams without an active owner. In `oidc` mode a team that the local user of `api_key` mode owns is left out, and not counted in `total`, while it has no active OIDC member.", body = OwnerlessTeamPage),
         (
             status = 400,
             description = "The query string is not valid.",

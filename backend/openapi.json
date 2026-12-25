@@ -189,7 +189,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The page of teams without an active owner.",
+            "description": "The page of teams without an active owner. In `oidc` mode a team that the local user of `api_key` mode owns is left out, and not counted in `total`, while it has no active OIDC member.",
             "content": {
               "application/json": {
                 "schema": {
@@ -959,7 +959,7 @@
             }
           },
           "409": {
-            "description": "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active.",
+            "description": "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other OIDC member of the team is active.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1575,7 +1575,7 @@
             }
           },
           "409": {
-            "description": "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active.",
+            "description": "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other OIDC member of the team is active.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2628,7 +2628,7 @@
             }
           },
           "409": {
-            "description": "The only active owner would leave or be removed (`last_team_owner`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active.",
+            "description": "The only active owner would leave or be removed (`last_team_owner`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other OIDC member of the team is active.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3755,7 +3755,7 @@
           "total": {
             "type": "integer",
             "format": "int64",
-            "description": "How many teams have no active owner in all.",
+            "description": "How many teams are listed in all. A team that the local user of `api_key` mode owns and that\nhas no active OIDC member is not listed.",
             "minimum": 0
           }
         }

@@ -365,7 +365,7 @@ Expected: PASS, and `git diff backend/openapi.json` shows one new operation only
 - `TeamMember::role`: "The user's role in the team. In `oidc` mode the local user of `api_key` mode does not count as an active owner, whatever its role and status say."
 - The 409 of `set_member_role` in `routes/teams.rs`: keep the text and add "In `oidc` mode the local user of `api_key` mode does not count as an active owner."
 - The 422 of `set_member_role`: "The role is not known, or the user cannot own a team: they are not active, or they are the local user of `api_key` mode in `oidc` mode."
-- The 409 of `remove_member` in `routes/teams.rs`, of `DELETE /admin/users/{id}` in `routes/admin.rs` and of `DELETE /me` in `routes/me.rs`: keep the text and add "In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active."
+- The 409 of `remove_member` in `routes/teams.rs`, of `DELETE /admin/users/{id}` in `routes/admin.rs` and of `DELETE /me` in `routes/me.rs`: keep the text and add "In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other OIDC member of the team is active."
 
 Without the texts on `TeamMember::role` and `last_team_owner`, an OIDC owner who shares a team with the local user sees two active owners in `GET /teams/{id}` and is refused as the only one.
 

@@ -67,7 +67,8 @@ pub struct OwnerlessTeam {
 pub struct OwnerlessTeamPage {
     /// The teams on this page.
     pub items: Vec<OwnerlessTeam>,
-    /// How many teams have no active owner in all.
+    /// How many teams are listed in all. A team that the local user of `api_key` mode owns and that
+    /// has no active OIDC member is not listed.
     pub total: u64,
     /// This page, from 1.
     pub page: u64,

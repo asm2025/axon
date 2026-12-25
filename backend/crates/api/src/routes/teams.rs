@@ -462,7 +462,7 @@ pub(crate) async fn set_member_role(
         ),
         (
             status = 409,
-            description = "The only active owner would leave or be removed (`last_team_owner`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active.",
+            description = "The only active owner would leave or be removed (`last_team_owner`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other OIDC member of the team is active.",
             body = Problem,
             content_type = "application/problem+json"
         ),
