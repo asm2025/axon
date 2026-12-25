@@ -8,9 +8,9 @@ Six scripts at the repository root drive the local stack and the operator tasks.
 - **Help.** Each script prints the same six sections, in order: `USAGE`, `COMMANDS`, `OPTIONS`, `EXAMPLES`, `EXIT CODES`, `MORE`. `help`, `-h`, `--help` and no argument print it and exit `0`. The Bash halves keep to Bash 3.2, the version macOS ships.
 - **Exit codes.** `0` success, `1` refused guard, unconfirmed prompt or failure, `2` usage error. `compose` passes `docker compose`'s own code where it overlaps; `vault check` returns `3` on a difference; `js` turns any nonzero pnpm code into `1`.
 - **Any folder.** Every script finds the repository root from its own location, so it runs from any directory.
-- **No secret on screen or on a command line.** `compose config` shows vault files as paths (`--no-env-resolution`); `doctor` names keys, never values; `vault` reads passwords from standard input; `db` runs inside `axon-postgres` as the container's own user and passes no password as an argument.
+- **No secret on screen or on a command line.** `compose config` shows vault files as paths (`--no-env-resolution`); `doctor` names keys, never values; `vault` reads passwords from standard input; `db` runs inside `axon-postgres` as the container's own user for a local target, runs in an ephemeral `postgres:18` container for `ADMIN_DATABASE_URL`, and passes no password as an argument.
 - **Confirmation.** `compose down --volumes` asks you to type the environment name; `db drop` asks you to type `axon`; `db restore` against `ADMIN_DATABASE_URL` asks you to type `<host>/<database>`, and a local restore requires the app services stopped. An empty answer or no input is a no. `--force` skips the question in development and qa where the command allows it; production is stricter.
-- **One environment per host.** Container names are shared across environments (`axon-postgres`, `axon-api`, `axon-worker`, `axon-web`), so one Docker host runs one environment at a time. The `compose up`, `down` and `restart` commands, and `db drop`, refuse when an existing `axon-postgres` belongs to another environment.
+- **One environment per host.** The Compose project name `axon` and container names are shared across environments (for example `axon-postgres`, `axon-nginx-infra`, and in qa and production `axon-api`, `axon-worker` and `axon-web`), so one Docker host runs one environment at a time. The `compose up`, `down` and `restart` commands, and `db drop`, refuse when an existing `axon-postgres` belongs to another environment.
 
 ## First run
 
@@ -140,7 +140,7 @@ Runs pnpm for the web client in `web/` and runs its gate. Every command but `hel
 | --- | --- |
 | `install` | `pnpm install`. |
 | `update` | `pnpm update`. |
-| `self-update` | `pnpm self-update`. |
+| `self-update` | `pnpm self-update`; updates pnpm itself and moves the `packageManager` pin in `web/package.json`. |
 | `build` | `pnpm run build`. |
 | `check` | `pnpm run typecheck`, then `lint`, `format:check`, `test` and `build`, stopping at the first failure. |
 | `clean` | Remove `web/node_modules`, `web/dist`, `web/coverage`, `web/test-results` and `web/playwright-report` without pnpm; leaves the rest of `web/` alone. |

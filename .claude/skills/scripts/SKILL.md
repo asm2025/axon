@@ -9,7 +9,7 @@ Six root scripts own every operation; run the `.sh` or `.ps1` twin from any fold
 
 ## Ownership
 
-- `compose` owns the Docker stack: `docker/docker-compose.yml` plus one of `docker/docker-compose.development.yml`, `docker/docker-compose.qa.yml` or `docker/docker-compose.production.yml`. Project `axon`; containers `axon-postgres`, `axon-api`, `axon-worker`, `axon-web`; network `axon-net`; volume `axon-<env>-pgdata`.
+- `compose` owns the Docker stack: `docker/docker-compose.yml` plus one of `docker/docker-compose.development.yml`, `docker/docker-compose.qa.yml` or `docker/docker-compose.production.yml`. Project `axon`; development runs `axon-postgres`, `axon-zitadel`, `axon-zitadel-login`, `axon-nginx-infra` and the app profile's `axon-server`, `axon-web`, `axon-nginx-app`; qa and production run `axon-postgres`, `axon-api`, `axon-worker`, `axon-web`; network `axon-net`; volume `axon-<env>-pgdata`.
 - `db` owns the database: psql, backup, restore, drop, prepare and tests.
 - `vault` owns the encrypted archive `!ref/vault.7z` and `!ref/vault/<env>/`.
 - `cert` owns the development CA and `axon.local` certificate under `docker/shared/nginx/certs/`.
@@ -39,7 +39,7 @@ Six root scripts own every operation; run the `.sh` or `.ps1` twin from any fold
 ## Rules
 
 - Never type `docker compose -f` by hand. The scripts pass the base file and exactly one overlay, pin `-p axon`, and check the `axon-postgres` environment label; a hand-written chain skips those guards.
-- Run one environment per host. Container names are shared across `development`, `qa` and `production`, so a second environment's `up`, `down` or `restart` would replace or stop the first one's stack.
+- Run one environment per host. The Compose project name `axon` and container names such as `axon-postgres` and `axon-web` are shared across `development`, `qa` and `production`, so a second environment's `up`, `down` or `restart` would replace or stop the first one's stack.
 - Ask the user before `./compose.sh down --volumes`, `./db.sh drop` or `./db.sh restore`. These remove data or overwrite it; restore also requires all writers stopped, and production `down --volumes` needs `--force` and still asks.
 - Never print vault values or pass secrets on a command line. Use `compose config`, `doctor`, and the scripts' own handling; backups in `!ref/backups/` are unencrypted user data and must be deleted when done.
 - Use `./db.sh test` and `./db.sh prepare` instead of setting `DATABASE_URL` yourself. They build it from the vault, use the development server on IPv4 loopback, and `prepare` uses a throwaway scratch database so a stale development database cannot leak into `backend/.sqlx/`.

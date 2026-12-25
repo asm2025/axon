@@ -11,7 +11,7 @@ The qa and production overlays (`docker/docker-compose.qa.yml` and `docker/docke
 - `axon-worker`: the server in role `worker`, running periodic tasks.
 - `axon-web`: the static web client on nginx.
 
-Only two ports are published, both on loopback: the API on `127.0.0.1:8080` and the web app on `127.0.0.1:8082`. The worker publishes no port. The stack publishes no database port, terminates no TLS, and bundles no identity provider: an external reverse proxy terminates TLS in front of both ports and forwards the database over the private `axon-net` bridge. Container names are shared across environments (`axon-postgres`, `axon-api`, `axon-worker`, `axon-web`), so one Docker host runs one environment at a time.
+Only two ports are published, both on loopback: the API on `127.0.0.1:8080` and the web app on `127.0.0.1:8082`. The worker publishes no port. The stack publishes no database port, terminates no TLS, and bundles no identity provider: an external reverse proxy terminates TLS in front of both loopback ports, and the API and worker reach the database over the private `axon-net` bridge. Container names are shared across environments (`axon-postgres`, `axon-api`, `axon-worker`, `axon-web`), so one Docker host runs one environment at a time.
 
 ## Prepare the host
 
@@ -118,7 +118,15 @@ Build the server from `backend/`:
 cargo build --locked --profile dist -p axon --no-default-features --features server
 ```
 
-Copy the four committed TOML files (`default.toml`, `development.toml`, `qa.toml`, `production.toml`) to `/etc/axon` and set `AXON_CONFIG_DIR=/etc/axon`. Copy `deploy/env/<env>.env.example` to the git-ignored `deploy/env/<env>.env` and fill in the non-secret settings. Put the secrets in the file `AXON_SECRETS_FILE` names (for example `/etc/axon/axon.env`), readable by the service user only. A short systemd unit:
+Install the binary and make sure the unit's service user and group exist (create them only if they do not exist yet):
+
+```bash
+sudo install -m 755 backend/target/dist/axon /usr/local/bin/axon
+sudo groupadd --system axon
+sudo useradd --system --gid axon --no-create-home --shell /usr/sbin/nologin axon
+```
+
+Copy the four committed TOML files (`default.toml`, `development.toml`, `qa.toml`, `production.toml`) to `/etc/axon` and set `AXON_CONFIG_DIR=/etc/axon`. Copy `deploy/env/<env>.env.example` to the git-ignored `deploy/env/<env>.env` and fill in the non-secret settings, and place it where `EnvironmentFile=` names it. Put the secrets in the file `AXON_SECRETS_FILE` names (for example `/etc/axon/axon.env`), readable by the service user only. A short systemd unit:
 
 ```ini
 [Unit]
@@ -162,7 +170,7 @@ A backup made against `ADMIN_DATABASE_URL` has no local service checks: stop rem
 
 Every role runs the embedded migrations at startup under one Postgres advisory lock, so concurrent API and worker starts are safe. Releases expand, then contract: a process of the previous release that is already running keeps working on the new schema. It cannot start again there: `MIGRATOR` keeps sqlx's `ignore_missing: false`, so a binary that lacks an applied migration stops with `VersionMissing`.
 
-A rollback is therefore: stop the app services, check that the backup made before the upgrade is there, run `./db.sh drop <env> --no-stop`, restore that backup with `./db.sh restore <env> <backup>`, set the old image pin, and run `./compose.sh up <env>`. `db restore` leaves objects that are not in the dump, so without `db drop` the new release's tables would stay. What was written since that backup is lost.
+A rollback is therefore: stop the app services, check that the backup made before the upgrade is there, run `./db.sh drop <env> --no-stop`, restore that backup with `./db.sh restore <env> <backup>`, restore the old images, and run `./compose.sh up <env>`. In production, restore the old pin of `AXON_SERVER_IMAGE` and `AXON_WEB_IMAGE`. In qa, the mutable `axon-server:qa` and `axon-web:qa` tags are overwritten by every `build qa`, so check out the old commit and run `./compose.sh build qa`, or retag a preserved copy, before `up qa`. `db restore` leaves objects that are not in the dump, so without `db drop` the new release's tables would stay. What was written since that backup is lost.
 
 Until the first `v*` tag the schema file is edited in place instead: a checksum mismatch stops the start, and the fix is `./db.sh drop <env>` in development or `./db.sh drop <env> --no-stop` after stopping the services in qa and production, which deletes all data.
 

@@ -14,7 +14,7 @@ USAGE
 COMMANDS
   install                 Install the web packages.
   update                  Update the web packages within package.json ranges.
-  self-update             Update pnpm itself to the version pinned in web/package.json.
+  self-update             Update pnpm itself and move the packageManager pin in web/package.json.
   build                   Build the web client.
   check                   Run typecheck, lint, format:check, test and build, stopping at the first failure.
   clean                   Remove generated folders from web/ without pnpm.

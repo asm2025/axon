@@ -47,14 +47,14 @@ Defaults come from `backend/config/default.toml`; `none` means it sets no defaul
 | `server.trusted_proxies` | `AXON__SERVER__TRUSTED_PROXIES` | `[]` | List of CIDRs or bare addresses; a bare address is one host. List only the reverse proxy's address. |
 | `server.public_url` | `AXON__SERVER__PUBLIC_URL` | none | Required outside development. An `http` or `https` URL with a host and no credentials or tokens. |
 | `server.web_url` | `AXON__SERVER__WEB_URL` | none | Required outside development. An `http` or `https` URL with a host and no credentials or tokens. The default CORS origin comes from it. |
-| `server.shutdown_timeout` | `AXON__SERVER__SHUTDOWN_TIMEOUT` | `30s` | Duration. The compose overlays set `stop_grace_period: 40s` above it. |
+| `server.shutdown_timeout` | `AXON__SERVER__SHUTDOWN_TIMEOUT` | `30s` | Duration. The qa and production overlays set `stop_grace_period: 40s` above it. |
 | `server.cors.allowed_origins` | `AXON__SERVER__CORS__ALLOWED_ORIGINS` | `[]` | List of origins such as `https://app.example.com`, each the serialized form of an `http` or `https` origin. When empty, the origin of `server.web_url` is the only allowed origin. |
 
 ### `database`
 
 | Setting | Variable | Default | Notes |
 | --- | --- | --- | --- |
-| `database.url` | `AXON__DATABASE__URL` | none | Required. A `postgres://` or `postgresql://` URL with an authority. Must not carry credentials: no userinfo, no `user` query parameter, and no unencoded `@` in the path, query or fragment. |
+| `database.url` | `AXON__DATABASE__URL` | none | Required. A `postgres://` or `postgresql://` URL with an authority. Must not carry credentials: no userinfo, no `user` query parameter, no secret query parameter that `redact_url` redacts (such as `password`, `sslpassword`, `pwd`, `secret`, `key`, `token`, `access_token`, `refresh_token`, `client_secret`, `sig` or `signature`), and no unencoded `@` in the path, query or fragment, nor `@` or `=` in the fragment. |
 | `database.username` | `AXON__DATABASE__USERNAME` | none | **Secret.** Redacted in the startup dump. |
 | `database.password` | `AXON__DATABASE__PASSWORD` | none | **Secret.** Redacted in the startup dump. |
 | `database.max_connections` | `AXON__DATABASE__MAX_CONNECTIONS` | `10` | At least `3`: the user-change listener holds one connection for good, one is spare, and requests need the rest. |
@@ -143,8 +143,8 @@ The web image writes `/config.json` and fills its CSP `connect-src` at container
 | Variable | Values | Default | Notes |
 | --- | --- | --- | --- |
 | `AXON_WEB_ENV` | `development`, `qa`, `production` | none | Required. Written to `/config.json` as `ENV`. |
-| `AXON_WEB_API_BASE_URL` | An `http://` or `https://` URL without newlines | none | Required. Trailing slashes are stripped. Written to `/config.json` as `API_BASE_URL`, and its origin is in `connect-src`. |
-| `AXON_WEB_IDP_ORIGIN` | An `http://` or `https://` URL without newlines | none | Optional. Its origin is added to `connect-src` when it differs from the API origin. Leave blank in `api_key` mode. |
+| `AXON_WEB_API_BASE_URL` | An `http://` or `https://` URL without newlines: a host or bracketed IPv6 address, an optional port, and an optional path of `[A-Za-z0-9._~/-]*`, with no query or fragment | none | Required. Trailing slashes are stripped. Written to `/config.json` as `API_BASE_URL`, and its origin is in `connect-src`. |
+| `AXON_WEB_IDP_ORIGIN` | The same URL grammar as `AXON_WEB_API_BASE_URL` | none | Optional. Its origin is added to `connect-src` when it differs from the API origin. Leave blank in `api_key` mode. |
 
 ## Where to set them
 

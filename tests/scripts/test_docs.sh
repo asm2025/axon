@@ -59,13 +59,14 @@ scripts_md_covers_every_flag() {
 }
 
 relative_links_resolve() {
-  local files rel path dir targets target misses=""
+  local files rel path dir targets target misses="" path_file
   files=""
   for rel in README.md AGENTS.md CONTEXT.md; do
     files="${files}${rel}"$'\n'
   done
-  for rel in docs/*.md docs/contracts/*.md .claude/skills/scripts/SKILL.md; do
-    if [ -f "$REPO/$rel" ]; then
+  for path_file in "$REPO"/docs/*.md "$REPO"/docs/contracts/*.md "$REPO"/.claude/skills/scripts/SKILL.md; do
+    if [ -f "$path_file" ]; then
+      rel=${path_file#"$REPO"/}
       files="${files}${rel}"$'\n'
     fi
   done
