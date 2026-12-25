@@ -3,17 +3,19 @@
 
 use std::time::Duration;
 
-use axon_auth::{AuthContext, Principal, ServiceError, Teams, UserPatch, Users};
+use axon_auth::testkit::LOCAL_KEY;
+use axon_auth::{AuthContext, Principal, RouteGroup, ServiceError, Teams, UserPatch, Users};
 use axon_core::{SystemIdGenerator, TeamId, TeamRole, UserId, UserRole, UserStatus};
 use axon_data::teams::{self, OwnerlessMember};
 use axon_data::users::UserRow;
 use axon_data::{Pagination, users};
+use secrecy::SecretString;
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::support::{self, start_oidc};
+use crate::support::{self, Started, start_api_key, start_oidc};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -147,6 +149,56 @@ impl Scene {
         let crew = self.crew;
         let name = name.to_owned();
         tokio::spawn(async move { teams.delete_ownerless(&root, crew, &name).await })
+    }
+}
+
+/// A deployment that ran in `api_key` mode, where the local user created "Crew", with an invite,
+/// and "Private", and that now runs in `oidc` mode with the admin `root`.
+struct Switched {
+    api_key: Started,
+    oidc: Started,
+    local_p: Principal,
+    root_p: Principal,
+    crew: TeamId,
+    private: TeamId,
+    code: SecretString,
+}
+
+impl Switched {
+    async fn new(pool: &PgPool) -> Self {
+        let api_key = start_api_key(pool).await;
+        let local_p = api_key.call(LOCAL_KEY, RouteGroup::Api).await.unwrap();
+        let teams = Teams::new(api_key.ctx.clone());
+        let crew = teams.create(&local_p, "Crew").await.unwrap().id;
+        let private = teams.create(&local_p, "Private").await.unwrap().id;
+        let code = teams
+            .create_invite(&local_p, crew, None)
+            .await
+            .unwrap()
+            .code;
+        let oidc = start_oidc(pool).await;
+        let (_, root_p) = admin(pool, "root").await;
+        Self {
+            api_key,
+            oidc,
+            local_p,
+            root_p,
+            crew,
+            private,
+            code,
+        }
+    }
+
+    fn teams(&self) -> Teams {
+        Teams::new(self.oidc.ctx.clone())
+    }
+
+    fn users(&self) -> Users {
+        Users::new(self.oidc.ctx.clone())
+    }
+
+    fn api_key_teams(&self) -> Teams {
+        Teams::new(self.api_key.ctx.clone())
     }
 }
 
@@ -491,4 +543,384 @@ async fn an_admin_disabled_while_waiting_settles_nothing(pool: PgPool) {
     );
     let mut conn = pool.acquire().await.unwrap();
     assert!(teams::get(&mut conn, scene.crew).await.unwrap().is_some());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_mode_switch_lists_the_shared_team(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (heir, heir_p) = member(&pool, "heir").await;
+    switched
+        .teams()
+        .redeem_invite(&heir_p, &switched.code)
+        .await
+        .unwrap();
+
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 1);
+    assert_eq!(list.data[0].team.id, switched.crew);
+    assert_eq!(list.data[0].team.name, "Crew");
+    assert_eq!(list.data[0].members, [shown(&heir, TeamRole::Member)]);
+    assert!(!list.data[0].can_delete);
+
+    switched
+        .teams()
+        .make_owner(&switched.root_p, switched.crew, heir.id)
+        .await
+        .unwrap();
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 0);
+    assert_eq!(list.data, []);
+
+    assert_eq!(
+        role_of(&pool, switched.crew, switched.local_p.user_id).await,
+        Some(TeamRole::Owner)
+    );
+    switched
+        .teams()
+        .remove_member(&heir_p, switched.crew, switched.local_p.user_id)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_cannot_delete_a_team_of_the_local_user(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (heir, heir_p) = member(&pool, "heir").await;
+    switched
+        .teams()
+        .redeem_invite(&heir_p, &switched.code)
+        .await
+        .unwrap();
+    let before = audit_rows(&pool).await;
+
+    for name in ["Crew", "wrong"] {
+        let refused = switched
+            .teams()
+            .delete_ownerless(&switched.root_p, switched.crew, name)
+            .await;
+        assert!(
+            matches!(refused, Err(ServiceError::Conflict)),
+            "{name}: {refused:?}"
+        );
+    }
+    assert_eq!(audit_rows(&pool).await, before);
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        teams::get(&mut conn, switched.crew)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    drop(conn);
+
+    switched
+        .teams()
+        .make_owner(&switched.root_p, switched.crew, heir.id)
+        .await
+        .unwrap();
+    switched
+        .teams()
+        .delete(&heir_p, switched.crew, "Crew")
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        teams::get(&mut conn, switched.crew)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        teams::get(&mut conn, switched.private)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_team_of_the_local_user_alone_stays_with_it(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 0);
+    assert_eq!(list.data, []);
+    let before = audit_rows(&pool).await;
+
+    let promote = switched
+        .teams()
+        .make_owner(&switched.root_p, switched.private, switched.root_p.user_id)
+        .await;
+    assert!(
+        matches!(promote, Err(ServiceError::Conflict)),
+        "{promote:?}"
+    );
+    let delete = switched
+        .teams()
+        .delete_ownerless(&switched.root_p, switched.private, "Private")
+        .await;
+    assert!(matches!(delete, Err(ServiceError::Conflict)), "{delete:?}");
+    assert_eq!(audit_rows(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_team_is_listed_once_its_member_is_approved(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (pending, pending_p) = make(&pool, "pending", UserRole::Member, UserStatus::Pending).await;
+    switched
+        .teams()
+        .redeem_invite(&pending_p, &switched.code)
+        .await
+        .unwrap();
+
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 0);
+    let promote = switched
+        .teams()
+        .make_owner(&switched.root_p, switched.crew, pending.id)
+        .await;
+    assert!(
+        matches!(promote, Err(ServiceError::Conflict)),
+        "{promote:?}"
+    );
+
+    switched
+        .users()
+        .update(
+            &switched.root_p,
+            pending.id,
+            &status_patch(UserStatus::Active),
+        )
+        .await
+        .unwrap();
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 1);
+    assert_eq!(list.data[0].team.id, switched.crew);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_local_user_does_not_keep_a_team(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (heir, heir_p) = member(&pool, "heir").await;
+    let (mate, _) = member(&pool, "mate").await;
+    join(&pool, switched.crew, heir.id, TeamRole::Owner).await;
+    join(&pool, switched.crew, mate.id, TeamRole::Member).await;
+
+    let leave = switched
+        .teams()
+        .remove_member(&heir_p, switched.crew, heir.id)
+        .await;
+    assert!(
+        matches!(leave, Err(ServiceError::LastTeamOwner)),
+        "{leave:?}"
+    );
+    let demote = switched
+        .teams()
+        .set_member_role(&heir_p, switched.crew, heir.id, TeamRole::Member)
+        .await;
+    assert!(
+        matches!(demote, Err(ServiceError::LastTeamOwner)),
+        "{demote:?}"
+    );
+    let delete = switched.users().delete(&switched.root_p, heir.id).await;
+    assert!(
+        matches!(&delete, Err(ServiceError::SoleTeamOwner { teams }) if *teams == [switched.crew]),
+        "{delete:?}"
+    );
+    let delete_me = switched.users().delete_me(&heir_p, "heir").await;
+    assert!(
+        matches!(&delete_me, Err(ServiceError::SoleTeamOwner { teams }) if *teams == [switched.crew]),
+        "{delete_me:?}"
+    );
+
+    let list = switched
+        .api_key_teams()
+        .list_ownerless(&switched.local_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 0);
+    switched
+        .api_key_teams()
+        .set_member_role(&switched.local_p, switched.crew, heir.id, TeamRole::Member)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_last_oidc_owner_leaves_the_team_to_the_local_user(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (heir, heir_p) = member(&pool, "heir").await;
+    let (pending, _) = make(&pool, "pending", UserRole::Member, UserStatus::Pending).await;
+    join(&pool, switched.crew, heir.id, TeamRole::Owner).await;
+    join(&pool, switched.crew, pending.id, TeamRole::Member).await;
+
+    let demote = switched
+        .teams()
+        .set_member_role(&heir_p, switched.crew, heir.id, TeamRole::Member)
+        .await;
+    assert!(
+        matches!(demote, Err(ServiceError::LastTeamOwner)),
+        "{demote:?}"
+    );
+    switched
+        .teams()
+        .remove_member(&heir_p, switched.crew, heir.id)
+        .await
+        .unwrap();
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 0);
+    let detail = switched
+        .api_key_teams()
+        .get(&switched.local_p, switched.crew)
+        .await
+        .unwrap();
+    assert_eq!(detail.role, TeamRole::Owner);
+
+    switched
+        .users()
+        .update(
+            &switched.root_p,
+            pending.id,
+            &status_patch(UserStatus::Active),
+        )
+        .await
+        .unwrap();
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 1);
+    assert_eq!(list.data[0].team.id, switched.crew);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_account_shared_with_the_local_user_alone_can_be_deleted(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (heir, _) = member(&pool, "heir").await;
+    let (mate, mate_p) = member(&pool, "mate").await;
+    join(&pool, switched.crew, heir.id, TeamRole::Owner).await;
+    join(&pool, switched.private, mate.id, TeamRole::Owner).await;
+    switched
+        .users()
+        .update(
+            &switched.root_p,
+            heir.id,
+            &status_patch(UserStatus::Disabled),
+        )
+        .await
+        .unwrap();
+
+    let list = switched
+        .teams()
+        .list_ownerless(&switched.root_p, page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 0);
+    let delete = switched
+        .teams()
+        .delete_ownerless(&switched.root_p, switched.crew, "Crew")
+        .await;
+    assert!(matches!(delete, Err(ServiceError::Conflict)), "{delete:?}");
+    switched
+        .users()
+        .delete(&switched.root_p, heir.id)
+        .await
+        .unwrap();
+    switched.users().delete_me(&mate_p, "mate").await.unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    for team in [switched.crew, switched.private] {
+        assert!(teams::get(&mut conn, team).await.unwrap().is_some());
+    }
+    assert_eq!(
+        role_of(&pool, switched.crew, switched.local_p.user_id).await,
+        Some(TeamRole::Owner)
+    );
+    assert_eq!(
+        role_of(&pool, switched.private, switched.local_p.user_id).await,
+        Some(TeamRole::Owner)
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_team_where_the_local_user_is_a_member_can_be_deleted(pool: PgPool) {
+    let scene = Scene::new(&pool).await;
+    let mut tx = pool.begin().await.unwrap();
+    let local = users::ensure_local_admin(&mut tx, UserId::generate(&SystemIdGenerator))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    join(&pool, scene.crew, local.id, TeamRole::Member).await;
+
+    let list = scene
+        .teams()
+        .list_ownerless(&scene.root_p(), page(1, 50))
+        .await
+        .unwrap();
+    assert_eq!(list.total, 1);
+    assert!(list.data[0].can_delete);
+    scene
+        .teams()
+        .delete_ownerless(&scene.root_p(), scene.crew, "Crew")
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn nobody_makes_the_local_user_an_owner(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (heir, heir_p) = member(&pool, "heir").await;
+    join(&pool, switched.crew, heir.id, TeamRole::Owner).await;
+
+    switched
+        .teams()
+        .set_member_role(
+            &heir_p,
+            switched.crew,
+            switched.local_p.user_id,
+            TeamRole::Member,
+        )
+        .await
+        .unwrap();
+    let promote = switched
+        .teams()
+        .set_member_role(
+            &heir_p,
+            switched.crew,
+            switched.local_p.user_id,
+            TeamRole::Owner,
+        )
+        .await;
+    assert!(
+        matches!(promote, Err(ServiceError::Validation(_))),
+        "{promote:?}"
+    );
+    assert_eq!(
+        role_of(&pool, switched.crew, switched.local_p.user_id).await,
+        Some(TeamRole::Member)
+    );
 }

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\" FROM teams t\n         WHERE NOT EXISTS (\n             SELECT 1 FROM team_members m\n             JOIN users u ON u.id = m.user_id\n             WHERE m.team_id = t.id AND m.role = 'owner' AND u.status = 'active'\n                 AND ($1 OR u.issuer <> $2)\n         ) AND (\n             NOT EXISTS (\n                 SELECT 1 FROM team_members m\n                 JOIN users u ON u.id = m.user_id\n                 WHERE m.team_id = t.id AND m.role = 'owner' AND u.issuer = $2\n             ) OR EXISTS (\n                 SELECT 1 FROM team_members m\n                 JOIN users u ON u.id = m.user_id\n                 WHERE m.team_id = t.id AND u.status = 'active' AND u.issuer <> $2\n             )\n         )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7f142ab3b957e1e277911df8ae3a53216caa37040b8d8e8cd20ba8b695f1ed34"
+}

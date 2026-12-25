@@ -36,6 +36,7 @@ pub struct MemberRow {
 pub struct OwnerlessTeam {
     pub team: TeamRow,
     pub members: Vec<OwnerlessMember>,
+    pub can_delete: bool,
 }
 
 /// An owner or active member of an ownerless team.
@@ -400,7 +401,8 @@ pub async fn remove_member(
     Ok(done.rows_affected() > 0)
 }
 
-/// Whether `team` has an `active` owner besides `besides`.
+/// Whether `team` has an `active` owner besides `besides`. The local user of `api_key` mode counts
+/// only when `include_local`, which is for `api_key` mode.
 ///
 /// The status is stable only under [`crate::users::lock_admins`]. A caller without that lock may see
 /// an owner disabled a moment later, which leaves the team without an active owner, as 01 allows.
@@ -411,17 +413,123 @@ pub async fn remove_member(
 pub async fn has_active_owner(
     conn: &mut PgConnection,
     team: TeamId,
-    besides: Option<UserId>,
+    besides: UserId,
+    include_local: bool,
 ) -> Result<bool, DataError> {
     let found = sqlx::query_scalar!(
         r#"SELECT EXISTS (
             SELECT 1 FROM team_members m
             JOIN users u ON u.id = m.user_id
             WHERE m.team_id = $1 AND m.role = 'owner' AND u.status = 'active'
-                AND m.user_id IS DISTINCT FROM $2
+                AND m.user_id <> $2
+                AND ($3 OR u.issuer <> $4)
         ) AS "found!""#,
         team.as_uuid(),
-        besides.map(UserId::as_uuid)
+        besides.as_uuid(),
+        include_local,
+        LOCAL_ISSUER
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(found)
+}
+
+/// Whether `team` has no active owner that counts: the same condition as [`list_ownerless`] lists,
+/// and must change with it. A team that does not exist is not ownerless. The local user of
+/// `api_key` mode counts only when `include_local`, which is for `api_key` mode.
+///
+/// The status is stable only under [`crate::users::lock_admins`].
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn is_ownerless(
+    conn: &mut PgConnection,
+    team: TeamId,
+    include_local: bool,
+) -> Result<bool, DataError> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+            SELECT 1 FROM teams t
+            WHERE t.id = $1
+                AND NOT EXISTS (
+                    SELECT 1 FROM team_members m
+                    JOIN users u ON u.id = m.user_id
+                    WHERE m.team_id = t.id AND m.role = 'owner' AND u.status = 'active'
+                        AND ($2 OR u.issuer <> $3)
+                ) AND (
+                    NOT EXISTS (
+                        SELECT 1 FROM team_members m
+                        JOIN users u ON u.id = m.user_id
+                        WHERE m.team_id = t.id AND m.role = 'owner' AND u.issuer = $3
+                    ) OR EXISTS (
+                        SELECT 1 FROM team_members m
+                        JOIN users u ON u.id = m.user_id
+                        WHERE m.team_id = t.id AND u.status = 'active' AND u.issuer <> $3
+                    )
+                )
+        ) AS "found!""#,
+        team.as_uuid(),
+        include_local,
+        LOCAL_ISSUER
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(found)
+}
+
+/// Whether the local user is an owner of `team`.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn owned_by_local_user(conn: &mut PgConnection, team: TeamId) -> Result<bool, DataError> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+            SELECT 1 FROM team_members m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.team_id = $1 AND m.role = 'owner' AND u.issuer = $2
+        ) AS "found!""#,
+        team.as_uuid(),
+        LOCAL_ISSUER
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(found)
+}
+
+/// Whether `team` stays with the local user alone once `leaver` is gone: the local user is another
+/// owner of it, and no other OIDC user is an active member. The local user never leaves a team to
+/// itself. Must change together with [`sole_owned_by`], which leaves out the teams this holds for.
+///
+/// Read under the team lock, not the admin lock, when a member leaves. A member enabled or approved
+/// a moment later is then in a team without an active owner, which is listed again.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn returns_to_local_user(
+    conn: &mut PgConnection,
+    team: TeamId,
+    leaver: UserId,
+) -> Result<bool, DataError> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT (
+            EXISTS (
+                SELECT 1 FROM team_members m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.team_id = $1 AND m.role = 'owner' AND u.issuer = $3
+                    AND m.user_id <> $2
+            ) AND NOT EXISTS (
+                SELECT 1 FROM team_members m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.team_id = $1 AND u.status = 'active' AND u.issuer <> $3
+                    AND m.user_id <> $2
+            )
+        ) AS "found!""#,
+        team.as_uuid(),
+        leaver.as_uuid(),
+        LOCAL_ISSUER
     )
     .fetch_one(conn)
     .await?;
@@ -429,11 +537,14 @@ pub async fn has_active_owner(
 }
 
 /// One page of the teams with no `active` owner, by name and then by id, each with its owners and
-/// its `active` members, in the order they joined. The local `api_key` user is left out of the
-/// members.
+/// its `active` members, in the order they joined, and whether an admin may delete it. The local
+/// `api_key` user is left out of the members and counts as an owner only when `include_local`,
+/// which is for `api_key` mode. `can_delete` is false when the local user owns the team.
 ///
 /// The statements are not one snapshot, so a team settled meanwhile can still appear; its actions
-/// then answer 409 when it now has an active owner, or 404 when it is gone.
+/// then answer 409 when it now has an active owner, or 404 when it is gone. They also answer 409
+/// when the local user owns the team and its last active OIDC member is gone, and a team with
+/// `can_delete` false always refuses the deletion.
 ///
 /// # Errors
 ///
@@ -442,6 +553,7 @@ pub async fn has_active_owner(
 pub async fn list_ownerless(
     conn: &mut PgConnection,
     page: Pagination,
+    include_local: bool,
 ) -> Result<ResultSet<OwnerlessTeam>, DataError> {
     let (limit, offset) = page_bounds(page)?;
     let total = sqlx::query_scalar!(
@@ -450,25 +562,82 @@ pub async fn list_ownerless(
              SELECT 1 FROM team_members m
              JOIN users u ON u.id = m.user_id
              WHERE m.team_id = t.id AND m.role = 'owner' AND u.status = 'active'
-         )"#
+                 AND ($1 OR u.issuer <> $2)
+         ) AND (
+             NOT EXISTS (
+                 SELECT 1 FROM team_members m
+                 JOIN users u ON u.id = m.user_id
+                 WHERE m.team_id = t.id AND m.role = 'owner' AND u.issuer = $2
+             ) OR EXISTS (
+                 SELECT 1 FROM team_members m
+                 JOIN users u ON u.id = m.user_id
+                 WHERE m.team_id = t.id AND u.status = 'active' AND u.issuer <> $2
+             )
+         )"#,
+        include_local,
+        LOCAL_ISSUER
     )
     .fetch_one(&mut *conn)
     .await?;
-    let records = sqlx::query_as!(
-        Record,
-        r#"SELECT t.id, t.name, t.created_at, t.updated_at FROM teams t
+    let records = sqlx::query!(
+        r#"SELECT t.id, t.name, t.created_at, t.updated_at,
+             NOT EXISTS (
+                 SELECT 1 FROM team_members m
+                 JOIN users u ON u.id = m.user_id
+                 WHERE m.team_id = t.id AND m.role = 'owner' AND u.issuer = $4
+             ) AS "can_delete!"
+         FROM teams t
          WHERE NOT EXISTS (
              SELECT 1 FROM team_members m
              JOIN users u ON u.id = m.user_id
              WHERE m.team_id = t.id AND m.role = 'owner' AND u.status = 'active'
+                 AND ($3 OR u.issuer <> $4)
+         ) AND (
+             NOT EXISTS (
+                 SELECT 1 FROM team_members m
+                 JOIN users u ON u.id = m.user_id
+                 WHERE m.team_id = t.id AND m.role = 'owner' AND u.issuer = $4
+             ) OR EXISTS (
+                 SELECT 1 FROM team_members m
+                 JOIN users u ON u.id = m.user_id
+                 WHERE m.team_id = t.id AND u.status = 'active' AND u.issuer <> $4
+             )
          )
          ORDER BY t.name, t.id LIMIT $1 OFFSET $2"#,
         limit,
-        offset
+        offset,
+        include_local,
+        LOCAL_ISSUER
     )
     .fetch_all(&mut *conn)
     .await?;
     let ids: Vec<Uuid> = records.iter().map(|record| record.id).collect();
+    let mut by_team = ownerless_members(conn, &ids).await?;
+    Ok(ResultSet {
+        data: records
+            .into_iter()
+            .map(|record| OwnerlessTeam {
+                members: by_team.remove(&record.id).unwrap_or_default(),
+                team: TeamRow {
+                    id: TeamId::from_uuid(record.id),
+                    name: record.name,
+                    created_at: record.created_at,
+                    updated_at: record.updated_at,
+                },
+                can_delete: record.can_delete,
+            })
+            .collect(),
+        total: total.unsigned_abs(),
+        pagination: Some(page),
+    })
+}
+
+/// The owners and `active` members of the teams `ids`, in the order they joined, by team. The local
+/// user of `api_key` mode is left out.
+async fn ownerless_members(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<OwnerlessMember>>, DataError> {
     let member_records = sqlx::query!(
         r#"SELECT m.team_id, m.user_id, u.display_name, u.email, m.role
          FROM team_members m
@@ -477,7 +646,7 @@ pub async fn list_ownerless(
              AND (m.role = 'owner' OR u.status = 'active')
              AND u.issuer <> $2
          ORDER BY m.created_at, m.user_id"#,
-        &ids,
+        ids,
         LOCAL_ISSUER
     )
     .fetch_all(conn)
@@ -494,20 +663,13 @@ pub async fn list_ownerless(
                 role: stored(&record.role, ROLE)?,
             });
     }
-    Ok(ResultSet {
-        data: records
-            .into_iter()
-            .map(|record| OwnerlessTeam {
-                members: by_team.remove(&record.id).unwrap_or_default(),
-                team: record.into(),
-            })
-            .collect(),
-        total: total.unsigned_abs(),
-        pagination: Some(page),
-    })
+    Ok(by_team)
 }
 
-/// The teams `user` owns that have no other `active` owner, in id order.
+/// The teams `user` owns that have no other `active` owner, in id order. The local user of
+/// `api_key` mode counts as an other owner only when `include_local`, which is for `api_key` mode.
+/// Teams that [`returns_to_local_user`] holds for `user` are left out; the two must change
+/// together.
 ///
 /// Takes no lock. To act on the answer, as deleting the user does, call [`lock_for_member`] first, in
 /// the same transaction. The status is stable only under [`crate::users::lock_admins`]. A caller
@@ -520,6 +682,7 @@ pub async fn list_ownerless(
 pub async fn sole_owned_by(
     conn: &mut PgConnection,
     user: UserId,
+    include_local: bool,
 ) -> Result<Vec<TeamId>, DataError> {
     let teams = sqlx::query_scalar!(
         "SELECT m.team_id FROM team_members m
@@ -528,9 +691,24 @@ pub async fn sole_owned_by(
              JOIN users u ON u.id = o.user_id
              WHERE o.team_id = m.team_id AND o.role = 'owner' AND u.status = 'active'
                  AND o.user_id <> m.user_id
+                 AND ($2 OR u.issuer <> $3)
+         ) AND NOT (
+             EXISTS (
+                 SELECT 1 FROM team_members l
+                 JOIN users u ON u.id = l.user_id
+                 WHERE l.team_id = m.team_id AND l.role = 'owner' AND u.issuer = $3
+                     AND l.user_id <> m.user_id
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM team_members o
+                 JOIN users u ON u.id = o.user_id
+                 WHERE o.team_id = m.team_id AND u.status = 'active' AND u.issuer <> $3
+                     AND o.user_id <> m.user_id
+             )
          )
          ORDER BY m.team_id",
-        user.as_uuid()
+        user.as_uuid(),
+        include_local,
+        LOCAL_ISSUER
     )
     .fetch_all(conn)
     .await?;

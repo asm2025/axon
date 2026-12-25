@@ -17,7 +17,7 @@ use axon_data::audit::AuditEvent;
 use axon_data::invites::{self, InviteRow, NewInvite, OpenInvite};
 use axon_data::teams::{self, MemberRow, Membership, OwnerlessTeam, TeamRow};
 use axon_data::users;
-use axon_data::{DataError, Pagination, ResultSet};
+use axon_data::{DataError, LOCAL_ISSUER, Pagination, ResultSet};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgTransaction;
 use time::{Duration, OffsetDateTime};
@@ -196,7 +196,7 @@ impl Teams {
     ) -> Result<ResultSet<OwnerlessTeam>, ServiceError> {
         p.require_admin()?;
         let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
-        Ok(teams::list_ownerless(&mut conn, page).await?)
+        Ok(teams::list_ownerless(&mut conn, page, self.ctx.counts_local_user()).await?)
     }
 
     /// Makes the active member `user` an owner of `team`, which must have no active owner.
@@ -205,7 +205,8 @@ impl Teams {
     ///
     /// As [`Teams::list_ownerless`], with [`ServiceError::NotFound`] when the team does not exist or
     /// `user` is not a member (or is hidden from admin routes), [`ServiceError::Conflict`] when the
-    /// team has an active owner, and [`ServiceError::Validation`] for a user who is not active.
+    /// team has an active owner or is owned by the local user of `api_key` mode and has no active
+    /// member besides it, and [`ServiceError::Validation`] for a user who is not active.
     pub async fn make_owner(
         &self,
         p: &Principal,
@@ -226,7 +227,8 @@ impl Teams {
             return Err(ServiceError::NotFound);
         }
         // An owner who passes `ensure_can_own` would be an active owner, which `lock_ownerless`
-        // excludes, so the member's role is `Member`.
+        // excludes, so the member's role is `Member`. The local user, the one active owner who
+        // might not count, is hidden by `users::get_visible`.
         let event = AuditEvent::TeamRoleChanged {
             actor: p.user_id,
             team,
@@ -245,8 +247,8 @@ impl Teams {
     /// # Errors
     ///
     /// As [`Teams::list_ownerless`], with [`ServiceError::NotFound`] when the team does not exist,
-    /// [`ServiceError::Conflict`] when it has an active owner, and [`ServiceError::Validation`] for
-    /// a wrong confirmation.
+    /// [`ServiceError::Conflict`] when it has an active owner, or is owned by the local user of
+    /// `api_key` mode, and [`ServiceError::Validation`] for a wrong confirmation.
     pub async fn delete_ownerless(
         &self,
         p: &Principal,
@@ -256,6 +258,9 @@ impl Teams {
         p.require_admin()?;
         let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
         self.lock_ownerless(&mut tx, p, team).await?;
+        if teams::owned_by_local_user(&mut tx, team).await? {
+            return Err(ServiceError::Conflict);
+        }
         self.delete_team(&mut tx, p.user_id, team, confirm_name)
             .await?;
         tx.commit().await.map_err(DataError::from)?;
@@ -458,8 +463,10 @@ impl Teams {
     /// # Errors
     ///
     /// As [`Teams::rename`], without the name; [`ServiceError::NotFound`] too when `user` is not a
-    /// member; [`ServiceError::Validation`] for a user who is not active made an owner;
-    /// [`ServiceError::LastTeamOwner`] for the only active owner made a member.
+    /// member; [`ServiceError::Validation`] for a user who is not active made an owner, or for the
+    /// local user of `api_key` mode made an owner in `oidc` mode; [`ServiceError::LastTeamOwner`]
+    /// for the only active owner made a member (in `oidc` mode the local user of `api_key` mode
+    /// does not count).
     pub async fn set_member_role(
         &self,
         p: &Principal,
@@ -468,6 +475,7 @@ impl Teams {
         role: TeamRole,
     ) -> Result<(), ServiceError> {
         p.require_active()?;
+        let include_local = self.ctx.counts_local_user();
         let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
         self.lock_owner(&mut tx, team, p.user_id).await?;
         let from = teams::member_role(&mut tx, team, user)
@@ -481,11 +489,16 @@ impl Teams {
                 let target = users::get(&mut tx, user)
                     .await?
                     .ok_or(ServiceError::NotFound)?;
+                if !include_local && target.issuer == LOCAL_ISSUER {
+                    return Err(ServiceError::Validation(
+                        "the local user cannot own a team in this mode",
+                    ));
+                }
                 ensure_can_own(&target)?;
             }
             TeamRole::Member => {
-                // `user` is an owner, and so is counted.
-                if !teams::has_active_owner(&mut tx, team, Some(user)).await? {
+                // `user` is an owner, so the team needs another one that counts.
+                if !teams::has_active_owner(&mut tx, team, user, include_local).await? {
                     return Err(ServiceError::LastTeamOwner);
                 }
             }
@@ -515,7 +528,8 @@ impl Teams {
     /// # Errors
     ///
     /// As [`Teams::set_member_role`], with [`ServiceError::LastTeamOwner`] for the only active owner
-    /// removed, or leaving.
+    /// removed, or leaving (in `oidc` mode the local user of `api_key` mode does not count, unless
+    /// the team goes back to it).
     pub async fn remove_member(
         &self,
         p: &Principal,
@@ -532,7 +546,10 @@ impl Teams {
         let role = teams::member_role(&mut tx, team, user)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        if role == TeamRole::Owner && !teams::has_active_owner(&mut tx, team, Some(user)).await? {
+        if role == TeamRole::Owner
+            && !teams::has_active_owner(&mut tx, team, user, self.ctx.counts_local_user()).await?
+            && !teams::returns_to_local_user(&mut tx, team, user).await?
+        {
             return Err(ServiceError::LastTeamOwner);
         }
         if !teams::remove_member(&mut tx, team, user).await? {
@@ -590,8 +607,9 @@ impl Teams {
     }
 
     /// Takes the admin lock, checks `p` is still an active admin, locks `team`, and refuses a team
-    /// that has an active owner. Every enabling and disabling takes the admin lock too, so no owner
-    /// is re-enabled between the check and the change.
+    /// that is not ownerless. A team of the local user with no active OIDC member is a conflict
+    /// too. Every enabling and disabling takes the admin lock too, so no owner is re-enabled
+    /// between the check and the change.
     async fn lock_ownerless(
         &self,
         tx: &mut PgTransaction<'_>,
@@ -603,7 +621,7 @@ impl Teams {
         if !teams::lock(tx, team).await? {
             return Err(ServiceError::NotFound);
         }
-        if teams::has_active_owner(tx, team, None).await? {
+        if !teams::is_ownerless(tx, team, self.ctx.counts_local_user()).await? {
             return Err(ServiceError::Conflict);
         }
         Ok(())

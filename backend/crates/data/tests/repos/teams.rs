@@ -62,23 +62,55 @@ async fn owners(pool: &PgPool, team: TeamId) -> i64 {
     .unwrap()
 }
 
-async fn active_owner(pool: &PgPool, team: TeamId, besides: Option<UserId>) -> bool {
+async fn active_owner(pool: &PgPool, team: TeamId, besides: UserId, include_local: bool) -> bool {
     let mut connection = pool.acquire().await.unwrap();
-    teams::has_active_owner(&mut connection, team, besides)
+    teams::has_active_owner(&mut connection, team, besides, include_local)
         .await
         .unwrap()
 }
 
-async fn sole(pool: &PgPool, user: UserId) -> Vec<TeamId> {
+async fn is_ownerless(pool: &PgPool, team: TeamId, include_local: bool) -> bool {
     let mut connection = pool.acquire().await.unwrap();
-    teams::sole_owned_by(&mut connection, user).await.unwrap()
-}
-
-async fn ownerless(pool: &PgPool, page: u64, page_size: u64) -> ResultSet<OwnerlessTeam> {
-    let mut connection = pool.acquire().await.unwrap();
-    teams::list_ownerless(&mut connection, Pagination { page, page_size })
+    teams::is_ownerless(&mut connection, team, include_local)
         .await
         .unwrap()
+}
+
+async fn owned_by_local(pool: &PgPool, team: TeamId) -> bool {
+    let mut connection = pool.acquire().await.unwrap();
+    teams::owned_by_local_user(&mut connection, team)
+        .await
+        .unwrap()
+}
+
+async fn returns_to_local(pool: &PgPool, team: TeamId, leaver: UserId) -> bool {
+    let mut connection = pool.acquire().await.unwrap();
+    teams::returns_to_local_user(&mut connection, team, leaver)
+        .await
+        .unwrap()
+}
+
+async fn sole(pool: &PgPool, user: UserId, include_local: bool) -> Vec<TeamId> {
+    let mut connection = pool.acquire().await.unwrap();
+    teams::sole_owned_by(&mut connection, user, include_local)
+        .await
+        .unwrap()
+}
+
+async fn ownerless(
+    pool: &PgPool,
+    page: u64,
+    page_size: u64,
+    include_local: bool,
+) -> ResultSet<OwnerlessTeam> {
+    let mut connection = pool.acquire().await.unwrap();
+    teams::list_ownerless(
+        &mut connection,
+        Pagination { page, page_size },
+        include_local,
+    )
+    .await
+    .unwrap()
 }
 
 fn names(set: &ResultSet<OwnerlessTeam>) -> Vec<&str> {
@@ -369,11 +401,13 @@ async fn sole_owned_by_lists_only_sole_ownership(pool: PgPool) {
     let mut connection = pool.acquire().await.unwrap();
 
     assert_eq!(
-        teams::sole_owned_by(&mut connection, bob.id).await.unwrap(),
+        teams::sole_owned_by(&mut connection, bob.id, false)
+            .await
+            .unwrap(),
         [d, a.id]
     );
     assert_eq!(
-        teams::sole_owned_by(&mut connection, carol.id)
+        teams::sole_owned_by(&mut connection, carol.id, false)
             .await
             .unwrap(),
         [c.id]
@@ -388,22 +422,22 @@ async fn a_disabled_owner_does_not_count(pool: PgPool) {
     let team = support::team(&pool, "Team", ada.id).await;
     assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
     assert!(add(&pool, team.id, cy.id, TeamRole::Member).await);
-    assert!(active_owner(&pool, team.id, Some(ada.id)).await);
-    assert_eq!(sole(&pool, ada.id).await, []);
+    assert!(active_owner(&pool, team.id, ada.id, false).await);
+    assert_eq!(sole(&pool, ada.id, false).await, []);
 
     support::set_status(&pool, bob.id, UserStatus::Disabled).await;
-    assert!(active_owner(&pool, team.id, None).await);
-    assert!(active_owner(&pool, team.id, Some(bob.id)).await);
-    assert!(!active_owner(&pool, team.id, Some(ada.id)).await);
-    assert_eq!(sole(&pool, ada.id).await, [team.id]);
-    assert_eq!(sole(&pool, bob.id).await, []);
+    assert!(!is_ownerless(&pool, team.id, false).await);
+    assert!(active_owner(&pool, team.id, bob.id, false).await);
+    assert!(!active_owner(&pool, team.id, ada.id, false).await);
+    assert_eq!(sole(&pool, ada.id, false).await, [team.id]);
+    assert_eq!(sole(&pool, bob.id, false).await, []);
 
     // With no active owner left, each disabled owner holds the team; an active member does not.
     support::set_status(&pool, ada.id, UserStatus::Disabled).await;
-    assert!(!active_owner(&pool, team.id, None).await);
-    assert_eq!(sole(&pool, ada.id).await, [team.id]);
-    assert_eq!(sole(&pool, bob.id).await, [team.id]);
-    assert_eq!(sole(&pool, cy.id).await, []);
+    assert!(is_ownerless(&pool, team.id, false).await);
+    assert_eq!(sole(&pool, ada.id, false).await, [team.id]);
+    assert_eq!(sole(&pool, bob.id, false).await, [team.id]);
+    assert_eq!(sole(&pool, cy.id, false).await, []);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -421,7 +455,7 @@ async fn list_ownerless_shows_owners_and_active_members(pool: PgPool) {
     }
     support::set_status(&pool, ada.id, UserStatus::Disabled).await;
 
-    let all = ownerless(&pool, 1, 50).await;
+    let all = ownerless(&pool, 1, 50, false).await;
     assert_eq!(all.total, 2);
     assert_eq!(names(&all), ["Alpha", "Beta"]); // by name, then by id
     assert_eq!(
@@ -429,12 +463,14 @@ async fn list_ownerless_shows_owners_and_active_members(pool: PgPool) {
         [shown(&ada, TeamRole::Owner), shown(&bob, TeamRole::Member)]
     );
     assert_eq!(all.data[1].members, [shown(&ada, TeamRole::Owner)]);
+    assert!(all.data[0].can_delete);
+    assert!(all.data[1].can_delete);
     assert_eq!(
         all.data.iter().map(|team| team.team.id).collect::<Vec<_>>(),
         [alpha.id, team_beta.id]
     );
 
-    let second = ownerless(&pool, 2, 1).await;
+    let second = ownerless(&pool, 2, 1, false).await;
     assert_eq!((second.total, names(&second)), (2, vec!["Beta"]));
 
     let mut connection = pool.acquire().await.unwrap();
@@ -444,7 +480,8 @@ async fn list_ownerless_shows_owners_and_active_members(pool: PgPool) {
             Pagination {
                 page: 1,
                 page_size: 0
-            }
+            },
+            false
         )
         .await,
         Err(axon_data::DataError::InvalidPagination)
@@ -452,7 +489,7 @@ async fn list_ownerless_shows_owners_and_active_members(pool: PgPool) {
     drop(connection);
 
     support::set_status(&pool, ada.id, UserStatus::Active).await;
-    let none = ownerless(&pool, 1, 50).await;
+    let none = ownerless(&pool, 1, 50, false).await;
     assert_eq!(none.total, 0);
     assert_eq!(none.data, []);
 }
@@ -489,7 +526,7 @@ async fn lock_serializes_transactions(pool: PgPool) {
 /// What deleting a user does first: takes the locks, then asks which teams it alone owns.
 async fn sole_owner_check(tx: &mut PgTransaction<'_>, user: UserId) -> Vec<TeamId> {
     teams::lock_for_member(tx, user).await.unwrap();
-    teams::sole_owned_by(tx, user).await.unwrap()
+    teams::sole_owned_by(tx, user, false).await.unwrap()
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -619,7 +656,7 @@ async fn a_co_owner_leaving_during_a_deletion_waits_and_counts_again(pool: PgPoo
 
     // Bob is the only owner left, so leaving is refused.
     assert!(
-        !teams::has_active_owner(&mut leaving, team.id, Some(bob.id))
+        !teams::has_active_owner(&mut leaving, team.id, bob.id, false)
             .await
             .unwrap()
     );
@@ -634,7 +671,7 @@ async fn a_deletion_during_a_co_owner_leaving_waits_and_sees_it(pool: PgPool) {
     let mut leaving = pool.begin().await.unwrap();
     assert!(teams::lock(&mut leaving, team.id).await.unwrap());
     assert!(
-        teams::has_active_owner(&mut leaving, team.id, Some(bob.id))
+        teams::has_active_owner(&mut leaving, team.id, bob.id, false)
             .await
             .unwrap()
     );
@@ -675,4 +712,54 @@ async fn deleting_a_user_locks_the_teams_before_the_user(pool: PgPool) {
         assert!(deleted.unwrap().is_some());
     }
     deleting.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn the_local_user_counts_only_when_included(pool: PgPool) {
+    let local = support::local_admin(&pool).await;
+    let ada = active(&pool, "ada").await;
+    let shared = support::team(&pool, "Shared", local.id).await;
+    let private = support::team(&pool, "Private", local.id).await;
+    assert!(add(&pool, shared.id, ada.id, TeamRole::Member).await);
+
+    // (team, include_local, ownerless)
+    for (team, include_local, expected) in [
+        (shared.id, false, true),
+        (shared.id, true, false),
+        (private.id, false, false),
+        (private.id, true, false),
+    ] {
+        assert_eq!(
+            is_ownerless(&pool, team, include_local).await,
+            expected,
+            "{team:?} {include_local}"
+        );
+    }
+    let listed = ownerless(&pool, 1, 50, false).await;
+    assert_eq!((listed.total, names(&listed)), (1, vec!["Shared"]));
+    assert_eq!(listed.data[0].members, [shown(&ada, TeamRole::Member)]);
+    assert!(!listed.data[0].can_delete);
+    assert_eq!(ownerless(&pool, 1, 50, true).await.total, 0);
+
+    let both = support::team(&pool, "Both", ada.id).await;
+    assert!(add(&pool, both.id, local.id, TeamRole::Owner).await);
+    assert!(!active_owner(&pool, both.id, ada.id, false).await);
+    assert!(active_owner(&pool, both.id, ada.id, true).await);
+
+    // Ada is the only active OIDC member, so without her the team goes back to the local user.
+    assert!(returns_to_local(&pool, both.id, ada.id).await);
+    assert_eq!(sole(&pool, ada.id, false).await, []);
+    let bob = active(&pool, "bob").await;
+    assert!(add(&pool, both.id, bob.id, TeamRole::Member).await);
+    assert!(!returns_to_local(&pool, both.id, ada.id).await);
+    assert_eq!(sole(&pool, ada.id, false).await, [both.id]);
+    assert_eq!(sole(&pool, ada.id, true).await, []);
+
+    // The local user never leaves a team to itself.
+    assert!(!returns_to_local(&pool, private.id, local.id).await);
+    assert!(owned_by_local(&pool, both.id).await);
+    let own = support::team(&pool, "Own", ada.id).await;
+    assert!(add(&pool, own.id, local.id, TeamRole::Member).await);
+    assert!(!owned_by_local(&pool, own.id).await);
+    assert!(!returns_to_local(&pool, own.id, ada.id).await);
 }

@@ -75,7 +75,8 @@ impl Users {
     /// [`ServiceError::AccountPending`] or [`ServiceError::AccountDisabled`] for an account that is
     /// not active, [`ServiceError::Forbidden`] in `api_key` mode, [`ServiceError::Validation`] for a
     /// wrong confirmation, [`ServiceError::LastAdmin`] for the only active admin,
-    /// [`ServiceError::SoleTeamOwner`] while a team has no other active owner,
+    /// [`ServiceError::SoleTeamOwner`] while a team has no other active owner (in `oidc` mode the
+    /// local user of `api_key` mode does not count, unless the team goes back to it),
     /// [`ServiceError::Busy`] when the user's teams kept changing, [`ServiceError::NotFound`] when
     /// the row is gone, and [`ServiceError::Unavailable`] or [`ServiceError::Internal`] when the
     /// database fails.
@@ -233,7 +234,8 @@ impl Users {
     /// As [`Users::update`] for the caller and the target; [`ServiceError::Validation`] when `id` is
     /// the caller's own (an account is deleted through [`Users::delete_me`]);
     /// [`ServiceError::LastAdmin`]; [`ServiceError::SoleTeamOwner`] while a team has no other
-    /// active owner; [`ServiceError::Busy`] when the user's teams kept changing.
+    /// active owner (in `oidc` mode the local user of `api_key` mode does not count, unless the
+    /// team goes back to it); [`ServiceError::Busy`] when the user's teams kept changing.
     pub async fn delete(&self, p: &Principal, id: UserId) -> Result<(), ServiceError> {
         p.require_admin()?;
         if id == p.user_id {
@@ -264,8 +266,7 @@ impl Users {
     /// The caller holds the admin lock and the target is an active admin, counted here; the local
     /// user counts in `api_key` mode.
     async fn ensure_another_admin(&self, tx: &mut PgTransaction<'_>) -> Result<(), ServiceError> {
-        let include_local = self.ctx.settings.mode == AuthMode::ApiKey;
-        if users::count_active_admins(tx, include_local).await? > 1 {
+        if users::count_active_admins(tx, self.ctx.counts_local_user()).await? > 1 {
             Ok(())
         } else {
             Err(ServiceError::LastAdmin)
@@ -308,7 +309,8 @@ impl Users {
             // An admin's deletion of another user: the admin is the one the row says now.
             ensure_acting_admin(&mut tx, actor).await?;
         }
-        let sole: Vec<TeamId> = teams::sole_owned_by(&mut tx, target).await?;
+        let sole: Vec<TeamId> =
+            teams::sole_owned_by(&mut tx, target, self.ctx.counts_local_user()).await?;
         if !sole.is_empty() {
             return Err(ServiceError::SoleTeamOwner { teams: sole });
         }
