@@ -76,9 +76,9 @@ impl Users {
     /// not active, [`ServiceError::Forbidden`] in `api_key` mode, [`ServiceError::Validation`] for a
     /// wrong confirmation, [`ServiceError::LastAdmin`] for the only active admin,
     /// [`ServiceError::SoleTeamOwner`] while a team has no other active owner,
-    /// [`ServiceError::Busy`] when
-    /// the user's teams kept changing, [`ServiceError::NotFound`] when the row is gone, and
-    /// [`ServiceError::Unavailable`] or [`ServiceError::Internal`] when the database fails.
+    /// [`ServiceError::Busy`] when the user's teams kept changing, [`ServiceError::NotFound`] when
+    /// the row is gone, and [`ServiceError::Unavailable`] or [`ServiceError::Internal`] when the
+    /// database fails.
     pub async fn delete_me(
         &self,
         p: &Principal,

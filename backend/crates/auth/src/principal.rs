@@ -75,9 +75,10 @@ impl Principal {
 /// Fails unless `actor` is an active admin in the committed state. The principal behind a request
 /// is a copy cached up to a TTL, and the request may have queued on the admin lock behind the
 /// change that disabled or demoted its admin; the caller holds the admin lock, so the row read here
-/// is what everything after it in the transaction depends on. The order after the last-admin guard,
-/// and the reason for it, apply to [`crate::Users`] only; the team methods have no such guard. In
-/// `api_key` mode the actor is the local admin, who always passes.
+/// is what everything after it in the transaction depends on. [`crate::Users`] calls it after the
+/// last-admin guard, so two admins who change each other at once still get
+/// [`ServiceError::LastAdmin`]; the team methods have no such guard. In `api_key` mode the actor is
+/// the local admin, who always passes.
 ///
 /// # Errors
 ///
