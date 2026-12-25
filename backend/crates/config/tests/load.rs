@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -660,4 +661,55 @@ fn deploy_env_examples_are_complete() {
         );
         let _ = loaded(&api_key_vars);
     }
+}
+
+/// Adds the variable of every setting under `value`: a table is a level, anything else a setting.
+fn variables(value: &serde_json::Value, name: &str, into: &mut BTreeSet<String>) {
+    match value.as_object() {
+        Some(table) => {
+            for (key, value) in table {
+                variables(
+                    value,
+                    &format!("{name}__{}", key.to_ascii_uppercase()),
+                    into,
+                );
+            }
+        }
+        None => {
+            into.insert(name.to_owned());
+        }
+    }
+}
+
+#[test]
+fn configuration_md_lists_every_setting() {
+    let settings = loaded(&base_vars(&config_dir())).settings;
+    let mut expected = BTreeSet::new();
+    variables(&settings.redacted(), "AXON", &mut expected);
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/configuration.md"
+    );
+    let text = fs::read_to_string(path).unwrap();
+    // The key and the variable are the first two cells of a row.
+    let rows: Vec<(String, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut cells = line
+                .strip_prefix('|')?
+                .split('|')
+                .map(|cell| cell.trim().trim_matches('`'));
+            let (key, variable) = (cells.next()?, cells.next()?);
+            variable
+                .starts_with("AXON__")
+                .then(|| (key.to_owned(), variable.to_owned()))
+        })
+        .collect();
+    for (key, variable) in &rows {
+        let spelled = format!("AXON__{}", key.replace('.', "__").to_ascii_uppercase());
+        assert_eq!(&spelled, variable, "the row of {key}");
+    }
+    let documented: BTreeSet<String> = rows.into_iter().map(|(_, variable)| variable).collect();
+    assert_eq!(documented, expected);
 }
