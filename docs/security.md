@@ -63,6 +63,18 @@ Rotation order: add the new key version, let the re-wrap task finish sealing exi
 
 `database.url` is configuration and must not carry credentials. `database.username` and `database.password` are secrets, supplied from the vault through secret environment variables or `_FILE` variants and deserialized as `SecretString`. The connection pool is built inside `axon-data`; the password is never logged, included in an error message or printed in a configuration dump. The database owner role creates or migrates the database at startup, so it holds the privileges of the application data.
 
+### Vault
+
+The vault archive is AES-256 with encrypted file names. A leaked value is rotated by changing that value in the extracted file and packing again. A leaked vault password exposes every committed version of the archive, including secrets already rotated out of the current one, so rotate every secret, then run `./vault.sh pack --new-password`.
+
+### Database backups
+
+Database backups are unencrypted user data, written with owner-only permissions. Delete them when done; keep any off-host copy in encrypted storage.
+
+### Development CA
+
+The development CA's private key in `docker/shared/nginx/certs/` can sign a certificate for any host that a machine trusting the CA will accept. Each machine makes its own; never share or reuse the key, and remove the CA from the trust store when the machine stops being used for development.
+
 ## Limits
 
 Three token-bucket rate limits, configured under `rate_limit`, protect the API. Each is per process (see [Rate limits are per process](#rate-limits-are-per-process)).
