@@ -143,6 +143,13 @@ impl Scene {
         tokio::spawn(async move { teams.make_owner(&root, crew, user).await })
     }
 
+    fn spawn_remove_owner(&self, user: UserId) -> JoinHandle<Result<(), ServiceError>> {
+        let teams = self.teams();
+        let root = self.root_p();
+        let crew = self.crew;
+        tokio::spawn(async move { teams.remove_owner(&root, crew, user).await })
+    }
+
     fn spawn_delete(&self, name: &str) -> JoinHandle<Result<(), ServiceError>> {
         let teams = self.teams();
         let root = self.root_p();
@@ -496,8 +503,9 @@ async fn an_owner_enabled_meanwhile_wins(pool: PgPool) {
         .unwrap();
 
     let promote = scene.spawn_make_owner(scene.heir.id);
+    let demote = scene.spawn_remove_owner(scene.owner.id);
     let delete = scene.spawn_delete("Crew");
-    support::wait_for_lock_waiters(&pool, 2).await;
+    support::wait_for_lock_waiters(&pool, 3).await;
     holder.commit().await.unwrap();
 
     let promoted = timeout(WAIT, promote).await.unwrap().unwrap();
@@ -505,12 +513,21 @@ async fn an_owner_enabled_meanwhile_wins(pool: PgPool) {
         matches!(promoted, Err(ServiceError::Conflict)),
         "{promoted:?}"
     );
+    let demoted = timeout(WAIT, demote).await.unwrap().unwrap();
+    assert!(
+        matches!(demoted, Err(ServiceError::Conflict)),
+        "{demoted:?}"
+    );
     let deleted = timeout(WAIT, delete).await.unwrap().unwrap();
     assert!(
         matches!(deleted, Err(ServiceError::Conflict)),
         "{deleted:?}"
     );
     assert_eq!(audit_rows(&pool).await, before);
+    assert_eq!(
+        role_of(&pool, scene.crew, scene.owner.id).await,
+        Some(TeamRole::Owner)
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -525,8 +542,9 @@ async fn an_admin_disabled_while_waiting_settles_nothing(pool: PgPool) {
         .unwrap();
 
     let promote = scene.spawn_make_owner(scene.heir.id);
+    let demote = scene.spawn_remove_owner(scene.owner.id);
     let delete = scene.spawn_delete("Crew");
-    support::wait_for_lock_waiters(&pool, 2).await;
+    support::wait_for_lock_waiters(&pool, 3).await;
     holder.commit().await.unwrap();
 
     let promoted = timeout(WAIT, promote).await.unwrap().unwrap();
@@ -534,12 +552,21 @@ async fn an_admin_disabled_while_waiting_settles_nothing(pool: PgPool) {
         matches!(promoted, Err(ServiceError::AccountDisabled)),
         "{promoted:?}"
     );
+    let demoted = timeout(WAIT, demote).await.unwrap().unwrap();
+    assert!(
+        matches!(demoted, Err(ServiceError::AccountDisabled)),
+        "{demoted:?}"
+    );
     let deleted = timeout(WAIT, delete).await.unwrap().unwrap();
     assert!(
         matches!(deleted, Err(ServiceError::AccountDisabled)),
         "{deleted:?}"
     );
     assert_eq!(audit_rows(&pool).await, before);
+    assert_eq!(
+        role_of(&pool, scene.crew, scene.owner.id).await,
+        Some(TeamRole::Owner)
+    );
     assert_eq!(
         role_of(&pool, scene.crew, scene.heir.id).await,
         Some(TeamRole::Member)
