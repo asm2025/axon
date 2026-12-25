@@ -94,7 +94,7 @@ pub(crate) async fn list_ownerless_teams(
         ),
         (
             status = 409,
-            description = "The team has an active owner (`conflict`).",
+            description = "The team has an active owner, or it is owned by the local user of `api_key` mode and has no active member besides it (`conflict`).",
             body = Problem,
             content_type = "application/problem+json"
         ),
@@ -210,7 +210,7 @@ pub(crate) async fn remove_team_owner(
         ),
         (
             status = 409,
-            description = "The team has an active owner (`conflict`).",
+            description = "The team has an active owner, or the local user of `api_key` mode is an owner of it (`conflict`).",
             body = Problem,
             content_type = "application/problem+json"
         ),

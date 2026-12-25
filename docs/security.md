@@ -21,11 +21,13 @@ axon never trusts:
 
 A team keeps at least one active owner through its members' own actions: its last active owner cannot leave, be demoted, be removed or be deleted. Disabling a user is never refused because of a team, so it can leave a team without an active owner.
 
-For a team without an active owner, and no other, an admin can see the team's name and its owners and active members (display name, email and role), make one of its active members an owner, or delete the team with everything it owns. While the team has an active owner, both actions are refused with 409 `conflict`.
+For a team without an active owner, and no other, an admin can see the team's name and its owners and active members (display name, email and role), make one of its active members an owner, make one of its owners a member again, or delete the team with everything it owns, except a team the local user of `api_key` mode owns: only an owner of that team can delete it, through `DELETE /api/v1/teams/{id}`. While the team has an active owner, all three actions are refused with 409 `conflict`.
 
 An admin cannot add anyone to a team, themselves included, so these actions never open a team's private content to them. An admin who already is an active member of the team can make themselves its owner.
 
-Both actions re-read the admin and the team's owners under the locks that a concurrent enabling or disabling also takes, and the audit log names the admin as the actor.
+All three actions re-read the admin and the team's owners under the locks that a concurrent enabling or disabling also takes, and the audit log names the admin as the actor.
+
+`api_key` mode leaves a team behind that behaves differently after a switch to `oidc` mode. In `oidc` mode the local user of `api_key` mode does not count as an active owner, because it cannot sign in. A team it shares with OIDC users after a switch from `api_key` mode can therefore be a team without an active owner, which an admin can hand to an active member. An admin cannot delete a team the local user owns. Only an OIDC owner of the team, who was invited into it, can delete it. An admin who is an active member of such a team can make themselves its owner first; the audit log names them for both steps. In a team without an active owner an admin can also make an owner a member again, which undoes a promotion. This can leave the team with no owner, and it is refused while the team has an active owner. Nobody can make the local user an owner in `oidc` mode, so the teams it owns are those it created in `api_key` mode. When the last active OIDC member leaves such a team or is deleted, the team goes back to the local user and is reachable only in `api_key` mode. A team of the local user with no active OIDC member is never shown to an admin, and every action is refused for it.
 
 ## Credentials
 

@@ -77,6 +77,7 @@ pub(crate) fn ownerless_team(row: &OwnerlessTeamRow) -> wire::OwnerlessTeam {
                 role: member.role.into(),
             })
             .collect(),
+        can_delete: row.can_delete,
     }
 }
 

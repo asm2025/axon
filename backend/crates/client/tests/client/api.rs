@@ -472,6 +472,7 @@ async fn an_admin_settles_ownerless_teams(pool: PgPool) {
     assert_eq!(listed.page_size, 1);
     assert_eq!(listed.items.len(), 1);
     assert_eq!(listed.items[0].team.name, "one");
+    assert!(listed.items[0].can_delete);
 
     let error = admin
         .make_team_owner(one.id, &MakeTeamOwnerRequest { user_id: bob_id })

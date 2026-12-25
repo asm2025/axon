@@ -1,7 +1,8 @@
 //! `/api/v1/admin/teams`: the teams without an active owner.
 
 use axon_api::testkit::{TestApp, TestOptions};
-use axon_core::UserRole;
+use axon_core::{SystemIdGenerator, TeamId, TeamRole, UserId, UserRole};
+use axon_data::teams;
 use axon_data::users::{self, UserRow};
 use axum::http::Method;
 use serde_json::{Value, json};
@@ -105,6 +106,7 @@ async fn an_admin_settles_a_team_and_deletes_its_owner(pool: PgPool) {
                     { "user_id": bob.id, "display_name": "bob", "email": "bob@example.test", "role": "owner" },
                     { "user_id": carol.id, "display_name": "carol", "email": "carol@example.test", "role": "member" },
                 ],
+                "can_delete": true,
             }],
             "total": 1, "page": 1, "page_size": 50,
         })
@@ -189,6 +191,73 @@ async fn an_admin_deletes_an_ownerless_team(pool: PgPool) {
     assert_eq!(audit.status, 200, "{:?}", audit.body);
     assert_eq!(audit.body["total"], 1, "{:?}", audit.body);
     assert_eq!(audit.body["items"][0]["actor_id"], json!(alice.id));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_team_of_the_local_user_is_not_deletable(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, alice_jwt) = admin_user(&app, "alice").await;
+    let (carol, carol_jwt) = active_user(&app, "carol").await;
+    let mut tx = app.pool.begin().await.unwrap();
+    let local = users::ensure_local_admin(&mut tx, UserId::generate(&SystemIdGenerator))
+        .await
+        .unwrap();
+    let crew = teams::create(
+        &mut tx,
+        TeamId::generate(&SystemIdGenerator),
+        "Crew",
+        local.id,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut conn = app.pool.acquire().await.unwrap();
+    assert!(
+        teams::add_member(&mut conn, crew.id, carol.id, TeamRole::Member)
+            .await
+            .unwrap()
+    );
+    drop(conn);
+
+    let listed = get(&app, "/api/v1/admin/teams/ownerless", &alice_jwt).await;
+    assert_eq!(listed.status, 200, "{:?}", listed.body);
+    assert_eq!(listed.body["total"], 1);
+    assert_eq!(listed.body["items"][0]["team"]["name"], "Crew");
+    assert_eq!(listed.body["items"][0]["can_delete"], false);
+    assert_eq!(
+        listed.body["items"][0]["members"],
+        json!([
+            { "user_id": carol.id, "display_name": "carol", "email": "carol@example.test", "role": "member" },
+        ])
+    );
+    let refused = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/admin/teams/{}", crew.id),
+        &alice_jwt,
+        Some(json!({ "confirm_name": "Crew" })),
+    )
+    .await;
+    assert_eq!(refused.status, 409, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "conflict");
+    let promoted = call_as(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/teams/{}/owners", crew.id),
+        &alice_jwt,
+        Some(json!({ "user_id": carol.id })),
+    )
+    .await;
+    assert_eq!(promoted.status, 204, "{:?}", promoted.body);
+    let deleted = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/teams/{}", crew.id),
+        &carol_jwt,
+        Some(json!({ "confirm_name": "Crew" })),
+    )
+    .await;
+    assert_eq!(deleted.status, 204, "{:?}", deleted.body);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

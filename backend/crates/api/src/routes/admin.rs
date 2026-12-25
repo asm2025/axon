@@ -199,7 +199,7 @@ pub(crate) async fn update_user(
         ),
         (
             status = 409,
-            description = "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`).",
+            description = "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active.",
             body = Problem,
             content_type = "application/problem+json"
         ),

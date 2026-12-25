@@ -401,7 +401,7 @@ pub(crate) async fn revoke_invite(
         ),
         (
             status = 409,
-            description = "The only active owner would become a member (`last_team_owner`).",
+            description = "The only active owner would become a member (`last_team_owner`). In `oidc` mode the local user of `api_key` mode does not count as an active owner.",
             body = Problem,
             content_type = "application/problem+json"
         ),
@@ -409,7 +409,7 @@ pub(crate) async fn revoke_invite(
         problems::NotDeclaredJson,
         (
             status = 422,
-            description = "The role is not known, or a user who is not active would become an owner.",
+            description = "The role is not known, or the user cannot own a team: they are not active, or they are the local user of `api_key` mode in `oidc` mode.",
             body = Problem,
             content_type = "application/problem+json"
         ),
@@ -462,7 +462,7 @@ pub(crate) async fn set_member_role(
         ),
         (
             status = 409,
-            description = "The only active owner would leave or be removed (`last_team_owner`).",
+            description = "The only active owner would leave or be removed (`last_team_owner`). In `oidc` mode the local user of `api_key` mode does not count as an active owner, unless no other member of the team is active.",
             body = Problem,
             content_type = "application/problem+json"
         ),

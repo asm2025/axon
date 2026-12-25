@@ -53,8 +53,12 @@ pub struct OwnerlessTeamMember {
 pub struct OwnerlessTeam {
     /// The team.
     pub team: Team,
-    /// Its owners and active members.
+    /// Its owners and active members. The local user of `api_key` mode is left out, so a team it
+    /// owns can show no owner.
     pub members: Vec<OwnerlessTeamMember>,
+    /// Whether an admin can delete it. False when the local user of `api_key` mode is an owner:
+    /// then only an owner of the team can delete it.
+    pub can_delete: bool,
 }
 
 /// A page of teams without an active owner.
@@ -105,7 +109,8 @@ pub struct TeamMember {
     pub email: Option<String>,
     /// The status of the user's account.
     pub status: UserStatus,
-    /// The user's role in the team.
+    /// The user's role in the team. In `oidc` mode the local user of `api_key` mode does not count
+    /// as an active owner, whatever its role and status say.
     pub role: TeamRole,
     /// When the user joined the team.
     #[serde(with = "time::serde::rfc3339")]
