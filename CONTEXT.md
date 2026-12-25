@@ -14,7 +14,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **invite**: A single-use team code created by a team owner (valid 7 days, optionally restricted to one email) that a `pending` or `active` user redeems to join the team as `member`; redeeming it never approves the user. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
-**local user**: The synthetic `active` `admin` user of `api_key` mode; content owned by it stays with it and is reachable only in `api_key` mode. ([01 Authentication](docs/contracts/01.%20Vision%20and%20architecture.md#authentication))
+**local user**: The synthetic `active` `admin` user of `api_key` mode; content owned by it stays with it and is reachable only in `api_key` mode, and in `oidc` mode it does not count as a team owner. ([01 Authentication](docs/contracts/01.%20Vision%20and%20architecture.md#authentication))
 
 **member**: A user role that uses axon within their own and their teams' data, and a team role held by team members who are not owners. ([01 Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access-1))
 
@@ -30,7 +30,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **team**: A flat group with no nesting and no IdP groups, whose members have role `owner` or `member`; a user can belong to many teams. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
-**team owner**: A team member with role `owner`, who manages membership, team keys, routes, quotas and the limit-policy default for team projects; a team must keep at least one active owner, and an admin steps in only when disabling a user leaves it without one. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
+**team owner**: A team member with role `owner`, who manages membership, team keys, routes, quotas and the limit-policy default for team projects; a team must keep at least one active owner, and an admin steps in only when disabling a user, or a switch from `api_key` to `oidc` mode, leaves it without one. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
 **tombstone user**: The fixed-id row created by `0001_InitialSchema.sql` (`issuer = "axon:tombstone"`, status `disabled`) that receives `created_by`/`updated_by` references when a user is deleted; it never signs in and is left out of user lists and admin counts. ([01 User deletion](docs/contracts/01.%20Vision%20and%20architecture.md#user-deletion))
 
