@@ -1,13 +1,15 @@
 //! The teams, their `owners` rows, and their members.
 
+use std::collections::HashMap;
+
 use axon_core::{TeamId, TeamRole, UserId, UserStatus};
 use sqlx::{Acquire, PgConnection, PgTransaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::DataError;
 use crate::error::stored;
 use crate::users::STATUS;
+use crate::{DataError, LOCAL_ISSUER, Pagination, ResultSet, page_bounds};
 
 /// A team.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +29,22 @@ pub struct MemberRow {
     pub status: UserStatus,
     pub role: TeamRole,
     pub joined_at: OffsetDateTime,
+}
+
+/// A team with no active owner, and the members an admin may see.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerlessTeam {
+    pub team: TeamRow,
+    pub members: Vec<OwnerlessMember>,
+}
+
+/// An owner or active member of an ownerless team.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerlessMember {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub role: TeamRole,
 }
 
 /// A team a user belongs to.
@@ -408,6 +426,85 @@ pub async fn has_active_owner(
     .fetch_one(conn)
     .await?;
     Ok(found)
+}
+
+/// One page of the teams with no `active` owner, by name and then by id, each with its owners and
+/// its `active` members, in the order they joined. The local `api_key` user is left out of the
+/// members.
+///
+/// The statements are not one snapshot, so a team settled meanwhile can still appear, and its
+/// actions then answer 409 (`conflict`).
+///
+/// # Errors
+///
+/// [`DataError::InvalidPagination`] for a page out of range, [`DataError::Query`] when the database
+/// cannot be asked, and [`DataError::Decode`] when a role cannot be read.
+pub async fn list_ownerless(
+    conn: &mut PgConnection,
+    page: Pagination,
+) -> Result<ResultSet<OwnerlessTeam>, DataError> {
+    let (limit, offset) = page_bounds(page)?;
+    let total = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "total!" FROM teams t
+         WHERE NOT EXISTS (
+             SELECT 1 FROM team_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.team_id = t.id AND m.role = 'owner' AND u.status = 'active'
+         )"#
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    let records = sqlx::query_as!(
+        Record,
+        r#"SELECT t.id, t.name, t.created_at, t.updated_at FROM teams t
+         WHERE NOT EXISTS (
+             SELECT 1 FROM team_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.team_id = t.id AND m.role = 'owner' AND u.status = 'active'
+         )
+         ORDER BY t.name, t.id LIMIT $1 OFFSET $2"#,
+        limit,
+        offset
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<Uuid> = records.iter().map(|record| record.id).collect();
+    let member_records = sqlx::query!(
+        r#"SELECT m.team_id, m.user_id, u.display_name, u.email, m.role
+         FROM team_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.team_id = ANY($1::uuid[])
+             AND (m.role = 'owner' OR u.status = 'active')
+             AND u.issuer <> $2
+         ORDER BY m.created_at, m.user_id"#,
+        &ids,
+        LOCAL_ISSUER
+    )
+    .fetch_all(conn)
+    .await?;
+    let mut by_team: HashMap<Uuid, Vec<OwnerlessMember>> = HashMap::new();
+    for record in member_records {
+        by_team
+            .entry(record.team_id)
+            .or_default()
+            .push(OwnerlessMember {
+                user_id: UserId::from_uuid(record.user_id),
+                display_name: record.display_name,
+                email: record.email,
+                role: stored(&record.role, ROLE)?,
+            });
+    }
+    Ok(ResultSet {
+        data: records
+            .into_iter()
+            .map(|record| OwnerlessTeam {
+                members: by_team.remove(&record.id).unwrap_or_default(),
+                team: record.into(),
+            })
+            .collect(),
+        total: total.unsigned_abs(),
+        pagination: Some(page),
+    })
 }
 
 /// The teams `user` owns that have no other `active` owner, in id order.

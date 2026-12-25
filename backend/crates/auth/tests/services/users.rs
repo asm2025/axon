@@ -15,9 +15,8 @@ use axon_data::user_changes::{UserChange, UserChanges};
 use axon_data::users::{self, Profile, UserFilter, UserRow};
 use axon_data::{LOCAL_ISSUER, LOCAL_SUBJECT, Pagination, TOMBSTONE_USER_ID, teams};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 use time::Duration as TimeDuration;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::support::{self, Started, start_api_key, start_oidc};
@@ -459,41 +458,10 @@ async fn mutual_disabling_leaves_one_admin(pool: PgPool) {
     }
 }
 
-/// How many backends wait for a lock in this test's database.
-async fn lock_waiters(pool: &PgPool) -> i64 {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity
-         WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
-/// Waits until `count` backends wait for a lock.
-async fn wait_for_lock_waiters(pool: &PgPool, count: i64) {
-    let waiting = timeout(Duration::from_secs(20), async {
-        loop {
-            if lock_waiters(pool).await == count {
-                return;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    assert!(waiting.is_ok(), "{count} calls do not wait for a lock");
-}
-
 /// A user service on a pool of its own, wide enough for every call to hold a connection while it
 /// waits; the test's pool serves the lock holder and the questions.
 async fn wide_service(pool: &PgPool, started: &Started) -> Arc<Users> {
-    let mut ctx = started.ctx.clone();
-    ctx.pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap();
-    Arc::new(Users::new(ctx))
+    Arc::new(Users::new(support::wide_context(pool, started).await))
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -528,7 +496,7 @@ async fn an_admin_disabled_while_their_request_waits_is_refused(pool: PgPool) {
         let (users, p, id) = (users.clone(), b_p.clone(), victim.id);
         tokio::spawn(async move { users.delete(&p, id).await })
     };
-    wait_for_lock_waiters(&pool, 2).await;
+    support::wait_for_lock_waiters(&pool, 2).await;
     assert!(!update.is_finished() && !delete.is_finished());
 
     holder.commit().await.unwrap();
@@ -576,7 +544,7 @@ async fn an_admin_demoted_while_their_request_waits_is_refused(pool: PgPool) {
         let (users, p, id) = (users.clone(), b_p.clone(), target.id);
         tokio::spawn(async move { users.update(&p, id, &role_patch(UserRole::Admin)).await })
     };
-    wait_for_lock_waiters(&pool, 1).await;
+    support::wait_for_lock_waiters(&pool, 1).await;
     holder.commit().await.unwrap();
 
     let result = timeout(Duration::from_secs(20), call)

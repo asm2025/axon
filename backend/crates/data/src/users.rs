@@ -13,8 +13,9 @@ use crate::{
     teams,
 };
 
-/// The advisory lock that whatever can leave the deployment without an active admin takes first:
-/// `axonadmn`.
+/// The advisory lock taken first by whatever can leave the deployment without an active admin, by
+/// every enabling and disabling, and by the admin actions on a team without an active owner, which
+/// rely on no status changing meanwhile: `axonadmn`.
 pub const ADMIN_LOCK_KEY: i64 = 0x6178_6f6e_6164_6d6e;
 const LOCAL_DISPLAY_NAME: &str = "Local admin";
 /// The column of a user's status, as [`DataError::Decode`] names it.

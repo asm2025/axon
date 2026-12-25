@@ -4,9 +4,9 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axon_core::{SystemIdGenerator, TeamId, TeamRole, UserId, UserRole, UserStatus};
-use axon_data::teams::{self, MemberRow, Membership, TeamRow};
+use axon_data::teams::{self, MemberRow, Membership, OwnerlessMember, OwnerlessTeam, TeamRow};
 use axon_data::users::{self, UserRow};
-use axon_data::{TOMBSTONE_USER_ID, invites};
+use axon_data::{Pagination, ResultSet, TOMBSTONE_USER_ID, invites};
 use sqlx::{PgPool, PgTransaction};
 use time::OffsetDateTime;
 use tokio::time::timeout;
@@ -72,6 +72,29 @@ async fn active_owner(pool: &PgPool, team: TeamId, besides: Option<UserId>) -> b
 async fn sole(pool: &PgPool, user: UserId) -> Vec<TeamId> {
     let mut connection = pool.acquire().await.unwrap();
     teams::sole_owned_by(&mut connection, user).await.unwrap()
+}
+
+async fn ownerless(pool: &PgPool, page: u64, page_size: u64) -> ResultSet<OwnerlessTeam> {
+    let mut connection = pool.acquire().await.unwrap();
+    teams::list_ownerless(&mut connection, Pagination { page, page_size })
+        .await
+        .unwrap()
+}
+
+fn names(set: &ResultSet<OwnerlessTeam>) -> Vec<&str> {
+    set.data
+        .iter()
+        .map(|ownerless| ownerless.team.name.as_str())
+        .collect()
+}
+
+fn shown(user: &UserRow, role: TeamRole) -> OwnerlessMember {
+    OwnerlessMember {
+        user_id: user.id,
+        display_name: user.display_name.clone(),
+        email: user.email.clone(),
+        role,
+    }
 }
 
 async fn delete(pool: &PgPool, team: TeamId) -> bool {
@@ -381,6 +404,57 @@ async fn a_disabled_owner_does_not_count(pool: PgPool) {
     assert_eq!(sole(&pool, ada.id).await, [team.id]);
     assert_eq!(sole(&pool, bob.id).await, [team.id]);
     assert_eq!(sole(&pool, cy.id).await, []);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn list_ownerless_shows_owners_and_active_members(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let team_beta = support::team(&pool, "Beta", ada.id).await;
+    let alpha = support::team(&pool, "Alpha", ada.id).await;
+    let _gamma = support::team(&pool, "Gamma", bob.id).await;
+    let pending = support::user(&pool, "pending", UserRole::Member, UserStatus::Pending).await;
+    let disabled = support::user(&pool, "disabled", UserRole::Member, UserStatus::Disabled).await;
+    let local = support::local_admin(&pool).await;
+    for user in [&bob, &pending, &disabled, &local] {
+        assert!(add(&pool, alpha.id, user.id, TeamRole::Member).await);
+    }
+    support::set_status(&pool, ada.id, UserStatus::Disabled).await;
+
+    let all = ownerless(&pool, 1, 50).await;
+    assert_eq!(all.total, 2);
+    assert_eq!(names(&all), ["Alpha", "Beta"]); // by name, then by id
+    assert_eq!(
+        all.data[0].members,
+        [shown(&ada, TeamRole::Owner), shown(&bob, TeamRole::Member)]
+    );
+    assert_eq!(all.data[1].members, [shown(&ada, TeamRole::Owner)]);
+    assert_eq!(
+        all.data.iter().map(|team| team.team.id).collect::<Vec<_>>(),
+        [alpha.id, team_beta.id]
+    );
+
+    let second = ownerless(&pool, 2, 1).await;
+    assert_eq!((second.total, names(&second)), (2, vec!["Beta"]));
+
+    let mut connection = pool.acquire().await.unwrap();
+    assert!(matches!(
+        teams::list_ownerless(
+            &mut connection,
+            Pagination {
+                page: 1,
+                page_size: 0
+            }
+        )
+        .await,
+        Err(axon_data::DataError::InvalidPagination)
+    ));
+    drop(connection);
+
+    support::set_status(&pool, ada.id, UserStatus::Active).await;
+    let none = ownerless(&pool, 1, 50).await;
+    assert_eq!(none.total, 0);
+    assert_eq!(none.data, []);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

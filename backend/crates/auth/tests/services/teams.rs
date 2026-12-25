@@ -12,7 +12,6 @@ use axon_data::teams;
 use axon_data::users::{self, UserRow};
 use secrecy::{ExposeSecret as _, SecretString};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 use time::Duration as TimeDuration;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -322,29 +321,12 @@ async fn owner_guards(pool: PgPool) {
     assert_eq!(open_invites(&teams, &owner, team).await, [open.id]);
 }
 
-/// How many backends wait for a lock in this test's database.
-async fn lock_waiters(pool: &PgPool) -> i64 {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity
-         WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_demoted_owner_is_refused_after_the_lock(pool: PgPool) {
     let started = start_oidc(&pool).await;
     // The service gets a pool of its own, wide enough for every call to hold a connection while it
     // waits; the test's pool serves the lock holder and the questions.
-    let mut ctx = started.ctx.clone();
-    ctx.pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap();
-    let teams = std::sync::Arc::new(Teams::new(ctx));
+    let teams = wide_teams(&pool, &started).await;
     let (a, a_p) = member(&pool, "a").await;
     let (b, b_p) = member(&pool, "b").await;
     let (m, _) = member(&pool, "m").await;
@@ -399,7 +381,7 @@ async fn a_demoted_owner_is_refused_after_the_lock(pool: PgPool) {
     // Every call is waiting for the lock: the database says so, and none has answered.
     let waiting = timeout(Duration::from_secs(20), async {
         loop {
-            if lock_waiters(&pool).await == 5 {
+            if support::lock_waiters(&pool).await == 5 {
                 return;
             }
             sleep(Duration::from_millis(20)).await;
@@ -437,13 +419,7 @@ async fn a_demoted_owner_is_refused_after_the_lock(pool: PgPool) {
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn a_disabled_user_is_refused_after_the_lock(pool: PgPool) {
     let started = start_oidc(&pool).await;
-    let mut ctx = started.ctx.clone();
-    ctx.pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap();
-    let teams = std::sync::Arc::new(Teams::new(ctx));
+    let teams = wide_teams(&pool, &started).await;
     let (a, a_p) = member(&pool, "a").await;
     let team = new_team(&teams, &a_p, "Crew").await;
     let audit_before = audit_rows(&pool).await;
@@ -463,7 +439,7 @@ async fn a_disabled_user_is_refused_after_the_lock(pool: PgPool) {
     };
     let waiting = timeout(Duration::from_secs(20), async {
         loop {
-            if lock_waiters(&pool).await == 1 {
+            if support::lock_waiters(&pool).await == 1 {
                 return;
             }
             sleep(Duration::from_millis(20)).await;
@@ -492,27 +468,7 @@ async fn a_disabled_user_is_refused_after_the_lock(pool: PgPool) {
 /// A team service on a pool of its own, wide enough for every call to hold a connection while it
 /// waits; the test's pool serves the lock holder and the questions.
 async fn wide_teams(pool: &PgPool, started: &Started) -> std::sync::Arc<Teams> {
-    let mut ctx = started.ctx.clone();
-    ctx.pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap();
-    std::sync::Arc::new(Teams::new(ctx))
-}
-
-/// Waits until `count` backends wait for a lock.
-async fn wait_for_lock_waiters(pool: &PgPool, count: i64) {
-    let waiting = timeout(Duration::from_secs(20), async {
-        loop {
-            if lock_waiters(pool).await == count {
-                return;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    assert!(waiting.is_ok(), "{count} calls do not wait for a lock");
+    std::sync::Arc::new(Teams::new(support::wide_context(pool, started).await))
 }
 
 async fn invite_rows(pool: &PgPool) -> i64 {
@@ -542,7 +498,7 @@ async fn a_disabled_owner_makes_no_invite(pool: PgPool) {
         let (teams, p) = (teams.clone(), a_p.clone());
         tokio::spawn(async move { teams.create_invite(&p, team, None).await.map(|_| ()) })
     };
-    wait_for_lock_waiters(&pool, 1).await;
+    support::wait_for_lock_waiters(&pool, 1).await;
     assert!(!call.is_finished());
 
     holder.commit().await.unwrap();
@@ -580,7 +536,7 @@ async fn a_disabled_user_does_not_join_by_invite(pool: PgPool) {
         let (teams, p) = (teams.clone(), joiner_p.clone());
         tokio::spawn(async move { teams.redeem_invite(&p, &code).await.map(|_| ()) })
     };
-    wait_for_lock_waiters(&pool, 1).await;
+    support::wait_for_lock_waiters(&pool, 1).await;
     assert!(!call.is_finished());
 
     holder.commit().await.unwrap();

@@ -1,6 +1,7 @@
 //! What the service tests share.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axon_auth::codes::generate_gateway_token;
 use axon_auth::oidc::{JwksSource, OidcDiscovery, OidcVerifier, VerifierConfig};
@@ -21,7 +22,9 @@ use axon_http::testkit::test_client;
 use jsonwebtoken::jwk::JwkSet;
 use secrecy::SecretString;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
+use tokio::time::{sleep, timeout};
 
 /// The issuer of [`user`]'s rows.
 pub const ISSUER: &str = "https://issuer.test";
@@ -94,6 +97,43 @@ fn new_cache(ctx: &AuthContext) -> Arc<PrincipalCache> {
         ctx.settings.principal_cache_ttl,
         Arc::clone(&ctx.clock),
     ))
+}
+
+/// How many backends wait for a lock in this test's database.
+pub async fn lock_waiters(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Waits until `count` backends wait for a lock.
+pub async fn wait_for_lock_waiters(pool: &PgPool, count: i64) {
+    let waiting = timeout(Duration::from_secs(20), async {
+        loop {
+            if lock_waiters(pool).await == count {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(waiting.is_ok(), "{count} calls do not wait for a lock");
+}
+
+/// The context of `started` on a pool of its own, wide enough for every call to hold a connection
+/// while it waits; the test's pool serves the lock holder and the questions.
+pub async fn wide_context(pool: &PgPool, started: &Started) -> AuthContext {
+    let mut ctx = started.ctx.clone();
+    ctx.pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    ctx
 }
 
 /// A deployment in `api_key` mode, with [`LOCAL_KEY`](axon_auth::testkit::LOCAL_KEY) as its key.

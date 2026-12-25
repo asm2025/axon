@@ -72,6 +72,28 @@ impl Principal {
     }
 }
 
+/// Fails unless `actor` is an active admin in the committed state. The principal behind a request
+/// is a copy cached up to a TTL, and the request may have queued on the admin lock behind the
+/// change that disabled or demoted its admin; the caller holds the admin lock, so the row read here
+/// is what everything after it in the transaction depends on. The order after the last-admin guard,
+/// and the reason for it, apply to [`crate::Users`] only; the team methods have no such guard. In
+/// `api_key` mode the actor is the local admin, who always passes.
+///
+/// # Errors
+///
+/// [`ServiceError::Forbidden`] for a user who is gone, not an admin, or not active, and the
+/// database errors of [`users::get`].
+pub(crate) async fn ensure_acting_admin(
+    conn: &mut PgConnection,
+    actor: UserId,
+) -> Result<(), ServiceError> {
+    // A row that is gone is not an admin.
+    let row = users::get(conn, actor)
+        .await?
+        .ok_or(ServiceError::Forbidden)?;
+    Principal::from(&row).require_admin()
+}
+
 /// Fails unless the user `id` is active in the committed state, read now. A principal is a cache
 /// copy, so a service that writes on behalf of one calls this inside its transaction, once the lock
 /// it may have queued on is held: a user disabled or deleted meanwhile must not act. It takes no

@@ -1,8 +1,10 @@
 //! The teams: their members and roles, and the invites that bring people in.
 //!
-//! The access rule of a method on a team: someone who is not a member gets
+//! The access rule of the members' methods on a team: someone who is not a member gets
 //! [`ServiceError::NotFound`], so a team id reveals nothing, and a member without the role the
-//! method needs gets [`ServiceError::Forbidden`].
+//! method needs gets [`ServiceError::Forbidden`]. The three admin methods need an active admin
+//! instead, whether a member or not, and the two that write take the admin lock before the team
+//! lock.
 //!
 //! `axon-data` checks no role when it renames or deletes a team, changes or removes a member, or
 //! revokes an invite. Each method that does one of these as an owner therefore takes the team lock
@@ -11,11 +13,11 @@
 //! team rows, then the user row, then the other rows.
 
 use axon_core::{TeamId, TeamInviteId, TeamRole, UserId, UserStatus};
-use axon_data::DataError;
 use axon_data::audit::AuditEvent;
 use axon_data::invites::{self, InviteRow, NewInvite, OpenInvite};
-use axon_data::teams::{self, MemberRow, Membership, TeamRow};
+use axon_data::teams::{self, MemberRow, Membership, OwnerlessTeam, TeamRow};
 use axon_data::users;
+use axon_data::{DataError, Pagination, ResultSet};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgTransaction;
 use time::{Duration, OffsetDateTime};
@@ -23,7 +25,7 @@ use tracing::instrument;
 
 use crate::codes::{generate_invite_code, has_invite_shape, hash_secret};
 use crate::names::clean_name;
-use crate::principal::{ensure_active_user, ensure_not_disabled_user};
+use crate::principal::{ensure_acting_admin, ensure_active_user, ensure_not_disabled_user};
 use crate::{AuthContext, Principal, ServiceError, emails_match};
 
 /// How long an invite stays open.
@@ -173,22 +175,89 @@ impl Teams {
         p.require_active()?;
         let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
         self.lock_owner(&mut tx, team, p.user_id).await?;
-        let row = teams::get(&mut tx, team)
+        self.delete_team(&mut tx, p.user_id, team, confirm_name)
+            .await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// One page of the teams with no active owner, by name and then by id, each with its owners and
+    /// active members.
+    ///
+    /// # Errors
+    ///
+    /// [`ServiceError::Forbidden`] and the account errors of a caller who is not an active admin,
+    /// [`ServiceError::Validation`] for a page out of range, and [`ServiceError::Unavailable`] or
+    /// [`ServiceError::Internal`] when the database fails.
+    pub async fn list_ownerless(
+        &self,
+        p: &Principal,
+        page: Pagination,
+    ) -> Result<ResultSet<OwnerlessTeam>, ServiceError> {
+        p.require_admin()?;
+        let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
+        Ok(teams::list_ownerless(&mut conn, page).await?)
+    }
+
+    /// Makes the active member `user` an owner of `team`, which must have no active owner.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::list_ownerless`], with [`ServiceError::NotFound`] when the team does not exist or
+    /// `user` is not a member (or is hidden from admin routes), [`ServiceError::Conflict`] when the
+    /// team has an active owner, and [`ServiceError::Validation`] for a user who is not active.
+    pub async fn make_owner(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<(), ServiceError> {
+        p.require_admin()?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_ownerless(&mut tx, p, team).await?;
+        teams::member_role(&mut tx, team, user)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        if confirm_name != row.name {
-            return Err(ServiceError::Validation(
-                "the confirmation is not the team name",
-            ));
-        }
-        if !teams::delete(&mut tx, team).await? {
+        let target = users::get_visible(&mut tx, user)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        ensure_can_own(&target)?;
+        if !teams::set_member_role(&mut tx, team, user, TeamRole::Owner).await? {
             return Err(ServiceError::NotFound);
         }
-        let event = AuditEvent::TeamDeleted {
+        // An owner who passes `ensure_can_own` would be an active owner, which `lock_ownerless`
+        // excludes, so the member's role is `Member`.
+        let event = AuditEvent::TeamRoleChanged {
             actor: p.user_id,
             team,
+            user,
+            from: TeamRole::Member,
+            to: TeamRole::Owner,
         };
         self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// Deletes `team` with everything it owns, which must have no active owner, if `confirm_name` is
+    /// exactly its name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::list_ownerless`], with [`ServiceError::NotFound`] when the team does not exist,
+    /// [`ServiceError::Conflict`] when it has an active owner, and [`ServiceError::Validation`] for
+    /// a wrong confirmation.
+    pub async fn delete_ownerless(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        confirm_name: &str,
+    ) -> Result<(), ServiceError> {
+        p.require_admin()?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_ownerless(&mut tx, p, team).await?;
+        self.delete_team(&mut tx, p.user_id, team, confirm_name)
+            .await?;
         tx.commit().await.map_err(DataError::from)?;
         Ok(())
     }
@@ -518,6 +587,49 @@ impl Teams {
             TeamRole::Owner => Ok(()),
             TeamRole::Member => Err(ServiceError::Forbidden),
         }
+    }
+
+    /// Takes the admin lock, checks `p` is still an active admin, locks `team`, and refuses a team
+    /// that has an active owner. Every enabling and disabling takes the admin lock too, so no owner
+    /// is re-enabled between the check and the change.
+    async fn lock_ownerless(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        p: &Principal,
+        team: TeamId,
+    ) -> Result<(), ServiceError> {
+        users::lock_admins(tx).await?;
+        ensure_acting_admin(tx, p.user_id).await?;
+        if !teams::lock(tx, team).await? {
+            return Err(ServiceError::NotFound);
+        }
+        if teams::has_active_owner(tx, team, None).await? {
+            return Err(ServiceError::Conflict);
+        }
+        Ok(())
+    }
+
+    /// Compares `confirm_name` with the team's name, deletes the team, and records the deletion. The
+    /// caller has locked the team and checked that `actor` may delete it.
+    async fn delete_team(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        actor: UserId,
+        team: TeamId,
+        confirm_name: &str,
+    ) -> Result<(), ServiceError> {
+        let row = teams::get(tx, team).await?.ok_or(ServiceError::NotFound)?;
+        if confirm_name != row.name {
+            return Err(ServiceError::Validation(
+                "the confirmation is not the team name",
+            ));
+        }
+        if !teams::delete(tx, team).await? {
+            return Err(ServiceError::NotFound);
+        }
+        let event = AuditEvent::TeamDeleted { actor, team };
+        self.ctx.audit.record(tx, &event).await?;
+        Ok(())
     }
 
     /// Revokes the open invites `creator` made for `team`, each with an event by `actor`. The
