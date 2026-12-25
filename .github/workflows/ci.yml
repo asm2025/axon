@@ -138,9 +138,23 @@ jobs:
         with:
           workspaces: backend
           save-if: ${{ github.event_name == 'push' }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install web packages
+        working-directory: web
+        run: pnpm install --frozen-lockfile
       - name: Check OpenAPI document
         working-directory: backend
         run: cargo xtask openapi --check
+      - name: Check design tokens and shared assets
+        working-directory: backend
+        run: cargo xtask tokens --check
       - name: Install oasdiff
         env:
           VERSION: 1.46.0

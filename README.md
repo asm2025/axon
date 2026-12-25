@@ -166,7 +166,7 @@ Dependencies point strictly downward; each concern has a single owner.
 | `axon-client` | Shared typed API client, sign-in flows, and token storage contract.          |
 | `axon-cli`    | CLI composition library.                                                     |
 | `axon`        | Unified binary with `server` and `cli` Cargo features.                       |
-| `xtask`       | OpenAPI export/check (`openapi`) and dev IdP setup (`zitadel-bootstrap`).    |
+| `xtask`       | OpenAPI document and TypeScript types (`openapi`), design tokens and shared assets (`tokens`), and dev IdP setup (`zitadel-bootstrap`). |
 
 ## Development checks
 
@@ -180,6 +180,7 @@ cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
 cargo deny check
 cargo xtask openapi --check
+cargo xtask tokens --check
 
 # SQLx offline cache check (in backend/, with DATABASE_URL set to a running Postgres)
 cargo sqlx prepare --workspace --check
@@ -193,7 +194,7 @@ cargo sqlx prepare --workspace --check
 bash tests/scripts/run.sh
 ```
 
-`axon-server` is tested in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it.
+`axon-server` is tested in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it. `cargo xtask openapi --check` needs Node and `./js.sh install`; pass `--rust-only` on a machine without Node (CI never passes it).
 
 ## Documentation
 

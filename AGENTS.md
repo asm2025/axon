@@ -31,8 +31,8 @@ cargo test -p axon-server
 cargo deny check
 # Also needs DATABASE_URL: it checks the queries against a live database.
 cargo sqlx prepare --workspace --check
-cargo xtask openapi
-cargo xtask openapi --check
+cargo xtask openapi [--check] [--rust-only]
+cargo xtask tokens [--check]
 cargo xtask zitadel-bootstrap
 cargo serve
 cargo cli <args>
@@ -68,7 +68,7 @@ bash docker/ci/smoke.sh
 - `0001_InitialSchema.sql` is edited in place until the first release. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 - `[profile.dev] debug = "line-tables-only"` stays the committed default. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
 - `.dockerignore` is an allowlist: any new build input outside `backend/`, `web/` and `docker/web/` must be explicitly allowed there. ([03 Images](docs/contracts/03.%20Infrastructure%20and%20tooling.md#images))
-- Generated files (`backend/openapi.json`, `backend/.sqlx/`) are regenerated, never edited by hand. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
+- Generated files (`backend/openapi.json`, `backend/.sqlx/`, `web/src/api/schema.d.ts`, `web/src/styles/tokens.css`, `app/lib/ui/theme/tokens.g.dart`) are regenerated, never edited by hand. ([01 Rust practices](docs/contracts/01.%20Vision%20and%20architecture.md#rust-practices))
 - Commits are Conventional Commits.
 
 ## Contracts, specs and plans
