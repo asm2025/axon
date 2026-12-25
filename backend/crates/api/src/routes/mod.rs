@@ -48,6 +48,7 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
         .routes(routes!(admin::audit_log))
         .routes(routes!(admin_teams::list_ownerless_teams))
         .routes(routes!(admin_teams::make_team_owner))
+        .routes(routes!(admin_teams::remove_team_owner))
         .routes(routes!(admin_teams::delete_ownerless_team))
         .routes(routes!(teams::list_teams, teams::create_team))
         .routes(routes!(

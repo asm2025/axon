@@ -1,9 +1,9 @@
 //! `/api/v1/admin/teams`: the teams without an active owner.
 
-use axon_core::TeamId;
 use axon_core::wire::{
     DeleteTeamRequest, MakeTeamOwnerRequest, OwnerlessTeamPage, OwnerlessTeamQuery, Problem,
 };
+use axon_core::{TeamId, UserId};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -120,6 +120,60 @@ pub(crate) async fn make_team_owner(
         .parts()
         .teams
         .make_owner(&principal, id, request.user_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Makes an owner of a team that has no active owner a member again.
+#[utoipa::path(
+    delete,
+    path = "/admin/teams/{id}/owners/{user_id}",
+    tag = "admin",
+    security(("oidc" = []), ("bearer" = [])),
+    params(
+        ("id" = TeamId, Path, description = "The id of the team."),
+        ("user_id" = UserId, Path, description = "The id of the user.")
+    ),
+    responses(
+        (status = 204, description = "The user is a member of the team. The team had no active owner, and may now have no owner."),
+        (
+            status = 400,
+            description = "A path value is not an id.",
+            body = Problem,
+            content_type = "application/problem+json"
+        ),
+        problems::Unauthenticated,
+        (
+            status = 403,
+            description = "The caller is not an active admin, or the credential is a gateway token.",
+            body = Problem,
+            content_type = "application/problem+json"
+        ),
+        (
+            status = 404,
+            description = "There is no such team, or the user is not an owner of it.",
+            body = Problem,
+            content_type = "application/problem+json"
+        ),
+        (
+            status = 409,
+            description = "The team has an active owner, or it is owned by the local user of `api_key` mode and has no active member besides it (`conflict`).",
+            body = Problem,
+            content_type = "application/problem+json"
+        ),
+        problems::RateLimited,
+        problems::Unavailable
+    )
+)]
+pub(crate) async fn remove_team_owner(
+    State(state): State<ApiState>,
+    RequireAdmin(principal): RequireAdmin,
+    ApiPath((id, user_id)): ApiPath<(TeamId, UserId)>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .parts()
+        .teams
+        .remove_owner(&principal, id, user_id)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

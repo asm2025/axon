@@ -64,8 +64,8 @@
 //! - [`Users::update`] and an admin's [`Users::delete`]: an active admin, after the admin lock and
 //!   the last-admin guard (a deleted one is [`ServiceError::Forbidden`]); [`Users::delete_me`]
 //!   reads its own row under the same locks and requires it active and the confirmation to match.
-//! - [`Teams::make_owner`] and [`Teams::delete_ownerless`]: an active admin, after the admin lock
-//!   and before the team lock.
+//! - [`Teams::make_owner`], [`Teams::remove_owner`] and [`Teams::delete_ownerless`]: an active
+//!   admin, after the admin lock and before the team lock.
 //! - Every [`Teams`] change that takes the team lock (rename, delete, member roles, removals, invite
 //!   revocation): an active user who still has the role, after the team lock.
 //! - [`Teams::create`], [`Teams::create_invite`] and [`Tokens::create`]: an active user, before the

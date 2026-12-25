@@ -192,6 +192,54 @@ async fn an_admin_deletes_an_ownerless_team(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_demotes_an_owner(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_, alice_jwt) = admin_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    let (carol, carol_jwt) = active_user(&app, "carol").await;
+    let (core, _) = make_team(&app, &bob_jwt, "Core").await;
+    join(&app, &bob_jwt, &core, &carol_jwt).await;
+    let disabled = call_as(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/admin/users/{}", bob.id),
+        &alice_jwt,
+        Some(json!({ "status": "disabled" })),
+    )
+    .await;
+    assert_eq!(disabled.status, 200, "{:?}", disabled.body);
+
+    let demoted = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/admin/teams/{core}/owners/{}", bob.id),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(demoted.status, 204, "{:?}", demoted.body);
+    let listed = get(&app, "/api/v1/admin/teams/ownerless", &alice_jwt).await;
+    assert_eq!(listed.status, 200, "{:?}", listed.body);
+    assert_eq!(listed.body["total"], 1);
+    assert_eq!(listed.body["items"][0]["team"]["name"], "Core");
+    assert_eq!(
+        listed.body["items"][0]["members"],
+        json!([
+            { "user_id": carol.id, "display_name": "carol", "email": "carol@example.test", "role": "member" },
+        ])
+    );
+    let deleted = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/admin/users/{}", bob.id),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, 204, "{:?}", deleted.body);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn refusals(pool: PgPool) {
     let app = start(pool, TestOptions::default()).await;
     let (alice, alice_jwt) = admin_user(&app, "alice").await;
@@ -205,6 +253,11 @@ async fn refusals(pool: PgPool) {
             Method::POST,
             format!("/api/v1/admin/teams/{owned}/owners"),
             Some(json!({ "user_id": carol.id })),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/admin/teams/{owned}/owners/{}", bob.id),
+            None,
         ),
         (
             Method::DELETE,
@@ -238,6 +291,16 @@ async fn refusals(pool: PgPool) {
     .await;
     assert_eq!(outsider.status, 404, "{:?}", outsider.body);
     assert_eq!(outsider.body["code"], "not_found");
+    let no_member = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/admin/teams/{crew}/owners/{}", alice.id),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(no_member.status, 404, "{:?}", no_member.body);
+    assert_eq!(no_member.body["code"], "not_found");
     let target = call_as(
         &app,
         Method::POST,

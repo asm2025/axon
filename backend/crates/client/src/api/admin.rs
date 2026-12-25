@@ -110,6 +110,19 @@ impl<S: TokenStore> Session<S> {
         self.call_empty(call).await
     }
 
+    /// Makes an owner of a team without an active owner a member again
+    /// (`DELETE /api/v1/admin/teams/{id}/owners/{user_id}`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of loading the session, refreshing it and sending the request.
+    pub async fn remove_team_owner(&self, id: TeamId, user: UserId) -> Result<(), ClientError> {
+        self.call_empty(Call::delete(format!(
+            "api/v1/admin/teams/{id}/owners/{user}"
+        )))
+        .await
+    }
+
     /// Deletes a team without an active owner (`DELETE /api/v1/admin/teams/{id}`), after the caller
     /// typed its name.
     ///

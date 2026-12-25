@@ -482,10 +482,17 @@ async fn an_admin_settles_ownerless_teams(pool: PgPool) {
     };
     assert_eq!(api.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(api.problem.code, ErrorCode::ValidationFailed);
+    admin.remove_team_owner(one.id, bob_id).await.unwrap();
     admin
         .make_team_owner(one.id, &MakeTeamOwnerRequest { user_id: admin_id })
         .await
         .unwrap();
+    let error = admin.remove_team_owner(one.id, bob_id).await.unwrap_err();
+    let ClientError::Api(api) = &error else {
+        panic!("expected an API error, got {error:?}");
+    };
+    assert_eq!(api.status, StatusCode::CONFLICT);
+    assert_eq!(api.problem.code, ErrorCode::Conflict);
 
     let error = admin
         .delete_ownerless_team(

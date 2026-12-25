@@ -2,8 +2,8 @@
 //!
 //! The access rule of the members' methods on a team: someone who is not a member gets
 //! [`ServiceError::NotFound`], so a team id reveals nothing, and a member without the role the
-//! method needs gets [`ServiceError::Forbidden`]. The three admin methods need an active admin
-//! instead, whether a member or not, and the two that write take the admin lock before the team
+//! method needs gets [`ServiceError::Forbidden`]. The four admin methods need an active admin
+//! instead, whether a member or not, and the three that write take the admin lock before the team
 //! lock.
 //!
 //! `axon-data` checks no role when it renames or deletes a team, changes or removes a member, or
@@ -235,6 +235,48 @@ impl Teams {
             user,
             from: TeamRole::Member,
             to: TeamRole::Owner,
+        };
+        self.ctx.audit.record(&mut tx, &event).await?;
+        tx.commit().await.map_err(DataError::from)?;
+        Ok(())
+    }
+
+    /// Makes an owner of a team without an active owner a member again, and revokes the invites they
+    /// made for it. It never checks for another owner: `lock_ownerless` has shown that no owner
+    /// counts, so the team loses nobody who could manage it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Teams::list_ownerless`], with [`ServiceError::NotFound`] when the team does not exist or
+    /// `user` is not an owner (or is hidden from admin routes), and [`ServiceError::Conflict`] when
+    /// the team has an active owner, or is owned by the local user of `api_key` mode and has no
+    /// active member besides it.
+    pub async fn remove_owner(
+        &self,
+        p: &Principal,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<(), ServiceError> {
+        p.require_admin()?;
+        let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        self.lock_ownerless(&mut tx, p, team).await?;
+        users::get_visible(&mut tx, user)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        if teams::member_role(&mut tx, team, user).await? != Some(TeamRole::Owner) {
+            return Err(ServiceError::NotFound);
+        }
+        if !teams::set_member_role(&mut tx, team, user, TeamRole::Member).await? {
+            return Err(ServiceError::NotFound);
+        }
+        self.revoke_invites_of(&mut tx, p.user_id, team, user)
+            .await?;
+        let event = AuditEvent::TeamRoleChanged {
+            actor: p.user_id,
+            team,
+            user,
+            from: TeamRole::Owner,
+            to: TeamRole::Member,
         };
         self.ctx.audit.record(&mut tx, &event).await?;
         tx.commit().await.map_err(DataError::from)?;

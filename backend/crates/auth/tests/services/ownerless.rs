@@ -207,11 +207,12 @@ async fn refused(
     p: &Principal,
     crew: TeamId,
     target: UserId,
-) -> [Result<(), ServiceError>; 3] {
+) -> [Result<(), ServiceError>; 4] {
     let list = teams.list_ownerless(p, page(1, 50)).await.map(|_| ());
     let promote = teams.make_owner(p, crew, target).await;
     let delete = teams.delete_ownerless(p, crew, "Crew").await;
-    [list, promote, delete]
+    let demote = teams.remove_owner(p, crew, target).await;
+    [list, promote, delete, demote]
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -923,4 +924,149 @@ async fn nobody_makes_the_local_user_an_owner(pool: PgPool) {
         role_of(&pool, switched.crew, switched.local_p.user_id).await,
         Some(TeamRole::Member)
     );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_undoes_a_wrong_promotion(pool: PgPool) {
+    let scene = Scene::new(&pool).await;
+    let (mate, _) = member(&pool, "mate").await;
+    join(&pool, scene.crew, mate.id, TeamRole::Member).await;
+    let teams = scene.teams();
+    let root_p = scene.root_p();
+    let heir_p = Principal::from(&scene.heir);
+    teams
+        .make_owner(&root_p, scene.crew, scene.heir.id)
+        .await
+        .unwrap();
+    teams
+        .create_invite(&heir_p, scene.crew, None)
+        .await
+        .unwrap();
+    scene
+        .users()
+        .update(&root_p, scene.heir.id, &status_patch(UserStatus::Disabled))
+        .await
+        .unwrap();
+
+    teams
+        .remove_owner(&root_p, scene.crew, scene.heir.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        role_of(&pool, scene.crew, scene.heir.id).await,
+        Some(TeamRole::Member)
+    );
+    let revoked: Vec<Uuid> =
+        sqlx::query_scalar("SELECT actor_id FROM audit_log WHERE kind = 'team_invite_revoked'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(revoked, [scene.root.id.as_uuid()]);
+    let changed: Vec<(Uuid, Option<Uuid>, serde_json::Value)> = sqlx::query_as(
+        "SELECT actor_id, subject_user_id, details FROM audit_log
+         WHERE kind = 'team_role_changed' AND details->>'from' = 'owner'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, scene.root.id.as_uuid());
+    assert_eq!(changed[0].1, Some(scene.heir.id.as_uuid()));
+    assert_eq!(
+        changed[0].2,
+        serde_json::json!({"from": "owner", "to": "member"})
+    );
+
+    teams
+        .make_owner(&root_p, scene.crew, mate.id)
+        .await
+        .unwrap();
+    scene
+        .users()
+        .update(&root_p, scene.heir.id, &status_patch(UserStatus::Active))
+        .await
+        .unwrap();
+    assert_eq!(
+        role_of(&pool, scene.crew, scene.heir.id).await,
+        Some(TeamRole::Member)
+    );
+    let list = teams.list_ownerless(&root_p, page(1, 50)).await.unwrap();
+    assert_eq!(list.total, 0);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_demotes_the_last_owner(pool: PgPool) {
+    let scene = Scene::new(&pool).await;
+    let teams = scene.teams();
+    let root_p = scene.root_p();
+
+    teams
+        .remove_owner(&root_p, scene.crew, scene.owner.id)
+        .await
+        .unwrap();
+    let list = teams.list_ownerless(&root_p, page(1, 50)).await.unwrap();
+    assert_eq!(list.total, 1);
+    assert_eq!(list.data[0].team.id, scene.crew);
+    assert_eq!(list.data[0].members, [shown(&scene.heir, TeamRole::Member)]);
+    assert!(list.data[0].can_delete);
+    scene.users().delete(&root_p, scene.owner.id).await.unwrap();
+    teams
+        .make_owner(&root_p, scene.crew, scene.heir.id)
+        .await
+        .unwrap();
+    let list = teams.list_ownerless(&root_p, page(1, 50)).await.unwrap();
+    assert_eq!(list.total, 0);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn only_an_owner_of_an_ownerless_team_is_demoted(pool: PgPool) {
+    let scene = Scene::new(&pool).await;
+    let teams = scene.teams();
+    let root_p = scene.root_p();
+    let unknown_user = UserId::generate(&SystemIdGenerator);
+    let unknown_team = TeamId::generate(&SystemIdGenerator);
+    let (boss, boss_p) = member(&pool, "boss").await;
+    let owned = teams.create(&boss_p, "Owned").await.unwrap().id;
+    let before = audit_rows(&pool).await;
+
+    for (team, user) in [
+        (scene.crew, scene.heir.id),
+        (scene.crew, scene.root.id),
+        (scene.crew, unknown_user),
+        (unknown_team, scene.heir.id),
+    ] {
+        let result = teams.remove_owner(&root_p, team, user).await;
+        assert!(
+            matches!(result, Err(ServiceError::NotFound)),
+            "{team:?} {user:?}: {result:?}"
+        );
+    }
+    let result = teams.remove_owner(&root_p, owned, boss.id).await;
+    assert!(matches!(result, Err(ServiceError::Conflict)), "{result:?}");
+    assert_eq!(audit_rows(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_admin_does_not_demote_the_local_user(pool: PgPool) {
+    let switched = Switched::new(&pool).await;
+    let (_, heir_p) = member(&pool, "heir").await;
+    switched
+        .teams()
+        .redeem_invite(&heir_p, &switched.code)
+        .await
+        .unwrap();
+    let result = switched
+        .teams()
+        .remove_owner(&switched.root_p, switched.crew, switched.local_p.user_id)
+        .await;
+    assert!(matches!(result, Err(ServiceError::NotFound)), "{result:?}");
+    assert_eq!(
+        role_of(&pool, switched.crew, switched.local_p.user_id).await,
+        Some(TeamRole::Owner)
+    );
+    let result = switched
+        .teams()
+        .remove_owner(&switched.root_p, switched.private, switched.local_p.user_id)
+        .await;
+    assert!(matches!(result, Err(ServiceError::Conflict)), "{result:?}");
 }
