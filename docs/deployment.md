@@ -87,12 +87,12 @@ The configured issuer must serve an OIDC discovery document over `https` (the is
 
 Register these redirects:
 
-| Client | Redirect | Post-logout redirect |
-| --- | --- | --- |
-| Web | `<server.web_url>/auth/callback`; in qa also `<server.public_url>/docs/oauth2-redirect.html` | `<server.web_url>` |
-| App, desktop | `http://127.0.0.1/auth/callback`, any port | `http://127.0.0.1/auth/logout`, any port |
-| App, mobile | qa `io.github.asm2025.axon.qa:/auth/callback`; production `io.github.asm2025.axon:/auth/callback` | the same schemes with `:/auth/logout` |
-| CLI | none, device grant | none |
+| Client       | Redirect                                                                                          | Post-logout redirect                     |
+| ------------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Web          | `<server.web_url>/auth/callback`; in qa also `<server.public_url>/docs/oauth2-redirect.html`      | `<server.web_url>`                       |
+| App, desktop | `http://127.0.0.1/auth/callback`, any port                                                        | `http://127.0.0.1/auth/logout`, any port |
+| App, mobile  | qa `io.github.asm2025.axon.qa:/auth/callback`; production `io.github.asm2025.axon:/auth/callback` | the same schemes with `:/auth/logout`    |
+| CLI          | none, device grant                                                                                | none                                     |
 
 `server.public_url` is the API's public URL, without a trailing slash. Swagger UI is served in `development` and `qa`; `/docs` is off in `production`, so production does not need the Swagger UI redirect. In development the app uses the `.dev` scheme (`io.github.asm2025.axon.dev:/auth/callback` and `:/auth/logout`), as `cargo xtask zitadel-bootstrap` sets it.
 
@@ -177,9 +177,10 @@ Until the first `v*` tag the schema file is edited in place instead: a checksum 
 ## Rotating secrets
 
 - **Master key:**
-  1. Put a new highest version in front in the vault's `AXON__CRYPTO__KEYS`, such as `v2:…,v1:…`.
-  2. Pack the vault: `./vault.sh pack`.
-  3. Restart the stack: `./compose.sh up <env>`.
+  1. Generate a key with `openssl rand -base64 32` (on Windows, in Git Bash).
+  2. Put it in front of the existing entries of `AXON__CRYPTO__KEYS` in `!ref/vault/<env>/axon.env`, as a new highest version, such as `v2:…,v1:…`.
+  3. Pack the vault: `./vault.sh pack`.
+  4. Restart the stack: `./compose.sh up <env>`.
 
   Keep every older version until the re-wrap task has re-sealed the stored values. This server has no such task yet, so never remove a version now: removing one early makes its values unreadable for good.
 
@@ -190,7 +191,7 @@ Until the first `v*` tag the schema file is edited in place instead: a checksum 
   4. Restart the stack: `./compose.sh up <env>`.
 
 - **Local key:**
-  1. In `api_key` mode, replace `AXON__AUTH__API_KEY` in `!ref/vault/<env>/axon.env` with a new `axk_` key of the gateway-token shape.
+  1. In `api_key` mode, delete the `AXON__AUTH__API_KEY` line from `!ref/vault/<env>/axon.env` and run `./vault.sh init <env>`. It writes a new `axk_` key and keeps every value that is already set.
   2. Pack the vault: `./vault.sh pack`.
   3. Restart the stack: `./compose.sh up <env>`. The old key stops working.
 

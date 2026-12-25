@@ -115,13 +115,13 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
 
 Run any script with no arguments or `--help` for its usage, options, examples, and exit codes. See [docs/scripts.md](docs/scripts.md) for every command, flag, guard and trust-store note. Never pass `docker compose -f` chains by hand.
 
-| Script             | Purpose                          | Commands                                                    |
-| ------------------ | -------------------------------- | ----------------------------------------------------------- |
-| `vault.{sh,ps1}`   | Manage encrypted `!ref/vault.7z` | `init`, `unpack`, `pack`, `check`                           |
-| `cert.{sh,ps1}`    | Manage the `axon.local` dev CA   | `setup`, `gen`, `trust`                                     |
-| `compose.{sh,ps1}` | Run one environment's stack      | `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`    |
-| `db.{sh,ps1}`      | Operate on the Postgres database | `psql`, `backup`, `restore`, `drop`, `prepare`, `test`      |
-| `doctor.{sh,ps1}`  | Check tools, vault, and stack    | `check [env]` (`AXON_DOCTOR_ONLY`, `AXON_DOCTOR_OFFLINE=1`) |
+| Script             | Purpose                          | Commands                                                                                   |
+| ------------------ | -------------------------------- | ------------------------------------------------------------------------------------------ |
+| `vault.{sh,ps1}`   | Manage encrypted `!ref/vault.7z` | `init`, `unpack`, `pack`, `check`                                                          |
+| `cert.{sh,ps1}`    | Manage the `axon.local` dev CA   | `setup`, `gen`, `trust`                                                                    |
+| `compose.{sh,ps1}` | Run one environment's stack      | `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`                                   |
+| `db.{sh,ps1}`      | Operate on the Postgres database | `psql`, `backup`, `restore`, `drop`, `prepare`, `test`                                     |
+| `doctor.{sh,ps1}`  | Check tools, vault, and stack    | `check [env]` (`AXON_DOCTOR_ONLY`, `AXON_DOCTOR_OFFLINE=1`)                                |
 | `js.{sh,ps1}`      | Run pnpm and the web gate        | `install`, `update`, `self-update`, `build`, `check`, `clean`, `list`, `audit`, `outdated` |
 
 ## Architecture
@@ -197,17 +197,17 @@ bash tests/scripts/run.sh
 
 ## Documentation
 
-| Document                                                     | Contents                                                                |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| [CONTEXT.md](CONTEXT.md)                                     | Domain glossary of identity, gateway, agent, and operations terms.      |
-| [AGENTS.md](AGENTS.md)                                       | Engineering standards, rules, commands, and operator-script reference.  |
-| [docs/contracts/](docs/contracts/)                           | Architecture, decisions, and design contracts.                          |
-| [docs/scripts.md](docs/scripts.md)                           | Every operator script: commands, flags, exit codes and tests.           |
-| [docs/configuration.md](docs/configuration.md)               | Every setting and variable, the layers and the validation rules.       |
+| Document                                                     | Contents                                                                   |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| [CONTEXT.md](CONTEXT.md)                                     | Domain glossary of identity, gateway, agent, and operations terms.         |
+| [AGENTS.md](AGENTS.md)                                       | Engineering standards, rules, commands, and operator-script reference.     |
+| [docs/contracts/](docs/contracts/)                           | Architecture, decisions, and design contracts.                             |
+| [docs/scripts.md](docs/scripts.md)                           | Every operator script: commands, flags, exit codes and tests.              |
+| [docs/configuration.md](docs/configuration.md)               | Every setting and variable, the layers and the validation rules.           |
 | [docs/deployment.md](docs/deployment.md)                     | qa and production, identity providers, backups, upgrades and key rotation. |
-| [docs/security.md](docs/security.md)                         | Trust boundary, credential handling, master keys, and accepted risks.   |
-| [docs/design/system/README.md](docs/design/system/README.md) | Visual system: logo usage, warm-neutral + vermilion tokens, typography. |
-| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)             | Third-party licenses and attributions.                                  |
+| [docs/security.md](docs/security.md)                         | Trust boundary, credential handling, master keys, and accepted risks.      |
+| [docs/design/system/README.md](docs/design/system/README.md) | Visual system: logo usage, warm-neutral + vermilion tokens, typography.    |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)             | Third-party licenses and attributions.                                     |
 
 ## License
 

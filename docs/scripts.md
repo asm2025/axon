@@ -20,15 +20,15 @@ Follow the [First-run sequence](../README.md#first-run-sequence). In short: deve
 
 Runs Docker Compose for one environment: `docker/docker-compose.yml` plus exactly one overlay, always passed with `-f` by the script. Project name `axon`; services and containers are prefixed `axon-`.
 
-| Command | Action |
-| --- | --- |
-| `up` | Start the stack in the background and wait until healthy. Development also uses the `app` profile when `--app` is given; qa and production use existing images only (`--no-build`). |
-| `down` | Stop and remove the stack's containers. With `--volumes`, also remove named volumes after confirmation. |
-| `restart` | Restart running containers of the stack. |
-| `ps` | List containers of the stack. |
-| `logs` | Follow container logs (one service, or all). |
-| `config` | Print the resolved compose configuration without expanding vault files (`--no-env-resolution`). |
-| `build` | Build the stack's images. qa also tags the version and Git commit; production replaces `AXON_SERVER_IMAGE` and `AXON_WEB_IMAGE`, so never run it on a deployment host. |
+| Command   | Action                                                                                                                                                                              |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `up`      | Start the stack in the background and wait until healthy. Development also uses the `app` profile when `--app` is given; qa and production use existing images only (`--no-build`). |
+| `down`    | Stop and remove the stack's containers. With `--volumes`, also remove named volumes after confirmation.                                                                             |
+| `restart` | Restart running containers of the stack.                                                                                                                                            |
+| `ps`      | List containers of the stack.                                                                                                                                                       |
+| `logs`    | Follow container logs (one service, or all).                                                                                                                                        |
+| `config`  | Print the resolved compose configuration without expanding vault files (`--no-env-resolution`).                                                                                     |
+| `build`   | Build the stack's images. qa also tags the version and Git commit; production replaces `AXON_SERVER_IMAGE` and `AXON_WEB_IMAGE`, so never run it on a deployment host.              |
 
 Every command takes an environment, default `development`; qa and production need the settings of `docker/.env`. Flags: `--app` (up, development only), `--volumes` (down), `--force` (down `--volumes`: skip confirmation in development and qa; required in production, which still asks). Destructive commands check the `axon-postgres` environment label first. Read-only commands (`ps`, `logs`, `config`) and `build` do not check for another environment.
 
@@ -44,14 +44,14 @@ Every command takes an environment, default `development`; qa and production nee
 
 Owns the axon database.
 
-| Command | Action |
-| --- | --- |
-| `psql` | Open psql against the database (local container or `ADMIN_DATABASE_URL`). |
-| `backup` | Write a custom-format dump to `!ref/backups/axon-<env>-<UTC>.dump` (owner-only, unencrypted). |
-| `restore` | Restore a dump in one transaction; app services must be stopped. |
-| `drop` | Empty every non-system schema in place and recreate an empty `public`; development restarts the app services it stopped. |
-| `prepare` | Refresh `backend/.sqlx/` from a scratch database `axon_prepare` on the development server. |
-| `test` | Run `cargo test` in `backend/` against the development database; every argument after `test` passes through unchanged. |
+| Command   | Action                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `psql`    | Open psql against the database (local container or `ADMIN_DATABASE_URL`).                                                |
+| `backup`  | Write a custom-format dump to `!ref/backups/axon-<env>-<UTC>.dump` (owner-only, unencrypted).                            |
+| `restore` | Restore a dump in one transaction; app services must be stopped.                                                         |
+| `drop`    | Empty every non-system schema in place and recreate an empty `public`; development restarts the app services it stopped. |
+| `prepare` | Refresh `backend/.sqlx/` from a scratch database `axon_prepare` on the development server.                               |
+| `test`    | Run `cargo test` in `backend/` against the development database; every argument after `test` passes through unchanged.   |
 
 `psql`, `backup` and `restore` take an explicit environment (`development`, `qa` or `production`); `drop` also takes `--no-stop` (required in qa and production, a usage error in development) and `--force` (development and qa only; refused in production). Duplicate, unknown or misplaced options are usage errors; `restore` has no force flag.
 
@@ -70,12 +70,12 @@ Owns the axon database.
 
 Manages the encrypted archive `!ref/vault.7z` and the extracted `!ref/vault/<env>/` folders. The archive is AES-256 with encrypted names.
 
-| Command | Action |
-| --- | --- |
-| `init` | Write every missing vault file and key; all environments when `env` is left out. |
-| `unpack` | Extract `!ref/vault.7z` into `!ref/vault/`. |
-| `pack` | Pack `!ref/vault/` into `!ref/vault.7z`. |
-| `check` | Compare the archive with the extracted files by SHA-256; exit `3` when they differ. |
+| Command  | Action                                                                              |
+| -------- | ----------------------------------------------------------------------------------- |
+| `init`   | Write every missing vault file and key; all environments when `env` is left out.    |
+| `unpack` | Extract `!ref/vault.7z` into `!ref/vault/`.                                         |
+| `pack`   | Pack `!ref/vault/` into `!ref/vault.7z`.                                            |
+| `check`  | Compare the archive with the extracted files by SHA-256; exit `3` when they differ. |
 
 `--force` on `init` writes an environment that the archive holds but that is not unpacked; on `unpack` it replaces extracted files that differ from the archive or exist only on disk; on `pack` it drops files that are in the archive but no longer on disk. `--new-password` on `pack` changes the archive password and asks twice. Passwords are read from standard input and never on a command line.
 
@@ -90,8 +90,8 @@ Manages the encrypted archive `!ref/vault.7z` and the extracted `!ref/vault/<env
 
 Read-only readiness check for a machine and an environment's vault. `check [env]` defaults to `development`.
 
-| Command | Action |
-| --- | --- |
+| Command | Action                                                                                                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------- |
 | `check` | Run the readiness checks for the chosen environment and print one `PASS`, `WARN`, `FAIL` or `SKIP` row per check. |
 
 `AXON_DOCTOR_ONLY` is a comma-separated list of exact row names with no empty items. `tools` selects every tool row; individual tool names select one; qa and production accept only `vault` and `deployment`. Development rows, in order: `docker`, `cargo`, `sqlx`, `7z`, `openssl`, `pnpm`, `flutter`, `vault`, `certificate`, `certificate-trusted`, `hosts`, `postgres`, `migration`, `identity`, `zitadel-bootstrap`, `web-packages`. qa and production check `vault` then `deployment`. `AXON_DOCTOR_OFFLINE` accepts empty or `0` for online and `1` to mark the selected `postgres`, `migration` and `identity` probes `SKIP` without calling them; any other value is a usage error. Exit `0` when no row is `FAIL` (`WARN` and `SKIP` rows included), `1` when any row is `FAIL` or a guard fails, `2` for usage.
@@ -107,11 +107,11 @@ AXON_DOCTOR_OFFLINE=1 ./doctor.sh check development
 
 Generates and trusts the development TLS certificate for `axon.local`.
 
-| Command | Action |
-| --- | --- |
-| `setup` | Generate the dev CA and server certificate, then trust the CA. |
-| `gen` | Generate the dev CA and `axon.local` server certificate; renew the server certificate when it expires within 30 days. |
-| `trust` | Install the dev CA into the OS root store, replacing an older `Axon Development CA`. |
+| Command | Action                                                                                                                |
+| ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `setup` | Generate the dev CA and server certificate, then trust the CA.                                                        |
+| `gen`   | Generate the dev CA and `axon.local` server certificate; renew the server certificate when it expires within 30 days. |
+| `trust` | Install the dev CA into the OS root store, replacing an older `Axon Development CA`.                                  |
 
 `--force` on `gen` or `setup` replaces the CA and server certificate; the new CA must be trusted again. `gen` is idempotent by default so reruns preserve the trusted CA; an incomplete CA without `--force` is refused. The hosts entry `127.0.0.1 axon.local` is documented in the [README](../README.md#first-run-sequence), not written by the script, because it needs an administrator. On Windows, `certutil -addstore Root` runs elevated; on Linux, `update-ca-certificates` or `trust anchor`, plus `~/.pki/nssdb` when NSS `certutil` is installed; on macOS, the System keychain.
 
@@ -136,17 +136,17 @@ Profiles are under `~/.mozilla/firefox/` where that folder exists, under `~/.con
 
 Runs pnpm for the web client in `web/` and runs its gate. Every command but `help` needs `web/package.json`; a checkout without it fails with `web/package.json not found; this checkout has no web client`. Commands run pnpm with `web/` as the working directory so version managers see the pin. No command takes an option or a second argument.
 
-| Command | Action |
-| --- | --- |
-| `install` | `pnpm install`. |
-| `update` | `pnpm update`. |
-| `self-update` | `pnpm self-update`; updates pnpm itself and moves the `packageManager` pin in `web/package.json`. |
-| `build` | `pnpm run build`. |
-| `check` | `pnpm run typecheck`, then `lint`, `format:check`, `test` and `build`, stopping at the first failure. |
-| `clean` | Remove `web/node_modules`, `web/dist`, `web/coverage`, `web/test-results` and `web/playwright-report` without pnpm; leaves the rest of `web/` alone. |
-| `list` | `pnpm list`. |
-| `audit` | `pnpm audit --audit-level high`, the level CI uses. |
-| `outdated` | `pnpm outdated`. |
+| Command       | Action                                                                                                                                               |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install`     | `pnpm install`.                                                                                                                                      |
+| `update`      | `pnpm update`.                                                                                                                                       |
+| `self-update` | `pnpm self-update`; updates pnpm itself and moves the `packageManager` pin in `web/package.json`.                                                    |
+| `build`       | `pnpm run build`.                                                                                                                                    |
+| `check`       | `pnpm run typecheck`, then `lint`, `format:check`, `test` and `build`, stopping at the first failure.                                                |
+| `clean`       | Remove `web/node_modules`, `web/dist`, `web/coverage`, `web/test-results` and `web/playwright-report` without pnpm; leaves the rest of `web/` alone. |
+| `list`        | `pnpm list`.                                                                                                                                         |
+| `audit`       | `pnpm audit --audit-level high`, the level CI uses.                                                                                                  |
+| `outdated`    | `pnpm outdated`.                                                                                                                                     |
 
 Any nonzero code from pnpm becomes `1`, so a tool's own usage error (`2`) does not read as `js`'s usage error. For `audit` and `outdated`, exit `1` also means something was found. `clean` prints `removed web/<name>` for each folder it removes and needs no pnpm; every command besides `clean` and `help` fails with exit `1` when pnpm is missing.
 
