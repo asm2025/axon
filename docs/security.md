@@ -19,7 +19,7 @@ axon never trusts:
 
 ## Teams and administrators
 
-A team keeps at least one active owner through its members' own actions: its last active owner cannot leave, be demoted, be removed or be deleted. Disabling a user is never refused because of a team, so it can leave a team without an active owner.
+A team keeps at least one active owner through its members' own actions: its last active owner cannot leave, be demoted, be removed or be deleted, except when the team goes back to the local user of `api_key` mode in `oidc` mode (below). Disabling a user is never refused because of a team, so it can leave a team without an active owner.
 
 For a team without an active owner, and no other, an admin can see the team's name and its owners and active members (display name, email and role), make one of its active members an owner, make one of its owners a member again, or delete the team with everything it owns, except a team the local user of `api_key` mode owns: only an owner of that team can delete it, through `DELETE /api/v1/teams/{id}`. While the team has an active owner, all three actions are refused with 409 `conflict`.
 

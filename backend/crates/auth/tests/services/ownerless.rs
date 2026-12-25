@@ -341,7 +341,7 @@ async fn an_active_owner_is_a_conflict(pool: PgPool) {
     let started = start_oidc(&pool).await;
     let teams = Teams::new(started.ctx.clone());
     let (_, root_p) = admin(&pool, "root").await;
-    let (_, owner_p) = member(&pool, "owner").await;
+    let (owner, owner_p) = member(&pool, "owner").await;
     let (member_row, _) = member(&pool, "member").await;
     let (outsider, _) = member(&pool, "outsider").await;
     let crew = teams.create(&owner_p, "Crew").await.unwrap().id;
@@ -351,6 +351,7 @@ async fn an_active_owner_is_a_conflict(pool: PgPool) {
     for result in [
         teams.make_owner(&root_p, crew, member_row.id).await,
         teams.make_owner(&root_p, crew, outsider.id).await,
+        teams.remove_owner(&root_p, crew, owner.id).await,
         teams.delete_ownerless(&root_p, crew, "Crew").await,
         teams.delete_ownerless(&root_p, crew, "wrong").await,
     ] {
@@ -361,6 +362,7 @@ async fn an_active_owner_is_a_conflict(pool: PgPool) {
         role_of(&pool, crew, member_row.id).await,
         Some(TeamRole::Member)
     );
+    assert_eq!(role_of(&pool, crew, owner.id).await, Some(TeamRole::Owner));
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
