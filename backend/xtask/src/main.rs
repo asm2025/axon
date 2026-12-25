@@ -1,44 +1,52 @@
 //! `cargo xtask <task>`: the repository's own tasks.
 //!
-//! - `openapi` writes the `OpenAPI` document of the API to `backend/openapi.json`; with `--check`
-//!   it only compares, and exits 1 when the committed file is stale, missing or unreadable.
+//! - `openapi` writes the `OpenAPI` document of the API to `backend/openapi.json` and the
+//!   TypeScript API types to `web/src/api/schema.d.ts`; with `--check` it only compares, and exits
+//!   1 when a committed file is stale, missing or unreadable; `--rust-only` skips the TypeScript
+//!   step on a machine without Node.
 //! - `zitadel-bootstrap` creates the development Zitadel project, OIDC applications and member
 //!   user idempotently, then writes their ids into `backend/config/local.toml`.
 
 mod local_toml;
+mod openapi;
 mod zitadel;
 
+use std::env;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::{env, fs};
 
 use anyhow::{Context as _, Result, bail};
 use axon_http::{HttpClient, HttpOptions, RootSource};
 use time::OffsetDateTime;
 use url::Url;
 
-const USAGE: &str = "usage: cargo xtask openapi [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
+const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
 const DEFAULT_ISSUER: &str = "https://axon.local:44400";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["openapi"] => report(openapi(false)),
-        ["openapi", "--check"] => report(openapi(true)),
+        rest if rest.first() == Some(&"openapi") => match openapi::parse_args(&rest[1..]) {
+            Ok(options) => report(run_openapi_command(&options)),
+            Err(message) => usage_error(&message),
+        },
         rest if rest.first() == Some(&"zitadel-bootstrap") => match parse_bootstrap(&rest[1..]) {
             Ok(options) => report(run_bootstrap_command(options)),
-            Err(message) => {
-                eprintln!("error: {message}");
-                eprintln!("{USAGE}");
-                ExitCode::from(2)
-            }
+            Err(message) => usage_error(&message),
         },
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+fn usage_error(message: &str) -> ExitCode {
+    eprintln!("error: {message}");
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
 }
 
 /// Prints what went wrong, if anything, and turns the outcome into the exit code.
@@ -61,30 +69,17 @@ fn backend_dir() -> Result<PathBuf> {
         .context("the xtask manifest has no parent directory")
 }
 
-/// `backend/openapi.json`, next to the workspace manifest.
-fn spec_path() -> Result<PathBuf> {
-    Ok(backend_dir()?.join("openapi.json"))
+/// The repository root, one level above `backend/`.
+fn repo_root() -> Result<PathBuf> {
+    let backend = backend_dir()?;
+    backend
+        .parent()
+        .map(Path::to_path_buf)
+        .context("the backend directory has no parent directory")
 }
 
-/// Writes the document, or with `check` compares it with the file. `Ok(false)` is a stale file.
-fn openapi(check: bool) -> Result<bool> {
-    let mut expected = serde_json::to_string_pretty(&axon_api::document())
-        .context("cannot serialize the OpenAPI document")?;
-    expected.push('\n');
-    let path = spec_path()?;
-    if check {
-        let Ok(committed) = fs::read_to_string(&path) else {
-            eprintln!("backend/openapi.json is missing or unreadable; run cargo xtask openapi");
-            return Ok(false);
-        };
-        if committed == expected {
-            return Ok(true);
-        }
-        eprintln!("backend/openapi.json is stale; run cargo xtask openapi");
-        return Ok(false);
-    }
-    fs::write(&path, expected).with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(true)
+fn run_openapi_command(options: &openapi::OpenApiOptions) -> Result<bool> {
+    openapi::run(&repo_root()?, options, OsStr::new("node"))
 }
 
 #[derive(Debug, Default)]
