@@ -704,7 +704,7 @@ web_packages() {
   mkdir -p "$SEED/web"
   printf '{"name":"web"}\n' > "$SEED/web/package.json"
   TWIN_ENV_AXON_DOCTOR_ONLY=web-packages twin doctor check development
-  run_web_case 'missing packages' 0 WARN 'pnpm --dir web install'
+  run_web_case 'missing packages' 0 WARN 'fix: \./js\.(sh|ps1) install'
   t_eq "" "$(cat "$(half_log)")" "$HALF web packages does not call pnpm"
 
   t_sandbox

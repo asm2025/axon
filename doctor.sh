@@ -186,7 +186,7 @@ doctor_install_hint() {
       case "$DOCTOR_OS" in
         windows) printf 'winget install pnpm.pnpm' ;;
         macos) printf 'brew install pnpm' ;;
-        *) printf 'corepack enable pnpm' ;;
+        *) printf 'npm install -g pnpm' ;;
       esac
       ;;
     flutter)
@@ -1195,7 +1195,7 @@ doctor_check_web_packages() {
     doctor_row web-packages PASS "web packages are installed"
     return 0
   fi
-  doctor_row web-packages WARN "web packages are not installed; fix: pnpm --dir web install"
+  doctor_row web-packages WARN "web packages are not installed; fix: ./js.sh install"
 }
 
 doctor_main() {

@@ -179,7 +179,7 @@ function Get-DoctorInstallHint {
             switch ($script:DoctorOs) {
                 'windows' { return 'winget install pnpm.pnpm' }
                 'macos' { return 'brew install pnpm' }
-                default { return 'corepack enable pnpm' }
+                default { return 'npm install -g pnpm' }
             }
         }
         'flutter' {
@@ -1252,7 +1252,7 @@ function Test-DoctorWebPackages {
             return
         }
     }
-    Write-DoctorRow -Name 'web-packages' -Status 'WARN' -Detail 'web packages are not installed; fix: pnpm --dir web install'
+    Write-DoctorRow -Name 'web-packages' -Status 'WARN' -Detail 'web packages are not installed; fix: ./js.ps1 install'
 }
 
 function Invoke-DoctorMain {
