@@ -6,8 +6,14 @@
 - **Why an agent cannot:** there is no Linux host with a non-1000 developer user in this environment.
 - **Trigger:** the first Linux developer machine, at the latest I8's README walk-through.
 
-## Linux and macOS trust
+## Linux trust
 
-- **Item:** `./cert.sh trust` on Debian/Ubuntu (with `update-ca-certificates` and NSS `certutil`), on a p11-kit distribution (`trust anchor --store`), and on macOS (System keychain) adds the CA, and Chrome trusts `https://axon.local:44400`.
-- **Why an agent cannot:** there is no Linux or macOS machine here to check the OS root stores and NSS databases.
-- **Trigger:** I8 (macOS) and the first Linux developer machine.
+- **Item:** `./cert.sh trust` on Debian/Ubuntu (with `update-ca-certificates` and NSS `certutil`) and on a p11-kit distribution (`trust anchor --store`) adds the CA, and Chrome trusts `https://axon.local:44400`.
+- **Why an agent cannot:** there is no Linux machine here to check the OS root stores and NSS databases.
+- **Trigger:** the first Linux developer machine.
+
+## macOS trust
+
+- **Item:** `./cert.sh trust` on macOS (System keychain) adds the CA, and Chrome trusts `https://axon.local:44400`.
+- **Why an agent cannot:** there is no macOS machine here to check the System keychain.
+- **Trigger:** a macOS machine is available.

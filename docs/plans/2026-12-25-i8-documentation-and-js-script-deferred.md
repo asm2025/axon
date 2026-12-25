@@ -1,0 +1,13 @@
+# I8 deferred (agent work for a later phase)
+
+## Master key rotation text
+
+- **Item:** `docs/deployment.md` says never to remove an old master key version, because the re-wrap task does not exist yet. When the re-wrap task lands, update the rotation procedure to say that older versions can be removed only after the task has re-sealed every stored value.
+- **Why not now:** this server has no re-wrap task yet.
+- **Trigger:** the contract 05 plan that adds the re-wrap task.
+
+## Rollback without a restore
+
+- **Item:** after an upgrade that adds a migration, the previous release does not start on the new schema (`VersionMissing`), so a rollback needs the backup. Decide whether `axon-data` sets `ignore_missing`, and update `docs/deployment.md`.
+- **Why not now:** there is one migration and no release, and it changes server code.
+- **Trigger:** the contract that makes the first release.

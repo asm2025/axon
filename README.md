@@ -28,8 +28,10 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
 - `sqlx-cli` (matching the workspace's `sqlx` version)
 - 7-Zip (`7z` or `7zz`)
 - OpenSSL (Git for Windows bundles one and `cert` finds it automatically)
-- Node.js (LTS) and pnpm — only for the React web client (`web/`) and TypeScript OpenAPI generation (`doctor` reports a `WARN` if absent)
-- Flutter and platform toolchains (e.g., Android SDK) — only for the desktop and mobile client (`app/`; `doctor` reports a `WARN` if absent)
+- Node.js (LTS) and pnpm — only for the React web client and TypeScript OpenAPI generation (`doctor` reports a `WARN` if absent)
+- Flutter and platform toolchains (e.g., Android SDK) — only for the desktop and mobile client (`doctor` reports a `WARN` if absent)
+
+Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerShell, set `$env:AXON_DOCTOR_ONLY = 'tools'` first and remove it afterward). Each `FAIL` row prints its install command.
 
 ### First-run sequence
 
@@ -88,6 +90,8 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
    ./doctor.sh check
    ```
 
+   No row may be `FAIL`. `WARN` or `SKIP` for `pnpm`, `flutter` and `web-packages` is fine on a machine that does not build those clients.
+
 7. **Run the server** natively over TLS (default role `all` runs both API and worker):
 
    ```bash
@@ -109,7 +113,7 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
 
 ## Operator scripts
 
-Run any script with no arguments or `--help` for its usage, options, examples, and exit codes. Never pass `docker compose -f` chains by hand.
+Run any script with no arguments or `--help` for its usage, options, examples, and exit codes. See [docs/scripts.md](docs/scripts.md) for every command, flag, guard and trust-store note. Never pass `docker compose -f` chains by hand.
 
 | Script             | Purpose                          | Commands                                                    |
 | ------------------ | -------------------------------- | ----------------------------------------------------------- |
@@ -118,6 +122,7 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 | `compose.{sh,ps1}` | Run one environment's stack      | `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`    |
 | `db.{sh,ps1}`      | Operate on the Postgres database | `psql`, `backup`, `restore`, `drop`, `prepare`, `test`      |
 | `doctor.{sh,ps1}`  | Check tools, vault, and stack    | `check [env]` (`AXON_DOCTOR_ONLY`, `AXON_DOCTOR_OFFLINE=1`) |
+| `js.{sh,ps1}`      | Run pnpm and the web gate        | `install`, `update`, `self-update`, `build`, `check`, `clean`, `list`, `audit`, `outdated` |
 
 ## Architecture
 
@@ -141,8 +146,6 @@ axon/
   docs/         # Contracts, plans, specs, ADRs, deployment, security, design system
   scripts/lib/  # Shared Bash 3.2 and PowerShell 7 helpers for root operator scripts
   tests/scripts/# Cross-shell operator-script test suite and fake executables
-  web/          # React web client (Vite, TypeScript, Tailwind CSS, shadcn/ui)
-  app/          # Flutter client (Windows, macOS, Linux, Android, iOS) + Rust bridge crate
   !ref/         # Committed encrypted vault.7z; git-ignored extracted vault/ and backups/
 ```
 
@@ -199,7 +202,9 @@ bash tests/scripts/run.sh
 | [CONTEXT.md](CONTEXT.md)                                     | Domain glossary of identity, gateway, agent, and operations terms.      |
 | [AGENTS.md](AGENTS.md)                                       | Engineering standards, rules, commands, and operator-script reference.  |
 | [docs/contracts/](docs/contracts/)                           | Architecture, decisions, and design contracts.                          |
-| [docs/deployment.md](docs/deployment.md)                     | Reverse proxy (`DELETE` bodies), `trusted_proxies`, and IdP redirects.  |
+| [docs/scripts.md](docs/scripts.md)                           | Every operator script: commands, flags, exit codes and tests.           |
+| [docs/configuration.md](docs/configuration.md)               | Every setting and variable, the layers and the validation rules.       |
+| [docs/deployment.md](docs/deployment.md)                     | qa and production, identity providers, backups, upgrades and key rotation. |
 | [docs/security.md](docs/security.md)                         | Trust boundary, credential handling, master keys, and accepted risks.   |
 | [docs/design/system/README.md](docs/design/system/README.md) | Visual system: logo usage, warm-neutral + vermilion tokens, typography. |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)             | Third-party licenses and attributions.                                  |
