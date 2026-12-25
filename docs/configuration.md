@@ -144,7 +144,7 @@ The web image writes `/config.json` and fills its CSP `connect-src` at container
 | --- | --- | --- | --- |
 | `AXON_WEB_ENV` | `development`, `qa`, `production` | none | Required. Written to `/config.json` as `ENV`. |
 | `AXON_WEB_API_BASE_URL` | An `http://` or `https://` URL without newlines: a host or bracketed IPv6 address, an optional port, and an optional path of `[A-Za-z0-9._~/-]*`, with no query or fragment | none | Required. Trailing slashes are stripped. Written to `/config.json` as `API_BASE_URL`, and its origin is in `connect-src`. |
-| `AXON_WEB_IDP_ORIGIN` | The same URL grammar as `AXON_WEB_API_BASE_URL` | none | Optional. Its origin is added to `connect-src` when it differs from the API origin. Leave blank in `api_key` mode. |
+| `AXON_WEB_IDP_ORIGIN` | The same URL grammar as `AXON_WEB_API_BASE_URL` | none | Needed for web sign-in in `oidc` mode when the identity provider's origin differs from the API origin; the container starts without it, but its CSP then blocks the browser's requests to the provider. Its origin is added to `connect-src`. Leave blank in `api_key` mode. |
 
 ## Where to set them
 

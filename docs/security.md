@@ -57,11 +57,11 @@ Each refresh token is presented once. The session serializes refreshes inside th
 
 `crypto.keys` holds versioned envelope master keys: `v<N>:<base64 of 32 bytes>` entries, one of which is required in every environment. The highest version seals new values; every listed version can open existing ones. Each sealed value gets a fresh 256-bit data key, encrypted under the master key with AES-256-GCM; the value itself is encrypted with the data key. The stored blob carries the format and key version, and associated data binds it to its table, column and row id, so a sealed value copied to another row fails to open.
 
-Rotation order: add the new key version, let the re-wrap task finish sealing existing values under it, then remove the old version. Removing a version before its values are re-wrapped makes them unreadable. Master keys are `SecretString` values, opened plaintext is zeroized on drop, and neither the keys nor opened values appear in logs, errors, configuration dumps or `Debug` output.
+Rotation: add the new key version in front and keep every older one. An older version can be removed only after a re-wrap task has moved every stored value to the new version; this server has no such task yet, so never remove a version now. Removing one early makes its values unreadable for good. The steps are in [Rotating secrets](deployment.md#rotating-secrets). Master keys are `SecretString` values, opened plaintext is zeroized on drop, and neither the keys nor opened values appear in logs, errors, configuration dumps or `Debug` output.
 
 ### Database credentials
 
-`database.url` is configuration and must not carry credentials. `database.username` and `database.password` are secrets, supplied from the vault through secret environment variables or `_FILE` variants and deserialized as `SecretString`. The connection pool is built inside `axon-data`; the password is never logged, included in an error message or printed in a configuration dump. The database owner role creates or migrates the database at startup, so it holds the privileges of the application data.
+`database.url` is configuration and must not carry credentials. `database.username` and `database.password` are secrets, supplied from the vault through secret environment variables or `__FILE` variants and deserialized as `SecretString`. The connection pool is built inside `axon-data`; the password is never logged, included in an error message or printed in a configuration dump. The database owner role creates or migrates the database at startup, so it holds the privileges of the application data.
 
 ### Vault
 

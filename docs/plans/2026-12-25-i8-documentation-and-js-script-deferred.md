@@ -2,7 +2,7 @@
 
 ## Master key rotation text
 
-- **Item:** `docs/deployment.md` says never to remove an old master key version, because the re-wrap task does not exist yet. When the re-wrap task lands, update the rotation procedure to say that older versions can be removed only after the task has re-sealed every stored value.
+- **Item:** `docs/deployment.md` and `docs/security.md` say never to remove an old master key version, because the re-wrap task does not exist yet. When the re-wrap task lands, update both to say that older versions can be removed only after the task has re-sealed every stored value.
 - **Why not now:** this server has no re-wrap task yet.
 - **Trigger:** the contract 05 plan that adds the re-wrap task.
 
