@@ -395,6 +395,8 @@ async fn members_get_403_on_admin_routes(pool: PgPool) {
     let (bob, jwt) = active_user(&app, "bob").await;
     let user_path = format!("/api/v1/admin/users/{}", bob.id);
 
+    let team_path = "/api/v1/admin/teams/0190e8a0-0000-7000-8000-00000000dead";
+    let owners_path = "/api/v1/admin/teams/0190e8a0-0000-7000-8000-00000000dead/owners";
     for (method, path, body) in [
         (Method::GET, "/api/v1/admin/users", None),
         (Method::GET, user_path.as_str(), None),
@@ -405,6 +407,17 @@ async fn members_get_403_on_admin_routes(pool: PgPool) {
         ),
         (Method::DELETE, user_path.as_str(), None),
         (Method::GET, "/api/v1/admin/audit", None),
+        (Method::GET, "/api/v1/admin/teams/ownerless", None),
+        (
+            Method::POST,
+            owners_path,
+            Some(json!({ "user_id": bob.id })),
+        ),
+        (
+            Method::DELETE,
+            team_path,
+            Some(json!({ "confirm_name": "Team" })),
+        ),
     ] {
         let refused = app.call(method.clone(), path, Some(&jwt), body).await;
         assert_eq!(refused.status, 403, "{method} {path}: {:?}", refused.body);
@@ -443,7 +456,11 @@ async fn pending_and_disabled_admins_are_refused_on_admin_routes(pool: PgPool) {
         (UserRole::Admin, UserStatus::Pending)
     );
     assert_eq!(get(&app, "/api/v1/admin/users", &control).await.status, 200);
-    for path in ["/api/v1/admin/users", "/api/v1/admin/audit"] {
+    for path in [
+        "/api/v1/admin/users",
+        "/api/v1/admin/audit",
+        "/api/v1/admin/teams/ownerless",
+    ] {
         let refused = get(&app, path, &pending_jwt).await;
         assert_eq!(refused.status, 403, "{path}: {:?}", refused.body);
         assert_eq!(refused.body["code"], "account_pending", "{path}");

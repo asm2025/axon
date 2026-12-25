@@ -24,7 +24,8 @@ pub struct Problem {
     /// Fixed text of a validation error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// For `sole_team_owner`: the teams the user is the only owner of.
+    /// For `sole_team_owner`: the teams that would have no active owner without the user. Each one
+    /// needs another active owner, or must be deleted, first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teams: Option<Vec<TeamId>>,
 }

@@ -19,6 +19,66 @@ pub struct Team {
     pub created_at: OffsetDateTime,
 }
 
+/// Filters and page of the ownerless team list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
+pub struct OwnerlessTeamQuery {
+    /// The page, from 1 (default 1).
+    #[serde(default)]
+    pub page: Option<u64>,
+    /// Items per page, 1 to 100 (default 50).
+    #[serde(default)]
+    pub page_size: Option<u64>,
+}
+
+/// An owner or active member of a team without an active owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OwnerlessTeamMember {
+    /// The id of the user.
+    pub user_id: UserId,
+    /// The name of the user.
+    pub display_name: String,
+    /// The email of the user, when the identity provider gave one.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// The user's role in the team.
+    pub role: TeamRole,
+}
+
+/// A team without an active owner, as an admin sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OwnerlessTeam {
+    /// The team.
+    pub team: Team,
+    /// Its owners and active members.
+    pub members: Vec<OwnerlessTeamMember>,
+}
+
+/// A page of teams without an active owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OwnerlessTeamPage {
+    /// The teams on this page.
+    pub items: Vec<OwnerlessTeam>,
+    /// How many teams have no active owner in all.
+    pub total: u64,
+    /// This page, from 1.
+    pub page: u64,
+    /// Items per page.
+    pub page_size: u64,
+}
+
+/// Makes an active member an owner of a team without an active owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MakeTeamOwnerRequest {
+    /// The id of the user to make an owner.
+    pub user_id: UserId,
+}
+
 /// A team a user belongs to, with the user's role in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

@@ -199,7 +199,7 @@ pub(crate) async fn update_user(
         ),
         (
             status = 409,
-            description = "The user is the last admin (`last_admin`) or the only owner of a team (`sole_team_owner`, with the `teams`).",
+            description = "The user is the last admin (`last_admin`), or a team would have no active owner without them (`sole_team_owner`, with the `teams`).",
             body = Problem,
             content_type = "application/problem+json"
         ),

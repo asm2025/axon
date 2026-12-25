@@ -6,8 +6,9 @@ use axon_client::{ClientError, ClientKind, MemoryStore, Session};
 use axon_core::TeamId;
 use axon_core::wire::{
     AuditKind, AuditQuery, CreateInviteRequest, CreateTeamRequest, CreateTokenRequest,
-    DeleteMeRequest, DeleteTeamRequest, ErrorCode, InviteCodeRequest, RenameTeamRequest,
-    SetMemberRoleRequest, TeamRole, UserListQuery, UserPatch, UserRole, UserStatus,
+    DeleteMeRequest, DeleteTeamRequest, ErrorCode, InviteCodeRequest, MakeTeamOwnerRequest,
+    OwnerlessTeamQuery, RenameTeamRequest, SetMemberRoleRequest, TeamRole, UserListQuery,
+    UserPatch, UserRole, UserStatus,
 };
 use axon_http::StatusCode;
 use sqlx::PgPool;
@@ -393,4 +394,129 @@ async fn secrets_on_the_wire_stay_redacted(pool: PgPool) {
     let debug = format!("{created_invite:?}");
     assert!(debug.contains("CreatedInvite"), "{debug}");
     assert!(!debug.contains(&invite_code), "{debug}");
+}
+
+#[sqlx::test(migrator = "axon_api::testkit::MIGRATOR")]
+async fn an_admin_settles_ownerless_teams(pool: PgPool) {
+    let served = serve(
+        pool,
+        TestOptions {
+            bootstrap_email: Some("admin@example.com".to_owned()),
+            ..TestOptions::default()
+        },
+    )
+    .await;
+    let admin = signed_in(&served, "admin", Some("admin@example.com")).await;
+    let admin_id = admin.me().await.unwrap().user.id;
+    let bob = signed_in(&served, "bob", Some("bob@example.com")).await;
+    let bob_id = bob.me().await.unwrap().user.id;
+    admin
+        .update_user(
+            bob_id,
+            &UserPatch {
+                role: None,
+                status: Some(UserStatus::Active),
+            },
+        )
+        .await
+        .unwrap();
+
+    let create_one = CreateTeamRequest {
+        name: "one".to_owned(),
+    };
+    let one = until(
+        || bob.create_team(&create_one),
+        |result| match result {
+            Err(ClientError::Api(api)) => api.problem.code != ErrorCode::AccountPending,
+            _ => true,
+        },
+    )
+    .await
+    .unwrap();
+    let two = bob
+        .create_team(&CreateTeamRequest {
+            name: "two".to_owned(),
+        })
+        .await
+        .unwrap();
+    let invite = bob
+        .create_invite(one.id, &CreateInviteRequest { email: None })
+        .await
+        .unwrap();
+    admin
+        .redeem_invite(&InviteCodeRequest {
+            code: invite.code.clone(),
+        })
+        .await
+        .unwrap();
+    admin
+        .update_user(
+            bob_id,
+            &UserPatch {
+                role: None,
+                status: Some(UserStatus::Disabled),
+            },
+        )
+        .await
+        .unwrap();
+
+    let listed = admin
+        .ownerless_teams(&OwnerlessTeamQuery {
+            page: None,
+            page_size: Some(1),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.total, 2);
+    assert_eq!(listed.page, 1);
+    assert_eq!(listed.page_size, 1);
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].team.name, "one");
+
+    let error = admin
+        .make_team_owner(one.id, &MakeTeamOwnerRequest { user_id: bob_id })
+        .await
+        .unwrap_err();
+    let ClientError::Api(api) = &error else {
+        panic!("expected an API error, got {error:?}");
+    };
+    assert_eq!(api.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(api.problem.code, ErrorCode::ValidationFailed);
+    admin
+        .make_team_owner(one.id, &MakeTeamOwnerRequest { user_id: admin_id })
+        .await
+        .unwrap();
+
+    let error = admin
+        .delete_ownerless_team(
+            one.id,
+            &DeleteTeamRequest {
+                confirm_name: "one".to_owned(),
+            },
+        )
+        .await
+        .unwrap_err();
+    let ClientError::Api(api) = &error else {
+        panic!("expected an API error, got {error:?}");
+    };
+    assert_eq!(api.status, StatusCode::CONFLICT);
+    assert_eq!(api.problem.code, ErrorCode::Conflict);
+    admin
+        .delete_ownerless_team(
+            two.id,
+            &DeleteTeamRequest {
+                confirm_name: "two".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let listed = admin
+        .ownerless_teams(&OwnerlessTeamQuery {
+            page: None,
+            page_size: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.total, 0);
 }

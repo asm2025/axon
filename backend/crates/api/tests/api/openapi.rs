@@ -96,7 +96,7 @@ fn openapi_has_no_unknown_values() {
 }
 
 /// The operations of contract 02's endpoint table.
-const OPERATIONS: [(&str, &str); 25] = [
+const OPERATIONS: [(&str, &str); 28] = [
     ("get", "/api/v1/auth/config"),
     ("get", "/api/v1/me"),
     ("delete", "/api/v1/me"),
@@ -105,6 +105,9 @@ const OPERATIONS: [(&str, &str); 25] = [
     ("patch", "/api/v1/admin/users/{id}"),
     ("delete", "/api/v1/admin/users/{id}"),
     ("get", "/api/v1/admin/audit"),
+    ("get", "/api/v1/admin/teams/ownerless"),
+    ("post", "/api/v1/admin/teams/{id}/owners"),
+    ("delete", "/api/v1/admin/teams/{id}"),
     ("get", "/api/v1/tokens"),
     ("post", "/api/v1/tokens"),
     ("delete", "/api/v1/tokens/{id}"),
@@ -140,10 +143,23 @@ fn the_spec_lists_every_operation() {
         .collect();
     assert_eq!(
         expected.len(),
-        25,
-        "23 under /api/v1 and the two probes: a duplicate in the list above"
+        28,
+        "26 under /api/v1 and the two probes: a duplicate in the list above"
     );
     assert_eq!(listed, expected);
+}
+
+#[test]
+fn operation_ids_are_unique() {
+    let spec = serde_json::to_value(document()).unwrap();
+    let mut seen = BTreeSet::new();
+    for item in spec["paths"].as_object().unwrap().values() {
+        for operation in item.as_object().unwrap().values() {
+            let id = operation["operationId"].as_str().unwrap().to_owned();
+            assert!(seen.insert(id.clone()), "two operations are named {id}");
+        }
+    }
+    assert_eq!(seen.len(), OPERATIONS.len());
 }
 
 #[test]

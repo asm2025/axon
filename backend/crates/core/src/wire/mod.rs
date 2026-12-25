@@ -25,8 +25,9 @@ pub use enums::{AuditKind, AuthMode, ErrorCode, TeamRole, UnknownValue, UserRole
 pub use problem::{Health, Problem};
 pub use teams::{
     CreateInviteRequest, CreateTeamRequest, CreatedInvite, DeleteTeamRequest, Invite,
-    InviteCodeRequest, InvitePreview, RenameTeamRequest, SetMemberRoleRequest, Team, TeamDetail,
-    TeamMember, TeamMembership,
+    InviteCodeRequest, InvitePreview, MakeTeamOwnerRequest, OwnerlessTeam, OwnerlessTeamMember,
+    OwnerlessTeamPage, OwnerlessTeamQuery, RenameTeamRequest, SetMemberRoleRequest, Team,
+    TeamDetail, TeamMember, TeamMembership,
 };
 pub use tokens::{CreateTokenRequest, CreatedToken, Token};
 

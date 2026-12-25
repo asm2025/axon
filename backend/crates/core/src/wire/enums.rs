@@ -183,9 +183,9 @@ wire_enum! {
         Conflict,
         /// 409: the change would leave no active admin.
         LastAdmin,
-        /// 409: the change would leave a team without an owner.
+        /// 409: the change would leave a team without an active owner.
         LastTeamOwner,
-        /// 409: the user is the only owner of a team.
+        /// 409: a team would have no active owner without the user.
         SoleTeamOwner,
         /// 409: the user already holds the most gateway tokens allowed.
         TokenLimitReached,

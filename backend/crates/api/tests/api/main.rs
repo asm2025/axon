@@ -6,6 +6,7 @@
 )]
 
 mod admin;
+mod admin_teams;
 mod auth;
 mod basics;
 mod journey;

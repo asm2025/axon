@@ -7,7 +7,7 @@ use axon_config::AuthMode;
 use axon_core::wire::{self, ErrorCode, UnknownValue};
 use axon_data::audit::{AuditFilter, AuditRecord};
 use axon_data::invites::InviteRow;
-use axon_data::teams::{MemberRow, Membership, TeamRow};
+use axon_data::teams::{MemberRow, Membership, OwnerlessTeam as OwnerlessTeamRow, TeamRow};
 use axon_data::tokens::TokenRow;
 use axon_data::users::{UserFilter, UserRow};
 use url::Url;
@@ -60,6 +60,23 @@ pub(crate) fn team_detail(detail: &TeamDetail) -> wire::TeamDetail {
         team: team(&detail.team),
         role: detail.role.into(),
         members: detail.members.iter().map(member).collect(),
+    }
+}
+
+/// A team without an active owner, with its owners and active members.
+pub(crate) fn ownerless_team(row: &OwnerlessTeamRow) -> wire::OwnerlessTeam {
+    wire::OwnerlessTeam {
+        team: team(&row.team),
+        members: row
+            .members
+            .iter()
+            .map(|member| wire::OwnerlessTeamMember {
+                user_id: member.user_id,
+                display_name: member.display_name.clone(),
+                email: member.email.clone(),
+                role: member.role.into(),
+            })
+            .collect(),
     }
 }
 

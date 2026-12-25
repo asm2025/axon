@@ -6,6 +6,7 @@
 //! groups, because only the second sits behind authentication.
 
 pub(crate) mod admin;
+pub(crate) mod admin_teams;
 pub(crate) mod auth_config;
 pub(crate) mod health;
 pub(crate) mod invites;
@@ -45,6 +46,9 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
             admin::delete_user
         ))
         .routes(routes!(admin::audit_log))
+        .routes(routes!(admin_teams::list_ownerless_teams))
+        .routes(routes!(admin_teams::make_team_owner))
+        .routes(routes!(admin_teams::delete_ownerless_team))
         .routes(routes!(teams::list_teams, teams::create_team))
         .routes(routes!(
             teams::get_team,

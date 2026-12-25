@@ -1,9 +1,10 @@
 //! `/api/v1/admin`: user administration and the audit log.
 
-use axon_core::UserId;
 use axon_core::wire::{
-    AuditPage, AuditQuery, User, UserDetail, UserListQuery, UserPage, UserPatch,
+    AuditPage, AuditQuery, DeleteTeamRequest, MakeTeamOwnerRequest, OwnerlessTeamPage,
+    OwnerlessTeamQuery, User, UserDetail, UserListQuery, UserPage, UserPatch,
 };
+use axon_core::{TeamId, UserId};
 use axon_http::Method;
 
 use super::{enum_value, optional, timestamp};
@@ -69,6 +70,60 @@ impl<S: TokenStore> Session<S> {
     pub async fn delete_user(&self, id: UserId) -> Result<(), ClientError> {
         self.call_empty(Call::delete(format!("api/v1/admin/users/{id}")))
             .await
+    }
+
+    /// One page of the teams without an active owner (`GET /api/v1/admin/teams/ownerless`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of loading the session, refreshing it, sending the request and decoding
+    /// the body.
+    pub async fn ownerless_teams(
+        &self,
+        query: &OwnerlessTeamQuery,
+    ) -> Result<OwnerlessTeamPage, ClientError> {
+        let call = Call::get("api/v1/admin/teams/ownerless");
+        let call = optional(call, "page", query.page.map(|page| page.to_string()));
+        let call = optional(
+            call,
+            "page_size",
+            query.page_size.map(|size| size.to_string()),
+        );
+        self.call(call).await
+    }
+
+    /// Makes an active member an owner of a team without an active owner
+    /// (`POST /api/v1/admin/teams/{id}/owners`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Encode`] when the request cannot be encoded, and the errors of
+    /// loading the session, refreshing it and sending the request.
+    pub async fn make_team_owner(
+        &self,
+        id: TeamId,
+        request: &MakeTeamOwnerRequest,
+    ) -> Result<(), ClientError> {
+        let call = Call::get(format!("api/v1/admin/teams/{id}/owners"))
+            .method(Method::POST)
+            .json(request)?;
+        self.call_empty(call).await
+    }
+
+    /// Deletes a team without an active owner (`DELETE /api/v1/admin/teams/{id}`), after the caller
+    /// typed its name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Encode`] when the request cannot be encoded, and the errors of
+    /// loading the session, refreshing it and sending the request.
+    pub async fn delete_ownerless_team(
+        &self,
+        id: TeamId,
+        request: &DeleteTeamRequest,
+    ) -> Result<(), ClientError> {
+        let call = Call::delete(format!("api/v1/admin/teams/{id}")).json(request)?;
+        self.call_empty(call).await
     }
 
     /// One page of the audit log, newest first (`GET /api/v1/admin/audit`).
