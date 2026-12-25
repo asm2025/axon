@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n            SELECT 1 FROM team_members m\n            JOIN users u ON u.id = m.user_id\n            WHERE m.team_id = $1 AND m.role = 'owner' AND u.status = 'active'\n                AND m.user_id IS DISTINCT FROM $2\n        ) AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "324aa2839eab776e1e6f84796153f5192a6d65b9831dcf2e5c9a1a7cfd8b8251"
+}

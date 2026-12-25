@@ -53,8 +53,25 @@ async fn remove(pool: &PgPool, team: TeamId, user: UserId) -> bool {
 }
 
 async fn owners(pool: &PgPool, team: TeamId) -> i64 {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner'",
+    )
+    .bind(team.as_uuid())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn active_owner(pool: &PgPool, team: TeamId, besides: Option<UserId>) -> bool {
     let mut connection = pool.acquire().await.unwrap();
-    teams::count_owners(&mut connection, team).await.unwrap()
+    teams::has_active_owner(&mut connection, team, besides)
+        .await
+        .unwrap()
+}
+
+async fn sole(pool: &PgPool, user: UserId) -> Vec<TeamId> {
+    let mut connection = pool.acquire().await.unwrap();
+    teams::sole_owned_by(&mut connection, user).await.unwrap()
 }
 
 async fn delete(pool: &PgPool, team: TeamId) -> bool {
@@ -341,6 +358,32 @@ async fn sole_owned_by_lists_only_sole_ownership(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_disabled_owner_does_not_count(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let cy = active(&pool, "cy").await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
+    assert!(add(&pool, team.id, cy.id, TeamRole::Member).await);
+    assert!(active_owner(&pool, team.id, Some(ada.id)).await);
+    assert_eq!(sole(&pool, ada.id).await, []);
+
+    support::set_status(&pool, bob.id, UserStatus::Disabled).await;
+    assert!(active_owner(&pool, team.id, None).await);
+    assert!(active_owner(&pool, team.id, Some(bob.id)).await);
+    assert!(!active_owner(&pool, team.id, Some(ada.id)).await);
+    assert_eq!(sole(&pool, ada.id).await, [team.id]);
+    assert_eq!(sole(&pool, bob.id).await, []);
+
+    // With no active owner left, each disabled owner holds the team; an active member does not.
+    support::set_status(&pool, ada.id, UserStatus::Disabled).await;
+    assert!(!active_owner(&pool, team.id, None).await);
+    assert_eq!(sole(&pool, ada.id).await, [team.id]);
+    assert_eq!(sole(&pool, bob.id).await, [team.id]);
+    assert_eq!(sole(&pool, cy.id).await, []);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn lock_returns_false_for_a_missing_team(pool: PgPool) {
     let ada = active(&pool, "ada").await;
     let team = support::team(&pool, "Team", ada.id).await;
@@ -501,8 +544,11 @@ async fn a_co_owner_leaving_during_a_deletion_waits_and_counts_again(pool: PgPoo
     }
 
     // Bob is the only owner left, so leaving is refused.
-    let owners = teams::count_owners(&mut leaving, team.id).await.unwrap();
-    assert_eq!(owners, 1);
+    assert!(
+        !teams::has_active_owner(&mut leaving, team.id, Some(bob.id))
+            .await
+            .unwrap()
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -513,7 +559,11 @@ async fn a_deletion_during_a_co_owner_leaving_waits_and_sees_it(pool: PgPool) {
     assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
     let mut leaving = pool.begin().await.unwrap();
     assert!(teams::lock(&mut leaving, team.id).await.unwrap());
-    assert_eq!(teams::count_owners(&mut leaving, team.id).await.unwrap(), 2);
+    assert!(
+        teams::has_active_owner(&mut leaving, team.id, Some(bob.id))
+            .await
+            .unwrap()
+    );
     assert!(
         teams::remove_member(&mut leaving, team.id, bob.id)
             .await

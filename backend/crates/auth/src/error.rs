@@ -66,9 +66,9 @@ pub enum ServiceError {
     Conflict,
     #[error("the deployment must keep an active admin")]
     LastAdmin,
-    #[error("the team must keep an owner")]
+    #[error("the team must keep an active owner")]
     LastTeamOwner,
-    #[error("the user is the only owner of a team")]
+    #[error("a team would have no active owner")]
     SoleTeamOwner { teams: Vec<TeamId> },
     #[error("too many gateway tokens")]
     TokenLimitReached,

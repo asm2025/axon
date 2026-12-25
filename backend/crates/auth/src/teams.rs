@@ -389,8 +389,8 @@ impl Teams {
     /// # Errors
     ///
     /// As [`Teams::rename`], without the name; [`ServiceError::NotFound`] too when `user` is not a
-    /// member; [`ServiceError::Validation`] for a pending user made an owner;
-    /// [`ServiceError::LastTeamOwner`] for the only owner made a member.
+    /// member; [`ServiceError::Validation`] for a user who is not active made an owner;
+    /// [`ServiceError::LastTeamOwner`] for the only active owner made a member.
     pub async fn set_member_role(
         &self,
         p: &Principal,
@@ -412,15 +412,11 @@ impl Teams {
                 let target = users::get(&mut tx, user)
                     .await?
                     .ok_or(ServiceError::NotFound)?;
-                if target.status == UserStatus::Pending {
-                    return Err(ServiceError::Validation(
-                        "a user who awaits approval cannot own a team",
-                    ));
-                }
+                ensure_can_own(&target)?;
             }
             TeamRole::Member => {
                 // `user` is an owner, and so is counted.
-                if teams::count_owners(&mut tx, team).await? <= 1 {
+                if !teams::has_active_owner(&mut tx, team, Some(user)).await? {
                     return Err(ServiceError::LastTeamOwner);
                 }
             }
@@ -449,7 +445,7 @@ impl Teams {
     ///
     /// # Errors
     ///
-    /// As [`Teams::set_member_role`], with [`ServiceError::LastTeamOwner`] for the only owner
+    /// As [`Teams::set_member_role`], with [`ServiceError::LastTeamOwner`] for the only active owner
     /// removed, or leaving.
     pub async fn remove_member(
         &self,
@@ -467,7 +463,7 @@ impl Teams {
         let role = teams::member_role(&mut tx, team, user)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        if role == TeamRole::Owner && teams::count_owners(&mut tx, team).await? <= 1 {
+        if role == TeamRole::Owner && !teams::has_active_owner(&mut tx, team, Some(user)).await? {
             return Err(ServiceError::LastTeamOwner);
         }
         if !teams::remove_member(&mut tx, team, user).await? {
@@ -573,6 +569,17 @@ impl Teams {
             return Err(ServiceError::InviteInvalid);
         }
         Ok(open)
+    }
+}
+
+/// Refuses a user who is not active as a team owner.
+fn ensure_can_own(user: &users::UserRow) -> Result<(), ServiceError> {
+    if user.status == UserStatus::Active {
+        Ok(())
+    } else {
+        Err(ServiceError::Validation(
+            "only an active user can own a team",
+        ))
     }
 }
 

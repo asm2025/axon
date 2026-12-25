@@ -382,25 +382,40 @@ pub async fn remove_member(
     Ok(done.rows_affected() > 0)
 }
 
-/// How many owners `team` has.
+/// Whether `team` has an `active` owner besides `besides`.
+///
+/// The status is stable only under [`crate::users::lock_admins`]. A caller without that lock may see
+/// an owner disabled a moment later, which leaves the team without an active owner, as 01 allows.
 ///
 /// # Errors
 ///
 /// [`DataError::Query`] when the database cannot be asked.
-pub async fn count_owners(conn: &mut PgConnection, team: TeamId) -> Result<i64, DataError> {
-    let count = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM team_members WHERE team_id = $1 AND role = 'owner'"#,
-        team.as_uuid()
+pub async fn has_active_owner(
+    conn: &mut PgConnection,
+    team: TeamId,
+    besides: Option<UserId>,
+) -> Result<bool, DataError> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+            SELECT 1 FROM team_members m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.team_id = $1 AND m.role = 'owner' AND u.status = 'active'
+                AND m.user_id IS DISTINCT FROM $2
+        ) AS "found!""#,
+        team.as_uuid(),
+        besides.map(UserId::as_uuid)
     )
     .fetch_one(conn)
     .await?;
-    Ok(count)
+    Ok(found)
 }
 
-/// The teams whose only owner is `user`, in id order.
+/// The teams `user` owns that have no other `active` owner, in id order.
 ///
 /// Takes no lock. To act on the answer, as deleting the user does, call [`lock_for_member`] first, in
-/// the same transaction.
+/// the same transaction. The status is stable only under [`crate::users::lock_admins`]. A caller
+/// without that lock may see an owner disabled a moment later, which leaves the team without an
+/// active owner, as 01 allows.
 ///
 /// # Errors
 ///
@@ -413,7 +428,9 @@ pub async fn sole_owned_by(
         "SELECT m.team_id FROM team_members m
          WHERE m.user_id = $1 AND m.role = 'owner' AND NOT EXISTS (
              SELECT 1 FROM team_members o
-             WHERE o.team_id = m.team_id AND o.role = 'owner' AND o.user_id <> m.user_id
+             JOIN users u ON u.id = o.user_id
+             WHERE o.team_id = m.team_id AND o.role = 'owner' AND u.status = 'active'
+                 AND o.user_id <> m.user_id
          )
          ORDER BY m.team_id",
         user.as_uuid()

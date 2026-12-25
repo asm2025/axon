@@ -75,8 +75,22 @@ async fn role_of(pool: &PgPool, team: TeamId, user: UserId) -> Option<TeamRole> 
 }
 
 async fn owner_count(pool: &PgPool, team: TeamId) -> i64 {
-    let mut conn = pool.acquire().await.unwrap();
-    teams::count_owners(&mut conn, team).await.unwrap()
+    sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner'",
+    )
+    .bind(team.as_uuid())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn disable(pool: &PgPool, id: UserId) {
+    let mut tx = pool.begin().await.unwrap();
+    users::set_status(&mut tx, id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
 }
 
 /// What the team service made of a team named `name`, owned by `owner`.
@@ -1371,4 +1385,54 @@ async fn a_deleted_user_with_a_cached_principal_is_not_found(pool: PgPool) {
         Err(ServiceError::NotFound)
     ));
     assert_eq!(open_invites(&teams, &owner, team).await, [row.id]);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_disabled_owner_does_not_keep_a_team(pool: PgPool) {
+    let (_, teams) = service(&pool).await;
+    let (alice, a_p) = member(&pool, "alice").await;
+    let (bob, _) = member(&pool, "bob").await;
+    let team = new_team(&teams, &a_p, "Crew").await;
+    join(&pool, team, bob.id, TeamRole::Owner).await;
+    disable(&pool, bob.id).await;
+    let before = audit_rows(&pool).await;
+
+    let leave = teams.remove_member(&a_p, team, alice.id).await;
+    assert!(
+        matches!(leave, Err(ServiceError::LastTeamOwner)),
+        "{leave:?}"
+    );
+    let demote = teams
+        .set_member_role(&a_p, team, alice.id, TeamRole::Member)
+        .await;
+    assert!(
+        matches!(demote, Err(ServiceError::LastTeamOwner)),
+        "{demote:?}"
+    );
+    assert_eq!(audit_rows(&pool).await, before);
+
+    // Alice may demote the disabled owner, may not promote them again, and may remove them.
+    teams
+        .set_member_role(&a_p, team, bob.id, TeamRole::Member)
+        .await
+        .unwrap();
+    let promote = teams
+        .set_member_role(&a_p, team, bob.id, TeamRole::Owner)
+        .await;
+    assert!(is_validation(&promote), "{promote:?}");
+    teams.remove_member(&a_p, team, bob.id).await.unwrap();
+    assert_eq!(role_of(&pool, team, bob.id).await, None);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_owner_removes_a_disabled_co_owner(pool: PgPool) {
+    let (_, teams) = service(&pool).await;
+    let (_, a_p) = member(&pool, "alice").await;
+    let (bob, _) = member(&pool, "bob").await;
+    let team = new_team(&teams, &a_p, "Crew").await;
+    join(&pool, team, bob.id, TeamRole::Owner).await;
+    disable(&pool, bob.id).await;
+
+    teams.remove_member(&a_p, team, bob.id).await.unwrap();
+    assert_eq!(role_of(&pool, team, bob.id).await, None);
 }

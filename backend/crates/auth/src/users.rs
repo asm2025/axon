@@ -74,7 +74,8 @@ impl Users {
     /// [`ServiceError::AccountPending`] or [`ServiceError::AccountDisabled`] for an account that is
     /// not active, [`ServiceError::Forbidden`] in `api_key` mode, [`ServiceError::Validation`] for a
     /// wrong confirmation, [`ServiceError::LastAdmin`] for the only active admin,
-    /// [`ServiceError::SoleTeamOwner`] while a team has no other owner, [`ServiceError::Busy`] when
+    /// [`ServiceError::SoleTeamOwner`] while a team has no other active owner,
+    /// [`ServiceError::Busy`] when
     /// the user's teams kept changing, [`ServiceError::NotFound`] when the row is gone, and
     /// [`ServiceError::Unavailable`] or [`ServiceError::Internal`] when the database fails.
     pub async fn delete_me(
@@ -231,7 +232,7 @@ impl Users {
     /// As [`Users::update`] for the caller and the target; [`ServiceError::Validation`] when `id` is
     /// the caller's own (an account is deleted through [`Users::delete_me`]);
     /// [`ServiceError::LastAdmin`]; [`ServiceError::SoleTeamOwner`] while a team has no other
-    /// owner; [`ServiceError::Busy`] when the user's teams kept changing.
+    /// active owner; [`ServiceError::Busy`] when the user's teams kept changing.
     pub async fn delete(&self, p: &Principal, id: UserId) -> Result<(), ServiceError> {
         p.require_admin()?;
         if id == p.user_id {

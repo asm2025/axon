@@ -1079,3 +1079,31 @@ async fn list_and_get_show_what_an_admin_needs(pool: PgPool) {
         Err(ServiceError::NotFound)
     ));
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_disabled_co_owner_does_not_free_the_owner(pool: PgPool) {
+    let (_, users) = service(&pool).await;
+    let (_, root) = admin(&pool, "root").await;
+    let (owner, owner_p) = member(&pool, "owner").await;
+    let (off, _) = member(&pool, "off").await;
+    let team = new_team(&pool, "crew", owner.id).await;
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        teams::add_member(&mut conn, team, off.id, TeamRole::Owner)
+            .await
+            .unwrap()
+    );
+    set_status(&pool, off.id, UserStatus::Disabled).await;
+
+    for result in [
+        users.delete(&root, owner.id).await,
+        users.delete_me(&owner_p, "owner").await,
+    ] {
+        assert!(
+            matches!(&result, Err(ServiceError::SoleTeamOwner { teams }) if *teams == [team]),
+            "{result:?}"
+        );
+    }
+    // The disabled one holds nothing up while the owner is active.
+    users.delete(&root, off.id).await.unwrap();
+}

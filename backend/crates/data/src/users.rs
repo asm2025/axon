@@ -332,7 +332,7 @@ async fn announced(
 /// user, which stay.
 ///
 /// Takes the locks of [`teams::lock_for_member`]. The caller takes them itself before it checks with
-/// [`teams::sole_owned_by`] that no team loses its only owner.
+/// [`teams::sole_owned_by`] that no team loses its only active owner.
 ///
 /// # Errors
 ///
