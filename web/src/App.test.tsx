@@ -20,6 +20,7 @@ import {
   pendingMe,
   problem,
   problemResponse,
+  tokensHandler,
   unauthenticatedProblem,
   userPage,
 } from "@/test/msw/handlers";
@@ -491,7 +492,7 @@ describe("App", () => {
   });
 
   it("api_key_sign_in_returns_to_the_requested_page", async () => {
-    server.use(meHandler(activeMemberMe()));
+    server.use(meHandler(activeMemberMe()), tokensHandler([]));
     const { router } = renderApp({
       bootstrap: apiKeyBootstrap(),
       initialEntries: ["/tokens?page=2"],
@@ -532,6 +533,7 @@ describe("App", () => {
   it("expired_session_returns_to_the_page_the_user_was_on", async () => {
     server.use(
       meHandler(activeMemberMe()),
+      tokensHandler([]),
       http.get(`${API_ORIGIN}/api/v1/teams`, () => problemResponse(unauthenticatedProblem())),
     );
     const manager = makeManager({
