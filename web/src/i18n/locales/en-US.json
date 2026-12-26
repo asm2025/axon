@@ -103,7 +103,25 @@
     "light": "Light",
     "dark": "Dark"
   },
+  "status": {
+    "active": "active",
+    "pending": "pending",
+    "disabled": "disabled"
+  },
   "common": {
-    "retry": "Retry"
+    "retry": "Retry",
+    "close": "Close",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saving": "Saving…",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copy_failed": "Copy failed",
+    "never": "Never",
+    "previous": "Previous",
+    "next": "Next",
+    "showing_range": "{{start}}–{{end}} of {{total}}",
+    "loading": "Loading…",
+    "none": "None"
   }
 }

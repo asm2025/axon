@@ -150,3 +150,129 @@ export function problemResponse(
     headers: { "content-type": "application/problem+json" },
   });
 }
+
+type Token = components["schemas"]["Token"];
+type Team = components["schemas"]["Team"];
+type TeamDetail = components["schemas"]["TeamDetail"];
+type TeamMembership = components["schemas"]["TeamMembership"];
+type Invite = components["schemas"]["Invite"];
+type User = components["schemas"]["User"];
+type UserDetail = components["schemas"]["UserDetail"];
+type OwnerlessTeam = components["schemas"]["OwnerlessTeam"];
+type OwnerlessTeamPage = components["schemas"]["OwnerlessTeamPage"];
+type AuditEvent = components["schemas"]["AuditEvent"];
+type AuditPage = components["schemas"]["AuditPage"];
+
+export function sampleToken(overrides: Partial<Token> = {}): Token {
+  return {
+    id: "01950000-0000-7000-8000-000000000101",
+    name: "ci-runner",
+    prefix: "axk_1a2b3c4d",
+    created_at: "2026-12-01T10:00:00Z",
+    expires_at: "2027-01-01T10:00:00Z",
+    last_used_at: "2026-12-20T08:30:00Z",
+    ...overrides,
+  };
+}
+
+export function sampleTeam(overrides: Partial<Team> = {}): Team {
+  return {
+    id: "01950000-0000-7000-8000-000000000201",
+    name: "Core platform",
+    created_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+export function sampleTeamDetail(overrides: Partial<TeamDetail> = {}): TeamDetail {
+  return {
+    team: sampleTeam(),
+    role: "owner",
+    members: [],
+    ...overrides,
+  };
+}
+
+export function sampleTeamMembership(overrides: Partial<TeamMembership> = {}): TeamMembership {
+  return {
+    team: sampleTeam(),
+    role: "member",
+    invited_by: null,
+    ...overrides,
+  };
+}
+
+export function sampleInvite(overrides: Partial<Invite> = {}): Invite {
+  return {
+    id: "01950000-0000-7000-8000-000000000301",
+    team_id: "01950000-0000-7000-8000-000000000201",
+    email: null,
+    created_by: "01950000-0000-7000-8000-000000000001",
+    created_at: "2026-12-01T10:00:00Z",
+    expires_at: "2026-12-08T10:00:00Z",
+    ...overrides,
+  };
+}
+
+export function sampleUser(overrides: Partial<User> = {}): User {
+  return {
+    id: "01950000-0000-7000-8000-000000000001",
+    display_name: "Mia Member",
+    email: "member@axongw.dev",
+    email_verified: true,
+    role: "member",
+    status: "active",
+    created_at: "2026-01-01T00:00:00Z",
+    last_seen_at: "2026-12-20T08:30:00Z",
+    ...overrides,
+  };
+}
+
+export function sampleUserDetail(overrides: Partial<UserDetail> = {}): UserDetail {
+  return {
+    user: sampleUser(),
+    teams: [],
+    ...overrides,
+  };
+}
+
+export function sampleOwnerlessTeam(overrides: Partial<OwnerlessTeam> = {}): OwnerlessTeam {
+  return {
+    team: sampleTeam({ id: "01950000-0000-7000-8000-000000000401", name: "Orphan team" }),
+    can_delete: true,
+    members: [],
+    ...overrides,
+  };
+}
+
+export function sampleAuditEvent(overrides: Partial<AuditEvent> = {}): AuditEvent {
+  return {
+    id: "01950000-0000-7000-8000-000000000501",
+    kind: "user_approved",
+    actor_id: "01950000-0000-7000-8000-000000000001",
+    subject_user_id: "01950000-0000-7000-8000-000000000002",
+    subject_team_id: null,
+    subject_id: null,
+    details: {},
+    occurred_at: "2026-12-26T12:00:00Z",
+    ...overrides,
+  };
+}
+
+export function tokensHandler(tokens: Token[] = []) {
+  return http.get(`${API_ORIGIN}/api/v1/tokens`, () => HttpResponse.json(tokens));
+}
+
+export function teamsHandler(teams: TeamMembership[] = []) {
+  return http.get(`${API_ORIGIN}/api/v1/teams`, () => HttpResponse.json(teams));
+}
+
+export function ownerlessTeamsHandler(total: number = 0, items: OwnerlessTeam[] = []) {
+  const page: OwnerlessTeamPage = { items, page: 1, page_size: 20, total };
+  return http.get(`${API_ORIGIN}/api/v1/admin/teams/ownerless`, () => HttpResponse.json(page));
+}
+
+export function auditHandler(events: AuditEvent[] = [], total: number = events.length) {
+  const page: AuditPage = { items: events, page: 1, page_size: 50, total };
+  return http.get(`${API_ORIGIN}/api/v1/admin/audit`, () => HttpResponse.json(page));
+}
