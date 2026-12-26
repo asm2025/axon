@@ -44,6 +44,7 @@ function ConfirmDialogBody({
   pending = false,
   error = null,
   errorExtra,
+  onOpenChange,
   onConfirm,
 }: ConfirmDialogProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -57,14 +58,21 @@ function ConfirmDialogBody({
     <RadixAlertDialog.Portal>
       <RadixAlertDialog.Overlay className="fixed inset-0 z-[55] bg-black/50" />
       <RadixAlertDialog.Content
+        onEscapeKeyDown={(event) => {
+          if (pending) {
+            event.preventDefault();
+          }
+        }}
         className={cn(
           "border-line bg-surface text-ink fixed top-1/2 left-1/2 z-[60] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-md)] border p-4 shadow-[var(--shadow-float)] focus:outline-none min-[600px]:p-[var(--space-5)]",
         )}
       >
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <RadixAlertDialog.Title className="heading-3 text-ink">{title}</RadixAlertDialog.Title>
-            <RadixAlertDialog.Description className="body text-ink-muted">
+            <RadixAlertDialog.Title className="heading-3 text-ink wrap-anywhere">
+              {title}
+            </RadixAlertDialog.Title>
+            <RadixAlertDialog.Description className="body text-ink-muted wrap-anywhere">
               {description}
             </RadixAlertDialog.Description>
           </div>
@@ -86,9 +94,17 @@ function ConfirmDialogBody({
           {errorExtra}
 
           <div className="flex flex-wrap justify-end gap-2">
-            <RadixAlertDialog.Cancel asChild>
-              <Button variant="secondary">{t("common.cancel")}</Button>
-            </RadixAlertDialog.Cancel>
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() => {
+                if (!pending) {
+                  onOpenChange(false);
+                }
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
             <Button variant={variant} disabled={confirmDisabled} onClick={() => void onConfirm()}>
               {pending ? pendingLabel : confirmLabel}
             </Button>

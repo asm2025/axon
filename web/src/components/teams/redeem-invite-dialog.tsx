@@ -33,6 +33,9 @@ export function RedeemInviteDialog({
   const [inputError, setInputError] = useState<string | null>(null);
 
   function handleOpenChange(next: boolean): void {
+    if (!next && phase === "joining") {
+      return;
+    }
     if (!next) {
       reset();
       setRaw("");
@@ -63,7 +66,7 @@ export function RedeemInviteDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
+      <DialogContent dismissible={phase !== "joining"}>
         {preview !== null ? (
           <div className="flex flex-col gap-4">
             <DialogHeader>
@@ -81,7 +84,11 @@ export function RedeemInviteDialog({
               />
             ) : null}
             <DialogFooter>
-              <Button variant="secondary" onClick={() => handleOpenChange(false)}>
+              <Button
+                variant="secondary"
+                disabled={phase === "joining"}
+                onClick={() => handleOpenChange(false)}
+              >
                 {t("invite.cancel")}
               </Button>
               <Button disabled={phase === "joining"} onClick={() => void handleJoin()}>

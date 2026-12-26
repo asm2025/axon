@@ -57,7 +57,7 @@ export function ProfilePage(): React.JSX.Element | null {
                   <Link
                     to={`/teams/${known.team.id}`}
                     onClick={() => setDeleteOpen(false)}
-                    className="body text-ink focus-visible:outline-focus underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="ax-touch body text-ink focus-visible:outline-focus inline-flex items-center underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     {known.team.name}
                   </Link>
@@ -145,7 +145,7 @@ export function ProfilePage(): React.JSX.Element | null {
                       <li key={membership.team.id} className="flex flex-wrap items-center gap-2">
                         <Link
                           to={`/teams/${membership.team.id}`}
-                          className="body text-ink focus-visible:outline-focus wrap-anywhere underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+                          className="ax-touch body text-ink focus-visible:outline-focus inline-flex items-center wrap-anywhere underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
                         >
                           {membership.team.name}
                         </Link>

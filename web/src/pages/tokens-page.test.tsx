@@ -180,6 +180,33 @@ describe("Tokens page", () => {
       .getAll()
       .map((mutation) => mutation.state);
     expect(JSON.stringify(mutations)).not.toContain(secret);
+
+    await user.click(await screen.findByRole("button", { name: "Create token" }));
+    const secondDialog = await screen.findByRole("dialog");
+    await user.type(within(secondDialog).getByLabelText("Name"), "ci-runner");
+    await user.click(within(secondDialog).getByRole("button", { name: "Create token" }));
+    expect(await within(secondDialog).findByText(secret)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(document.body.textContent).not.toContain(secret);
+    expect(JSON.stringify(window.localStorage)).not.toContain(secret);
+    expect(JSON.stringify(window.sessionStorage)).not.toContain(secret);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((query) => ({ key: query.queryKey, data: query.state.data })),
+      ),
+    ).not.toContain(secret);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((mutation) => mutation.state),
+      ),
+    ).not.toContain(secret);
   });
 
   it("create_token_custom_expiry_rejects_past_date_and_shows_token_limit_error", async () => {

@@ -156,7 +156,13 @@ export function AdminAuditPage(): React.JSX.Element {
   function handleRefresh(): void {
     const ms = PRESET_MS[range];
     if (ms !== undefined) {
-      setFrom(computePresetFrom(ms));
+      const nextFrom = computePresetFrom(ms);
+      if (nextFrom !== from) {
+        setFrom(nextFrom);
+        setTo("");
+        return;
+      }
+      setFrom(nextFrom);
       setTo("");
     }
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminAuditAll });

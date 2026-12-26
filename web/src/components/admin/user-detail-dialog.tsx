@@ -99,6 +99,8 @@ function UserDetailBody({
     const query = inviterQueries[index];
     if (query?.data !== undefined) {
       inviterNames.set(inviterId, query.data === null ? null : query.data.user.display_name);
+    } else if (query?.isError) {
+      inviterNames.set(inviterId, null);
     }
   });
 
@@ -341,7 +343,7 @@ function UserDetailBody({
         <div>
           <Link
             to={`/admin/audit?user=${user.id}`}
-            className="body text-ink focus-visible:outline-focus underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="ax-touch body text-ink focus-visible:outline-focus inline-flex items-center underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             {t("admin_users.view_audit")}
           </Link>

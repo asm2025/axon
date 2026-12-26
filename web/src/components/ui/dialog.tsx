@@ -67,14 +67,21 @@ export function DialogTitle({
   className,
   ...props
 }: ComponentProps<typeof RadixDialog.Title>): React.JSX.Element {
-  return <RadixDialog.Title className={cn("heading-3 text-ink", className)} {...props} />;
+  return (
+    <RadixDialog.Title className={cn("heading-3 text-ink wrap-anywhere", className)} {...props} />
+  );
 }
 
 export function DialogDescription({
   className,
   ...props
 }: ComponentProps<typeof RadixDialog.Description>): React.JSX.Element {
-  return <RadixDialog.Description className={cn("body text-ink-muted", className)} {...props} />;
+  return (
+    <RadixDialog.Description
+      className={cn("body text-ink-muted wrap-anywhere", className)}
+      {...props}
+    />
+  );
 }
 
 export function DialogFooter({ className, ...props }: ComponentProps<"div">): React.JSX.Element {

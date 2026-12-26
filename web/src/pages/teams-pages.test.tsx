@@ -337,6 +337,34 @@ describe("Teams pages", () => {
       .getAll()
       .map((mutation) => mutation.state);
     expect(JSON.stringify(mutationStates)).not.toContain(code);
+
+    await user.click(screen.getByRole("button", { name: "Invite member" }));
+    const secondDialog = await screen.findByRole("dialog");
+    await user.click(within(secondDialog).getByRole("button", { name: "Create invite" }));
+    expect(
+      await within(secondDialog).findByText(`${WEB_ORIGIN}/invite#${code}`),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(document.body.textContent).not.toContain(code);
+    expect(JSON.stringify(window.localStorage)).not.toContain(code);
+    expect(JSON.stringify(window.sessionStorage)).not.toContain(code);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((query) => ({ key: query.queryKey, data: query.state.data })),
+      ),
+    ).not.toContain(code);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((mutation) => mutation.state),
+      ),
+    ).not.toContain(code);
   });
 
   it("team_owner_changes_roles_removes_member_handles_last_owner_and_deletes_team", async () => {

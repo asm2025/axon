@@ -487,7 +487,15 @@ describe("Invite redemption", () => {
     expect(alert).toHaveTextContent("invite_invalid");
     expect(alert).toHaveTextContent("req-inv");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/");
     first.unmount();
+
+    const paste = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/invite"],
+    });
+    expect(await screen.findByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/");
+    paste.unmount();
 
     server.resetHandlers();
     server.use(
@@ -510,5 +518,43 @@ describe("Invite redemption", () => {
     expect(alert).toHaveTextContent("conflict");
     expect(alert).toHaveTextContent("req-conflict");
     expect(second.router.state.location.pathname).toBe("/invite");
+  });
+
+  it("redeem_dialog_ignores_escape_while_joining", async () => {
+    const beta = team("t-beta", "Beta");
+    let currentMe = activeWith([]);
+    let redeemStarted = false;
+    let releaseRedeem: () => void = () => undefined;
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () => HttpResponse.json(currentMe)),
+      http.get(`${API_ORIGIN}/api/v1/teams`, () => HttpResponse.json(currentMe.teams)),
+      previewHandler(),
+      http.post(`${API_ORIGIN}/api/v1/invites/redeem`, async () => {
+        redeemStarted = true;
+        await new Promise<void>((resolve) => {
+          releaseRedeem = resolve;
+        });
+        currentMe = activeWith([membership(beta)]);
+        return HttpResponse.json(membership(beta));
+      }),
+      http.get(`${API_ORIGIN}/api/v1/teams/t-beta`, () =>
+        HttpResponse.json(sampleTeamDetail({ team: beta, role: "member", members: [] })),
+      ),
+    );
+    const { router } = renderApp({ userManager: makeManager(), initialEntries: ["/teams"] });
+    await screen.findByRole("heading", { name: "Teams" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Join with invite" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Invite link or code"), "axi_pasted");
+    await user.click(within(dialog).getByRole("button", { name: "Check invite" }));
+    expect(await within(dialog).findByText("Beta")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Join team" }));
+    await waitFor(() => expect(redeemStarted).toBe(true));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    releaseRedeem();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/teams/t-beta"));
+    expect(await screen.findByRole("heading", { name: "Beta" })).toBeInTheDocument();
   });
 });

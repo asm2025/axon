@@ -119,10 +119,9 @@ describe("Home and Profile pages", () => {
     expect(accountLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(main.getByText("member")).toBeInTheDocument();
     expect(main.getByText("active")).toBeInTheDocument();
-    expect(main.getByRole("link", { name: /Core platform/ })).toHaveAttribute(
-      "href",
-      "/teams/t-core",
-    );
+    const teamLink = main.getByRole("link", { name: /Core platform/ });
+    expect(teamLink).toHaveAttribute("href", "/teams/t-core");
+    expect(teamLink).toHaveClass("ax-touch");
     expect(main.getByText("owner")).toBeInTheDocument();
     expect(main.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(main.getByRole("button", { name: "Delete my axon account" })).toBeInTheDocument();
@@ -207,6 +206,7 @@ describe("Home and Profile pages", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("sole_team_owner");
     const teamLink = within(dialog).getByRole("link", { name: "Core platform" });
     expect(teamLink).toHaveAttribute("href", "/teams/t-core");
+    expect(teamLink).toHaveClass("ax-touch");
     const fallback = within(dialog).getByText("t-unknown");
     expect(fallback).toHaveClass("label-mono");
   });

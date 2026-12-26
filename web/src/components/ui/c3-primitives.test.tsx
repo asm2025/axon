@@ -8,10 +8,11 @@ import { CopyButton } from "@/components/ui/copy-button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogTitle,
   DialogTrigger,
-  DialogClose,
 } from "@/components/ui/dialog";
+import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { UserStatusBadge } from "@/components/status/user-status-badge";
 
@@ -130,16 +131,17 @@ describe("C3 primitives", () => {
   });
 
   it("dialog_that_is_not_dismissible_ignores_escape_and_outside_clicks", async () => {
-    render(
-      <Dialog open={true}>
-        <DialogContent dismissible={false}>
-          <DialogTitle>One-time secret</DialogTitle>
-          <DialogClose asChild>
-            <button type="button">Done</button>
-          </DialogClose>
-        </DialogContent>
-      </Dialog>,
-    );
+    function Wrapper(): React.JSX.Element {
+      const [open, setOpen] = useState(true);
+      return (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent dismissible={false}>
+            <DialogTitle>One-time secret</DialogTitle>
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<Wrapper />);
     const user = userEvent.setup();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -152,6 +154,80 @@ describe("C3 primitives", () => {
       fireEvent.click(document.body);
     }
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("confirm_dialog_ignores_escape_and_cancel_while_pending", async () => {
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <ConfirmDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        title="Delete team"
+        description="This cannot be undone."
+        confirmLabel="Delete team"
+        pendingLabel="Deleting…"
+        pending={true}
+        onConfirm={() => undefined}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    rerender(
+      <ConfirmDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        title="Delete team"
+        description="This cannot be undone."
+        confirmLabel="Delete team"
+        pendingLabel="Deleting…"
+        pending={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("page_header_and_dialog_titles_wrap_long_names", () => {
+    const longTitle = "N".repeat(80);
+    const longDescription = "D".repeat(80);
+    const header = render(<PageHeader title={longTitle} />);
+    expect(screen.getByRole("heading", { name: longTitle })).toHaveClass("wrap-anywhere");
+    header.unmount();
+
+    const dialog = render(
+      <Dialog open={true}>
+        <DialogContent>
+          <DialogTitle>{longTitle}</DialogTitle>
+          <DialogDescription>{longDescription}</DialogDescription>
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(screen.getByRole("heading", { name: longTitle })).toHaveClass("wrap-anywhere");
+    expect(screen.getByText(longDescription)).toHaveClass("wrap-anywhere");
+    dialog.unmount();
+
+    render(
+      <ConfirmDialog
+        open={true}
+        onOpenChange={() => undefined}
+        title={longTitle}
+        description={longDescription}
+        confirmLabel="Delete team"
+        pendingLabel="Deleting…"
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: longTitle })).toHaveClass("wrap-anywhere");
+    expect(screen.getByText(longDescription)).toHaveClass("wrap-anywhere");
   });
 
   it("a_default_dialog_closes_on_escape", async () => {

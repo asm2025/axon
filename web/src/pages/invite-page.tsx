@@ -118,9 +118,12 @@ function InviteCodeFlow({ code }: { code: string }): React.JSX.Element {
           detail={flow.problem.detail}
           requestId={flow.problem.requestId}
         />
-        <div>
+        <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => void inspect(code)}>
             {t("common.retry")}
+          </Button>
+          <Button variant="ghost" asChild>
+            <Link to={cancelTo}>{t("invite.cancel")}</Link>
           </Button>
         </div>
       </div>
@@ -192,9 +195,12 @@ function InvitePasteFlow(): React.JSX.Element {
           requestId={flow.problem.requestId}
         />
       ) : null}
-      <div>
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={flow.phase === "inspecting"}>
           {flow.phase === "inspecting" ? t("invite.checking") : t("invite.check")}
+        </Button>
+        <Button variant="ghost" asChild>
+          <Link to={cancelTo}>{t("invite.cancel")}</Link>
         </Button>
       </div>
     </form>

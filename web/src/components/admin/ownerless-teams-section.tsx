@@ -117,7 +117,14 @@ export function OwnerlessTeamsSection(): React.JSX.Element | null {
   if (ownerlessQuery.isError) {
     const problem = asProblem(ownerlessQuery.error);
     return (
-      <ProblemAlert code={problem.code} detail={problem.detail} requestId={problem.requestId} />
+      <div className="flex flex-col gap-3">
+        <ProblemAlert code={problem.code} detail={problem.detail} requestId={problem.requestId} />
+        <div>
+          <Button variant="secondary" onClick={() => void ownerlessQuery.refetch()}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      </div>
     );
   }
   const data = ownerlessQuery.data;

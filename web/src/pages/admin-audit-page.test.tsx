@@ -288,6 +288,8 @@ describe("Admin Audit page", () => {
     await waitFor(() =>
       expect(requests.some((url) => url.searchParams.get("from") === secondFrom)).toBe(true),
     );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(requests.filter((url) => url.searchParams.get("from") === firstFrom)).toHaveLength(1);
     expect(secondFrom).not.toBe(firstFrom);
   });
 });

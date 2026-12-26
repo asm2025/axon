@@ -233,6 +233,11 @@ describe("Admin Users page", () => {
           role: "member",
           invited_by: "u-gone",
         },
+        {
+          team: sampleTeam({ id: "t-ops", name: "Ops" }),
+          role: "member",
+          invited_by: "u-error",
+        },
       ],
     };
     server.use(
@@ -248,6 +253,9 @@ describe("Admin Users page", () => {
       http.get(`${API_ORIGIN}/api/v1/admin/users/u-gone`, () =>
         problemResponse(problem("not_found", 404, "req-gone"), 404),
       ),
+      http.get(`${API_ORIGIN}/api/v1/admin/users/u-error`, () =>
+        problemResponse(problem("internal", 500, "req-inviter-err"), 500),
+      ),
     );
     renderApp({ userManager: makeManager(), initialEntries: ["/admin/users"] });
     await screen.findByRole("heading", { name: "Users" });
@@ -257,8 +265,12 @@ describe("Admin Users page", () => {
       .click(within(rowOf("Pat Pending")).getByRole("button", { name: "Details" }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("Ada Admin")).toBeInTheDocument();
-    expect(await within(dialog).findByText("Unknown or removed user")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(dialog).getAllByText("Unknown or removed user")).toHaveLength(2),
+    );
     expect(dialog).not.toHaveTextContent("u-gone");
+    expect(dialog).not.toHaveTextContent("u-error");
+    expect(dialog).not.toHaveTextContent("Loading…");
     expect(within(dialog).queryByRole("button", { name: "Make member" })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Make admin" })).not.toBeInTheDocument();
   });
@@ -562,6 +574,7 @@ describe("Admin Users page", () => {
     await user.click(within(rowOf("Ada Admin")).getByRole("button", { name: "Details" }));
     dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("Ada Admin");
+    expect(within(dialog).getByRole("link", { name: "View audit log" })).toHaveClass("ax-touch");
     expect(within(dialog).queryByRole("button", { name: "Delete user" })).not.toBeInTheDocument();
   });
 
@@ -763,5 +776,34 @@ describe("Admin Users page", () => {
     await waitFor(() => expect(deleteBody).toEqual({ confirm_name: "Orphan" }));
     await waitFor(() => expect(screen.queryByText("Orphan")).not.toBeInTheDocument());
     expect(screen.getByText("Local")).toBeInTheDocument();
+  });
+
+  it("ownerless_error_shows_retry_and_refetches", async () => {
+    let ownerlessCalls = 0;
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () => HttpResponse.json(adminMe())),
+      http.get(`${API_ORIGIN}/api/v1/admin/users`, ({ request }) => {
+        const url = new URL(request.url);
+        return HttpResponse.json(
+          url.searchParams.get("page_size") === "1"
+            ? { items: [], page: 1, page_size: 1, total: 0 }
+            : userPage([]),
+        );
+      }),
+      http.get(`${API_ORIGIN}/api/v1/admin/teams/ownerless`, () => {
+        ownerlessCalls += 1;
+        if (ownerlessCalls === 1) {
+          return problemResponse(problem("service_unavailable", 503, "req-own"), 503);
+        }
+        return HttpResponse.json(ownerlessPage([]));
+      }),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/users"] });
+    await screen.findByRole("heading", { name: "Users" });
+    await waitFor(() => expect(ownerlessCalls).toBe(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent("service_unavailable");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(ownerlessCalls).toBe(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 });
