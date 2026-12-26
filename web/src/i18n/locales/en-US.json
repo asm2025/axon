@@ -265,6 +265,33 @@
     "delete_user_description": "Delete {{name}}? This cannot be undone.",
     "sole_team_owner_guidance": "Disable the user, settle these teams in Teams without an active owner on this page, then delete the user."
   },
+  "admin_audit": {
+    "title": "Audit",
+    "description": "Recent activity across this deployment, newest first.",
+    "kind_label": "Kind",
+    "kind_all": "All kinds",
+    "range_label": "Time range",
+    "range_all": "All",
+    "range_1h": "1h",
+    "range_24h": "24h",
+    "range_7d": "7d",
+    "range_30d": "30d",
+    "range_custom": "Custom",
+    "from_label": "From",
+    "to_label": "To",
+    "range_error": "The start time must be before the end time.",
+    "user_label": "User ID",
+    "user_placeholder": "UUID",
+    "user_error": "Enter a valid UUID.",
+    "apply_filters": "Apply filters",
+    "clear_filters": "Clear filters",
+    "refresh": "Refresh",
+    "loading": "Loading audit events…",
+    "empty": "No audit events match these filters.",
+    "timeline_label": "Audit events",
+    "details_change": "{{from}} → {{to}}",
+    "details_status": "status: {{status}}"
+  },
   "profile": {
     "title": "Profile",
     "identity_title": "Identity",
@@ -288,9 +315,6 @@
     "delete_input_label": "Display name",
     "deleting": "Deleting…",
     "sole_team_owner_guidance": "Add another active owner to each team or delete the team first, then delete your account."
-  },
-  "section": {
-    "placeholder": "This screen arrives with the full web client."
   },
   "not_found": {
     "title": "Page not found",

@@ -1,5 +1,6 @@
 import { createRoutesFromElements, Route, type RouteObject } from "react-router";
 import { AppShell } from "@/components/shell/app-shell";
+import { AdminAuditPage } from "@/pages/admin-audit-page";
 import { AdminUsersPage } from "@/pages/admin-users-page";
 import { AuthCallbackPage } from "@/pages/auth-callback-page";
 import { DisabledPage } from "@/pages/disabled-page";
@@ -8,7 +9,6 @@ import { InvitePage } from "@/pages/invite-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { PendingPage } from "@/pages/pending-page";
 import { ProfilePage } from "@/pages/profile-page";
-import { SectionPlaceholderPage } from "@/pages/section-placeholder-page";
 import { SignInPage } from "@/pages/sign-in-page";
 import { TeamDetailPage } from "@/pages/team-detail-page";
 import { TeamsPage } from "@/pages/teams-page";
@@ -75,7 +75,7 @@ export function createAppRoutes(): RouteObject[] {
           path="admin/audit"
           element={
             <RequireAdmin>
-              <SectionPlaceholderPage section="audit" />
+              <AdminAuditPage />
             </RequireAdmin>
           }
         />

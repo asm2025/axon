@@ -10,6 +10,7 @@ import {
   API_ORIGIN,
   accountDisabledProblem,
   activeAdminMe,
+  auditHandler,
   activeMemberMe,
   apiKeyAuthConfig,
   apiKeyBootstrap,
@@ -320,6 +321,7 @@ describe("App", () => {
     server.use(
       meHandler(activeAdminMe()),
       ownerlessTeamsHandler(0),
+      auditHandler(),
       http.get(`${API_ORIGIN}/api/v1/admin/users`, ({ request }) => {
         capturedUrl = request.url;
         return HttpResponse.json(userPage(3));
@@ -469,6 +471,7 @@ describe("App", () => {
   it("nav_links_keep_their_classes_inside_radix_slots", async () => {
     server.use(
       meHandler(activeAdminMe()),
+      auditHandler(),
       http.get(`${API_ORIGIN}/api/v1/admin/users`, () => HttpResponse.json(userPage(0))),
     );
     renderApp({ userManager: makeManager(), initialEntries: ["/admin/audit"] });
