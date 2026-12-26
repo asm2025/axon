@@ -229,7 +229,7 @@ bash docker/ci/smoke.sh
 | Document                                                     | Contents                                                                   |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | [CONTEXT.md](CONTEXT.md)                                     | Domain glossary of identity, gateway, agent, and operations terms.         |
-| [AGENTS.md](AGENTS.md)                                       | Engineering standards, rules, commands, and operator-script reference.     |
+| [AGENTS.md](AGENTS.md)                                       | Agent guide: layout, commands, rules, and operator-script guardrails.      |
 | [docs/contracts/](docs/contracts/)                           | Architecture, decisions, and design contracts.                             |
 | [docs/scripts.md](docs/scripts.md)                           | Every operator script: commands, flags, exit codes and tests.              |
 | [docs/configuration.md](docs/configuration.md)               | Every setting and variable, the layers and the validation rules.           |
