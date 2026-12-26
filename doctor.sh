@@ -621,7 +621,7 @@ doctor_check_deployment() {
 doctor_check_certificate() {
   local dir missing="" file
   dir=$(axon_cert_dir)
-  for file in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+  for file in axon-dev-ca.crt axon-dev-ca.key axongw.local.crt axongw.local.key axongw.local.pfx; do
     if [ ! -s "$dir/$file" ]; then
       missing="$missing $file"
     fi
@@ -639,8 +639,8 @@ doctor_check_certificate() {
   fi
   local ca leaf
   ca=$(doctor_path_for_openssl "$dir/axon-dev-ca.crt")
-  leaf=$(doctor_path_for_openssl "$dir/axon.local.crt")
-  doctor_capture doctor_openssl_run verify -CAfile "$ca" -purpose sslserver -verify_hostname axon.local "$leaf"
+  leaf=$(doctor_path_for_openssl "$dir/axongw.local.crt")
+  doctor_capture doctor_openssl_run verify -CAfile "$ca" -purpose sslserver -verify_hostname axongw.local "$leaf"
   if [ "$DOCTOR_RC" -ne 0 ]; then
     doctor_row certificate FAIL "certificate failed chain, purpose or hostname verification; fix: ./cert.sh gen"
     return 0
@@ -662,7 +662,7 @@ doctor_check_certificate_trusted() {
   local dir ca leaf fingerprint normalized
   dir=$(axon_cert_dir)
   ca="$dir/axon-dev-ca.crt"
-  leaf="$dir/axon.local.crt"
+  leaf="$dir/axongw.local.crt"
   if [ ! -s "$ca" ]; then
     doctor_row certificate-trusted FAIL "missing $ca; fix: ./cert.sh gen"
     return 0
@@ -762,7 +762,7 @@ doctor_check_hosts() {
     esac
   fi
   if [ ! -r "$file" ]; then
-    doctor_row hosts FAIL "hosts file is not readable: $file; add '127.0.0.1 axon.local'"
+    doctor_row hosts FAIL "hosts file is not readable: $file; add '127.0.0.1 axongw.local'"
     return 0
   fi
   while IFS= read -r line || [ -n "$line" ]; do
@@ -776,15 +776,15 @@ doctor_check_hosts() {
     address=${stripped%%[[:space:]]*}
     rest=${stripped#"$address"}
     for token in $rest; do
-      if [ "$token" = "axon.local" ] && [ "$address" = "127.0.0.1" ]; then
+      if [ "$token" = "axongw.local" ] && [ "$address" = "127.0.0.1" ]; then
         found=1
       fi
     done
   done < "$file"
   if [ "$found" -ne 1 ]; then
-    doctor_row hosts FAIL "hosts is missing an axon.local entry; add '127.0.0.1 axon.local' to $file"
+    doctor_row hosts FAIL "hosts is missing an axongw.local entry; add '127.0.0.1 axongw.local' to $file"
   else
-    doctor_row hosts PASS "hosts maps axon.local to 127.0.0.1"
+    doctor_row hosts PASS "hosts maps axongw.local to 127.0.0.1"
   fi
 }
 
@@ -888,7 +888,7 @@ doctor_check_migration() {
 }
 
 doctor_local_issuer() {
-  local file issuer="https://axon.local:44400"
+  local file issuer="https://axongw.local:44400"
   for file in development.toml local.toml; do
     if [ -f "$AXON_ROOT/backend/config/$file" ]; then
       doctor_read_auth_toml "$AXON_ROOT/backend/config/$file"
@@ -901,7 +901,7 @@ doctor_local_issuer() {
 }
 
 doctor_fetch_identity() {
-  local curl expected_issuer out rc=0 url="https://axon.local:44400/.well-known/openid-configuration"
+  local curl expected_issuer out rc=0 url="https://axongw.local:44400/.well-known/openid-configuration"
   curl=$(doctor_open_tool curl)
   if [ -z "$curl" ]; then
     doctor_row identity FAIL "curl not found; fix: install curl"

@@ -56,58 +56,60 @@ Tried on 2026-12-25 at `5b01b10`, on Windows:
 
 ## File Structure
 
-| File | Responsibility |
-| --- | --- |
-| `js.sh`, `js.ps1` | The web client's packages and gate |
-| `tests/scripts/test_js.sh` | Tests of both halves |
-| `tests/scripts/fixtures/print-cwd.sh` | A `pnpm` stand-in that prints the folder it runs in |
-| `docs/configuration.md` | Every setting and variable, the layers and the rules |
-| `backend/crates/config/tests/load.rs` | Gains the test that guards `docs/configuration.md` |
-| `docs/scripts.md` | Every script, the first-run order, trust-store notes |
-| `.claude/skills/scripts/SKILL.md` | Teaches agents the scripts and the compose layout |
-| `tests/scripts/test_docs.sh` | Guards `docs/scripts.md` and all relative links |
-| `docs/deployment.md` | qa and production, identity provider, database, upgrades, rotation |
-| `docs/security.md` | Gains the vault, the backups and the development CA |
+| File                                  | Responsibility                                                     |
+| ------------------------------------- | ------------------------------------------------------------------ |
+| `js.sh`, `js.ps1`                     | The web client's packages and gate                                 |
+| `tests/scripts/test_js.sh`            | Tests of both halves                                               |
+| `tests/scripts/fixtures/print-cwd.sh` | A `pnpm` stand-in that prints the folder it runs in                |
+| `docs/configuration.md`               | Every setting and variable, the layers and the rules               |
+| `backend/crates/config/tests/load.rs` | Gains the test that guards `docs/configuration.md`                 |
+| `docs/scripts.md`                     | Every script, the first-run order, trust-store notes               |
+| `.claude/skills/scripts/SKILL.md`     | Teaches agents the scripts and the compose layout                  |
+| `tests/scripts/test_docs.sh`          | Guards `docs/scripts.md` and all relative links                    |
+| `docs/deployment.md`                  | qa and production, identity provider, database, upgrades, rotation |
+| `docs/security.md`                    | Gains the vault, the backups and the development CA                |
 
 ---
 
 ### Task 1: The `js` script
 
 **Files:**
+
 - Create: `js.sh`, `js.ps1`, `tests/scripts/test_js.sh`, `tests/scripts/fixtures/print-cwd.sh`
 - Modify: `doctor.sh:189,1198`, `doctor.ps1:182,1255`, `tests/scripts/test_doctor_stack.sh:707`, `docs/contracts/03. Infrastructure and tooling.md`, `docs/contracts/04. Client shells.md`
 
 **Interfaces:**
+
 - Consumes: `axon_err`, `axon_usage_error`, `AXON_ROOT`; `Write-AxonError`, `Exit-AxonUsage`, `$AxonRoot`.
 - Produces: the commands below, which Tasks 3 and 5 document, and the `package.json` script names `typecheck`, `lint`, `format:check`, `test` and `build`, which 04 C2 must provide.
 
-| Command | Runs in `web/` |
-| --- | --- |
-| `install` | `pnpm install` |
-| `update` | `pnpm update` |
-| `self-update` | `pnpm self-update` |
-| `build` | `pnpm run build` |
-| `check` | `pnpm run` with `typecheck`, `lint`, `format:check`, `test`, `build`, in this order, stopping at the first failure |
-| `clean` | No pnpm: removes `web/node_modules`, `web/dist`, `web/coverage`, `web/test-results`, `web/playwright-report` |
-| `list` | `pnpm list` |
-| `audit` | `pnpm audit --audit-level high`, the level CI uses |
-| `outdated` | `pnpm outdated` |
+| Command       | Runs in `web/`                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `install`     | `pnpm install`                                                                                                     |
+| `update`      | `pnpm update`                                                                                                      |
+| `self-update` | `pnpm self-update`                                                                                                 |
+| `build`       | `pnpm run build`                                                                                                   |
+| `check`       | `pnpm run` with `typecheck`, `lint`, `format:check`, `test`, `build`, in this order, stopping at the first failure |
+| `clean`       | No pnpm: removes `web/node_modules`, `web/dist`, `web/coverage`, `web/test-results`, `web/playwright-report`       |
+| `list`        | `pnpm list`                                                                                                        |
+| `audit`       | `pnpm audit --audit-level high`, the level CI uses                                                                 |
+| `outdated`    | `pnpm outdated`                                                                                                    |
 
 - [ ] **Step 1: Write `tests/scripts/test_js.sh`**, with the `twin` runner and the existing `pnpm` fake, modeled on `test_compose.sh`. `seed_web` creates `$SEED/web/package.json`. `print-cwd.sh` prints `cwd=<basename of $PWD>`; use it through `AXON_FAKE_REAL_PNPM`.
 
-| Case | Setup | Expected in both halves |
-| --- | --- | --- |
-| `help_everywhere` | `help`, `-h`, `--help`, no argument | exit 0, the six sections in order, one description column, same text in both halves |
-| `usage_errors` | `bogus`; `install extra`; `check --force`; `--force` | exit 2, `Run './js.sh help' for usage.` (`./js.ps1`), no tool call |
-| `commands_call_pnpm` | each command of the table except `check` and `clean` | exit 0; the log is exactly the call in the table |
-| `check_runs_the_gate_in_order` | all succeed | exit 0; five `pnpm run` calls in the table's order |
-| `check_stops_at_the_first_failure` | `pnpm.run.2.exit` = 1 | exit 1; the log ends with `pnpm run lint` |
-| `tool_codes_become_1` | `pnpm.run.exit` = 2, `build` | exit 1 |
-| `runs_in_web` | `print-cwd.sh`; `install` from the harness's own folder | stdout holds `cwd=web` |
-| `clean_removes_only_generated_folders` | the five folders with files, plus `web/src/keep`, `web/pnpm-lock.yaml` | exit 0; the five are gone, the rest stays, `pnpm` not called |
-| `clean_twice_is_fine` | `clean`, then `twin_continue js clean` | exit 0 both times |
-| `no_web_client` | no `web/package.json`; every command | exit 1, `error: web/package.json not found; this checkout has no web client`, no tool call |
-| `missing_pnpm` | `PATH` from `twin_sysbin` without `pnpm` (as `test_common.sh:633` does) | exit 1, stderr starts `error: pnpm not found: install it` |
+| Case                                   | Setup                                                                   | Expected in both halves                                                                    |
+| -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `help_everywhere`                      | `help`, `-h`, `--help`, no argument                                     | exit 0, the six sections in order, one description column, same text in both halves        |
+| `usage_errors`                         | `bogus`; `install extra`; `check --force`; `--force`                    | exit 2, `Run './js.sh help' for usage.` (`./js.ps1`), no tool call                         |
+| `commands_call_pnpm`                   | each command of the table except `check` and `clean`                    | exit 0; the log is exactly the call in the table                                           |
+| `check_runs_the_gate_in_order`         | all succeed                                                             | exit 0; five `pnpm run` calls in the table's order                                         |
+| `check_stops_at_the_first_failure`     | `pnpm.run.2.exit` = 1                                                   | exit 1; the log ends with `pnpm run lint`                                                  |
+| `tool_codes_become_1`                  | `pnpm.run.exit` = 2, `build`                                            | exit 1                                                                                     |
+| `runs_in_web`                          | `print-cwd.sh`; `install` from the harness's own folder                 | stdout holds `cwd=web`                                                                     |
+| `clean_removes_only_generated_folders` | the five folders with files, plus `web/src/keep`, `web/pnpm-lock.yaml`  | exit 0; the five are gone, the rest stays, `pnpm` not called                               |
+| `clean_twice_is_fine`                  | `clean`, then `twin_continue js clean`                                  | exit 0 both times                                                                          |
+| `no_web_client`                        | no `web/package.json`; every command                                    | exit 1, `error: web/package.json not found; this checkout has no web client`, no tool call |
+| `missing_pnpm`                         | `PATH` from `twin_sysbin` without `pnpm` (as `test_common.sh:633` does) | exit 1, stderr starts `error: pnpm not found: install it`                                  |
 
 - [ ] **Step 2: Run it.** `bash tests/scripts/run.sh test_js.sh`. Expected: `FAIL test_js.sh`, since `js.sh` does not exist.
 
@@ -142,10 +144,12 @@ Run the three at the same time. Expected: `1 passed, 0 skipped, 0 failed` from e
 ### Task 2: `docs/configuration.md`
 
 **Files:**
+
 - Create: `docs/configuration.md`
 - Test: `backend/crates/config/tests/load.rs`
 
 **Interfaces:**
+
 - Consumes: `base_vars`, `config_dir`, `loaded` from `tests/common`, and `Settings::redacted()`, which serializes every setting, unset ones as `null`.
 - Produces: `docs/configuration.md`, linked from Tasks 3, 4 and 5. Each setting is a table row whose first cell is the key and second cell the variable, both in backticks: ``| `log.level` | `AXON__LOG__LEVEL` | `info` | … |``.
 
@@ -225,20 +229,22 @@ Import `std::collections::BTreeSet`. Cells are trimmed because the repository's 
 ### Task 3: `docs/scripts.md`, the scripts skill and the documentation test
 
 **Files:**
+
 - Create: `docs/scripts.md`, `.claude/skills/scripts/SKILL.md`, `tests/scripts/test_docs.sh`
 
 **Interfaces:**
+
 - Consumes: the six scripts' `help` output; `docs/configuration.md`.
 - Produces: `docs/scripts.md` with one section per script, headed ``## `<name>` ``, whose command rows start with ``| `<command>``. Every script's help already names this file under `MORE`.
 
 - [ ] **Step 1: Write `tests/scripts/test_docs.sh`**, sourcing `lib.sh`. It only reads, so it needs no sandbox and no `twin`.
 
-| Case | Asserts |
-| --- | --- |
-| `scripts_md_covers_every_command` | For `compose`, `db`, `vault`, `doctor`, `cert`, `js`: each command in the `COMMANDS` section of `bash ./<name>.sh help`, except `help`, has a row in that script's section |
-| `scripts_md_covers_every_flag` | Each `--flag` in that help output occurs in the same section |
-| `relative_links_resolve` | In `README.md`, `AGENTS.md`, `CONTEXT.md`, `docs/*.md`, `docs/contracts/*.md` and the skill: every Markdown link target that is not `http`, `https`, `mailto` or a bare `#…` exists, relative to its file, after dropping `#…` and decoding `%20` |
-| `every_script_is_covered` | Each `*.sh` at the repository root is one of the six names and has a `.ps1` twin |
+| Case                              | Asserts                                                                                                                                                                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts_md_covers_every_command` | For `compose`, `db`, `vault`, `doctor`, `cert`, `js`: each command in the `COMMANDS` section of `bash ./<name>.sh help`, except `help`, has a row in that script's section                                                                        |
+| `scripts_md_covers_every_flag`    | Each `--flag` in that help output occurs in the same section                                                                                                                                                                                      |
+| `relative_links_resolve`          | In `README.md`, `AGENTS.md`, `CONTEXT.md`, `docs/*.md`, `docs/contracts/*.md` and the skill: every Markdown link target that is not `http`, `https`, `mailto` or a bare `#…` exists, relative to its file, after dropping `#…` and decoding `%20` |
+| `every_script_is_covered`         | Each `*.sh` at the repository root is one of the six names and has a `.ps1` twin                                                                                                                                                                  |
 
 Collect all misses of a case into one message, as `test_bash32.sh` does. A command line in the help starts with exactly two spaces; its first word is the command.
 
@@ -264,9 +270,11 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
 ### Task 4: `docs/deployment.md` and `docs/security.md`
 
 **Files:**
+
 - Modify: `docs/deployment.md`, `docs/security.md`
 
 **Interfaces:**
+
 - Consumes: `docker/docker-compose.{yml,qa.yml,production.yml}`, `docker/.env.example`, `deploy/env/*.example`, `docs/configuration.md`, `docs/scripts.md`.
 
 - [ ] **Step 1: Complete `docs/deployment.md`.** Replace its opening paragraph, keep the three existing sections' facts, and use this order:
@@ -281,15 +289,15 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
 8. **Trusted proxy address:** the existing text.
 9. **Identity provider:** requirements for any provider: discovery, `https` issuer, asymmetrically signed JWT access tokens with the configured audience, public clients with PKCE `S256`, refresh tokens with rotation, `offline_access`, the device grant for the CLI, `email` and `email_verified` from the token or userinfo. Then the redirect table:
 
-   | Client | Redirect | Post-logout redirect |
-   | --- | --- | --- |
-   | Web | `<server.web_url>/auth/callback`; in qa also `<server.public_url>/docs/oauth2-redirect.html` | `<server.web_url>` |
-   | App, desktop | `http://127.0.0.1/auth/callback`, any port | `http://127.0.0.1/auth/logout`, any port |
-   | App, mobile | qa `io.github.asm2025.axon.qa:/auth/callback`; production `io.github.asm2025.axon:/auth/callback` | the same schemes with `:/auth/logout` |
-   | CLI | none, device grant | none |
-
+   | Client       | Redirect                                                                                          | Post-logout redirect                     |
+   | ------------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+   | Web          | `<server.web_url>/auth/callback`; in qa also `<server.public_url>/docs/oauth2-redirect.html`      | `<server.web_url>`                       |
+   | App, desktop | `http://127.0.0.1/auth/callback`, any port                                                        | `http://127.0.0.1/auth/logout`, any port |
+   | App, mobile  | qa `io.github.asm2025.axon.qa:/auth/callback`; production `io.github.asm2025.axon:/auth/callback` | the same schemes with `:/auth/logout`    |
+   | CLI          | none, device grant                                                                                | none                                     |
    - **Zitadel:** one project whose id is the audience; user-agent app for the web, native apps for the app and the CLI, auth method "none", access token type JWT; the device code grant on the CLI's app. `backend/xtask/src/zitadel.rs` is the working example.
    - **Keycloak:** issuer `https://<host>/realms/<realm>`; three public clients; **PKCE method** `S256` for web and app; **OAuth 2.0 Device Authorization Grant** for the CLI; an Audience mapper that adds the audience to the access token, because Keycloak does not add the client itself; **Revoke Refresh Token** for rotation; **Valid Redirect URIs** and **Valid Post Logout Redirect URIs** from the table. Keycloak documents any port for `http://127.0.0.1` without a path, so say that the path form must be tried first.
+
 10. **Database:** the bundled Postgres runs as its superuser. A managed Postgres needs a role that owns the `axon` database and, only if axon should create that database, `CREATEDB`; give the `CREATE ROLE` and `CREATE DATABASE … OWNER` statements with a placeholder password. The compose files fix `AXON__DATABASE__URL` to `axon-postgres`, so a managed database means running without Compose.
 11. **Without Compose:** build with `cargo build --locked --profile dist -p axon --no-default-features --features server`; copy the four TOML files to `/etc/axon`; fill `deploy/env/<env>.env.example`; put the secrets in the file `AXON_SECRETS_FILE` names, readable by the service user only; a short systemd unit with `EnvironmentFile=`, `ExecStart=… serve` and `TimeoutStopSec=40`.
 12. **Backups:** `db backup`, off-host and encrypted storage, deleting the local dump. A backup is useless without the `crypto.keys` that sealed its values, so keep the vault with it. Restore: `docker stop axon-api axon-worker axon-web`, `db restore`, `compose up`.
@@ -319,6 +327,7 @@ Expected: both pass.
 ### Task 5: README, agent guide, companion files and the exit
 
 **Files:**
+
 - Modify: `README.md`, `AGENTS.md`, `docs/contracts/03. Infrastructure and tooling.md`, `docs/plans/2026-12-21-i4-certificate-and-development-stack-verification-deferred.md`
 - Rename: `docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md`
 - Create: this plan's `-deferred.md`, `-verification.md` and `-verification-deferred.md`
@@ -341,7 +350,7 @@ Expected: both pass.
 - `i4-verification-deferred`: split "Linux and macOS trust" into a Linux entry (trigger: the first Linux developer machine) and a macOS entry (trigger: a macOS machine is available).
 - `…-i8-…-deferred.md`: **Master key rotation text.** `docs/deployment.md` says never to remove an old key version, because the re-wrap task does not exist. Trigger: the contract 05 plan that adds the task.
 - `…-i8-…-deferred.md`: **Rollback without a restore.** After an upgrade that adds a migration, the previous release does not start on the new schema (`VersionMissing`), so a rollback needs the backup. Decide whether `axon-data` sets `ignore_missing`, and update `docs/deployment.md`. Why not now: there is one migration and no release, and it changes server code. Trigger: the contract that makes the first release.
-- `…-i8-…-verification.md`: **Follow the README on this Windows machine** (the I8 exit): `./doctor.ps1 check` shows no `FAIL` row, and with `cargo serve` running, `https://axon.local:44410/ready` answers in the browser without a certificate warning. The hosts entry and the trusted CA are already in place. An agent cannot, because a person must confirm the README reads through and the browser trusts the page. It shares steps with `i4-verification`, so name that file. Trigger: I8 exit.
+- `…-i8-…-verification.md`: **Follow the README on this Windows machine** (the I8 exit): `./doctor.ps1 check` shows no `FAIL` row, and with `cargo serve` running, `https://axongw.local:44410/ready` answers in the browser without a certificate warning. The hosts entry and the trusted CA are already in place. An agent cannot, because a person must confirm the README reads through and the browser trusts the page. It shares steps with `i4-verification`, so name that file. Trigger: I8 exit.
 - `…-i8-…-verification-deferred.md`: **Follow `docs/deployment.md` on a real host**, once per auth mode, and try the Keycloak loopback redirect with a path. Trigger: the user can deploy qa.
 
 - [ ] **Step 5: Walk through what a fresh clone can do.** Clone local `stage`, with the commits of this plan, into a new folder in the scratchpad and follow `README.md` there, without touching Docker:

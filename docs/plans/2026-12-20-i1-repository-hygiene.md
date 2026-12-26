@@ -32,7 +32,7 @@
 - `assets/*.svg` are byte-identical copies of `docs/design/system/assets/Logos/*.svg` (04's `cargo xtask tokens --check` will fail on any difference).
 - `CLAUDE.md` contains exactly the line `@AGENTS.md` and a final newline.
 - US English everywhere (color, behavior, license as noun and verb, catalog).
-- No personal data (names, email addresses) in any new file. The design-system seed users `admin@axon.com` and `member@axon.local` are fixtures, not personal data.
+- No personal data (names, email addresses) in any new file. The design-system seed users `admin@axongw.dev` and `member@axongw.local` are fixtures, not personal data.
 - Commit messages are Conventional Commits and end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, passed as a second `-m`. Each commit stages only its task's **Files** list.
 
 ## Review Focus
@@ -71,6 +71,7 @@ AGENTS.md, CLAUDE.md               # (Task 4)
 ### Task 0: Commit this plan
 
 **Files:**
+
 - Create: `docs/plans/2026-12-20-i1-repository-hygiene.md` (this plan, untracked until now)
 
 The plan must be tracked before Task 1, or its `??` line breaks the `git status` expectations of Task 1, Step 4, and the fresh clone of Task 5 lacks it.
@@ -90,10 +91,12 @@ Expected: `git status --short` prints nothing.
 ### Task 1: Ignore rules and the placeholder folders
 
 **Files:**
+
 - Modify: `.gitignore` (rewrite)
 - Create: `!ref/vault/development/.gitkeep`, `!ref/vault/qa/.gitkeep`, `!ref/vault/production/.gitkeep`, `!tmp/.gitkeep`, `docker/shared/nginx/certs/.gitkeep`, `docs/adr/.gitkeep`
 
 **Interfaces:**
+
 - Produces: the probe lists below, which Task 5 reuses in a fresh clone.
 
 - [x] **Step 1: Write the probe and run it against the current rules**
@@ -109,8 +112,8 @@ fail=0
 must_ignore=(
   '!ref/vault/development/axon.env' '!ref/vault/qa/postgres.env' '!ref/vault/production/zitadel.env'
   '!ref/vault/stray.txt' '!ref/vault/staging/axon.env' '!ref/backups/axon-development-20261220T000000Z.dump'
-  '!tmp/scratch.txt' 'docker/.env' 'docker/shared/nginx/certs/axon.local.key'
-  'docker/shared/nginx/certs/axon.local.pfx' 'docker/shared/nginx/certs/axon-dev-ca.crt'
+  '!tmp/scratch.txt' 'docker/.env' 'docker/shared/nginx/certs/axongw.local.key'
+  'docker/shared/nginx/certs/axongw.local.pfx' 'docker/shared/nginx/certs/axon-dev-ca.crt'
   'docker/zitadel/machinekey/zitadel-admin-sa.json' 'backend/config/local.toml'
   'backend/target/debug/axon.exe' 'app/rust/target/debug/libbridge.so' 'backend/crates/core/src/lib.rs.bk'
   'web/node_modules/react/index.js' 'web/dist/index.html' 'web/coverage/index.html' 'web/.env.local'
@@ -187,6 +190,7 @@ git commit -m "chore: rewrite the ignore rules and keep the ignored folders' lay
 ### Task 2: Editor settings and the logo copies
 
 **Files:**
+
 - Create: `.editorconfig`
 - Create: `assets/axon-app-icon.svg`, `assets/axon-lockup.svg`, `assets/axon-lockup-on-dark.svg`, `assets/axon-lockup-on-light.svg`, `assets/axon-mark.svg`, `assets/axon-mark-on-dark.svg`, `assets/axon-mark-on-light.svg`
 
@@ -194,12 +198,12 @@ git commit -m "chore: rewrite the ignore rules and keep the ignored folders' lay
 
 `root = true`, then, in this order (later sections win):
 
-| Section | Settings |
-| --- | --- |
-| `[*]` | `charset = utf-8`, `insert_final_newline = true`, `indent_style = space` |
-| `[*.{rs,toml,sh,ps1}]` and the extensionless fakes `[tests/scripts/fakes/*]` | `indent_size = 4` |
-| `[*.{dart,ts,tsx,js,jsx,mjs,cjs,css,html,json,yml,yaml}]` | `indent_size = 2` |
-| `[docs/design/system/**]` | `indent_size = 4` (the design system's JSON, CSS and most of its HTML previews already use 4; contract 03 asks for one section for the folder) |
+| Section                                                                      | Settings                                                                                                                                       |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[*]`                                                                        | `charset = utf-8`, `insert_final_newline = true`, `indent_style = space`                                                                       |
+| `[*.{rs,toml,sh,ps1}]` and the extensionless fakes `[tests/scripts/fakes/*]` | `indent_size = 4`                                                                                                                              |
+| `[*.{dart,ts,tsx,js,jsx,mjs,cjs,css,html,json,yml,yaml}]`                    | `indent_size = 2`                                                                                                                              |
+| `[docs/design/system/**]`                                                    | `indent_size = 4` (the design system's JSON, CSS and most of its HTML previews already use 4; contract 03 asks for one section for the folder) |
 
 No other setting (no `end_of_line`: `.gitattributes` owns line endings; no `trim_trailing_whitespace`: the contract does not ask for it, and Markdown line breaks use it).
 
@@ -233,6 +237,7 @@ git commit -m "chore: add the editor settings and the logo copies" -m "Co-Author
 ### Task 3: Notices and the domain glossary
 
 **Files:**
+
 - Create: `THIRD_PARTY_NOTICES.md`, `CONTEXT.md`
 - Modify: `docs/contracts/03. Infrastructure and tooling.md` (the `.gitignore` and `THIRD_PARTY_NOTICES.md` bullets of [Repository files](../contracts/03.%20Infrastructure%20and%20tooling.md#repository-files))
 
@@ -245,8 +250,8 @@ Layout: a title, one paragraph ("axon is MIT-licensed (see `LICENSE`). It ships 
 
 - [x] **Step 2: Align contract 03 with the fonts section and the new ignore rules**
 
-1. In the `THIRD_PARTY_NOTICES.md` bullet, replace `from 04, the three font families (SIL Open Font License), Lucide icons (ISC) and the shadcn/ui components copied into \`web/\` (MIT)` with `the three font families (SIL Open Font License) from I1, because \`docs/design/system/fonts/\` already ships them; from 04, Lucide icons (ISC) and the shadcn/ui components copied into \`web/\` (MIT)`.
-2. In the `.gitignore` bullet, Task 1 added rules the contract does not name. Replace `` `docker/zitadel/machinekey/`; `` with `` `docker/zitadel/machinekey/`; `deploy/env/*.env` (an operator's filled-in copy of an `.env.example`); keystores (`*.jks`, `*.keystore`) beside the other key files; ``, and replace `(\`**/certs/\`, \`/!ref/vault\`) are replaced, not kept beside the new ones.` with `(\`**/certs/\`, \`/!ref/vault\`), and the bare \`debug\` and \`target\` rules that would hide \`app/android/app/src/debug/\`, are replaced, not kept beside the new ones.`
+1. In the `THIRD_PARTY_NOTICES.md` bullet, replace `from 04, the three font families (SIL Open Font License), Lucide icons (ISC) and the shadcn/ui components copied into \`web/\` (MIT)`with`the three font families (SIL Open Font License) from I1, because \`docs/design/system/fonts/\` already ships them; from 04, Lucide icons (ISC) and the shadcn/ui components copied into \`web/\` (MIT)`.
+2. In the `.gitignore` bullet, Task 1 added rules the contract does not name. Replace `` `docker/zitadel/machinekey/`; `` with `` `docker/zitadel/machinekey/`; `deploy/env/*.env` (an operator's filled-in copy of an `.env.example`); keystores (`*.jks`, `*.keystore`) beside the other key files; ``, and replace `(\`**/certs/\`, \`/!ref/vault\`) are replaced, not kept beside the new ones.`with`(\`**/certs/\`, \`/!ref/vault\`), and the bare \`debug\` and \`target\` rules that would hide \`app/android/app/src/debug/\`, are replaced, not kept beside the new ones.`
 
 Nothing else in the contracts changes (04's C1 check still credits the families as shipped in the web and Flutter copies).
 
@@ -254,12 +259,12 @@ Nothing else in the contracts changes (04's C1 check still credits the families 
 
 A title, one paragraph saying it is the domain glossary and that contract 01 is the authority when the two disagree (and that the disagreement is then fixed here), then one `##` section per group with terms in alphabetical order. Each entry is `**Term**: one or two sentences.` followed by the contract section it comes from as a relative link. Define each term from its source only; add no behavior the contracts do not state. Terms and sources:
 
-| Group | Terms | Source |
-| --- | --- | --- |
-| Identity and access | admin, api_key mode, bootstrap admin, gateway token, invite, local user, member, OIDC mode, owner, owner scope, pending, principal, team, team owner, tombstone user | 01 [Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access-1), [Decisions: Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access), [Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model); principal: 02 `axon-auth` |
-| Gateway | alias, capability, catalog, credential (sealed), fallback, front door, master key, provider, quota, route, route step | 01 [Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing), [Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model); master key: 02 `axon-crypto` |
-| Agents and the CLI manager | device, handoff, limit policy, profile, project key, runner, session, teleport | 01 [Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager) |
-| Operations | environment (`development`, `qa`, `production`), process role (`api`, `worker`, `all`), vault | 02 [Environments and configuration](docs/contracts/02.%20Foundation.md#environments-and-configuration), [Process roles](docs/contracts/02.%20Foundation.md#process-roles); 03 [Vault](docs/contracts/03.%20Infrastructure%20and%20tooling.md#vault) |
+| Group                      | Terms                                                                                                                                                                | Source                                                                                                                                                                                                                                                                                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity and access        | admin, api_key mode, bootstrap admin, gateway token, invite, local user, member, OIDC mode, owner, owner scope, pending, principal, team, team owner, tombstone user | 01 [Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access-1), [Decisions: Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access), [Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model); principal: 02 `axon-auth` |
+| Gateway                    | alias, capability, catalog, credential (sealed), fallback, front door, master key, provider, quota, route, route step                                                | 01 [Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing), [Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model); master key: 02 `axon-crypto`                                                                                                           |
+| Agents and the CLI manager | device, handoff, limit policy, profile, project key, runner, session, teleport                                                                                       | 01 [Agents and the CLI manager](docs/contracts/01.%20Vision%20and%20architecture.md#agents-and-the-cli-manager)                                                                                                                                                                                                         |
+| Operations                 | environment (`development`, `qa`, `production`), process role (`api`, `worker`, `all`), vault                                                                        | 02 [Environments and configuration](docs/contracts/02.%20Foundation.md#environments-and-configuration), [Process roles](docs/contracts/02.%20Foundation.md#process-roles); 03 [Vault](docs/contracts/03.%20Infrastructure%20and%20tooling.md#vault)                                                                     |
 
 Before writing the links, confirm each anchor against the headings (`grep -n '^#' docs/contracts/0[123]*.md`); GitHub suffixes `-1` to the second `Identity and access` heading, which is the top-level section (the first is the subsection under Decisions).
 
@@ -280,6 +285,7 @@ git commit -m "docs: add the third-party notices and the domain glossary" -m "Co
 ### Task 4: The agent guide
 
 **Files:**
+
 - Create: `AGENTS.md`, `CLAUDE.md`
 
 - [x] **Step 1: Write `AGENTS.md`**
@@ -315,6 +321,7 @@ git commit -m "docs: add the first agent guide" -m "Co-Authored-By: Claude Opus 
 ### Task 5: Exit gate in a fresh clone
 
 **Files:**
+
 - Modify: `docs/plans/2026-12-20-i1-repository-hygiene.md` (tick the steps, note the gate result under this task)
 
 No code or test suite changes in I1, so no `cargo` run is needed; the gate is the contract's exit check, run against a clone rather than the working tree, so local ignores and leftovers cannot hide a mistake.

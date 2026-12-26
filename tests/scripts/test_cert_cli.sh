@@ -28,9 +28,9 @@ seed_all_certs() {
   mkdir -p "$SEED/$rel"
   printf 'dummy-ca\n' > "$SEED/$rel/axon-dev-ca.crt"
   printf 'dummy-ca-key\n' > "$SEED/$rel/axon-dev-ca.key"
-  printf 'dummy-server\n' > "$SEED/$rel/axon.local.crt"
-  printf 'dummy-server-key\n' > "$SEED/$rel/axon.local.key"
-  printf 'dummy-pfx\n' > "$SEED/$rel/axon.local.pfx"
+  printf 'dummy-server\n' > "$SEED/$rel/axongw.local.crt"
+  printf 'dummy-server-key\n' > "$SEED/$rel/axongw.local.key"
+  printf 'dummy-pfx\n' > "$SEED/$rel/axongw.local.pfx"
 }
 
 norm_log() {
@@ -406,7 +406,7 @@ check_gen_all_present() {
   out=$(tr -d '\r' < "$OUT")
   t_match 'certificates already exist in ' "$out" "$HALF gen all present message"
   t_match 'pass (--force|-Force) to regenerate' "$out" "$HALF gen all present force hint"
-  t_eq $'openssl\tx509\t-checkend\t2592000\t-noout\t-in\t<root>/docker/shared/nginx/certs/axon.local.crt' \
+  t_eq $'openssl\tx509\t-checkend\t2592000\t-noout\t-in\t<root>/docker/shared/nginx/certs/axongw.local.crt' \
     "$(norm_log)" "$HALF gen all present log"
   t_no_file "$SB/!tmp/cert-work"
 }
@@ -429,7 +429,7 @@ check_setup_gen_then_trust() {
   local expected
   t_eq 0 "$RC" "$HALF setup exit"
   expected=$(printf '%s\n%s\n%s' \
-    $'openssl\tx509\t-checkend\t2592000\t-noout\t-in\t<root>/docker/shared/nginx/certs/axon.local.crt' \
+    $'openssl\tx509\t-checkend\t2592000\t-noout\t-in\t<root>/docker/shared/nginx/certs/axongw.local.crt' \
     $'certutil\t-delstore\tRoot\tAxon Development CA' \
     $'certutil\t-addstore\tRoot\t<root>/docker/shared/nginx/certs/axon-dev-ca.crt')
   t_eq "$expected" "$(norm_log)" "$HALF setup gen then trust log"

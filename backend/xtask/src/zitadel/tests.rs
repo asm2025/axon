@@ -85,8 +85,8 @@ fn verify_token(token: &SecretString, pkcs1_der: &[u8], now: OffsetDateTime, aud
 fn pem_decoder_accepts_pkcs1_and_pkcs8() {
     let key = test_key();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
-    let issuer = Url::parse("https://axon.local:44400").unwrap();
-    let audience = "https://axon.local:44400";
+    let issuer = Url::parse("https://axongw.local:44400").unwrap();
+    let audience = "https://axongw.local:44400";
 
     for pem in [key.pkcs1_pem.clone(), key.pkcs8_pem.clone()] {
         let machine = MachineKey {
@@ -418,7 +418,7 @@ async fn secrets_are_redacted_in_debug_and_errors() {
         .nth(1)
         .unwrap()
         .to_owned();
-    let issuer = Url::parse("https://axon.local:44400").unwrap();
+    let issuer = Url::parse("https://axongw.local:44400").unwrap();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
     let assertion = sign_jwt_assertion(&key.machine, &issuer, now).unwrap();
     let assertion_secret = assertion.expose_secret().to_owned();
@@ -501,7 +501,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
 
     let first_toml = render_local_toml(None, &first).unwrap();
     let edited = first_toml.replacen(
-        "admin_email = \"admin@axon.com\"",
+        "admin_email = \"admin@axongw.dev\"",
         "admin_subject = \"sub-123\"",
         1,
     );
@@ -546,7 +546,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         let user_query = json!({
             "queries": [{
                 "emailQuery": {
-                    "emailAddress": "member@axon.local",
+                    "emailAddress": "member@axongw.local",
                     "method": "TEXT_QUERY_METHOD_EQUALS"
                 }
             }]
@@ -558,10 +558,10 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         let web_create = json!({
             "name": "axon-web",
             "redirectUris": [
-                "https://axon.local:44415/auth/callback",
-                "https://axon.local:44410/docs/oauth2-redirect.html"
+                "https://axongw.local:44415/auth/callback",
+                "https://axongw.local:44410/docs/oauth2-redirect.html"
             ],
-            "postLogoutRedirectUris": ["https://axon.local:44415"],
+            "postLogoutRedirectUris": ["https://axongw.local:44415"],
             "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
             "grantTypes": [
                 "OIDC_GRANT_TYPE_AUTHORIZATION_CODE",
@@ -642,7 +642,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         assert_eq!(
             recorded(&state, "user_import"),
             [json!({
-                "userName": "member@axon.local",
+                "userName": "member@axongw.local",
                 "profile": {
                     "firstName": "Axon",
                     "lastName": "Member",
@@ -650,7 +650,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
                     "preferredLanguage": "en"
                 },
                 "email": {
-                    "email": "member@axon.local",
+                    "email": "member@axongw.local",
                     "isEmailVerified": true
                 },
                 "password": "AxonDevMember1!",

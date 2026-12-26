@@ -307,7 +307,7 @@ fn bootstrap_rules_are_mutually_exclusive() {
     set(
         &mut vars,
         "AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL",
-        "admin@axon.com",
+        "admin@axongw.dev",
     );
     let (issue, _) = issue_for(&vars, "auth.bootstrap.admin_subject");
     assert_eq!(
@@ -322,7 +322,7 @@ fn bootstrap_rules_are_mutually_exclusive() {
     write(
         &dir,
         "local.toml",
-        "[auth.bootstrap]\nadmin_email = \"admin@axon.com\"\n",
+        "[auth.bootstrap]\nadmin_email = \"admin@axongw.dev\"\n",
     );
     loaded(&base_vars(&dir));
 }
@@ -544,7 +544,7 @@ fn cors_origins_must_be_origins_and_default_to_web_url() {
     vars.remove("AXON__SERVER__CORS__ALLOWED_ORIGINS");
     assert_eq!(
         loaded(&vars).settings.cors_origins(),
-        ["https://axon.local:44415"]
+        ["https://axongw.local:44415"]
     );
 
     set(

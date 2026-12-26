@@ -20,24 +20,24 @@ function problemResponse(status: number, body: Record<string, unknown>): Respons
 const OIDC_CONFIG = {
   mode: "oidc",
   oidc: {
-    issuer: "https://axon.local:8080",
+    issuer: "https://axongw.local:8080",
     web_client_id: "axon-web",
     app_client_id: null,
     cli_client_id: null,
     audiences: ["axon"],
     scopes: ["openid", "profile", "email", "offline_access"],
   },
-  web_url: "https://axon.local:44415",
+  web_url: "https://axongw.local:44415",
 };
 
 describe("loadRuntimeConfig", () => {
   it("loads_valid_config_json_and_strips_trailing_slashes", async () => {
     const fetchFn = vi.fn(async () =>
-      jsonResponse({ API_BASE_URL: "https://axon.local:44410//", ENV: "development" }),
+      jsonResponse({ API_BASE_URL: "https://axongw.local:44410//", ENV: "development" }),
     );
     const config = await loadRuntimeConfig(fetchFn as unknown as typeof fetch);
     expect(config).toEqual({
-      apiBaseUrl: "https://axon.local:44410",
+      apiBaseUrl: "https://axongw.local:44410",
       env: "development",
     });
     expect(fetchFn).toHaveBeenCalledWith(
@@ -48,12 +48,12 @@ describe("loadRuntimeConfig", () => {
 
   it("rejects_invalid_env_and_non_http_api_base_url", async () => {
     const badEnv = vi.fn(async () =>
-      jsonResponse({ API_BASE_URL: "https://axon.local:44410", ENV: "staging" }),
+      jsonResponse({ API_BASE_URL: "https://axongw.local:44410", ENV: "staging" }),
     );
     await expect(loadRuntimeConfig(badEnv as unknown as typeof fetch)).rejects.toThrow(/ENV/);
 
     const badScheme = vi.fn(async () =>
-      jsonResponse({ API_BASE_URL: "ftp://axon.local", ENV: "development" }),
+      jsonResponse({ API_BASE_URL: "ftp://axongw.local", ENV: "development" }),
     );
     await expect(loadRuntimeConfig(badScheme as unknown as typeof fetch)).rejects.toThrow(
       /http or https/,
@@ -70,19 +70,19 @@ describe("loadAuthConfig", () => {
   it("loads_oidc_and_api_key_auth_config_and_rejects_incomplete_oidc", async () => {
     const oidcFetch = vi.fn(async () => jsonResponse(OIDC_CONFIG));
     const oidc = await loadAuthConfig(
-      "https://axon.local:44410",
+      "https://axongw.local:44410",
       oidcFetch as unknown as typeof fetch,
     );
     expect(oidc.mode).toBe("oidc");
     expect(oidc.oidc?.web_client_id).toBe("axon-web");
     expect(oidcFetch).toHaveBeenCalledWith(
-      "https://axon.local:44410/api/v1/auth/config",
+      "https://axongw.local:44410/api/v1/auth/config",
       expect.objectContaining({ cache: "no-store" }),
     );
 
     const apiKeyFetch = vi.fn(async () => jsonResponse({ mode: "api_key", oidc: null }));
     const apiKey = await loadAuthConfig(
-      "https://axon.local:44410",
+      "https://axongw.local:44410",
       apiKeyFetch as unknown as typeof fetch,
     );
     expect(apiKey.mode).toBe("api_key");
@@ -94,7 +94,7 @@ describe("loadAuthConfig", () => {
       }),
     );
     await expect(
-      loadAuthConfig("https://axon.local:44410", withoutClient as unknown as typeof fetch),
+      loadAuthConfig("https://axongw.local:44410", withoutClient as unknown as typeof fetch),
     ).rejects.toThrow(/web_client_id/);
 
     const withoutIssuer = vi.fn(async () =>
@@ -104,7 +104,7 @@ describe("loadAuthConfig", () => {
       }),
     );
     await expect(
-      loadAuthConfig("https://axon.local:44410", withoutIssuer as unknown as typeof fetch),
+      loadAuthConfig("https://axongw.local:44410", withoutIssuer as unknown as typeof fetch),
     ).rejects.toThrow(/issuer/);
 
     const unavailable = vi.fn(async () =>
@@ -117,7 +117,7 @@ describe("loadAuthConfig", () => {
       }),
     );
     try {
-      await loadAuthConfig("https://axon.local:44410", unavailable as unknown as typeof fetch);
+      await loadAuthConfig("https://axongw.local:44410", unavailable as unknown as typeof fetch);
       expect.unreachable("loadAuthConfig should have rejected");
     } catch (error) {
       expect(isApiProblemError(error)).toBe(true);

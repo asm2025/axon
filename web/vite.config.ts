@@ -5,8 +5,8 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const certDir = new URL("../docker/shared/nginx/certs/", import.meta.url);
-const certPath = fileURLToPath(new URL("axon.local.crt", certDir));
-const keyPath = fileURLToPath(new URL("axon.local.key", certDir));
+const certPath = fileURLToPath(new URL("axongw.local.crt", certDir));
+const keyPath = fileURLToPath(new URL("axongw.local.key", certDir));
 
 function readCert(path: string, label: string): Buffer {
   try {
@@ -28,7 +28,7 @@ export default defineConfig(({ command }) => ({
   server:
     command === "serve"
       ? {
-          host: "axon.local",
+          host: "axongw.local",
           port: 44415,
           strictPort: true,
           https: {

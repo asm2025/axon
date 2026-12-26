@@ -2,8 +2,8 @@ import { http, HttpResponse } from "msw";
 import type { components } from "@/api/schema";
 import type { AppEnv, BootstrapConfig } from "@/config/runtime";
 
-export const API_ORIGIN = "https://axon.local:44410";
-export const WEB_ORIGIN = "https://axon.local:44415";
+export const API_ORIGIN = "https://axongw.local:44410";
+export const WEB_ORIGIN = "https://axongw.local:44415";
 
 type AuthConfig = components["schemas"]["AuthConfig"];
 type Me = components["schemas"]["Me"];
@@ -14,7 +14,7 @@ export function oidcAuthConfig(): AuthConfig {
   return {
     mode: "oidc",
     oidc: {
-      issuer: "https://axon.local:8080",
+      issuer: "https://axongw.local:8080",
       web_client_id: "axon-web",
       audiences: ["axon"],
       scopes: ["openid", "profile", "email", "offline_access"],
@@ -50,14 +50,14 @@ export function activeMemberMe(): Me {
     user: {
       created_at: "2026-01-01T00:00:00Z",
       display_name: "Mia Member",
-      email: "member@axon.local",
+      email: "member@axongw.local",
       email_verified: true,
       id: "u-member",
       role: "member",
       status: "active",
     },
     teams: [],
-    account_url: "https://axon.local:8080/ui/console/users/me",
+    account_url: "https://axongw.local:8080/ui/console/users/me",
   };
 }
 
@@ -66,14 +66,14 @@ export function activeAdminMe(): Me {
     user: {
       created_at: "2026-01-01T00:00:00Z",
       display_name: "Ada Admin",
-      email: "admin@axon.com",
+      email: "admin@axongw.dev",
       email_verified: true,
       id: "u-admin",
       role: "admin",
       status: "active",
     },
     teams: [],
-    account_url: "https://axon.local:8080/ui/console/users/me",
+    account_url: "https://axongw.local:8080/ui/console/users/me",
   };
 }
 
@@ -82,7 +82,7 @@ export function pendingMe(): Me {
     user: {
       created_at: "2026-01-01T00:00:00Z",
       display_name: "Pat Pending",
-      email: "pending@axon.local",
+      email: "pending@axongw.local",
       email_verified: true,
       id: "u-pending",
       role: "member",

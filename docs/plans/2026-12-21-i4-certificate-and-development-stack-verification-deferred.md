@@ -8,12 +8,12 @@
 
 ## Linux trust
 
-- **Item:** `./cert.sh trust` on Debian/Ubuntu (with `update-ca-certificates` and NSS `certutil`) and on a p11-kit distribution (`trust anchor --store`) adds the CA, and Chrome trusts `https://axon.local:44400`.
+- **Item:** `./cert.sh trust` on Debian/Ubuntu (with `update-ca-certificates` and NSS `certutil`) and on a p11-kit distribution (`trust anchor --store`) adds the CA, and Chrome trusts `https://axongw.local:44400`.
 - **Why an agent cannot:** there is no Linux machine here to check the OS root stores and NSS databases.
 - **Trigger:** the first Linux developer machine.
 
 ## macOS trust
 
-- **Item:** `./cert.sh trust` on macOS (System keychain) adds the CA, and Chrome trusts `https://axon.local:44400`.
+- **Item:** `./cert.sh trust` on macOS (System keychain) adds the CA, and Chrome trusts `https://axongw.local:44400`.
 - **Why an agent cannot:** there is no macOS machine here to check the System keychain.
 - **Trigger:** a macOS machine is available.

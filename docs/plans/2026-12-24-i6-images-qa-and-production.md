@@ -56,20 +56,20 @@ These were tried on this machine on 2026-12-24 with throwaway images, so tasks m
 
 ## File Structure
 
-| File | Responsibility |
-| --- | --- |
-| `.dockerignore` | Allowlist of what the two builds read |
-| `docker/server.Dockerfile` | The `axon` binary with feature `server` |
-| `docker/web.Dockerfile` | Static files on nginx; its `build` stage is what 04 replaces |
-| `docker/web/placeholder/index.html` | The page served until 04 |
-| `docker/web/web.conf.template` | nginx server: fallback, caching, security headers |
-| `docker/web/30-axon-web.sh` | Entrypoint: checks variables, writes `config.json` and the nginx config |
-| `docker/docker-compose.{qa,production}.yml` | The two overlays |
-| `deploy/env/{qa,production}.env.example` | Settings for running the binary without Compose |
-| `docker/ci/check.sh` | Real-Docker checks: build context, compose resolution |
-| `docker/ci/docker-compose.smoke.yml`, `docker/ci/smoke.sh`, `docker/ci/oidc/mappings/*.json` | The smoke stack |
-| `tests/scripts/test_docker_files.sh` | Static checks: versions and variable parity |
-| `tests/scripts/test_web_entrypoint.sh` | Tests of `30-axon-web.sh` |
+| File                                                                                         | Responsibility                                                          |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `.dockerignore`                                                                              | Allowlist of what the two builds read                                   |
+| `docker/server.Dockerfile`                                                                   | The `axon` binary with feature `server`                                 |
+| `docker/web.Dockerfile`                                                                      | Static files on nginx; its `build` stage is what 04 replaces            |
+| `docker/web/placeholder/index.html`                                                          | The page served until 04                                                |
+| `docker/web/web.conf.template`                                                               | nginx server: fallback, caching, security headers                       |
+| `docker/web/30-axon-web.sh`                                                                  | Entrypoint: checks variables, writes `config.json` and the nginx config |
+| `docker/docker-compose.{qa,production}.yml`                                                  | The two overlays                                                        |
+| `deploy/env/{qa,production}.env.example`                                                     | Settings for running the binary without Compose                         |
+| `docker/ci/check.sh`                                                                         | Real-Docker checks: build context, compose resolution                   |
+| `docker/ci/docker-compose.smoke.yml`, `docker/ci/smoke.sh`, `docker/ci/oidc/mappings/*.json` | The smoke stack                                                         |
+| `tests/scripts/test_docker_files.sh`                                                         | Static checks: versions and variable parity                             |
+| `tests/scripts/test_web_entrypoint.sh`                                                       | Tests of `30-axon-web.sh`                                               |
 
 There is no `deploy/env/development.env.example`: `development.toml`, `local.toml` and `backend/.cargo/config.toml` already make a native development run complete.
 
@@ -78,10 +78,12 @@ There is no `deploy/env/development.env.example`: `development.toml`, `local.tom
 ### Task 1: Build context
 
 **Files:**
+
 - Create: `.dockerignore`, `docker/ci/check.sh`
 - Modify: `.gitattributes`, `tests/scripts/test_bash32.sh`
 
 **Interfaces:**
+
 - Produces: `bash docker/ci/check.sh [context|config]`; no argument runs both. Exit 0 or 1, one `ok <name>` or `FAIL <name>: <detail>` line per check. Task 4 adds `config`; until then only `context` exists.
 
 - [ ] **Step 1: Write `docker/ci/check.sh` with `check_context`**
@@ -92,7 +94,7 @@ Must be absent from `out/`:
 
 ```text
 !ref/vault.7z   !ref/vault/qa/axon.env   !ref/backups/a.dump   !tmp/x   .git/x   .env
-docker/.env   docker/shared/nginx/certs/axon.local.key   docker/zitadel/machinekey/axon-bootstrap.json
+docker/.env   docker/shared/nginx/certs/axongw.local.key   docker/zitadel/machinekey/axon-bootstrap.json
 backend/config/local.toml   backend/.env   backend/target/x   backend/crates/core/target/x
 backend/qa.env   backend/dev.key   backend/crates/core/a.pem   backend/a.crt   backend/mutants.out/x
 web/a.p12   web/a.pfx   web/a.jks   web/a.keystore   web/coverage/x   web/test-results/x
@@ -161,10 +163,12 @@ Run: `bash docker/ci/check.sh context` and `bash tests/scripts/run.sh bash32`. E
 ### Task 2: Web image
 
 **Files:**
+
 - Create: `docker/web.Dockerfile`, `docker/web/placeholder/index.html`, `docker/web/web.conf.template`, `docker/web/30-axon-web.sh`
 - Test: `tests/scripts/test_web_entrypoint.sh`
 
 **Interfaces:**
+
 - Produces: an image on port 8082 that takes `AXON_WEB_API_BASE_URL` (required), `AXON_WEB_ENV` (required) and `AXON_WEB_IDP_ORIGIN` (optional), and serves `/config.json` as `{"API_BASE_URL":"…","ENV":"…"}`, the keys 04 reads.
 - `30-axon-web.sh` reads three path variables, for its tests only: `AXON_WEB_ROOT` (default `/usr/share/nginx/html`), `AXON_WEB_TEMPLATE` (default `/etc/axon-web/web.conf.template`), `AXON_WEB_CONF` (default `/etc/nginx/conf.d/default.conf`).
 
@@ -172,18 +176,18 @@ Run: `bash docker/ci/check.sh context` and `bash tests/scripts/run.sh bash32`. E
 
 Source `lib.sh` and run the script with `sh`, with the path variables in a temporary folder and a template of the one line `connect-src @AXON_WEB_CONNECT_SRC@;`. Each row is a `t_case`:
 
-| API base URL | ENV | IdP origin | Expected |
-| --- | --- | --- | --- |
-| `https://api.example.com` | `qa` | empty | `{"API_BASE_URL":"https://api.example.com","ENV":"qa"}`; `connect-src 'self' https://api.example.com;` |
-| `https://api.example.com/` | `qa` | empty | `API_BASE_URL` without the trailing slash |
-| `https://example.com/axon/` | `production` | empty | `API_BASE_URL` `https://example.com/axon`; CSP has `https://example.com` only |
-| `https://axon.local:44410` | `development` | `https://axon.local:44400` | `connect-src 'self' https://axon.local:44410 https://axon.local:44400;` |
-| `https://api.example.com` | `qa` | `https://id.example.com/realms/axon` | CSP ends with `https://id.example.com;` |
-| empty | `qa` | empty | exit 1, stderr names `AXON_WEB_API_BASE_URL`, no file written |
-| `https://a.example.com";x` | `qa` | empty | exit 1, stderr names the variable, no file written |
-| `ftp://a.example.com` | `qa` | empty | exit 1 |
-| `https://api.example.com` | `staging` | empty | exit 1, stderr names `AXON_WEB_ENV` |
-| `https://api.example.com` | `qa` | `https://id.example.com; script-src *` | exit 1, stderr names `AXON_WEB_IDP_ORIGIN` |
+| API base URL                 | ENV           | IdP origin                             | Expected                                                                                               |
+| ---------------------------- | ------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `https://api.example.com`    | `qa`          | empty                                  | `{"API_BASE_URL":"https://api.example.com","ENV":"qa"}`; `connect-src 'self' https://api.example.com;` |
+| `https://api.example.com/`   | `qa`          | empty                                  | `API_BASE_URL` without the trailing slash                                                              |
+| `https://example.com/axon/`  | `production`  | empty                                  | `API_BASE_URL` `https://example.com/axon`; CSP has `https://example.com` only                          |
+| `https://axongw.local:44410` | `development` | `https://axongw.local:44400`           | `connect-src 'self' https://axongw.local:44410 https://axongw.local:44400;`                            |
+| `https://api.example.com`    | `qa`          | `https://id.example.com/realms/axon`   | CSP ends with `https://id.example.com;`                                                                |
+| empty                        | `qa`          | empty                                  | exit 1, stderr names `AXON_WEB_API_BASE_URL`, no file written                                          |
+| `https://a.example.com";x`   | `qa`          | empty                                  | exit 1, stderr names the variable, no file written                                                     |
+| `ftp://a.example.com`        | `qa`          | empty                                  | exit 1                                                                                                 |
+| `https://api.example.com`    | `staging`     | empty                                  | exit 1, stderr names `AXON_WEB_ENV`                                                                    |
+| `https://api.example.com`    | `qa`          | `https://id.example.com; script-src *` | exit 1, stderr names `AXON_WEB_IDP_ORIGIN`                                                             |
 
 - [ ] **Step 2: Run them and see them fail**
 
@@ -252,11 +256,13 @@ Run `docker build -f docker/web.Dockerfile -t axon-web:dev .`, start it on a ran
 ### Task 3: Server image
 
 **Files:**
+
 - Create: `docker/server.Dockerfile`
 - Test: `tests/scripts/test_docker_files.sh`
 - Modify: `docs/plans/2026-12-12-f2-configuration-and-http-deferred.md`
 
 **Interfaces:**
+
 - Produces: an image with `ENTRYPOINT ["axon"]`, `CMD ["serve"]`, user `10001:10001`, `AXON_CONFIG_DIR=/etc/axon`, ports 8080 and 8081.
 
 - [ ] **Step 1: Write the failing static test**
@@ -298,11 +304,13 @@ Record that no extra tool was needed. The mobile half stays open for 04 C5.
 ### Task 4: QA and production overlays
 
 **Files:**
+
 - Create: `docker/docker-compose.qa.yml`, `docker/docker-compose.production.yml`, `deploy/env/qa.env.example`, `deploy/env/production.env.example`, `tests/scripts/fixtures/build-restore.sh`, `tests/scripts/fixtures/build-restore.ps1`
 - Modify: `compose.sh`, `compose.ps1`, `doctor.sh`, `doctor.ps1`, `docker/.env.example`, `backend/config/qa.toml`, `backend/config/production.toml`, `docker/ci/check.sh`, `tests/scripts/test_compose.sh`, `tests/scripts/test_doctor_vault.sh`, `tests/scripts/test_docker_files.sh`, `tests/scripts/lib.sh`, `tests/scripts/fixtures/spy-docker-env.sh`
 - Test: `backend/crates/config/tests/load.rs`
 
 **Interfaces:**
+
 - Consumes: the two Dockerfiles, and `check.sh` from Task 1.
 - Produces: `compose build <env>` exports `AXON_VERSION` and `AXON_GIT_SHA` to `docker compose`. `compose up qa|production` runs `up -d --wait --no-build`.
 - `AXON_VERSION`: the `[workspace.package]` version in `backend/Cargo.toml`, or `unversioned` when the file or the version is missing. The build still runs.
@@ -310,10 +318,10 @@ Record that no extra tool was needed. The mobile half stays open for 04 C5.
 
 **Images:**
 
-| Environment | `image` | Extra `build.tags` |
-| --- | --- | --- |
-| qa | `axon-server:qa`, `axon-web:qa` | `<name>:${AXON_VERSION:-unversioned}` and `<name>:${AXON_GIT_SHA:-unknown}` |
-| production | `${AXON_SERVER_IMAGE:?…}`, `${AXON_WEB_IMAGE:?…}` | none, so a laptop rebuild moves only the tag the operator named. It does move that one, a `<git-sha>` tag included, so `build production` is for a laptop, with a name used nowhere else such as `axon-server:local` |
+| Environment | `image`                                           | Extra `build.tags`                                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| qa          | `axon-server:qa`, `axon-web:qa`                   | `<name>:${AXON_VERSION:-unversioned}` and `<name>:${AXON_GIT_SHA:-unknown}`                                                                                                                                          |
+| production  | `${AXON_SERVER_IMAGE:?…}`, `${AXON_WEB_IMAGE:?…}` | none, so a laptop rebuild moves only the tag the operator named. It does move that one, a `<git-sha>` tag included, so `build production` is for a laptop, with a name used nowhere else such as `axon-server:local` |
 
 `axon-api` carries the `build:` block; `axon-worker` uses the same image without one.
 
@@ -404,9 +412,11 @@ Set: `AXON_ENV=<env>`, `AXON_ROLE=all`, `AXON_CONFIG_DIR=/etc/axon`, `AXON_SECRE
 ### Task 5: Smoke stack
 
 **Files:**
+
 - Create: `docker/ci/docker-compose.smoke.yml`, `docker/ci/smoke.sh`, `docker/ci/oidc/mappings/discovery.json`, `docker/ci/oidc/mappings/jwks.json`
 
 **Interfaces:**
+
 - Produces: `bash docker/ci/smoke.sh [--no-build]`. It builds `axon-server:smoke` and `axon-web:smoke` unless told not to, starts the stack, checks it and always removes it. I7's `docker` job calls it.
 
 - [ ] **Step 1: Write `smoke.sh` first**
@@ -448,12 +458,13 @@ Temporarily point `jwks_uri` at `/nope` and run `bash docker/ci/smoke.sh --no-bu
 ### Task 6: Live exit gate and documentation
 
 **Files:**
+
 - Modify: `docs/contracts/01. Vision and architecture.md`, `docs/contracts/03. Infrastructure and tooling.md`, `AGENTS.md`, `README.md`
 - Create: `docs/plans/2026-12-24-i6-images-qa-and-production-verification.md`
 
 - [ ] **Step 1: Development exit**
 
-If any `axon-*` container already exists, stop and ask the user. Otherwise run `./compose.sh build`, then `./compose.sh up --app`. With `curl --cacert docker/shared/nginx/certs/axon-dev-ca.crt --resolve axon.local:<port>:127.0.0.1` (on Windows also `--ssl-revoke-best-effort`, as in `doctor.sh`: Schannel otherwise refuses the dev CA, which has no revocation list) check: `/health` and `/ready` on 44410 and 44411 answer 200; 44415 serves the placeholder page, and its `/config.json` has `https://axon.local:44410`. If the server refuses to start because the applied migration's checksum differs, the existing `axon-development-pgdata` is older than the migration: stop and ask the user, and never run `db drop` for them. Then run `./compose.sh down`, **without** `--volumes`: the development data stays.
+If any `axon-*` container already exists, stop and ask the user. Otherwise run `./compose.sh build`, then `./compose.sh up --app`. With `curl --cacert docker/shared/nginx/certs/axon-dev-ca.crt --resolve axongw.local:<port>:127.0.0.1` (on Windows also `--ssl-revoke-best-effort`, as in `doctor.sh`: Schannel otherwise refuses the dev CA, which has no revocation list) check: `/health` and `/ready` on 44410 and 44411 answer 200; 44415 serves the placeholder page, and its `/config.json` has `https://axongw.local:44410`. If the server refuses to start because the applied migration's checksum differs, the existing `axon-development-pgdata` is older than the migration: stop and ask the user, and never run `db drop` for them. Then run `./compose.sh down`, **without** `--volumes`: the development data stays.
 
 - [ ] **Step 2: QA rehearsal**
 

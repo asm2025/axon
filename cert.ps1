@@ -21,14 +21,14 @@ function Write-CertLine {
 
 function Show-CertHelp {
     $lines = @(
-        'cert: generate and trust the development TLS certificate for axon.local.',
+        'cert: generate and trust the development TLS certificate for axongw.local.',
         '',
         'USAGE',
         '  ./cert.ps1 <command> [options]',
         '',
         'COMMANDS',
         '  setup [-Force]          Generate the dev CA and server certificate, then trust the CA.',
-        '  gen [-Force]            Generate the dev CA and axon.local server certificate; renew it when it expires within 30 days.',
+        '  gen [-Force]            Generate the dev CA and axongw.local server certificate; renew it when it expires within 30 days.',
         '  trust                   Install the dev CA into the OS root store, replacing an older one.',
         '  help                    Show this help.',
         '',
@@ -174,14 +174,14 @@ function Write-CertServerConfig {
         'req_extensions = v3_req',
         '',
         '[dn]',
-        'CN = axon.local',
+        'CN = axongw.local',
         'O = Axon',
         '',
         '[v3_req]',
         'basicConstraints = critical, CA:FALSE',
         'keyUsage = critical, digitalSignature, keyEncipherment',
         'extendedKeyUsage = serverAuth',
-        'subjectAltName = DNS:axon.local, DNS:*.axon.local, IP:127.0.0.1, IP:::1',
+        'subjectAltName = DNS:axongw.local, DNS:*.axongw.local, IP:127.0.0.1, IP:::1',
         'subjectKeyIdentifier = hash'
     )
     [System.IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"))
@@ -241,8 +241,8 @@ function New-CertServerFiles {
     Invoke-CertOpenSsl -Arguments @(
         'req', '-new', '-newkey', 'rsa:2048', '-nodes',
         '-config', $cnf,
-        '-keyout', "$work/axon.local.key",
-        '-out', "$work/axon.local.csr"
+        '-keyout', "$work/axongw.local.key",
+        '-out', "$work/axongw.local.csr"
     )
     if ($script:CertCommandExit -ne 0) {
         Write-AxonError -Message 'OpenSSL could not create the server certificate request'
@@ -251,12 +251,12 @@ function New-CertServerFiles {
     }
     Invoke-CertOpenSsl -Arguments @(
         'x509', '-req',
-        '-in', "$work/axon.local.csr",
+        '-in', "$work/axongw.local.csr",
         '-CA', $CaCrt,
         '-CAkey', $CaKey,
         '-CAcreateserial',
         '-CAserial', "$work/ca.srl",
-        '-out', "$work/axon.local.crt",
+        '-out', "$work/axongw.local.crt",
         '-days', '800', '-sha256',
         '-extfile', $cnf,
         '-extensions', 'v3_req'
@@ -267,10 +267,10 @@ function New-CertServerFiles {
         return
     }
     '' | & $script:CertOpenSsl 'pkcs12' '-export' `
-        '-inkey' "$work/axon.local.key" `
-        '-in' "$work/axon.local.crt" `
+        '-inkey' "$work/axongw.local.key" `
+        '-in' "$work/axongw.local.crt" `
         '-certfile' $CaCrt `
-        '-out' "$work/axon.local.pfx" `
+        '-out' "$work/axongw.local.pfx" `
         '-passout' 'stdin' | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-AxonError -Message 'OpenSSL could not create the PKCS#12 bundle'
@@ -290,9 +290,9 @@ function Publish-CertServer {
     param([Parameter(Mandatory)][string]$CertDir)
     $work = $script:CertWorkDir
     [System.IO.Directory]::CreateDirectory($CertDir) | Out-Null
-    Publish-CertFile -Source "$work/axon.local.key" -Destination "$CertDir/axon.local.key" -Mode '600'
-    Publish-CertFile -Source "$work/axon.local.pfx" -Destination "$CertDir/axon.local.pfx" -Mode '600'
-    Publish-CertFile -Source "$work/axon.local.crt" -Destination "$CertDir/axon.local.crt" -Mode '644'
+    Publish-CertFile -Source "$work/axongw.local.key" -Destination "$CertDir/axongw.local.key" -Mode '600'
+    Publish-CertFile -Source "$work/axongw.local.pfx" -Destination "$CertDir/axongw.local.pfx" -Mode '600'
+    Publish-CertFile -Source "$work/axongw.local.crt" -Destination "$CertDir/axongw.local.crt" -Mode '644'
 }
 
 function Invoke-CertGenFresh {
@@ -331,15 +331,15 @@ function Invoke-CertGen {
         return
     }
     if ($haveCaCrt -and $haveCaKey) {
-        $haveServer = [System.IO.File]::Exists("$certDir/axon.local.crt") -and
-            [System.IO.File]::Exists("$certDir/axon.local.key") -and
-            [System.IO.File]::Exists("$certDir/axon.local.pfx")
+        $haveServer = [System.IO.File]::Exists("$certDir/axongw.local.crt") -and
+            [System.IO.File]::Exists("$certDir/axongw.local.key") -and
+            [System.IO.File]::Exists("$certDir/axongw.local.pfx")
         if ($haveServer) {
             if (-not (Initialize-CertOpenSsl)) {
                 $script:CertOk = $false
                 return
             }
-            $null = (& $script:CertOpenSsl 'x509' '-checkend' '2592000' '-noout' '-in' "$certDir/axon.local.crt" 2>$null)
+            $null = (& $script:CertOpenSsl 'x509' '-checkend' '2592000' '-noout' '-in' "$certDir/axongw.local.crt" 2>$null)
             if ($LASTEXITCODE -eq 0) {
                 [Console]::Out.WriteLine("certificates already exist in $certDir; pass -Force to regenerate")
                 return
@@ -510,7 +510,7 @@ function Invoke-CertTrustMacos {
 
 function Show-CertHosts {
     [Console]::Out.WriteLine('Add this entry to your hosts file (cert does not modify it):')
-    [Console]::Out.WriteLine('  127.0.0.1 axon.local')
+    [Console]::Out.WriteLine('  127.0.0.1 axongw.local')
 }
 
 function Invoke-CertTrust {

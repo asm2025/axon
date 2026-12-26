@@ -19,14 +19,14 @@ trap cert_cleanup EXIT
 
 cert_show_help() {
   cat <<'EOF'
-cert: generate and trust the development TLS certificate for axon.local.
+cert: generate and trust the development TLS certificate for axongw.local.
 
 USAGE
   ./cert.sh <command> [options]
 
 COMMANDS
   setup [--force]         Generate the dev CA and server certificate, then trust the CA.
-  gen [--force]           Generate the dev CA and axon.local server certificate; renew it when it expires within 30 days.
+  gen [--force]           Generate the dev CA and axongw.local server certificate; renew it when it expires within 30 days.
   trust                   Install the dev CA into the OS root store, replacing an older one.
   help                    Show this help.
 
@@ -132,14 +132,14 @@ distinguished_name = dn
 req_extensions = v3_req
 
 [dn]
-CN = axon.local
+CN = axongw.local
 O = Axon
 
 [v3_req]
 basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:axon.local, DNS:*.axon.local, IP:127.0.0.1, IP:::1
+subjectAltName = DNS:axongw.local, DNS:*.axongw.local, IP:127.0.0.1, IP:::1
 subjectKeyIdentifier = hash
 EOF
 }
@@ -167,27 +167,27 @@ cert_generate_server_files() {
   cert_write_server_config "$work/server.cnf"
   if ! cert_openssl req -new -newkey rsa:2048 -nodes \
       -config "$(cert_openssl_path "$work/server.cnf")" \
-      -keyout "$(cert_openssl_path "$work/axon.local.key")" \
-      -out "$(cert_openssl_path "$work/axon.local.csr")"; then
+      -keyout "$(cert_openssl_path "$work/axongw.local.key")" \
+      -out "$(cert_openssl_path "$work/axongw.local.csr")"; then
     axon_err "OpenSSL could not create the server certificate request"
     exit 1
   fi
   if ! cert_openssl x509 -req \
-      -in "$(cert_openssl_path "$work/axon.local.csr")" \
+      -in "$(cert_openssl_path "$work/axongw.local.csr")" \
       -CA "$(cert_openssl_path "$ca_crt")" \
       -CAkey "$(cert_openssl_path "$ca_key")" \
       -CAcreateserial -CAserial "$(cert_openssl_path "$work/ca.srl")" \
-      -out "$(cert_openssl_path "$work/axon.local.crt")" \
+      -out "$(cert_openssl_path "$work/axongw.local.crt")" \
       -days 800 -sha256 \
       -extfile "$(cert_openssl_path "$work/server.cnf")" -extensions v3_req; then
     axon_err "OpenSSL could not sign the server certificate"
     exit 1
   fi
   if ! printf '\n' | cert_openssl pkcs12 -export \
-      -inkey "$(cert_openssl_path "$work/axon.local.key")" \
-      -in "$(cert_openssl_path "$work/axon.local.crt")" \
+      -inkey "$(cert_openssl_path "$work/axongw.local.key")" \
+      -in "$(cert_openssl_path "$work/axongw.local.crt")" \
       -certfile "$(cert_openssl_path "$ca_crt")" \
-      -out "$(cert_openssl_path "$work/axon.local.pfx")" \
+      -out "$(cert_openssl_path "$work/axongw.local.pfx")" \
       -passout stdin; then
     axon_err "OpenSSL could not create the PKCS#12 bundle"
     exit 1
@@ -210,13 +210,13 @@ cert_publish_server() {
   local dir=$1
   local work=$CERT_WORK_DIR
   mkdir -p "$dir"
-  cp "$work/axon.local.key" "$dir/axon.local.key"
-  cp "$work/axon.local.crt" "$dir/axon.local.crt"
-  cp "$work/axon.local.pfx" "$dir/axon.local.pfx"
+  cp "$work/axongw.local.key" "$dir/axongw.local.key"
+  cp "$work/axongw.local.crt" "$dir/axongw.local.crt"
+  cp "$work/axongw.local.pfx" "$dir/axongw.local.pfx"
   if ! cert_on_windows; then
-    chmod 600 "$dir/axon.local.key"
-    chmod 600 "$dir/axon.local.pfx"
-    chmod 644 "$dir/axon.local.crt"
+    chmod 600 "$dir/axongw.local.key"
+    chmod 600 "$dir/axongw.local.pfx"
+    chmod 644 "$dir/axongw.local.crt"
   fi
 }
 
@@ -250,9 +250,9 @@ cert_gen() {
     exit 1
   fi
   if [ "$have_ca_crt" = 1 ]; then
-    if [ -f "$dir/axon.local.crt" ] && [ -f "$dir/axon.local.key" ] && [ -f "$dir/axon.local.pfx" ]; then
+    if [ -f "$dir/axongw.local.crt" ] && [ -f "$dir/axongw.local.key" ] && [ -f "$dir/axongw.local.pfx" ]; then
       cert_find_openssl_or_exit
-      if cert_openssl x509 -checkend 2592000 -noout -in "$(cert_openssl_path "$dir/axon.local.crt")" >/dev/null 2>&1; then
+      if cert_openssl x509 -checkend 2592000 -noout -in "$(cert_openssl_path "$dir/axongw.local.crt")" >/dev/null 2>&1; then
         printf 'certificates already exist in %s; pass --force to regenerate\n' "$dir"
         return 0
       fi
@@ -363,7 +363,7 @@ cert_trust_macos() {
 
 cert_print_hosts() {
   printf 'Add this entry to your hosts file (cert does not modify it):\n'
-  printf '  127.0.0.1 axon.local\n'
+  printf '  127.0.0.1 axongw.local\n'
 }
 
 cert_trust() {

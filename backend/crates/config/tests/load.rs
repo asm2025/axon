@@ -77,7 +77,7 @@ fn committed_files_deserialize_in_every_environment() {
     assert_eq!(settings.server.worker_bind.to_string(), "127.0.0.1:44411");
     assert_eq!(
         settings.auth.oidc.issuer.unwrap().as_str(),
-        "https://axon.local:44400/"
+        "https://axongw.local:44400/"
     );
     assert_eq!(settings.auth.bootstrap.admin_email, None);
     assert_eq!(settings.auth.bootstrap.admin_subject, None);
@@ -123,7 +123,7 @@ fn empty_env_scalar_counts_as_unset() {
     write(
         &dir,
         "local.toml",
-        "[auth.bootstrap]\nadmin_email = \"admin@axon.com\"\n",
+        "[auth.bootstrap]\nadmin_email = \"admin@axongw.dev\"\n",
     );
     let mut vars = base_vars(&dir);
     set(&mut vars, "AXON__AUTH__OIDC__ISSUER", "");
@@ -131,11 +131,11 @@ fn empty_env_scalar_counts_as_unset() {
     let auth = loaded(&vars).settings.auth;
     assert_eq!(
         auth.oidc.issuer.unwrap().as_str(),
-        "https://axon.local:44400/"
+        "https://axongw.local:44400/"
     );
     assert_eq!(
         auth.bootstrap.admin_email.as_deref(),
-        Some("admin@axon.com")
+        Some("admin@axongw.dev")
     );
 }
 
@@ -440,7 +440,7 @@ fn relative_paths_resolve_against_the_file_that_sets_them() {
     assert!(certificate.from_file());
     assert_eq!(
         certificate.resolved(),
-        dir.join("../../docker/shared/nginx/certs/axon.local.crt")
+        dir.join("../../docker/shared/nginx/certs/axongw.local.crt")
     );
     assert_eq!(
         settings.http.extra_ca_files[0].resolved(),

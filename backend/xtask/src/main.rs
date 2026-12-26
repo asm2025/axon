@@ -25,7 +25,7 @@ use time::OffsetDateTime;
 use url::Url;
 
 const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask tokens [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
-const DEFAULT_ISSUER: &str = "https://axon.local:44400";
+const DEFAULT_ISSUER: &str = "https://axongw.local:44400";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -183,7 +183,7 @@ fn run_bootstrap_command(options: BootstrapOptions) -> Result<bool> {
     let status = |created| if created { "created" } else { "existing" };
     let flags = result.created_flags;
     println!(
-        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axon.local ({}); wrote {}",
+        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axongw.local ({}); wrote {}",
         status(flags.project),
         status(flags.web),
         status(flags.app),

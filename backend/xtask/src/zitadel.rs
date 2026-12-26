@@ -585,10 +585,10 @@ fn web_app_spec() -> AppSpec<'static> {
     AppSpec {
         name: "axon-web",
         redirect_uris: &[
-            "https://axon.local:44415/auth/callback",
-            "https://axon.local:44410/docs/oauth2-redirect.html",
+            "https://axongw.local:44415/auth/callback",
+            "https://axongw.local:44410/docs/oauth2-redirect.html",
         ],
-        post_logout_redirect_uris: &["https://axon.local:44415"],
+        post_logout_redirect_uris: &["https://axongw.local:44415"],
         response_types: &["OIDC_RESPONSE_TYPE_CODE"],
         grant_types: &[
             "OIDC_GRANT_TYPE_AUTHORIZATION_CODE",
@@ -653,7 +653,7 @@ pub(crate) async fn run_bootstrap(
     let (web_client_id, web) = client.ensure_oidc_app(&project_id, &web_app_spec()).await?;
     let (app_client_id, app) = client.ensure_oidc_app(&project_id, &app_app_spec()).await?;
     let (cli_client_id, cli) = client.ensure_oidc_app(&project_id, &cli_app_spec()).await?;
-    let member = client.ensure_member("member@axon.local").await?;
+    let member = client.ensure_member("member@axongw.local").await?;
     Ok(BootstrapResult {
         issuer: normalized_issuer(issuer),
         project_id,

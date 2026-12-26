@@ -58,7 +58,7 @@ check_mode() {
 verify_chain() {
   local dir
   dir=$(cert_dir)
-  if ! "$REAL_OPENSSL" verify -CAfile "$(ospath "$dir/axon-dev-ca.crt")" "$(ospath "$dir/axon.local.crt")" >/dev/null 2>&1; then
+  if ! "$REAL_OPENSSL" verify -CAfile "$(ospath "$dir/axon-dev-ca.crt")" "$(ospath "$dir/axongw.local.crt")" >/dev/null 2>&1; then
     t_fail "$HALF certificate chain does not verify"
   fi
 }
@@ -66,7 +66,7 @@ verify_chain() {
 check_pfx_opens() {
   local dir
   dir=$(cert_dir)
-  if ! "$REAL_OPENSSL" pkcs12 -in "$(ospath "$dir/axon.local.pfx")" -noout -passin pass: >/dev/null 2>&1; then
+  if ! "$REAL_OPENSSL" pkcs12 -in "$(ospath "$dir/axongw.local.pfx")" -noout -passin pass: >/dev/null 2>&1; then
     t_fail "$HALF PKCS#12 bundle does not open with an empty password"
   fi
 }
@@ -74,7 +74,7 @@ check_pfx_opens() {
 check_all_files_present() {
   local dir f
   dir=$(cert_dir)
-  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+  for f in axon-dev-ca.crt axon-dev-ca.key axongw.local.crt axongw.local.key axongw.local.pfx; do
     t_file "$dir/$f"
   done
 }
@@ -89,7 +89,7 @@ gen_creates_valid_ca_and_server_cert() {
 check_generated_cert() {
   local dir crt out start end start_s end_s days
   dir=$(cert_dir)
-  crt="$dir/axon.local.crt"
+  crt="$dir/axongw.local.crt"
   t_eq 0 "$RC" "$HALF gen exit"
   check_all_files_present
   t_no_file "$dir/ca.srl"
@@ -99,7 +99,7 @@ check_generated_cert() {
   fi
   verify_chain
   out=$("$REAL_OPENSSL" x509 -in "$(ospath "$crt")" -noout -text 2>/dev/null)
-  t_match 'DNS:axon\.local' "$out" "$HALF SAN DNS:axon.local"
+  t_match 'DNS:axon\.local' "$out" "$HALF SAN DNS:axongw.local"
   t_match 'DNS:\*\.axon\.local' "$out" "$HALF SAN wildcard DNS"
   t_match 'IP Address:127\.0\.0\.1' "$out" "$HALF SAN 127.0.0.1"
   t_match 'IP Address:0:0:0:0:0:0:0:1' "$out" "$HALF SAN ::1"
@@ -119,17 +119,17 @@ check_generated_cert() {
   check_pfx_opens
   if ! is_windows_host; then
     check_mode 600 "$dir/axon-dev-ca.key"
-    check_mode 600 "$dir/axon.local.key"
-    check_mode 600 "$dir/axon.local.pfx"
+    check_mode 600 "$dir/axongw.local.key"
+    check_mode 600 "$dir/axongw.local.pfx"
     check_mode 644 "$dir/axon-dev-ca.crt"
-    check_mode 644 "$dir/axon.local.crt"
+    check_mode 644 "$dir/axongw.local.crt"
   fi
 }
 
 record_idem_hashes() {
   local dir f
   dir=$(cert_dir)
-  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+  for f in axon-dev-ca.crt axon-dev-ca.key axongw.local.crt axongw.local.key axongw.local.pfx; do
     file_sha "$dir/$f" > "$T_TMP/idem-$HALF-$f.sha"
   done
 }
@@ -138,7 +138,7 @@ check_idem_unchanged() {
   local dir f
   dir=$(cert_dir)
   t_eq 0 "$RC" "$HALF idempotent rerun exit"
-  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+  for f in axon-dev-ca.crt axon-dev-ca.key axongw.local.crt axongw.local.key axongw.local.pfx; do
     t_eq "$(cat "$T_TMP/idem-$HALF-$f.sha")" "$(file_sha "$dir/$f")" "$HALF $f unchanged on rerun"
   done
 }
@@ -146,7 +146,7 @@ check_idem_unchanged() {
 remove_server_files() {
   local dir
   dir=$(cert_dir)
-  rm -f "$dir/axon.local.crt" "$dir/axon.local.key" "$dir/axon.local.pfx"
+  rm -f "$dir/axongw.local.crt" "$dir/axongw.local.key" "$dir/axongw.local.pfx"
 }
 
 check_idem_resigned() {
@@ -201,16 +201,16 @@ replace_with_short_cert() {
   rm -rf "$tmp"
   mkdir -p "$tmp"
   cfg="$tmp/server.cnf"
-  printf '%s\n' '[req]' 'prompt = no' 'distinguished_name = dn' '[dn]' 'CN = axon.local' > "$cfg"
+  printf '%s\n' '[req]' 'prompt = no' 'distinguished_name = dn' '[dn]' 'CN = axongw.local' > "$cfg"
   if ! "$REAL_OPENSSL" req -new -newkey rsa:2048 -nodes -config "$(ospath "$cfg")" \
-      -keyout "$(ospath "$tmp/axon.local.key")" -out "$(ospath "$tmp/axon.local.csr")" >/dev/null 2>&1; then
+      -keyout "$(ospath "$tmp/axongw.local.key")" -out "$(ospath "$tmp/axongw.local.csr")" >/dev/null 2>&1; then
     t_fail "$HALF could not create the short-lived CSR"
     return
   fi
-  if ! "$REAL_OPENSSL" x509 -req -in "$(ospath "$tmp/axon.local.csr")" \
+  if ! "$REAL_OPENSSL" x509 -req -in "$(ospath "$tmp/axongw.local.csr")" \
       -CA "$(ospath "$dir/axon-dev-ca.crt")" -CAkey "$(ospath "$dir/axon-dev-ca.key")" \
       -CAcreateserial -CAserial "$(ospath "$tmp/ca.srl")" \
-      -out "$(ospath "$dir/axon.local.crt")" -days 1 -sha256 >/dev/null 2>&1; then
+      -out "$(ospath "$dir/axongw.local.crt")" -days 1 -sha256 >/dev/null 2>&1; then
     t_fail "$HALF could not sign the short-lived certificate"
   fi
 }
@@ -225,7 +225,7 @@ check_renewed_cert() {
   t_match 'compose\.(sh|ps1) restart' "$out" "$HALF renewal stack notice"
   t_eq "$(cat "$T_TMP/renew-ca-$HALF.sha")" "$(file_sha "$dir/axon-dev-ca.crt")" \
     "$HALF CA unchanged on renewal"
-  if ! "$REAL_OPENSSL" x509 -in "$(ospath "$dir/axon.local.crt")" -noout -checkend 2592000 >/dev/null 2>&1; then
+  if ! "$REAL_OPENSSL" x509 -in "$(ospath "$dir/axongw.local.crt")" -noout -checkend 2592000 >/dev/null 2>&1; then
     t_fail "$HALF renewed certificate does not remain valid for 30 days"
   fi
   check_all_files_present
@@ -252,7 +252,7 @@ remove_ca_key() {
 record_force_hashes() {
   local dir f
   dir=$(cert_dir)
-  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+  for f in axon-dev-ca.crt axon-dev-ca.key axongw.local.crt axongw.local.key axongw.local.pfx; do
     file_sha "$dir/$f" > "$T_TMP/force-$HALF-$f.sha"
   done
 }
@@ -261,7 +261,7 @@ check_force_failure_unchanged() {
   local dir f
   dir=$(cert_dir)
   t_eq 1 "$RC" "$HALF failed gen --force exit"
-  for f in axon-dev-ca.crt axon-dev-ca.key axon.local.crt axon.local.key axon.local.pfx; do
+  for f in axon-dev-ca.crt axon-dev-ca.key axongw.local.crt axongw.local.key axongw.local.pfx; do
     t_eq "$(cat "$T_TMP/force-$HALF-$f.sha")" "$(file_sha "$dir/$f")" \
       "$HALF $f unchanged after a failed --force"
   done

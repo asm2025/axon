@@ -26,7 +26,7 @@ Checked on 2026-12-26 at `cde3451`, on Windows:
 - Git `core.autocrlf` is `true` on this Windows host, so `web/.prettierrc.json` uses `"endOfLine": "auto"` to keep `prettier --check .` consistent across Windows and Linux checkouts.
 - `web/` currently holds C1 outputs: `web/.nvmrc` (`26.15.0`), `web/package.json` (`openapi-typescript` `7.13.0`, `typescript` `5.9.3`), `web/pnpm-lock.yaml`, `web/src/api/schema.d.ts`, `web/src/styles/tokens.css`, `web/src/assets/fonts/*.woff2` (3 variable fonts), and `web/public/axon-*.svg` (7 logo SVGs).
 - `cargo xtask tokens` (`backend/xtask/src/tokens/assets.rs`) only manages `axon-*.svg` inside `web/public/`, explicitly preserving `web/public/config.json` and `web/public/theme-init.js`.
-- `backend/xtask/src/zitadel.rs` registers `axon-web` as a public user-agent PKCE client (`OIDC_AUTH_METHOD_TYPE_NONE`, JWT access tokens, authorization code + refresh token grants) with redirect URIs `https://axon.local:44415/auth/callback` and `https://axon.local:44410/docs/oauth2-redirect.html`, and post-logout redirect URI `https://axon.local:44415` (exact origin, no trailing slash).
+- `backend/xtask/src/zitadel.rs` registers `axon-web` as a public user-agent PKCE client (`OIDC_AUTH_METHOD_TYPE_NONE`, JWT access tokens, authorization code + refresh token grants) with redirect URIs `https://axongw.local:44415/auth/callback` and `https://axongw.local:44410/docs/oauth2-redirect.html`, and post-logout redirect URI `https://axongw.local:44415` (exact origin, no trailing slash).
 - `backend/crates/api/src/routes/me.rs` uses the `Auth` extractor: a `pending` user receives `200 OK` with `user.status === "pending"` and their `teams`, whereas a `disabled` user receives `403 Forbidden` with `application/problem+json` `code: "account_disabled"` (never `200`).
 - `backend/crates/api/src/layers/mod.rs` CORS allows `Authorization`, `Content-Type`, `x-api-key`, `x-request-id` and exposes `x-request-id` and `retry-after`.
 - `backend/crates/api/src/error.rs` defines 21 stable `ErrorCode` values matching `web/src/api/schema.d.ts`.
@@ -56,7 +56,7 @@ Checked on 2026-12-26 at `cde3451`, on Windows:
 - **No `web/pnpm-workspace.yaml`.** Every pinned version is past pnpm's release-age window, so the file is not needed and `docker/web.Dockerfile` copies only `package.json` and `pnpm-lock.yaml`.
 - **Tailwind CSS v4 layered over generated `tokens.css`.** `web/src/styles/app.css` imports `tailwindcss` first, then `./tokens.css` inside `layer(components)` (keeping generated `tokens.css` untouched so `cargo xtask tokens --check` passes). The order matters: it gives the layers `theme, base, components, utilities`. With `tokens.css` first, `components` becomes the weakest layer, Tailwind's own `--font-sans: var(--font-sans)` (also `--font-mono`, `--radius-*`, `--shadow-float`) overrides the real tokens with a reference to itself, and Preflight's heading reset beats `.heading-1`. The file then maps every token via `@theme inline` so runtime `[data-theme="light"]` / `[data-theme="dark"]` switches update every utility cleanly and Vite hashes the 3 self-hosted `.woff2` files into `dist/assets/`.
 - **Inline adaptive SVG brand components.** `AxonMark` and `AxonLockup` render the exact SVG geometry from `web/public/axon-mark.svg` and `web/public/axon-lockup.svg` as JSX with `currentColor` (`var(--ink-logo)`) and `var(--signal, #f04f1c)`, avoiding `dangerouslySetInnerHTML`, Vite `public/` import warnings, and `<img>` theming limits. `web/public/axon-mark.svg` serves as the `<link rel="icon">`.
-- **`docker/web.Dockerfile` uses `node:26.15.0-slim` for the `build` stage and strips dev `config.json`.** Debian slim avoids Alpine musl native-binary issues for Tailwind Oxide / Vite Rolldown while adding zero bytes to the final `nginx:alpine` runtime image. After copying `dist` to `/dist`, the build stage deletes `/dist/config.json` so the image never ships the development `axon.local` config; `30-axon-web.sh` always generates `/config.json` at container start.
+- **`docker/web.Dockerfile` uses `node:26.15.0-slim` for the `build` stage and strips dev `config.json`.** Debian slim avoids Alpine musl native-binary issues for Tailwind Oxide / Vite Rolldown while adding zero bytes to the final `nginx:alpine` runtime image. After copying `dist` to `/dist`, the build stage deletes `/dist/config.json` so the image never ships the development `axongw.local` config; `30-axon-web.sh` always generates `/config.json` at container start.
 - **C2 shell placeholders for C3 screens.** C2 mounts lightweight design-system views at `/`, `/profile`, `/tokens`, `/teams`, `/admin/users`, and `/admin/audit` (plus a catch-all 404 inside the shell) so every sidebar, rail, and mobile-sheet link works and can be verified in C2; C3 replaces them with the full data-driven screens and `/invite#<code>`.
 
 ## Global Constraints
@@ -86,30 +86,31 @@ Checked on 2026-12-26 at `cde3451`, on Windows:
 
 ## File Structure
 
-| File | Responsibility |
-| --- | --- |
-| `web/package.json`, `web/pnpm-lock.yaml`, `web/tsconfig*.json`, `web/vite.config.ts`, `web/vitest.config.ts`, `web/eslint.config.js`, `web/.prettierrc.json`, `web/.prettierignore` | Toolchain, strict TS, Vite dev HTTPS on 44415, Vitest/jsdom, ESLint 10, Prettier |
-| `web/index.html`, `web/public/config.json`, `web/public/theme-init.js` | CSP-clean HTML shell, native dev runtime config, before-first-paint theme script |
-| `web/src/styles/app.css`, `web/src/lib/utils.ts` | Tailwind v4 `@theme` mapped to `tokens.css`, focus/motion/coarse-pointer rules, `cn` |
-| `web/src/theme/use-theme.ts`, `web/src/theme/theme.tsx` | Theme context, types, `resolveTheme` and `useTheme`; `ThemeProvider` with storage-safe `axon.theme` persistence and live OS scheme sync |
-| `web/src/i18n/index.ts`, `web/src/i18n/locales/en-US.json` | i18next config and `en-US` strings (all 21 API error codes, auth, shell, status screens) |
-| `web/src/components/ui/{button,input,sheet,tooltip,toaster}.tsx` | Restyled shadcn/ui primitives on `radix-ui` and `sonner` |
-| `web/src/components/brand/axon-logo.tsx`, `web/src/components/status/{env-chip,status-badge}.tsx`, `web/src/components/theme/theme-switcher.tsx`, `web/src/components/feedback/problem-alert.tsx` | Design-system brand mark/lockup, environment and status badges, theme switcher, problem+json alert |
-| `web/src/config/runtime.ts`, `web/src/api/problem.ts`, `web/src/api/client.ts` | `/config.json` + `/api/v1/auth/config` loaders, problem+json parser, `openapi-fetch` client with single-flight 401 middleware |
-| `web/src/auth/storage.ts`, `web/src/auth/oidc.ts`, `web/src/auth/auth-context.ts`, `web/src/auth/auth-provider.tsx` | Safe `sessionStorage` helpers, `returnTo` sanitizer, `oidc-client-ts` adapter, auth context, types and `useAuth`, `AuthProvider` state machine |
-| `web/src/routes/guards.tsx`, `web/src/router.tsx` | Auth/role/status route guards and React Router tree |
-| `web/src/components/shell/{app-shell,sidebar,mobile-nav,nav-items}.tsx` | Desktop sidebar (248 px), tablet rail (64 px + tooltips), phone bottom nav + Radix sheet, live pending-users badge |
-| `web/src/pages/{bootstrap-error,sign-in,auth-callback,pending,disabled,home,section-placeholder,not-found}-page.tsx` | Bootstrap error, sign-in (OIDC + `api_key`), OIDC callback, pending, disabled, and C2 shell pages |
-| `web/src/App.tsx`, `web/src/main.tsx` | App composition root (`QueryClientProvider`, `ThemeProvider`, `AuthProvider`, `RouterProvider`, `Toaster`) |
-| `web/src/test/{setup.ts,render.tsx}`, `web/src/test/msw/{server.ts,handlers.ts}` | Vitest setup, test render helper, MSW v3 handlers and fixtures |
-| `docker/web.Dockerfile`, `docker/ci/smoke.sh`, `tests/scripts/test_docker_files.sh` | Node build stage for web image, remove `docker/web/placeholder/`, hashed-asset/CSP smoke check, Node/pnpm version parity test |
-| `THIRD_PARTY_NOTICES.md`, `README.md`, `AGENTS.md`, `docs/contracts/03. Infrastructure and tooling.md`, `docs/plans/2026-12-26-c2-web-scaffold-sign-in-and-shell-verification.md` | Lucide/shadcn notices, dev workflow docs, root agent guide, contract 03 update, C2 live human verification checklist |
+| File                                                                                                                                                                                              | Responsibility                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web/package.json`, `web/pnpm-lock.yaml`, `web/tsconfig*.json`, `web/vite.config.ts`, `web/vitest.config.ts`, `web/eslint.config.js`, `web/.prettierrc.json`, `web/.prettierignore`               | Toolchain, strict TS, Vite dev HTTPS on 44415, Vitest/jsdom, ESLint 10, Prettier                                                               |
+| `web/index.html`, `web/public/config.json`, `web/public/theme-init.js`                                                                                                                            | CSP-clean HTML shell, native dev runtime config, before-first-paint theme script                                                               |
+| `web/src/styles/app.css`, `web/src/lib/utils.ts`                                                                                                                                                  | Tailwind v4 `@theme` mapped to `tokens.css`, focus/motion/coarse-pointer rules, `cn`                                                           |
+| `web/src/theme/use-theme.ts`, `web/src/theme/theme.tsx`                                                                                                                                           | Theme context, types, `resolveTheme` and `useTheme`; `ThemeProvider` with storage-safe `axon.theme` persistence and live OS scheme sync        |
+| `web/src/i18n/index.ts`, `web/src/i18n/locales/en-US.json`                                                                                                                                        | i18next config and `en-US` strings (all 21 API error codes, auth, shell, status screens)                                                       |
+| `web/src/components/ui/{button,input,sheet,tooltip,toaster}.tsx`                                                                                                                                  | Restyled shadcn/ui primitives on `radix-ui` and `sonner`                                                                                       |
+| `web/src/components/brand/axon-logo.tsx`, `web/src/components/status/{env-chip,status-badge}.tsx`, `web/src/components/theme/theme-switcher.tsx`, `web/src/components/feedback/problem-alert.tsx` | Design-system brand mark/lockup, environment and status badges, theme switcher, problem+json alert                                             |
+| `web/src/config/runtime.ts`, `web/src/api/problem.ts`, `web/src/api/client.ts`                                                                                                                    | `/config.json` + `/api/v1/auth/config` loaders, problem+json parser, `openapi-fetch` client with single-flight 401 middleware                  |
+| `web/src/auth/storage.ts`, `web/src/auth/oidc.ts`, `web/src/auth/auth-context.ts`, `web/src/auth/auth-provider.tsx`                                                                               | Safe `sessionStorage` helpers, `returnTo` sanitizer, `oidc-client-ts` adapter, auth context, types and `useAuth`, `AuthProvider` state machine |
+| `web/src/routes/guards.tsx`, `web/src/router.tsx`                                                                                                                                                 | Auth/role/status route guards and React Router tree                                                                                            |
+| `web/src/components/shell/{app-shell,sidebar,mobile-nav,nav-items}.tsx`                                                                                                                           | Desktop sidebar (248 px), tablet rail (64 px + tooltips), phone bottom nav + Radix sheet, live pending-users badge                             |
+| `web/src/pages/{bootstrap-error,sign-in,auth-callback,pending,disabled,home,section-placeholder,not-found}-page.tsx`                                                                              | Bootstrap error, sign-in (OIDC + `api_key`), OIDC callback, pending, disabled, and C2 shell pages                                              |
+| `web/src/App.tsx`, `web/src/main.tsx`                                                                                                                                                             | App composition root (`QueryClientProvider`, `ThemeProvider`, `AuthProvider`, `RouterProvider`, `Toaster`)                                     |
+| `web/src/test/{setup.ts,render.tsx}`, `web/src/test/msw/{server.ts,handlers.ts}`                                                                                                                  | Vitest setup, test render helper, MSW v3 handlers and fixtures                                                                                 |
+| `docker/web.Dockerfile`, `docker/ci/smoke.sh`, `tests/scripts/test_docker_files.sh`                                                                                                               | Node build stage for web image, remove `docker/web/placeholder/`, hashed-asset/CSP smoke check, Node/pnpm version parity test                  |
+| `THIRD_PARTY_NOTICES.md`, `README.md`, `AGENTS.md`, `docs/contracts/03. Infrastructure and tooling.md`, `docs/plans/2026-12-26-c2-web-scaffold-sign-in-and-shell-verification.md`                 | Lucide/shadcn notices, dev workflow docs, root agent guide, contract 03 update, C2 live human verification checklist                           |
 
 ---
 
 ### Task 1: Web toolchain, Tailwind v4 tokens, theme persistence, i18n, and design-system UI primitives
 
 **Files:**
+
 - Modify: `web/package.json`, `web/pnpm-lock.yaml`
 - Create: `web/tsconfig.json`, `web/tsconfig.app.json`, `web/tsconfig.node.json`, `web/vite.config.ts`, `web/vitest.config.ts`, `web/eslint.config.js`, `web/.prettierrc.json`, `web/.prettierignore`
 - Create: `web/index.html`, `web/public/config.json`, `web/public/theme-init.js`
@@ -121,6 +122,7 @@ Checked on 2026-12-26 at `cde3451`, on Windows:
 - Create: `web/src/test/setup.ts`, `web/src/theme/theme-init.test.ts`, `web/src/theme/theme.test.tsx`, `web/src/styles/app-css.test.ts`, `web/src/components/components.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `web/src/styles/tokens.css`, `web/src/assets/fonts/*.woff2`, `web/public/axon-*.svg`.
 - Produces:
   - `web/src/lib/utils.ts`: `export function cn(...inputs: ClassValue[]): string`
@@ -129,7 +131,10 @@ Checked on 2026-12-26 at `cde3451`, on Windows:
     export type ThemePreference = "system" | "light" | "dark";
     export type ResolvedTheme = "light" | "dark";
     export const THEME_STORAGE_KEY = "axon.theme";
-    export function resolveTheme(pref: ThemePreference, prefersLight: boolean): ResolvedTheme;
+    export function resolveTheme(
+      pref: ThemePreference,
+      prefersLight: boolean,
+    ): ResolvedTheme;
     export interface ThemeContextValue {
       preference: ThemePreference;
       resolved: ResolvedTheme;
@@ -154,6 +159,7 @@ Checked on 2026-12-26 at `cde3451`, on Windows:
 - [ ] **Step 1: Install `web/` dependencies and add npm scripts**
 
 In `web/` (outside the sandbox on Windows per pnpm rule), install:
+
 - Runtime dependencies (`pnpm add`): `react@19.3.1`, `react-dom@19.3.1`, `react-router@8.5.5`, `@tanstack/react-query@5.108.9`, `openapi-fetch@0.17.0`, `oidc-client-ts@3.5.0`, `lucide-react@1.96.0`, `i18next@27.2.16`, `react-i18next@18.0.4`, `radix-ui@1.9.1`, `sonner@2.0.8`, `clsx@2.1.1`, `tailwind-merge@3.7.3`, `class-variance-authority@0.7.1`.
 - Dev dependencies (`pnpm add -D`): `vite@8.4.6`, `@vitejs/plugin-react@6.4.0`, `tailwindcss@4.3.5`, `@tailwindcss/vite@4.3.5`, `vitest@5.1.2`, `jsdom@31.3.0`, `@testing-library/react@16.3.3`, `@testing-library/dom@10.4.2`, `@testing-library/jest-dom@8.0.0`, `@testing-library/user-event@14.6.15`, `msw@3.0.13`, `eslint@10.17.0`, `@eslint/js@10.0.1`, `typescript-eslint@8.77.0`, `eslint-plugin-react-hooks@7.1.1`, `eslint-plugin-react-refresh@0.5.8`, `eslint-config-prettier@10.2.0`, `globals@17.15.1`, `prettier@3.10.3`, `prettier-plugin-tailwindcss@0.8.1`, `@types/react@19.3.4`, `@types/react-dom@19.3.0`, `@types/node@26.6.12`.
 
@@ -178,8 +184,9 @@ Confirm that `web/pnpm-workspace.yaml` does not exist. If pnpm created it, a res
 - [ ] **Step 2: Write TypeScript, Vite, Vitest, ESLint, and Prettier config files**
 
 Create:
+
 - `web/tsconfig.json` (project references to `tsconfig.app.json` and `tsconfig.node.json`), `web/tsconfig.app.json` (`strict: true`, `noUncheckedIndexedAccess: true`, `noImplicitOverride: true`, `noFallthroughCasesInSwitch: true`, `verbatimModuleSyntax: true`, `jsx: "react-jsx"`, `types: ["vite/client", "node"]` (the tests read files with `node:fs`), `paths: { "@/*": ["./src/*"] }`), `web/tsconfig.node.json` (covers `vite.config.ts` and `vitest.config.ts`). Each of the two sets `tsBuildInfoFile` to `./node_modules/.tmp/tsconfig.app.tsbuildinfo` or `./node_modules/.tmp/tsconfig.node.tsbuildinfo`; otherwise `tsc -b --noEmit` writes both files into `web/`, where Git does not ignore them.
-- `web/vite.config.ts`: uses `@vitejs/plugin-react` and `@tailwindcss/vite`, sets `resolve.alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) }`. Only when `command === "serve"`, reads `../docker/shared/nginx/certs/axon.local.crt` and `axon.local.key` (throwing a clear error naming `./cert.sh setup` if missing) and configures `server: { host: "axon.local", port: 44415, strictPort: true, https: { cert, key } }`. Never touches certs during `build`.
+- `web/vite.config.ts`: uses `@vitejs/plugin-react` and `@tailwindcss/vite`, sets `resolve.alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) }`. Only when `command === "serve"`, reads `../docker/shared/nginx/certs/axongw.local.crt` and `axongw.local.key` (throwing a clear error naming `./cert.sh setup` if missing) and configures `server: { host: "axongw.local", port: 44415, strictPort: true, https: { cert, key } }`. Never touches certs during `build`.
 - `web/vitest.config.ts`: merges alias and React plugin, sets `test: { environment: "jsdom", setupFiles: ["./src/test/setup.ts"], restoreMocks: true, clearMocks: true }`.
 - `web/eslint.config.js`: flat config with `@eslint/js`, `typescript-eslint.configs.strict`, `eslint-plugin-react-hooks` (flat recommended), `eslint-plugin-react-refresh` (vite preset), `eslint-config-prettier`, ignoring `dist/`, `coverage/`, `src/api/schema.d.ts`, and `public/theme-init.js`.
 - `web/.prettierrc.json`: `{ "semi": true, "singleQuote": false, "tabWidth": 2, "trailingComma": "all", "printWidth": 100, "endOfLine": "auto", "plugins": ["prettier-plugin-tailwindcss"] }`.
@@ -189,6 +196,7 @@ Create:
 - [ ] **Step 3: Write failing tests for `theme-init.js`, `ThemeProvider`, and design-system components**
 
 Create:
+
 - `web/src/theme/theme-init.test.ts`:
   - `theme_init_defaults_to_system_dark_and_light`: runs `web/public/theme-init.js` via `new Function` in jsdom; with no stored key and `prefers-color-scheme: light` false sets `data-theme="dark"`, with `prefers-color-scheme: light` true sets `data-theme="light"`.
   - `theme_init_applies_explicit_stored_preference_and_ignores_invalid`: `"light"` -> `light`, `"dark"` -> `dark`, `"bogus"` -> resolves via system media query.
@@ -211,7 +219,8 @@ Expected: FAIL (missing modules / files).
 - [ ] **Step 5: Implement HTML shell, `theme-init.js`, `config.json`, `app.css`, theme, i18n, and UI primitives**
 
 Create:
-- `web/public/config.json`: `{"API_BASE_URL":"https://axon.local:44410","ENV":"development"}\n`.
+
+- `web/public/config.json`: `{"API_BASE_URL":"https://axongw.local:44410","ENV":"development"}\n`.
 - `web/public/theme-init.js`: self-contained IIFE (ES5/strict, zero dependencies) that reads `localStorage.getItem("axon.theme")` inside `try/catch`, accepts only `"light"` or `"dark"` (else `"system"`), resolves `"system"` through `window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"` (default `"dark"` if `matchMedia` throws/missing), and sets `document.documentElement.setAttribute("data-theme", resolved)`.
 - `web/index.html`: `<html lang="en-US">`, `<meta charset="UTF-8">`, `<meta name="viewport" content="width=device-width, initial-scale=1.0">`, `<link rel="icon" type="image/svg+xml" href="/axon-mark.svg">`, `<title>axon</title>`, `<script src="/theme-init.js"></script>` in `<head>`, `<div id="root"></div>`, `<script type="module" src="/src/main.tsx"></script>`. Zero inline scripts.
 - `web/src/styles/app.css`:
@@ -228,6 +237,7 @@ Create:
 - [ ] **Step 6: Run tests, full `js check`, and artifact checks**
 
 Run:
+
 ```bash
 ./js.sh check
 (cd backend && cargo xtask openapi --check && cargo xtask tokens --check)
@@ -245,10 +255,12 @@ Commit: `feat(web): scaffold React toolchain, tokens theme, i18n and UI primitiv
 ### Task 2: Runtime configuration, typed API client, problem+json errors, and 401 single-flight middleware
 
 **Files:**
+
 - Create: `web/src/config/runtime.ts`, `web/src/api/problem.ts`, `web/src/api/client.ts`
 - Create: `web/src/config/runtime.test.ts`, `web/src/api/problem.test.ts`, `web/src/api/client.test.ts`
 
 **Interfaces:**
+
 - Consumes: `web/src/api/schema.d.ts` (`paths`, `components["schemas"]["AuthConfig"]`, `components["schemas"]["Problem"]`, `components["schemas"]["ErrorCode"]`).
 - Produces:
   - `web/src/config/runtime.ts`:
@@ -263,16 +275,23 @@ Commit: `feat(web): scaffold React toolchain, tokens theme, i18n and UI primitiv
       runtime: RuntimeConfig;
       auth: AuthConfig;
     }
-    export async function loadRuntimeConfig(fetchFn?: typeof fetch): Promise<RuntimeConfig>;
+    export async function loadRuntimeConfig(
+      fetchFn?: typeof fetch,
+    ): Promise<RuntimeConfig>;
     export async function loadAuthConfig(
       apiBaseUrl: string,
       fetchFn?: typeof fetch,
     ): Promise<AuthConfig>;
-    export async function loadBootstrapConfig(fetchFn?: typeof fetch): Promise<BootstrapConfig>;
+    export async function loadBootstrapConfig(
+      fetchFn?: typeof fetch,
+    ): Promise<BootstrapConfig>;
     ```
   - `web/src/api/problem.ts`:
     ```ts
-    export type ApiErrorCode = components["schemas"]["ErrorCode"] | "network_error" | "unknown";
+    export type ApiErrorCode =
+      | components["schemas"]["ErrorCode"]
+      | "network_error"
+      | "unknown";
     export class ApiProblemError extends Error {
       readonly status: number;
       readonly code: ApiErrorCode;
@@ -306,8 +325,9 @@ Commit: `feat(web): scaffold React toolchain, tokens theme, i18n and UI primitiv
 - [ ] **Step 1: Write failing unit tests for runtime config, problem parser, and HTTP middleware**
 
 Create:
+
 - `web/src/config/runtime.test.ts`:
-  - `loads_valid_config_json_and_strips_trailing_slashes` (`"https://axon.local:44410//"` -> `"https://axon.local:44410"`, `cache: "no-store"` passed to `fetch`).
+  - `loads_valid_config_json_and_strips_trailing_slashes` (`"https://axongw.local:44410//"` -> `"https://axongw.local:44410"`, `cache: "no-store"` passed to `fetch`).
   - `rejects_invalid_env_and_non_http_api_base_url` (`staging`, `ftp://...`, missing fields).
   - `loads_oidc_and_api_key_auth_config_and_rejects_incomplete_oidc` (OIDC without `web_client_id` or `issuer` throws a descriptive error; `api_key` mode with `oidc: null` succeeds; 503 problem+json propagates `ApiProblemError` with `code` and `requestId`).
 - `web/src/api/problem.test.ts`:
@@ -332,6 +352,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement `runtime.ts`, `problem.ts`, and `client.ts`**
 
 Implementation details:
+
 - `runtime.ts`: validate `API_BASE_URL` with `new URL(...)` allowing only `http:` or `https:`, strip trailing `/` from the URL string, validate `ENV` in `["development", "qa", "production"]`. `loadAuthConfig` calls `${apiBaseUrl}/api/v1/auth/config` (`cache: "no-store"`), parses problem+json on non-2xx into `ApiProblemError`, validates `mode` (`"oidc"` or `"api_key"`), and in `"oidc"` mode requires non-empty `oidc.issuer` and `oidc.web_client_id`.
 - `problem.ts`: extracts fields safely from RFC 9457 body, falls back to `response?.headers.get("x-request-id")`, parses numeric `Retry-After` header. `toNetworkProblemError()` builds the error for a request that got no usable answer.
 - `client.ts`:
@@ -346,6 +367,7 @@ Implementation details:
 - [ ] **Step 4: Run tests and checks**
 
 Run in `web/`:
+
 ```bash
 pnpm run typecheck
 pnpm run lint
@@ -353,6 +375,7 @@ pnpm run format:check
 pnpm run build
 pnpm exec vitest run src/config src/api
 ```
+
 Expected: all PASS, and Vitest lists only the files under `src/config/` and `src/api/`.
 
 - [ ] **Step 5: Commit**
@@ -364,10 +387,12 @@ Commit: `feat(web): add runtime config, problem parser and single-flight API cli
 ### Task 3: Auth state machine (OIDC PKCE with `prompt=none` reload + `api_key` mode)
 
 **Files:**
+
 - Create: `web/src/auth/storage.ts`, `web/src/auth/oidc.ts`, `web/src/auth/auth-context.ts`, `web/src/auth/auth-provider.tsx`
 - Create: `web/src/auth/oidc-auth.test.tsx`, `web/src/auth/api-key-auth.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `BootstrapConfig`, `createApiClient`, `ApiProblemError`, `isApiProblemError`, `toNetworkProblemError`, `components["schemas"]["Me"]`, `oidc-client-ts`, `@tanstack/react-query` (`useQueryClient`).
 - Produces:
   - `web/src/auth/storage.ts`:
@@ -415,11 +440,16 @@ Commit: `feat(web): add runtime config, problem parser and single-flight API cli
     export function readRedirectState(value: unknown): OidcRedirectState; // sanitized; "/" when absent
     ```
   - `web/src/auth/auth-context.ts`:
+
     ```ts
     export type AuthState =
       | { status: "bootstrapping" }
       | { status: "redirecting" }
-      | { status: "unauthenticated"; error: ApiProblemError | string | null; returnTo: string }
+      | {
+          status: "unauthenticated";
+          error: ApiProblemError | string | null;
+          returnTo: string;
+        }
       | { status: "loading_profile" }
       | { status: "authenticated"; me: Me }
       | { status: "pending"; me: Me }
@@ -445,6 +475,7 @@ Commit: `feat(web): add runtime config, problem parser and single-flight API cli
     export const AuthContext: Context<AuthContextValue | null>;
     export function useAuth(): AuthContextValue;
     ```
+
   - `web/src/auth/auth-provider.tsx` (its only export):
     ```ts
     export function AuthProvider(props: {
@@ -461,12 +492,13 @@ Commit: `feat(web): add runtime config, problem parser and single-flight API cli
 - [ ] **Step 1: Write failing unit tests for storage helpers, OIDC mode, and `api_key` mode**
 
 Create `web/src/auth/oidc-auth.test.tsx`:
+
 - `storage_helpers_survive_throwing_session_storage`: `window.sessionStorage` throwing `SecurityError` never crashes `safeSessionGet`/`Set`/`Remove` or `createSafeSessionStorage()` (falls back to in-memory `Map`).
 - `sanitize_return_to_allows_relative_paths_with_hash_and_rejects_external_urls`: accepts `"/invite#axi_123"`, `"/tokens?page=2"`, `"/"`; rejects `"https://evil.test"`, `"//evil.test/x"`, `"javascript:alert(1)"`, `"/auth/callback"`, `"/sign-in"`, returning `"/"`.
-- `creates_user_manager_with_in_memory_tokens_session_state_and_no_iframes`: constructs a real `createOidcUserManager(...)` and inspects `manager.settings`: `userStore` wraps `InMemoryWebStorage`, `stateStore` wraps `sessionStorage`, `automaticSilentRenew === false`, `monitorSession === false`, `redirect_uri === "https://axon.local:44415/auth/callback"`, `post_logout_redirect_uri === "https://axon.local:44415"`, `response_type === "code"`, `scope === "openid profile email offline_access"`.
+- `creates_user_manager_with_in_memory_tokens_session_state_and_no_iframes`: constructs a real `createOidcUserManager(...)` and inspects `manager.settings`: `userStore` wraps `InMemoryWebStorage`, `stateStore` wraps `sessionStorage`, `automaticSilentRenew === false`, `monitorSession === false`, `redirect_uri === "https://axongw.local:44415/auth/callback"`, `post_logout_redirect_uri === "https://axongw.local:44415"`, `response_type === "code"`, `scope === "openid profile email offline_access"`.
 - `prompt_none_reload_does_not_loop_and_retries_on_next_reload` (each step mounts inside `<React.StrictMode>`):
   1. Mounts `AuthProvider` at `initialPath="/invite#axi_abc"` with fake manager returning `getUser() => null`: asserts `axon.oidc.silent_attempt === "1"` in `sessionStorage` and `signinRedirect` called with `{ prompt: "none", state: { returnTo: "/invite#axi_abc", silentAttempt: true } }`.
-  2. Unmounts, then mounts a fresh `AuthProvider` with a new fake manager at `initialPath="/auth/callback"`, keeping only `sessionStorage`, as the top-level redirect does. Calls `completeOidcCallback("https://axon.local:44415/auth/callback?error=login_required&state=s1")` where the fake manager throws an `ErrorResponse`-like `{ name: "ErrorResponse", error: "login_required", state: { returnTo: "/invite#axi_abc", silentAttempt: true } }`: asserts `axon.oidc.silent_attempt` is cleared from `sessionStorage`, `state.status === "unauthenticated"`, `state.returnTo === "/invite#axi_abc"`, and `signinRedirect` is NOT called again.
+  2. Unmounts, then mounts a fresh `AuthProvider` with a new fake manager at `initialPath="/auth/callback"`, keeping only `sessionStorage`, as the top-level redirect does. Calls `completeOidcCallback("https://axongw.local:44415/auth/callback?error=login_required&state=s1")` where the fake manager throws an `ErrorResponse`-like `{ name: "ErrorResponse", error: "login_required", state: { returnTo: "/invite#axi_abc", silentAttempt: true } }`: asserts `axon.oidc.silent_attempt` is cleared from `sessionStorage`, `state.status === "unauthenticated"`, `state.returnTo === "/invite#axi_abc"`, and `signinRedirect` is NOT called again.
   3. Unmounts and remounts a fresh `AuthProvider` (simulating a later browser reload): asserts `signinRedirect({ prompt: "none", ... })` IS called once more.
 - `interrupted_prompt_none_clears_marker_without_looping`: pre-seeds `sessionStorage.setItem("axon.oidc.silent_attempt", "1")`, mounts `AuthProvider`: clears the marker, lands on `unauthenticated`, and never calls `signinRedirect`.
 - `boot_runs_once_under_strict_mode`, three cases inside `<React.StrictMode>`, each asserted after the effects and the `getUser()` promise settle:
@@ -482,6 +514,7 @@ Create `web/src/auth/oidc-auth.test.tsx`:
 - `keeps_error_state_with_retry_on_503_from_me`: `GET /api/v1/me` returning `503` `service_unavailable` transitions to `status: "error"`, does NOT call `removeUser()`, and `refreshMe()` recovers to `authenticated` on the next `200`.
 
 Create `web/src/auth/api-key-auth.test.tsx`:
+
 - `stores_local_key_in_session_storage_only_never_local_storage`: `signInApiKey("axk_valid...")` succeeds on `GET /api/v1/me`, writes `axon.api_key` to `sessionStorage`, leaves `localStorage` completely empty, and reaches `authenticated`.
 - `wrong_key_returns_401_and_does_not_persist`: `GET /api/v1/me` returns `401` `unauthenticated` with `request_id`; `signInApiKey` returns the `ApiProblemError`, writes nothing to `sessionStorage`, and keeps `status: "unauthenticated"`.
 - `restores_valid_key_on_reload_and_clears_invalid_key`: pre-seeding `sessionStorage` with a valid key boots into `authenticated`; pre-seeding an invalid key clears `sessionStorage` and lands on `unauthenticated`.
@@ -495,6 +528,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement `storage.ts`, `oidc.ts`, `auth-context.ts`, and `auth-provider.tsx`**
 
 Key implementation rules:
+
 - `storage.ts`: wrap every `window.sessionStorage` access in `try/catch`; `createSafeSessionStorage()` returns a `Storage`-compatible wrapper around `window.sessionStorage` that transparently falls back to an in-memory `Map` if `sessionStorage` throws. `sanitizeReturnTo` requires starting with `/`, not `//`, and rejects `/auth/callback` and `/sign-in` (so signing in never bounces back to sign-in).
 - `oidc.ts`:
   - `createOidcUserManager` sets `authority: oidcConfig.issuer`, `client_id: oidcConfig.web_client_id`, `redirect_uri: ${origin}/auth/callback`, `post_logout_redirect_uri: ${origin}`, `response_type: "code"`, `scope: oidcConfig.scopes.join(" ")`, `userStore: new WebStorageStateStore({ store: new InMemoryWebStorage() })`, `stateStore: new WebStorageStateStore({ store: createSafeSessionStorage() })`, `automaticSilentRenew: false`, `monitorSession: false`, `revokeTokenTypes: ["refresh_token"]`.
@@ -514,6 +548,7 @@ Key implementation rules:
 - [ ] **Step 4: Run tests and checks**
 
 Run in `web/`:
+
 ```bash
 pnpm run typecheck
 pnpm run lint
@@ -521,6 +556,7 @@ pnpm run format:check
 pnpm run build
 pnpm exec vitest run src/auth
 ```
+
 Expected: all PASS, and Vitest lists only the files under `src/auth/`.
 
 - [ ] **Step 5: Commit**
@@ -532,6 +568,7 @@ Commit: `feat(web): implement OIDC PKCE and api_key authentication state machine
 ### Task 4: Router, route guards, sign-in & status screens, and responsive application shell
 
 **Files:**
+
 - Create: `web/src/routes/guards.tsx`, `web/src/router.tsx`
 - Create: `web/src/components/shell/{nav-items.ts,sidebar.tsx,mobile-nav.tsx,app-shell.tsx}`
 - Create: `web/src/pages/{bootstrap-error,sign-in,auth-callback,pending,disabled,home,section-placeholder,not-found}-page.tsx`
@@ -540,6 +577,7 @@ Commit: `feat(web): implement OIDC PKCE and api_key authentication state machine
 - Create: `web/src/test/msw/{server.ts,handlers.ts}`, `web/src/test/render.tsx`, `web/src/App.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `AuthProvider`, `useAuth`, `loadBootstrapConfig`, `ThemeProvider`, `ThemeSwitcher`, `AxonLockup`, `AxonMark`, `EnvChip`, `StatusBadge`, `ProblemAlert`, `Button`, `Input`, `Field`, `Sheet`, `Tooltip`, `Toaster`, `useQuery`.
 - Produces:
   - Route map in `web/src/router.tsx` (`createAppRoutes()` shared by `createBrowserRouter` in production and `createMemoryRouter` in tests):
@@ -567,6 +605,7 @@ Create `web/src/test/msw/handlers.ts` and `web/src/test/msw/server.ts` (`setupSe
 Create `web/src/test/render.tsx` mounting `QueryClientProvider` (with `retry: false`), `ThemeProvider`, `AuthProvider` (with injectable fake `OidcUserManagerLike`), and `createMemoryRouter(createAppRoutes(), { initialEntries })`.
 
 Create `web/src/App.test.tsx` covering every C2 screen and route guard:
+
 - `signed_out_oidc_redirects_to_sign_in_and_starts_idp_flow`: visiting `/tokens` after `prompt=none` returns `login_required` lands on `/sign-in`, renders lockup, `EnvChip`, `ThemeSwitcher`, and one "Sign in" button; clicking it calls `signinRedirect({ state: { returnTo: "/tokens" } })`.
 - `signed_out_api_key_shows_wrong_key_on_401_and_signs_in_with_valid_key`: in `api_key` mode renders key input (`type="password"`), submitting a bad key displays translated wrong-key text plus `unauthenticated` and `request_id` in `.label-mono`; submitting the valid key lands in the shell with key stored in `sessionStorage` only.
 - `pending_user_sees_joined_teams_refreshes_and_enters_shell_when_approved`: visiting `/` redirects to `/pending`, lists the teams from `me.teams`, clicking "Check status" calls `GET /api/v1/me` again; once the MSW handler flips status to `active`, user enters the shell automatically. Sign out button triggers sign-out.
@@ -584,6 +623,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement guards, status pages, shell, router, `App.tsx`, and `main.tsx`**
 
 Key implementation details:
+
 - **Layout breakpoints (Contract 04 & Design System):**
   - `>= 960px` (`min-[960px]:...`): 248 px (`w-[var(--sidebar-width)]`) expanded left sidebar (`AxonLockup`, `EnvChip`, Primary + Admin nav with labels and pending count, compact `ThemeSwitcher`, user card linking to `/profile`, Sign out action).
   - `600px–959px` (`min-[600px]:max-[959px]:...`): 64 px (`w-[var(--rail-width)]`) collapsed rail (`AxonMark` 36 px, icon-only links wrapped in Radix `Tooltip`, pending count dot/badge, compact footer controls).
@@ -596,6 +636,7 @@ Key implementation details:
 - [ ] **Step 4: Run tests and checks**
 
 Run in `web/`:
+
 ```bash
 pnpm run typecheck
 pnpm run lint
@@ -603,6 +644,7 @@ pnpm run format:check
 pnpm run build
 pnpm exec vitest run src/App.test.tsx
 ```
+
 Expected: all PASS, and Vitest lists only `src/App.test.tsx`. If this task had to change a file of Tasks 1 to 3, add that area's test path to the command.
 
 - [ ] **Step 5: Commit**
@@ -614,12 +656,14 @@ Commit: `feat(web): add router guards, sign-in and status screens, and responsiv
 ### Task 5: `docker/web.Dockerfile` Node build, smoke/script checks, notices, docs, and verification file
 
 **Files:**
+
 - Modify: `docker/web.Dockerfile`, `docker/ci/smoke.sh`, `tests/scripts/test_docker_files.sh`
 - Delete: `docker/web/placeholder/index.html`
 - Modify: `THIRD_PARTY_NOTICES.md`, `README.md`, `AGENTS.md`, `docs/contracts/03. Infrastructure and tooling.md`
 - Create: `docs/plans/2026-12-26-c2-web-scaffold-sign-in-and-shell-verification.md`
 
 **Interfaces:**
+
 - Consumes: `web/.nvmrc`, `web/package.json`, `web/pnpm-lock.yaml`, `web/`, `docker/web/web.conf.template`, `docker/web/30-axon-web.sh`.
 - Produces:
   - `docker/web.Dockerfile` keeping stage name `build` and `/dist/` output path into `nginx:alpine`, installing `pnpm@12.30.1` in `node:26.15.0-slim`, running `pnpm install --frozen-lockfile` and `pnpm run build`, and removing `/dist/config.json` so `30-axon-web.sh` is the sole producer of `/config.json` at container startup.
@@ -628,6 +672,7 @@ Commit: `feat(web): add router guards, sign-in and status screens, and responsiv
 - [ ] **Step 1: Add the failing version-parity test to `tests/scripts/test_docker_files.sh`**
 
 Add `node_and_pnpm_versions_match` to `tests/scripts/test_docker_files.sh`:
+
 - Reads Node version from `web/.nvmrc` and asserts `docker/web.Dockerfile` has `^FROM node:${node_ver}-slim AS build$`.
 - Reads pnpm version from `web/package.json` `"packageManager": "pnpm@<ver>"` and asserts `docker/web.Dockerfile` installs `pnpm@${pnpm_ver}` and copies `/dist/` into `/usr/share/nginx/html/`.
 
@@ -663,6 +708,7 @@ Delete `docker/web/placeholder/index.html`.
 - [ ] **Step 3: Strengthen `docker/ci/smoke.sh` for the built SPA**
 
 In `docker/ci/smoke.sh`, after `check_web_page "web /assets/missing.js" "/assets/missing.js" 404`, fetch `/` body and assert:
+
 1. No inline `<script>` tag exists (every `<script` tag carries a `src=` attribute), matching `script-src 'self'`.
 2. Extract the first `/assets/...` JS or CSS path from `/` and assert it returns `200` with `Cache-Control: public, max-age=31536000, immutable`.
 3. Fetch `/theme-init.js` and assert `200` with `Cache-Control: no-cache`.
@@ -681,15 +727,16 @@ In `docker/ci/smoke.sh`, after `check_web_page "web /assets/missing.js" "/assets
 - `docs/contracts/03. Infrastructure and tooling.md`:
   - In [Files](../contracts/03.%20Infrastructure%20and%20tooling.md#files) and [Images](../contracts/03.%20Infrastructure%20and%20tooling.md#images), note that `docker/web/` holds `web.conf.template` and `30-axon-web.sh` (the placeholder page was replaced by 04 C2).
 - Create `docs/plans/2026-12-26-c2-web-scaffold-sign-in-and-shell-verification.md` with the live human checks required for the C2 exit:
-  1. **Native Vite dev server (`oidc` mode):** with `./compose.sh up`, `cargo serve`, and `pnpm dev` in `web/`, open `https://axon.local:44415`, sign in as `admin@axon.com` through Zitadel, land in the shell, reload the page (`prompt=none` restores the session without returning to `/sign-in`), verify in DevTools that `localStorage` holds only `axon.theme` and `sessionStorage` holds no access/refresh tokens, and sign out through Zitadel.
-  2. **Refresh-token rotation (`oidc` mode; the C2 risk check of contract 04):** in the Zitadel console's default settings, note the OIDC access token lifetime, set it to a few minutes, and sign in again as `admin@axon.com`. After the token expires, switch to another tab and back so the pending count is fetched again. DevTools shows a `401` from the API, one `POST` to Zitadel's token endpoint with `grant_type=refresh_token` that returns a different `refresh_token`, and a successful retry, with no return to `/sign-in`. Let the token expire a second time and repeat, which proves that the rotated token was kept. Then restore the original lifetime.
-  3. **Docker build (`oidc` mode):** stop the Vite dev server and `cargo serve` first, because the app profile uses their ports. With `./compose.sh build` and `./compose.sh up --app`, open `https://axon.local:44415`, repeat Zitadel sign-in, reload, and sign-out, confirming zero CSP or console errors in DevTools and self-hosted WOFF2 fonts loaded from `'self'`.
+  1. **Native Vite dev server (`oidc` mode):** with `./compose.sh up`, `cargo serve`, and `pnpm dev` in `web/`, open `https://axongw.local:44415`, sign in as `admin@axongw.dev` through Zitadel, land in the shell, reload the page (`prompt=none` restores the session without returning to `/sign-in`), verify in DevTools that `localStorage` holds only `axon.theme` and `sessionStorage` holds no access/refresh tokens, and sign out through Zitadel.
+  2. **Refresh-token rotation (`oidc` mode; the C2 risk check of contract 04):** in the Zitadel console's default settings, note the OIDC access token lifetime, set it to a few minutes, and sign in again as `admin@axongw.dev`. After the token expires, switch to another tab and back so the pending count is fetched again. DevTools shows a `401` from the API, one `POST` to Zitadel's token endpoint with `grant_type=refresh_token` that returns a different `refresh_token`, and a successful retry, with no return to `/sign-in`. Let the token expire a second time and repeat, which proves that the rotated token was kept. Then restore the original lifetime.
+  3. **Docker build (`oidc` mode):** stop the Vite dev server and `cargo serve` first, because the app profile uses their ports. With `./compose.sh build` and `./compose.sh up --app`, open `https://axongw.local:44415`, repeat Zitadel sign-in, reload, and sign-out, confirming zero CSP or console errors in DevTools and self-hosted WOFF2 fonts loaded from `'self'`.
   4. **`api_key` mode:** run the server with `AXON__AUTH__MODE=api_key`, confirm a mistyped key shows the wrong-key message with `unauthenticated` and a request id, confirm the vault key from `!ref/vault/development/axon.env` signs in and lands in the shell, confirm the key is stored in `sessionStorage` only (not `localStorage`), survives a tab reload, and clears on sign-out.
   5. **Responsive shell and theming:** verify desktop 248 px sidebar, `<960 px` 64 px rail with tooltips, `<600 px` bottom bar + More sheet down to 360 px wide, and System / Light / Dark switching with zero theme flash on reload.
 
 - [ ] **Step 5: Run the full C2 exit verification suite**
 
 Run:
+
 ```bash
 ./js.sh check
 ./js.sh audit

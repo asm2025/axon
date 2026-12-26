@@ -2,7 +2,7 @@
 
 ## The API and the worker against the dev stack
 
-- **Item:** against the dev stack of 03 I4, a Zitadel access token is accepted by `https://axon.local:44410/api/v1/me`, `/docs` signs in through Zitadel with the web client, and the worker answers `/health` and `/ready` on 44411.
+- **Item:** against the dev stack of 03 I4, a Zitadel access token is accepted by `https://axongw.local:44410/api/v1/me`, `/docs` signs in through Zitadel with the web client, and the worker answers `/health` and `/ready` on 44411.
 - **Why an agent cannot:** it needs the vault, the certificate, the hosts entry, Zitadel and a person signing in.
 - **Trigger:** 03 I4 done (the dev stack running and `local.toml` written).
 

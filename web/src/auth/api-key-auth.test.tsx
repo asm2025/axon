@@ -8,7 +8,7 @@ import { API_KEY_STORAGE_KEY } from "@/auth/storage";
 import type { BootstrapConfig } from "@/config/runtime";
 
 const API_KEY_BOOTSTRAP: BootstrapConfig = {
-  runtime: { apiBaseUrl: "https://axon.local:44410", env: "development" },
+  runtime: { apiBaseUrl: "https://axongw.local:44410", env: "development" },
   auth: { mode: "api_key", oidc: null },
 };
 

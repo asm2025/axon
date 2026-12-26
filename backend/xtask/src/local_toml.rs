@@ -11,7 +11,7 @@ use crate::zitadel::BootstrapResult;
 
 /// The name the error uses for the file, whatever path the caller chose.
 const LOCAL_TOML: &str = "backend/config/local.toml";
-const ADMIN_EMAIL: &str = "admin@axon.com";
+const ADMIN_EMAIL: &str = "admin@axongw.dev";
 
 /// Reads `path` when it exists and checks that it parses, so an unreadable file is reported before
 /// any Zitadel call. A missing file is `None`.
@@ -188,7 +188,7 @@ mod tests {
 
     fn result() -> BootstrapResult {
         BootstrapResult {
-            issuer: "https://axon.local:44400".to_owned(),
+            issuer: "https://axongw.local:44400".to_owned(),
             project_id: "p1".to_owned(),
             web_client_id: "web1".to_owned(),
             app_client_id: "app1".to_owned(),
@@ -209,7 +209,7 @@ mod tests {
         assert!(!out.ends_with("\n\n"));
         let doc = parse(&out);
         let oidc = &doc["auth"]["oidc"];
-        assert_eq!(oidc["issuer"].as_str(), Some("https://axon.local:44400"));
+        assert_eq!(oidc["issuer"].as_str(), Some("https://axongw.local:44400"));
         let audiences: Vec<&str> = oidc["audiences"]
             .as_array()
             .unwrap()
@@ -223,7 +223,7 @@ mod tests {
         assert!(oidc.get("scopes").is_none());
         assert_eq!(
             doc["auth"]["bootstrap"]["admin_email"].as_str(),
-            Some("admin@axon.com")
+            Some("admin@axongw.dev")
         );
     }
 
@@ -239,7 +239,7 @@ mod tests {
         assert!(doc["auth"]["bootstrap"].get("admin_email").is_none());
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
-            Some("https://axon.local:44400")
+            Some("https://axongw.local:44400")
         );
         assert_eq!(doc["auth"]["oidc"]["web_client_id"].as_str(), Some("web1"));
         assert_eq!(doc["auth"]["oidc"]["app_client_id"].as_str(), Some("app1"));
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(doc["log"]["level"].as_str(), Some("trace"));
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
-            Some("https://axon.local:44400")
+            Some("https://axongw.local:44400")
         );
     }
 
@@ -284,7 +284,7 @@ email = \"mail\"
         );
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
-            Some("https://axon.local:44400")
+            Some("https://axongw.local:44400")
         );
         assert_eq!(
             doc["auth"]["oidc"]["audiences"].as_array().unwrap().len(),
@@ -320,7 +320,7 @@ email = \"mail\"
         assert!(doc["auth"]["bootstrap"].get("admin_email").is_none());
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
-            Some("https://axon.local:44400")
+            Some("https://axongw.local:44400")
         );
         assert_eq!(doc["auth"]["oidc"]["leeway"].as_str(), Some("90s"));
         assert_eq!(doc["auth"]["oidc"]["web_client_id"].as_str(), Some("web1"));
@@ -334,7 +334,7 @@ email = \"mail\"
         );
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
-            Some("https://axon.local:44400")
+            Some("https://axongw.local:44400")
         );
 
         let existing = "auth = { oidc = { issuer = \"https://old\" } }\n";
@@ -342,11 +342,11 @@ email = \"mail\"
         let doc = parse(&out);
         assert_eq!(
             doc["auth"]["bootstrap"]["admin_email"].as_str(),
-            Some("admin@axon.com")
+            Some("admin@axongw.dev")
         );
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
-            Some("https://axon.local:44400")
+            Some("https://axongw.local:44400")
         );
     }
 
@@ -379,7 +379,7 @@ email = \"mail\"
         }
         let certs = root.path().join("docker/shared/nginx/certs");
         fs::create_dir_all(&certs).unwrap();
-        for name in ["axon.local.crt", "axon.local.key", "axon-dev-ca.crt"] {
+        for name in ["axongw.local.crt", "axongw.local.key", "axon-dev-ca.crt"] {
             fs::write(certs.join(name), "dummy").unwrap();
         }
         let local = config.join("local.toml");
@@ -407,7 +407,7 @@ email = \"mail\"
         let settings = loaded.settings;
         assert_eq!(
             settings.auth.oidc.issuer.as_ref().map(Url::as_str),
-            Some("https://axon.local:44400/")
+            Some("https://axongw.local:44400/")
         );
         assert_eq!(settings.auth.oidc.audiences, ["p1"]);
         assert_eq!(settings.auth.oidc.web_client_id.as_deref(), Some("web1"));
@@ -419,7 +419,7 @@ email = \"mail\"
         );
         assert_eq!(
             settings.auth.bootstrap.admin_email.as_deref(),
-            Some("admin@axon.com")
+            Some("admin@axongw.dev")
         );
     }
 }

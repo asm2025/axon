@@ -147,8 +147,8 @@ export function sanitizeReturnTo(raw: string | null | undefined): string {
     return "/";
   }
   try {
-    const parsed = new URL(raw, "https://axon.local");
-    if (parsed.origin !== "https://axon.local") {
+    const parsed = new URL(raw, "https://axongw.local");
+    if (parsed.origin !== "https://axongw.local") {
       return "/";
     }
   } catch {

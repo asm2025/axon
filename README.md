@@ -57,10 +57,10 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    ./cert.sh setup
    ```
 
-3. **Add the local hosts entry** pointing `axon.local` to loopback in `/etc/hosts` (or `C:\Windows\System32\drivers\etc\hosts` on Windows):
+3. **Add the local hosts entry** pointing `axongw.local` to loopback in `/etc/hosts` (or `C:\Windows\System32\drivers\etc\hosts` on Windows):
 
    ```text
-   127.0.0.1 axon.local
+   127.0.0.1 axongw.local
    ```
 
 4. **Start the development infrastructure** (Postgres 18, Zitadel v4, Login V2, and `axon-nginx-infra`):
@@ -69,7 +69,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    ./compose.sh up
    ```
 
-5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axon.local` test account, and `backend/config/local.toml`:
+5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.local` test account, and `backend/config/local.toml`:
 
    ```bash
    cd backend
@@ -79,10 +79,10 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
 
    Development seed credentials (local stack only):
 
-   | Role   | Email               | Initial password  | Notes                                       |
-   | ------ | ------------------- | ----------------- | ------------------------------------------- |
-   | Admin  | `admin@axon.com`    | `P@$$w0rd`        | Password change required on first sign-in.  |
-   | Member | `member@axon.local` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
+   | Role   | Email                 | Initial password  | Notes                                       |
+   | ------ | --------------------- | ----------------- | ------------------------------------------- |
+   | Admin  | `admin@axongw.dev`    | `P@$$w0rd`        | Password change required on first sign-in.  |
+   | Member | `member@axongw.local` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
 
 6. **Verify the environment** with the read-only diagnostics script:
 
@@ -99,7 +99,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    cargo serve
    ```
 
-   To confirm that it works, open `https://axon.local:44410/ready`, then browse the API at `https://axon.local:44410/docs`.
+   To confirm that it works, open `https://axongw.local:44410/ready`, then browse the API at `https://axongw.local:44410/docs`.
 
 8. **Run the web client** in development (after `./cert.sh setup` and `./js.sh install`):
 
@@ -108,17 +108,17 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    pnpm dev
    ```
 
-   Open `https://axon.local:44415`.
+   Open `https://axongw.local:44415`.
 
 ### Development endpoints
 
-| Service    | Address                    | Notes                                                                    |
-| ---------- | -------------------------- | ------------------------------------------------------------------------ |
-| Zitadel    | `https://axon.local:44400` | OIDC issuer, Login V2 UI, and management console.                        |
-| API        | `https://axon.local:44410` | `/api/v1/*`, `/v1/*`, `/docs`, `/api/openapi.json`, `/health`, `/ready`. |
-| Worker     | `https://axon.local:44411` | `/health` and `/ready` for background tasks.                             |
-| Web app    | `https://axon.local:44415` | React web client.                                                        |
-| PostgreSQL | `localhost:5433`           | Database `axon` for native runs, SQLx, and `#[sqlx::test]`.              |
+| Service    | Address                      | Notes                                                                    |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------ |
+| Zitadel    | `https://axongw.local:44400` | OIDC issuer, Login V2 UI, and management console.                        |
+| API        | `https://axongw.local:44410` | `/api/v1/*`, `/v1/*`, `/docs`, `/api/openapi.json`, `/health`, `/ready`. |
+| Worker     | `https://axongw.local:44411` | `/health` and `/ready` for background tasks.                             |
+| Web app    | `https://axongw.local:44415` | React web client.                                                        |
+| PostgreSQL | `localhost:5433`             | Database `axon` for native runs, SQLx, and `#[sqlx::test]`.              |
 
 ## Operator scripts
 
@@ -127,7 +127,7 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 | Script             | Purpose                          | Commands                                                                                   |
 | ------------------ | -------------------------------- | ------------------------------------------------------------------------------------------ |
 | `vault.{sh,ps1}`   | Manage encrypted `!ref/vault.7z` | `init`, `unpack`, `pack`, `check`                                                          |
-| `cert.{sh,ps1}`    | Manage the `axon.local` dev CA   | `setup`, `gen`, `trust`                                                                    |
+| `cert.{sh,ps1}`    | Manage the `axongw.local` dev CA | `setup`, `gen`, `trust`                                                                    |
 | `compose.{sh,ps1}` | Run one environment's stack      | `up`, `down`, `restart`, `ps`, `logs`, `config`, `build`                                   |
 | `db.{sh,ps1}`      | Operate on the Postgres database | `psql`, `backup`, `restore`, `drop`, `prepare`, `test`                                     |
 | `doctor.{sh,ps1}`  | Check tools, vault, and stack    | `check [env]` (`AXON_DOCTOR_ONLY`, `AXON_DOCTOR_OFFLINE=1`)                                |
@@ -163,19 +163,19 @@ axon/
 
 Dependencies point strictly downward; each concern has a single owner.
 
-| Crate         | Responsibility                                                               |
-| ------------- | ---------------------------------------------------------------------------- |
-| `axon-core`   | Ids, `OwnerScope`, shared `/api/v1` wire types, capabilities.                |
-| `axon-http`   | Sole `reqwest` client factory (rustls, retries, redaction).                  |
-| `axon-config` | Layered `default` / `<env>` / `local` / secrets config and redacted dump.    |
-| `axon-crypto` | Versioned AES-256-GCM envelope encryption for stored secrets.                |
-| `axon-data`   | PostgreSQL 18 pool, migrations, repositories, and `AuditLog`.                |
-| `axon-auth`   | OIDC JWT/JWKS verification, `axk_` gateway tokens, `api_key` mode, teams.    |
-| `axon-api`    | Axum HTTP surface, RFC 9457 `problem+json`, rate limiting, `utoipa` OpenAPI. |
-| `axon-server` | Server composition root (`api`, `worker`, or `all` process roles).           |
-| `axon-client` | Shared typed API client, sign-in flows, and token storage contract.          |
-| `axon-cli`    | CLI composition library.                                                     |
-| `axon`        | Unified binary with `server` and `cli` Cargo features.                       |
+| Crate         | Responsibility                                                                                                                          |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `axon-core`   | Ids, `OwnerScope`, shared `/api/v1` wire types, capabilities.                                                                           |
+| `axon-http`   | Sole `reqwest` client factory (rustls, retries, redaction).                                                                             |
+| `axon-config` | Layered `default` / `<env>` / `local` / secrets config and redacted dump.                                                               |
+| `axon-crypto` | Versioned AES-256-GCM envelope encryption for stored secrets.                                                                           |
+| `axon-data`   | PostgreSQL 18 pool, migrations, repositories, and `AuditLog`.                                                                           |
+| `axon-auth`   | OIDC JWT/JWKS verification, `axk_` gateway tokens, `api_key` mode, teams.                                                               |
+| `axon-api`    | Axum HTTP surface, RFC 9457 `problem+json`, rate limiting, `utoipa` OpenAPI.                                                            |
+| `axon-server` | Server composition root (`api`, `worker`, or `all` process roles).                                                                      |
+| `axon-client` | Shared typed API client, sign-in flows, and token storage contract.                                                                     |
+| `axon-cli`    | CLI composition library.                                                                                                                |
+| `axon`        | Unified binary with `server` and `cli` Cargo features.                                                                                  |
 | `xtask`       | OpenAPI document and TypeScript types (`openapi`), design tokens and shared assets (`tokens`), and dev IdP setup (`zitadel-bootstrap`). |
 
 ## Development checks

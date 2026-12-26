@@ -152,10 +152,12 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 1: Wire types in `axon-core`
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (`utoipa` entry), `backend/crates/core/Cargo.toml` (`serde_json`; `time` with `serde`, `formatting`, `parsing`; optional `utoipa`; `[features] openapi = ["dep:utoipa"]`), `backend/crates/core/src/lib.rs` (`pub mod wire;`), `backend/crates/core/src/ids.rs` (`#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]`, `#[cfg_attr(feature = "openapi", schema(value_type = String, format = Uuid))]`)
 - Create: `backend/crates/core/src/wire/{mod,enums,account,teams,tokens,problem}.rs`, `backend/crates/core/tests/wire.rs`
 
 **Interfaces:**
+
 - Produces (every type `#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]` and `#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]`; query types also `IntoParams` behind the feature; no `deny_unknown_fields`; timestamps `time::OffsetDateTime` with `#[serde(with = "time::serde::rfc3339")]` or `::option`; field names as written, snake case):
   - `wire::Secret(String)`: `#[serde(transparent)]`, `pub fn new(String) -> Self`, `#[must_use] pub fn expose(&self) -> &str`, hand-written `Debug` printing `Secret([REDACTED])`, schema `String`.
   - `wire::UnknownValue` (`thiserror`, `"unknown value"`).
@@ -166,7 +168,6 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
   - `problem.rs`: `Problem { #[serde(rename = "type")] kind: String, title: String, status: u16, code: ErrorCode, request_id: Option<String>, detail: Option<String>, teams: Option<Vec<TeamId>> }` (optional fields `skip_serializing_if = "Option::is_none"`); `Health { status: String }`.
 
 - [ ] **Step 1: Write the failing tests in `crates/core/tests/wire.rs`**
-
   - `unknown_enum_values_read_as_unknown`: `"auditor"` as `UserRole`, `"archived"` as `UserStatus`, `"future_kind"` as `AuditKind`, `"teapot"` as `ErrorCode` each deserialize to `Unknown`.
   - `unknown_is_never_written`: `serde_json::to_string(&UserRole::Unknown)` is `Err`.
   - `known_values_round_trip`: every variant but `Unknown` of each enum survives `to_string` then `from_str`, and `UserRole::Admin` is written `"admin"`, `AuthMode::ApiKey` `"api_key"`, `ErrorCode::LastTeamOwner` `"last_team_owner"`.
@@ -197,10 +198,12 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 2: What `axon-auth` must add for F6
 
 **Files:**
+
 - Modify: `backend/crates/auth/src/error.rs`, `authenticate.rs`, `oidc/discovery.rs`, `listener.rs`, `lib.rs` (re-export `ListenerWatch`; the "What F6 wires" section names `authenticate_gated`, says the gate is for unknown subjects only, and has readiness report `ListenerWatch::is_running` in place of `ListenerHandle::is_running`)
 - Test: `backend/crates/auth/tests/services/identity.rs`, `cache_listener.rs`; `backend/crates/auth/tests/verifier.rs`
 
 **Interfaces:**
+
 - Produces:
   - `AuthError::RateLimited { retry_after: std::time::Duration }` (`"too many sign-ins; try again later"`).
   - `pub async fn authenticate_gated(&self, credential: &Credential, group: RouteGroup, gate: &(dyn Fn() -> Result<(), Duration> + Send + Sync)) -> Result<Principal, AuthError>`: the gate is called at most once, only when a verified access token's subject misses the principal cache and `users::find_by_subject` finds no user for it, before userinfo and before the insert; `Err(wait)` returns `RateLimited { retry_after: wait }`. `load` therefore reads the user by subject before `read_sign_in` (today it reads after), then calls `update_known` or, once the gate admits, `provision`; a provisioning race is still settled by `provision`'s `ON CONFLICT`. `authenticate` calls `authenticate_gated` with a gate that always admits.
@@ -208,7 +211,6 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
   - `ListenerHandle::watch(&self) -> ListenerWatch`; `#[derive(Clone, Debug)] pub struct ListenerWatch` (holds the task's `tokio::task::AbortHandle`) with `#[must_use] pub fn is_running(&self) -> bool`.
 
 - [ ] **Step 1: Write the failing tests**
-
   - `identity::the_gate_is_asked_only_for_an_unknown_subject`: a counting gate; a first JWT request of a new subject asks it once; a second request of the same subject (cached) does not; after `cache.clear()`, a third request of that subject (known, not cached) does not either, and still answers; a gateway token and a malformed JWT never ask it.
   - `identity::a_refused_gate_provisions_nobody`: gate returns `Err(Duration::from_secs(7))` → `RateLimited { retry_after: 7 s }`, `users` has no row for that subject, and the test issuer counted no userinfo request.
   - `verifier::loaded_is_none_until_the_document_is_fetched`: `None` after `new`, `Some` with the test issuer's `token_endpoint` after `document().await`.
@@ -235,27 +237,29 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 3: `axon-api` foundation: errors, input, health, router skeleton
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (`axum`, `tower`, `tower-http`, `utoipa-axum`, `anyhow`, `http-body-util`; `axon-api = { path = "crates/api" }`), `backend/crates/api/Cargo.toml` (dependencies `axon-core` with `openapi`, `axon-config`, `axon-data`, `axon-auth`, `axum`, `tower`, `tower-http` with `cors`, `request-id`, `trace`, `timeout`, `limit`, `set-header`, `catch-panic`, `util`, `utoipa`, `utoipa-axum`, `serde`, `serde_json`, `secrecy`, `sqlx`, `thiserror`, `time`, `tokio`, `tracing`, `uuid`; feature `testkit = ["axon-auth/testkit"]`; dev-dependencies `axon-api` with `testkit`, `http-body-util`, `tokio` with `macros`, `rt-multi-thread`, `test-util`), `backend/crates/data/src/page.rs` and `lib.rs` (`limit_offset` becomes `pub fn page_bounds`, re-exported at the crate root; its unit tests move with it), `docs/contracts/02. Foundation.md` (503 row: "…the database is unreachable, the pool timed out, or a lock kept changing (`Retry-After: 1`)…")
 - Create: `src/{lib,state,error,convert,input}.rs`, `src/routes/health.rs`, `tests/api/{main,support,basics}.rs`
 
 **Interfaces:**
+
 - Produces:
   - `pub struct ApiError { status: StatusCode, code: ErrorCode, detail: Option<&'static str>, teams: Option<Vec<TeamId>>, retry_after: Option<Duration> }` with `impl IntoResponse` (problem+json, `WWW-Authenticate` on 401, `Retry-After` on 429 and 503; `request_id` filled from the `x-request-id` request header through a request extension set by the request-id layer of Task 4, `None` until then) and `pub fn new(code: ErrorCode) -> Self` (status and title from the code).
   - `impl From<AuthError> for ApiError` and `impl From<ServiceError> for ApiError`, exactly:
 
-    | Error | Status, code |
-    | --- | --- |
-    | `AuthError::Unauthenticated(_)` | 401 `unauthenticated` |
-    | `GatewayTokenNotAllowed` | 403 `gateway_token_not_allowed` |
-    | `AccountPending`, `AccountDisabled` (both enums) | 403 `account_pending`, `account_disabled` |
-    | `RateLimited { retry_after }` | 429 `rate_limited`, `Retry-After` = ceil seconds, at least 1 |
-    | `Unavailable` (both enums) | 503 `service_unavailable`, `Retry-After: 5` |
-    | `ServiceError::Busy` | 503 `service_unavailable`, `Retry-After: 1` |
+    | Error                                                                                  | Status, code                                                                                                         |
+    | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+    | `AuthError::Unauthenticated(_)`                                                        | 401 `unauthenticated`                                                                                                |
+    | `GatewayTokenNotAllowed`                                                               | 403 `gateway_token_not_allowed`                                                                                      |
+    | `AccountPending`, `AccountDisabled` (both enums)                                       | 403 `account_pending`, `account_disabled`                                                                            |
+    | `RateLimited { retry_after }`                                                          | 429 `rate_limited`, `Retry-After` = ceil seconds, at least 1                                                         |
+    | `Unavailable` (both enums)                                                             | 503 `service_unavailable`, `Retry-After: 5`                                                                          |
+    | `ServiceError::Busy`                                                                   | 503 `service_unavailable`, `Retry-After: 1`                                                                          |
     | `Forbidden`, `NotFound`, `Conflict`, `LastAdmin`, `LastTeamOwner`, `TokenLimitReached` | 403 `forbidden`, 404 `not_found`, 409 `conflict`, 409 `last_admin`, 409 `last_team_owner`, 409 `token_limit_reached` |
-    | `SoleTeamOwner { teams }` | 409 `sole_team_owner`, `teams` set |
-    | `Validation(text)` | 422 `validation_failed`, `detail` = text |
-    | `InviteInvalid` | 422 `invite_invalid` |
-    | `Internal(_)`, `Code(_)` (both enums) | 500 `internal`; the source is logged at `error` with the request id, never put in the body |
+    | `SoleTeamOwner { teams }`                                                              | 409 `sole_team_owner`, `teams` set                                                                                   |
+    | `Validation(text)`                                                                     | 422 `validation_failed`, `detail` = text                                                                             |
+    | `InviteInvalid`                                                                        | 422 `invite_invalid`                                                                                                 |
+    | `Internal(_)`, `Code(_)` (both enums)                                                  | 500 `internal`; the source is logged at `error` with the request id, never put in the body                           |
 
   - `pub(crate) struct ApiJson<T>(pub T)`, `ApiPath<T>`, `ApiQuery<T>`: axum's extractors with rejections mapped as the decisions say. `pub(crate) struct PageParams { page: u64, page_size: u64 }` with `fn from_query(page: Option<u64>, page_size: Option<u64>) -> Result<Pagination, ApiError>` (defaults 1 and 50; 422 `validation_failed` whenever `axon_data::page_bounds` refuses the page: `page` 0, `page_size` outside 1..=100, or an offset `(page - 1) * page_size` past `i64::MAX`).
   - `pub struct Readiness { pool: PgPool, verifier: Option<Arc<OidcVerifier>>, listener: Option<ListenerWatch> }` with `pub async fn check(&self) -> Result<(), ApiError>`.
@@ -264,7 +268,6 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
   - Routes are registered through `utoipa_axum::router::OpenApiRouter<ApiState>` with `routes!`, so each handler's `#[utoipa::path]` lands in the spec; Task 10 completes the document.
 
 - [ ] **Step 1: Write the failing tests**
-
   - Unit, `src/error.rs`: `service_errors_have_their_status_and_code` and `auth_errors_have_their_status_and_code` (the table above, one assertion per row, including the headers); `internal_errors_say_nothing_but_the_request_id` (body has only `type`, `title`, `status`, `code`, `request_id`).
   - Unit, `src/input.rs` (a small router of test handlers): `malformed_json_is_400`, `json_of_the_wrong_shape_is_422`, `missing_json_content_type_is_415`, `a_bad_path_id_is_400`, `a_bad_query_is_400`, `page_params_default_and_bound`.
   - `tests/api/basics.rs`: `health_answers_ok` (`{"status":"ok"}`); `ready_is_503_while_the_database_is_down` (pool from `PgPoolOptions::new().acquire_timeout(1 s).connect_lazy("postgres://127.0.0.1:1/none")`, `Retry-After: 5`); `ready_is_503_until_the_keys_load` (`#[sqlx::test]`, `oidc` mode, verifier never refreshed); `unknown_paths_and_methods_are_problems` (`GET /api/v1/nope` 404 `not_found`, `PUT /health` 405 `method_not_allowed`, both `application/problem+json`); `panics_become_internal`.
@@ -292,14 +295,15 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 4: Middleware: request ids, tracing, headers, CORS, limits
 
 **Files:**
+
 - Create: `backend/crates/api/src/layers/mod.rs`, `backend/crates/api/tests/api/layers.rs`
 - Modify: `src/lib.rs` (apply the stack), `src/error.rs` (read the request id)
 
 **Interfaces:**
+
 - Produces: `pub struct Limits { pub request_timeout: Duration, pub body_limit: usize }` with `pub const API: Limits` (30 s, 65_536 bytes); `pub(crate) fn apply_limits(router: Router<S>, limits: Limits) -> Router<S>` (`DefaultBodyLimit::max`, `TimeoutLayer::with_status_code(StatusCode::GATEWAY_TIMEOUT)`; applied after the authentication `route_layer` of Task 6, so the timeout wraps it); `pub(crate) fn common_layers(router: Router) -> Router` applying, outermost first: request-id sanitize and set (UUIDv7, `x-request-id`), propagate, trace span, normalizer, catch panic, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` (overriding), used by `worker_router` as is; `pub(crate) fn outer_layers(router: Router, settings: &Settings) -> Result<Router, ApiBuildError>`: `common_layers` plus, innermost, CORS (`Settings::cors_origins`; methods `GET POST PATCH DELETE`; headers `authorization`, `content-type`, `x-api-key`, `x-request-id`; exposed `x-request-id`, `retry-after`; no credentials; max age 600 s).
 
 - [ ] **Step 1: Write the failing tests in `tests/api/layers.rs`**
-
   - `request_ids_are_kept_or_made`: `x-request-id: abc-123` comes back; none sent gives a UUID; the problem of a 404 carries the same id as the header.
   - `invalid_request_ids_are_replaced`: 65 characters, a space, or `ü` are replaced.
   - `api_responses_are_nosniff_and_no_store`: on `/health` and on a 404 problem.
@@ -327,16 +331,17 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 5: Client IP and the IP and provisioning rate limits
 
 **Files:**
+
 - Create: `backend/crates/api/src/layers/{client_ip,rate_limit}.rs`, `backend/crates/api/tests/api/limits.rs`
 - Modify: `backend/Cargo.toml` (`tower_governor`, maybe `governor`), `backend/deny.toml`, `crates/api/Cargo.toml`, `src/lib.rs`
 
 **Interfaces:**
+
 - Produces:
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub(crate) struct ClientIp(pub IpAddr)`, set as a request extension by a layer; `pub(crate) fn resolve_client_ip(peer: IpAddr, forwarded_for: &[&str], trusted: &[IpNet]) -> IpAddr` (the walk of the decisions, canonical addresses in and out); `pub(crate) fn rate_key(ip: IpAddr) -> IpAddr` (IPv4 as is, IPv6 masked to its `/64`).
   - `#[derive(Clone)] pub struct RateLimiters { … }` with `pub fn retain_recent(&self)`; `pub(crate) fn ip_layer`, `provisioning_layer`, `user_layer` (key extractors `ClientIpKey`, keyed by `rate_key`, and `UserKey`, the latter reading the `Principal` extension of Task 6); `provisioning_layer` inserts the `ProvisioningAdmitted` extension into each request it lets through; `pub(crate) fn provisioning_gate(&self, ip: IpAddr) -> Result<(), Duration>` (keyed by `rate_key` too). Every 429 is the problem `rate_limited` with `Retry-After` from the limiter's wait time.
 
 - [ ] **Step 1: Write the failing tests**
-
   - Unit `client_ip_resolution`, table over `resolve_client_ip`: untrusted peer with a header → peer; trusted peer, `"203.0.113.9"` → that; trusted peer, `"198.51.100.7, 10.0.0.2"` with `10.0.0.0/8` trusted → `198.51.100.7`; trusted peer, header missing → peer; trusted peer, `"garbage, 10.0.0.2"` → `10.0.0.2`; trusted peer, `"10.0.0.3, 10.0.0.2"` (every entry trusted) → `10.0.0.3`; two header values `"198.51.100.7"` and `"10.0.0.2"` read as one list → `198.51.100.7`; peer `::ffff:10.0.0.1` with `10.0.0.0/8` trusted and `"203.0.113.9"` → `203.0.113.9`; entry `::ffff:203.0.113.9` → `203.0.113.9`; IPv6 peer and entries.
   - Unit `rate_keys_group_ipv6_by_64`: `2001:db8:1:2::1` and `2001:db8:1:2:ffff::9` give one key, `2001:db8:1:3::1` another; `192.0.2.1` is its own key.
   - `limits::forged_forwarded_for_is_ignored`: `rate_limit.ip` burst 1, no trusted proxy; two requests from peer `192.0.2.1` with different `X-Forwarded-For` values: the second is 429.
@@ -360,10 +365,12 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 6: Authentication, extractors, auth config, `GET /me` and the test kit
 
 **Files:**
+
 - Create: `backend/crates/api/src/auth/{mod,extract,scope}.rs`, `src/routes/{auth_config,me}.rs`, `src/testkit.rs`, `tests/api/auth.rs`
 - Modify: `src/lib.rs`, `src/convert.rs`, `tests/api/support.rs` (use `TestApp`), `backend/crates/core/tests/constructor_guard.rs` (`crates/api/src/` becomes `crates/api/src/auth/scope.rs`; in the self-test `guard_allows_owning_crates_comments_and_test_code`, the allowed fixture path `crates/api/src/extract.rs` becomes `crates/api/src/auth/scope.rs`, and `guard_flags_lint_names_and_direct_calls_outside_allowed_crates` gains one assertion: the same `expect` in `crates/api/src/auth/extract.rs` is a violation)
 
 **Interfaces:**
+
 - Consumes: `Authenticator::authenticate_gated`, `RateLimiters::provisioning_gate` (Tasks 2, 5).
 - Produces:
   - `pub(crate) async fn authenticate(group: RouteGroup, …)` middleware inserting `Principal`; `/api/v1` routes other than `auth/config` sit behind it with `RouteGroup::Api`, `/v1` behind it with `RouteGroup::Gateway`; the user layer runs inside it. It passes `authenticate_gated` the gate `|| limiters.provisioning_gate(client_ip)`, or one that always admits when the request carries `ProvisioningAdmitted`.
@@ -373,7 +380,6 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
   - `testkit` (feature): `pub struct TestOptions { pub mode: AuthMode, pub environment: Environment, pub rate_limit: RateLimitSettings, pub bootstrap_email: Option<String>, pub trusted_proxies: Vec<IpNet>, pub web_url: Option<Url>, pub public_url: Option<Url> }` with `Default` (`oidc`, `development`, limits high enough never to trip, `web_url` `https://web.test`); `pub struct TestApp { pub router: Router, pub pool: PgPool, pub issuer: TestIssuer, pub clock: Arc<ManualClock>, pub limiters: RateLimiters, pub cache: Arc<PrincipalCache> }`; `pub async fn start(pool: PgPool, options: TestOptions) -> Result<TestApp, TestkitError>` (the verifier refreshed, the clock a `ManualClock` at `t0`, the listener spawned; in `api_key` mode the local key from `axon_auth::testkit::auth_settings`); `#[must_use] pub fn local_key(&self) -> Option<&str>` (the local key in `api_key` mode, `None` in `oidc` mode); `pub fn token(&self, subject: &str, email: Option<&str>, verified: bool) -> Result<String, TestkitError>` (issued at `clock.now()`, so a test that moves the clock still signs in); `pub async fn call(&self, method: Method, path: &str, bearer: Option<&str>, body: Option<Value>) -> TestResponse`, `call_from(&self, peer: IpAddr, request: Request<Body>) -> TestResponse`, and `pub async fn call_until(&self, expected: StatusCode, method: Method, path: &str, bearer: Option<&str>, body: Option<Value>) -> TestResponse` (repeats `call` every 20 ms until the status is `expected`, for up to 2 s, and returns the last response, so the assertion that follows reports what came back); `pub struct TestResponse { pub status: StatusCode, pub headers: HeaderMap, pub body: Value }` (`Value::Null` for an empty body). Every request gets `ConnectInfo(127.0.0.1:40000)` unless `call_from` names a peer. The test routes `GET /v1/testkit/whoami` (→ `wire::User` of the `GatewayAuth` principal) and `GET /api/v1/testkit/teams/{id}/scope` (`TeamScope<TeamOwner>`, → `{"owner": <uuid>}`) are mounted only under the feature.
 
 - [ ] **Step 1: Write the failing tests in `tests/api/auth.rs`** (`#[sqlx::test]`)
-
   - `auth_config_in_each_mode`: `oidc` lists the issuer, audiences, scopes, `web_client_id`; `api_key` has `oidc: null`; `mode` values `"oidc"`, `"api_key"`.
   - `auth_config_urls_have_no_trailing_slash`: `web_url` `https://web.test` and a host-only issuer come back without a final `/`.
   - `a_new_user_is_pending_and_reaches_only_me`: a JWT of a new subject: `GET /me` 200 with `status: "pending"`; the scope test route 403 `account_pending` (`TeamScope` requires an active user before it looks at membership).
@@ -408,14 +414,15 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 7: `DELETE /me` and gateway tokens
 
 **Files:**
+
 - Create: `backend/crates/api/src/routes/tokens.rs`, `tests/api/me_tokens.rs`
 - Modify: `src/routes/me.rs`, `src/convert.rs` (`token(&TokenRow) -> wire::Token`), `src/lib.rs`
 
 **Interfaces:**
+
 - Produces: `DELETE /api/v1/me` (`ActiveUser`, body `DeleteMeRequest`) → 204 via `Users::delete_me`; `GET /api/v1/tokens` (`ActiveUser`) → `Vec<wire::Token>`; `POST /api/v1/tokens` (`ActiveUser`, `CreateTokenRequest`) → 201 `CreatedToken`; `DELETE /api/v1/tokens/{id}` (`ActiveUser`) → 204.
 
 - [ ] **Step 1: Write the failing tests in `tests/api/me_tokens.rs`**
-
   - `tokens_are_shown_once_and_listed_without_secret`: the 201 body's `secret` has length 47 and starts `axk_`; `GET /tokens` lists `prefix` (12 characters, the secret's first 12) and no field holds the secret; `gateway_tokens.token_hash` (runtime query) is not the secret's bytes.
   - `token_cap_is_409`: after 50 creations, the 51st is 409 `token_limit_reached`.
   - `revoked_and_expired_tokens_fail_at_once`: revoke → next `/v1/testkit/whoami` 401 (no `call_until`: the token is looked up in the database on every request); a token created with `expires_at` = `t0 + 1 min`, the app's clock moved 2 min → 401.
@@ -439,14 +446,15 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 8: User administration and the audit log
 
 **Files:**
+
 - Create: `backend/crates/api/src/routes/admin.rs`, `tests/api/admin.rs`
 - Modify: `src/convert.rs` (`audit_event(&AuditRecord) -> wire::AuditEvent`, using Task 1's `From<axon_core::AuditKind>`; `UserListQuery` → `UserFilter`; `AuditQuery` → `AuditFilter`, its `kind` through `TryFrom`), `src/lib.rs`
 
 **Interfaces:**
+
 - Produces: `GET /api/v1/admin/users` (`RequireAdmin`, `ApiQuery<UserListQuery>`) → `UserPage`; `GET /api/v1/admin/users/{id}` → `UserDetail`; `PATCH /api/v1/admin/users/{id}` (`UserPatch`; both fields absent is 422 "nothing to change"; an `Unknown` value 422) → `User`; `DELETE /api/v1/admin/users/{id}` → 204; `GET /api/v1/admin/audit` (`ApiQuery<AuditQuery>`) → `AuditPage`.
 
 - [ ] **Step 1: Write the failing tests in `tests/api/admin.rs`**
-
   - `pending_users_are_listed_with_a_total`: `?status=pending` returns them, `total` counts all pending users, `page`, `page_size` echo the request.
   - `page_bounds_are_422`: the four values of the Review Focus, on both list routes.
   - `approval_opens_the_api`: pending user 403 on `/tokens`; admin `PATCH {"status":"active"}`; the same token now 200 through `call_until` (the `LISTEN` eviction).
@@ -474,14 +482,15 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 9: Teams, invites and members
 
 **Files:**
+
 - Create: `backend/crates/api/src/routes/{teams,invites}.rs`, `tests/api/teams.rs`
 - Modify: `src/convert.rs` (`team_detail`, `member`, `invite`, `invite_preview`), `src/lib.rs`
 
 **Interfaces:**
+
 - Produces, each through the `Teams` service with `ActiveUser` unless noted: `GET /api/v1/teams` → `Vec<TeamMembership>`; `POST /api/v1/teams` → 201 `Team`; `GET /api/v1/teams/{id}` → `TeamDetail`; `PATCH /api/v1/teams/{id}` (`RenameTeamRequest`) → `Team`; `DELETE /api/v1/teams/{id}` (`DeleteTeamRequest`) → 204; `GET /api/v1/teams/{id}/invites` → `Vec<Invite>`; `POST /api/v1/teams/{id}/invites` (`CreateInviteRequest`) → 201 `CreatedInvite`; `DELETE /api/v1/teams/{id}/invites/{invite_id}` → 204; `POST /api/v1/invites/inspect` (`Auth`, `InviteCodeRequest`) → `InvitePreview`; `POST /api/v1/invites/redeem` (`Auth`) → `TeamMembership`; `PATCH /api/v1/teams/{id}/members/{user_id}` (`SetMemberRoleRequest`) → 204; `DELETE /api/v1/teams/{id}/members/{user_id}` → 204. The two invite routes sit inside `provisioning_layer`, outside authentication. Each code is read into `SecretString` from `Secret::expose` and dropped with the request.
 
 - [ ] **Step 1: Write the failing tests in `tests/api/teams.rs`**
-
   - `team_lifecycle`: create (201, caller `owner`), list, rename, invite, redeem by a second active user (joins as `member`), set role, remove, delete with the matching name (mismatch 422).
   - `outsiders_get_404_and_members_403`: every `/teams/{id}/…` route by a non-member is 404; owner-only routes by a member are 403 `forbidden`.
   - `invite_codes_are_shown_once`: `code` has length 37 and starts `axi_`; `GET …/invites` has no code.
@@ -510,15 +519,16 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 10: OpenAPI, Swagger UI and `cargo xtask openapi`
 
 **Files:**
+
 - Create: `backend/crates/api/src/openapi.rs`, `tests/api/openapi.rs`, `backend/openapi.json`
 - Modify: `backend/Cargo.toml` (`utoipa-swagger-ui`), `crates/api/Cargo.toml`, `src/lib.rs`, `backend/xtask/Cargo.toml` (`axon-api`, `anyhow`, `serde_json`), `backend/xtask/src/main.rs`
 
 **Interfaces:**
+
 - Produces: `#[must_use] pub fn document() -> utoipa::openapi::OpenApi` (title `axon`, version `CARGO_PKG_VERSION`, schemes `oidc` and `bearer` as the decisions say, every route of Tasks 3 and 6–9, none of `testkit`); `GET /api/openapi.json` (IP-limited, no auth) serving `document()` patched per the decisions; Swagger UI at `/docs` outside `production`; `pub(crate) fn swagger_redirect(public_url: &Url) -> Result<Url, url::ParseError>` (`join("docs/oauth2-redirect.html")`).
 - `xtask`: `cargo xtask openapi` writes `serde_json::to_string_pretty(&document())` plus `"\n"` to `backend/openapi.json` (path from `CARGO_MANIFEST_DIR`'s parent); `--check` exits 1 with `backend/openapi.json is stale; run cargo xtask openapi` when the bytes differ; an unknown task prints the usage and exits 2.
 
 - [ ] **Step 1: Write the failing tests in `tests/api/openapi.rs`**
-
   - `committed_openapi_is_current`: `include_str!("../../../../openapi.json")` equals `to_string_pretty(&document()) + "\n"` (built with the `testkit` feature, which proves test routes stay out).
   - `openapi_has_no_unknown_values`: no enum in the document lists `"unknown"`.
   - `the_spec_lists_every_operation`: the 23 `(method, path)` pairs of contract 02's endpoint table that are under `/api/v1`, plus `GET /health` and `GET /ready`, and nothing else.
@@ -541,17 +551,18 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 11: The worker and `audit_retention`
 
 **Files:**
+
 - Modify: `backend/crates/server/Cargo.toml` (`axon-core`, `axon-config`, `axon-data`, `anyhow`, `sqlx`, `time`, `tokio` with `rt-multi-thread`, `macros`, `time`, `signal`, `tokio-util`, `tracing`; dev: `tokio` `test-util`), `src/lib.rs`
 - Create: `backend/crates/server/src/{worker,audit_retention}.rs`, `tests/server/{main,support,worker}.rs`
 
 **Interfaces:**
+
 - Produces:
   - `pub type TaskFuture = Pin<Box<dyn Future<Output = anyhow::Result<TaskReport>> + Send>>`; `pub struct TaskSpec { pub name: &'static str, pub interval: Duration, pub run: Arc<dyn Fn() -> TaskFuture + Send + Sync> }`; `#[derive(Debug, Default)] pub struct TaskReport { pub counts: Vec<(&'static str, u64)> }`.
   - `pub struct Worker`, `pub fn new(pool: PgPool, tasks: Vec<TaskSpec>, poll: Duration) -> Self`, `pub async fn register(&self) -> Result<(), DataError>`, `pub fn spawn(self, stop: CancellationToken) -> WorkerHandle`; `WorkerHandle::join(self) -> impl Future<Output = ()>` (every loop ended; each finishes its running tick first), `#[must_use] pub fn is_running(&self) -> bool` (every loop still runs), and `pub fn abort(self)` (aborts the loops and their running ticks, for a shutdown past its deadline).
   - `pub fn audit_retention(pool: PgPool, audit: Arc<AuditLog>, clock: Arc<dyn Clock>, retention: Duration, interval: Duration) -> TaskSpec` (name `"audit_retention"`, count `"deleted"`).
 
 - [ ] **Step 1: Write the failing tests in `tests/server/worker.rs`** (`#[sqlx::test]`, real time)
-
   - `two_runners_run_each_interval_once`: one task with interval 500 ms recording `Instant`s; two workers on the same pool, poll 50 ms, the second started 25 ms later; after 1.6 s stop both: 3 or 4 runs in total, consecutive starts at least 450 ms apart.
   - `a_crashed_tick_runs_again_at_the_next_interval`: the first run panics, the second returns `Ok`; `worker_tasks.last_outcome` was `failed` after the first and is `succeeded` after the second, about one interval later.
   - `shutdown_waits_for_a_running_tick`: a tick sleeping 300 ms; cancel during it; `join` returns only after it ended and `last_outcome` is `succeeded`.
@@ -573,10 +584,12 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 12: Server composition, TLS, shutdown, `healthcheck` and the subcommands
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (`axum-server`, `tokio-util`; the `tracing-subscriber` entry moves out of the `# Tests only.` block, since `axon-server` now uses it at run time, and keeps its features, the server adding `env-filter`, `json`, `ansi`), `crates/server/Cargo.toml` (`axon-api`, `axon-auth`, `axon-http`, `axum`, `axum-server`, `rustls`, `rustls-pki-types`, `tracing-subscriber`, `secrecy`; dev: `axon-auth` with `testkit`, `axon-http` with `testkit`, `rcgen`, `tempfile`), `src/lib.rs`, `crates/axon/Cargo.toml`, `crates/axon/src/main.rs`, `crates/axon/tests/cli.rs`
 - Create: `crates/server/src/{role,boot,listen,healthcheck,logging}.rs`, `tests/server/serve.rs`
 
 **Interfaces:**
+
 - Consumes: `axon_api::{router, worker_router, ApiParts, Api, RateLimiters}`; `Worker`, `audit_retention` (Task 11); F5's boot items.
 - Produces:
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role { All, Api, Worker }`, `pub fn from_vars(vars: &BTreeMap<String, String>) -> Result<Role, RoleError>`.
@@ -587,7 +600,6 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
   - `axon` bin: `#[derive(Subcommand)]` with `Serve` and `Healthcheck` behind `#[cfg(feature = "server")]`; `main` returns `ExitCode`.
 
 - [ ] **Step 1: Write the failing tests**
-
   - Unit `role::from_vars`: unset and `""` → `All`; `"api"`, `"worker"`, `"all"`; `"API"` and `"both"` → error naming `AXON_ROLE`.
   - `tests/server/serve.rs` (`#[sqlx::test]`, settings built in `support.rs` with binds `127.0.0.1:0`):
     - `role_all_serves_both_ports`: `api_mode` (`api_key`), `/health` 200 on both addresses, `/api/v1/me` with the local key 200 on the API port, `worker_tasks` holds `audit_retention`.
@@ -624,10 +636,10 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 13: The end-to-end journey
 
 **Files:**
+
 - Create: `backend/crates/api/tests/api/journey.rs`
 
 - [ ] **Step 1: Write `journey::the_foundation_journey`** (`#[sqlx::test]`, `TestApp` in `oidc` mode with `bootstrap_email = "admin@example.test"`), the F6 exit scenario in order, asserting each status:
-
   1. The admin signs in (email verified): `/me` is `active` `admin`.
   2. Bob signs in: `pending`; 403 `account_pending` on `/tokens`, `/teams`, `/admin/users`; 200 on `/me`; `invites/inspect` with a bad code 422 (it is reachable).
   3. The admin lists pending users (Bob, `total` 1) and approves Bob.
@@ -648,10 +660,11 @@ docs/plans/2026-12-13-f6-api-server-and-worker-verification.md
 ### Task 14: Phase exit gate
 
 **Files:** fixes go to the files they concern. Also:
+
 - `backend/crates/api/src/lib.rs` and `backend/crates/server/src/lib.rs`: crate docs stating the route groups, the layer order, the limits, the roles and the shutdown order.
 - `docs/plans/2026-12-12-f4-data-deferred.md`: mark "Bound `PgPool::close`" resolved (Task 12) and the `LockContended` entry fully resolved (Task 3), then `git mv` to `2026-12-12-f4-data-deferred-done.md`.
 - `docs/plans/2026-12-12-f2-configuration-and-http-deferred.md`: mark the trailing-slash entry resolved (Tasks 6 and 10); keep the file name.
-- Create `docs/plans/2026-12-13-f6-api-server-and-worker-verification.md` with one entry: against the dev stack of 03 I4, a Zitadel access token is accepted by `https://axon.local:44410/api/v1/me`, `/docs` signs in through Zitadel with the web client, and the worker answers `/health` and `/ready` on 44411. Why an agent cannot: it needs the vault, the certificate, the hosts entry, Zitadel and a person signing in. Trigger: 03 I4 done (dev stack running and `local.toml` written).
+- Create `docs/plans/2026-12-13-f6-api-server-and-worker-verification.md` with one entry: against the dev stack of 03 I4, a Zitadel access token is accepted by `https://axongw.local:44410/api/v1/me`, `/docs` signs in through Zitadel with the web client, and the worker answers `/health` and `/ready` on 44411. Why an agent cannot: it needs the vault, the certificate, the hosts entry, Zitadel and a person signing in. Trigger: 03 I4 done (dev stack running and `local.toml` written).
 
 - [ ] **Step 1: Run the F6 exit checks in `backend/`**
 

@@ -55,7 +55,7 @@ describe("createApiClient", () => {
       return okResponse();
     });
     const withToken = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => "token-1",
       renewSession: vi.fn(async () => null),
       onUnauthorized: vi.fn(),
@@ -65,7 +65,7 @@ describe("createApiClient", () => {
     expect(seen[0]).toBe("Bearer token-1");
 
     const withoutToken = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => null,
       renewSession: vi.fn(async () => null),
       onUnauthorized: vi.fn(),
@@ -91,7 +91,7 @@ describe("createApiClient", () => {
     const renewSession = vi.fn(async () => "token-2");
     let currentToken = "token-1";
     const client = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => currentToken,
       renewSession: async () => {
         currentToken = "token-2";
@@ -126,7 +126,7 @@ describe("createApiClient", () => {
       return okResponse();
     });
     const client = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => currentToken,
       renewSession,
       onUnauthorized: vi.fn(),
@@ -172,7 +172,7 @@ describe("createApiClient", () => {
       return okResponse();
     });
     const client = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => currentToken,
       renewSession,
       onUnauthorized: vi.fn(),
@@ -204,7 +204,7 @@ describe("createApiClient", () => {
     const nullRenew = vi.fn(async () => null);
     const fetchAlways401 = vi.fn(async () => problemResponse(401, "unauthenticated", "req-null"));
     const nullClient = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => "token-1",
       renewSession: nullRenew,
       onUnauthorized,
@@ -226,7 +226,7 @@ describe("createApiClient", () => {
       return problemResponse(401, "unauthenticated", request.headers.get("authorization"));
     });
     const retryClient = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => currentToken,
       renewSession: async () => {
         currentToken = "token-2";
@@ -255,7 +255,7 @@ describe("createApiClient", () => {
     );
     const fetchMock = vi.fn(async () => problemResponse(401, "unauthenticated"));
     const client = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => "token-1",
       renewSession,
       onUnauthorized,
@@ -285,7 +285,7 @@ describe("createApiClient", () => {
     const onUnauthorized = vi.fn();
     const fetchMock = vi.fn(async () => problemResponse(401, "unauthenticated"));
     const client = createApiClient({
-      baseUrl: "https://axon.local:44410",
+      baseUrl: "https://axongw.local:44410",
       getAccessToken: () => null,
       renewSession,
       onUnauthorized,

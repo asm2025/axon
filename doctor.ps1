@@ -626,7 +626,7 @@ function Test-DoctorDeployment {
 function Test-DoctorCertificate {
     $dir = ConvertTo-DoctorToolPath (Get-AxonCertDir)
     $missing = @()
-    foreach ($file in @('axon-dev-ca.crt', 'axon-dev-ca.key', 'axon.local.crt', 'axon.local.key', 'axon.local.pfx')) {
+    foreach ($file in @('axon-dev-ca.crt', 'axon-dev-ca.key', 'axongw.local.crt', 'axongw.local.key', 'axongw.local.pfx')) {
         $path = "$dir/$file"
         if (-not [System.IO.File]::Exists($path) -or ([System.IO.FileInfo]::new($path).Length -le 0)) {
             $missing += $file
@@ -650,8 +650,8 @@ function Test-DoctorCertificate {
         return
     }
     $ca = "$dir/axon-dev-ca.crt"
-    $leaf = "$dir/axon.local.crt"
-    Invoke-DoctorOpenSsl -Arguments @('verify', '-CAfile', $ca, '-purpose', 'sslserver', '-verify_hostname', 'axon.local', $leaf)
+    $leaf = "$dir/axongw.local.crt"
+    Invoke-DoctorOpenSsl -Arguments @('verify', '-CAfile', $ca, '-purpose', 'sslserver', '-verify_hostname', 'axongw.local', $leaf)
     if ($script:DoctorRc -ne 0) {
         Write-DoctorRow -Name 'certificate' -Status 'FAIL' -Detail 'certificate failed chain, purpose or hostname verification; fix: ./cert.ps1 gen'
         return
@@ -672,7 +672,7 @@ function Test-DoctorCertificate {
 function Test-DoctorCertificateTrusted {
     $dir = ConvertTo-DoctorToolPath (Get-AxonCertDir)
     $ca = "$dir/axon-dev-ca.crt"
-    $leaf = "$dir/axon.local.crt"
+    $leaf = "$dir/axongw.local.crt"
     if (-not [System.IO.File]::Exists($ca) -or ([System.IO.FileInfo]::new($ca).Length -le 0)) {
         Write-DoctorRow -Name 'certificate-trusted' -Status 'FAIL' -Detail "missing $ca; fix: ./cert.ps1 gen"
         return
@@ -771,7 +771,7 @@ function Test-DoctorHosts {
         $file = '/etc/hosts'
     }
     if (-not [System.IO.File]::Exists($file)) {
-        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axon.local'"
+        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axongw.local'"
         return
     }
     $found = $false
@@ -779,7 +779,7 @@ function Test-DoctorHosts {
         $lines = [System.IO.File]::ReadAllLines($file)
     }
     catch {
-        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axon.local'"
+        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts file is not readable: $file; add '127.0.0.1 axongw.local'"
         return
     }
     foreach ($raw in $lines) {
@@ -798,16 +798,16 @@ function Test-DoctorHosts {
         }
         $address = $parts[0]
         foreach ($token in $parts[1..($parts.Count - 1)]) {
-            if (($token -ceq 'axon.local') -and ($address -ceq '127.0.0.1')) {
+            if (($token -ceq 'axongw.local') -and ($address -ceq '127.0.0.1')) {
                 $found = $true
             }
         }
     }
     if (-not $found) {
-        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts is missing an axon.local entry; add '127.0.0.1 axon.local' to $file"
+        Write-DoctorRow -Name 'hosts' -Status 'FAIL' -Detail "hosts is missing an axongw.local entry; add '127.0.0.1 axongw.local' to $file"
     }
     else {
-        Write-DoctorRow -Name 'hosts' -Status 'PASS' -Detail 'hosts maps axon.local to 127.0.0.1'
+        Write-DoctorRow -Name 'hosts' -Status 'PASS' -Detail 'hosts maps axongw.local to 127.0.0.1'
     }
 }
 
@@ -938,7 +938,7 @@ function Test-DoctorMigration {
 }
 
 function Get-DoctorLocalIssuer {
-    $issuer = 'https://axon.local:44400'
+    $issuer = 'https://axongw.local:44400'
     foreach ($name in @('development.toml', 'local.toml')) {
         $file = "$AxonRoot/backend/config/$name"
         if ([System.IO.File]::Exists($file)) {
@@ -965,7 +965,7 @@ function Test-DoctorIdentity {
     if ($script:DoctorOs -ceq 'windows') {
         $argsList += '--ssl-revoke-best-effort'
     }
-    $argsList += 'https://axon.local:44400/.well-known/openid-configuration'
+    $argsList += 'https://axongw.local:44400/.well-known/openid-configuration'
     Invoke-DoctorCapture -FilePath $curl -Arguments $argsList
     if ($script:DoctorRc -ne 0) {
         Write-DoctorRow -Name 'identity' -Status 'FAIL' -Detail 'Zitadel discovery failed over trusted TLS; fix: ./compose.ps1 up development, check hosts and ./cert.ps1 trust'

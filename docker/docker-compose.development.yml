@@ -21,7 +21,15 @@ services:
     image: ghcr.io/zitadel/zitadel:v4.22.1
     container_name: axon-zitadel
     restart: unless-stopped
-    command: ["start-from-init", "--masterkeyFromEnv", "--steps", "/config/steps.yaml", "--tlsMode", "external"]
+    command:
+      [
+        "start-from-init",
+        "--masterkeyFromEnv",
+        "--steps",
+        "/config/steps.yaml",
+        "--tlsMode",
+        "external",
+      ]
     env_file: ["../!ref/vault/development/zitadel.env"]
     environment:
       ZITADEL_DATABASE_POSTGRES_HOST: axon-postgres
@@ -29,14 +37,14 @@ services:
       ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
       ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
       ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
-      ZITADEL_EXTERNALDOMAIN: axon.local
+      ZITADEL_EXTERNALDOMAIN: axongw.local
       ZITADEL_EXTERNALPORT: "44400"
       ZITADEL_EXTERNALSECURE: "true"
       ZITADEL_TLS_ENABLED: "false"
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "true"
-      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: https://axon.local:44400/ui/v2/login
-      ZITADEL_OIDC_DEFAULTLOGINURLV2: https://axon.local:44400/ui/v2/login/login?authRequest=
-      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: https://axon.local:44400/ui/v2/login/logout?post_logout_redirect=
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: https://axongw.local:44400/ui/v2/login
+      ZITADEL_OIDC_DEFAULTLOGINURLV2: https://axongw.local:44400/ui/v2/login/login?authRequest=
+      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: https://axongw.local:44400/ui/v2/login/logout?post_logout_redirect=
     volumes:
       - ./zitadel/steps.yaml:/config/steps.yaml:ro
       - ./zitadel/machinekey:/machinekey
@@ -62,14 +70,20 @@ services:
       ZITADEL_API_URL: http://axon-zitadel:8080
       NEXT_PUBLIC_BASE_PATH: /ui/v2/login
       ZITADEL_SERVICE_USER_TOKEN_FILE: /login-client/login-client.pat
-      CUSTOM_REQUEST_HEADERS: "Host:axon.local:44400,X-Forwarded-Proto:https"
+      CUSTOM_REQUEST_HEADERS: "Host:axongw.local:44400,X-Forwarded-Proto:https"
     volumes:
       - zitadel-login-pat:/login-client:ro
     depends_on:
       axon-zitadel:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "/bin/sh", "-c", "node /app/healthcheck.mjs http://localhost:3000/ui/v2/login/healthy"]
+      test:
+        [
+          "CMD",
+          "/bin/sh",
+          "-c",
+          "node /app/healthcheck.mjs http://localhost:3000/ui/v2/login/healthy",
+        ]
       interval: 5s
       timeout: 10s
       retries: 30
@@ -93,7 +107,17 @@ services:
       axon-zitadel-login:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "--cacert", "/etc/nginx/certs/axon-dev-ca.crt", "--resolve", "axon.local:44400:127.0.0.1", "https://axon.local:44400/.well-known/openid-configuration"]
+      test:
+        [
+          "CMD",
+          "curl",
+          "-fsS",
+          "--cacert",
+          "/etc/nginx/certs/axon-dev-ca.crt",
+          "--resolve",
+          "axongw.local:44400:127.0.0.1",
+          "https://axongw.local:44400/.well-known/openid-configuration",
+        ]
       interval: 5s
       timeout: 10s
       retries: 20
@@ -101,7 +125,7 @@ services:
     networks:
       axon-net:
         aliases:
-          - axon.local
+          - axongw.local
 
   axon-server:
     profiles: ["app"]
@@ -140,9 +164,9 @@ services:
       context: ..
       dockerfile: docker/web.Dockerfile
     environment:
-      AXON_WEB_API_BASE_URL: https://axon.local:44410
+      AXON_WEB_API_BASE_URL: https://axongw.local:44410
       AXON_WEB_ENV: development
-      AXON_WEB_IDP_ORIGIN: https://axon.local:44400
+      AXON_WEB_IDP_ORIGIN: https://axongw.local:44400
     networks:
       - axon-net
 

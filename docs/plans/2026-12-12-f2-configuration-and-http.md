@@ -12,7 +12,7 @@
 
 **Carried-over work:** `docs/plans/2026-12-12-f1-workspace-and-core-deferred-done.md` has two entries; neither trigger is F2 (the `chrono` choice waits for F4, the clippy-path CI check for 03 I7, which covers F2's `reqwest` entries too). No `*-verification.md` or `*-verification-deferred.md` file exists. F2 has no human checks.
 
-**Decisions confirmed with the user (2026-12-12):** `ring` as the TLS provider, not `aws-lc-rs`; redirects followed within the original origin only, at most 5 hops; the rate-limit and pool defaults of Task 5's `default.toml`; dev certificate files `axon-dev-ca.{crt,key}` and `axon.local.{crt,key,pfx}`; defaults only in `default.toml`; `AXON__X__FILE` overrides `AXON__X` when both are set (the contract's layer order); subagent-driven execution; the development `auth.bootstrap.admin_email` is written to `local.toml` by `cargo xtask zitadel-bootstrap`, not committed in `development.toml`, because an empty variable means unset and no later layer could clear it (a developer setting `admin_subject` would hit the mutual-exclusion rule with no way out). Task 5 records this in contracts 02 and 03.
+**Decisions confirmed with the user (2026-12-12):** `ring` as the TLS provider, not `aws-lc-rs`; redirects followed within the original origin only, at most 5 hops; the rate-limit and pool defaults of Task 5's `default.toml`; dev certificate files `axon-dev-ca.{crt,key}` and `axongw.local.{crt,key,pfx}`; defaults only in `default.toml`; `AXON__X__FILE` overrides `AXON__X` when both are set (the contract's layer order); subagent-driven execution; the development `auth.bootstrap.admin_email` is written to `local.toml` by `cargo xtask zitadel-bootstrap`, not committed in `development.toml`, because an empty variable means unset and no later layer could clear it (a developer setting `admin_subject` would hit the mutual-exclusion rule with no way out). Task 5 records this in contracts 02 and 03.
 
 ## Global Constraints
 
@@ -90,12 +90,14 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 ### Task 1: `axon-http` client factory and TLS roots
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (workspace dependencies `reqwest`, `rustls`, `rustls-native-certs`, `rustls-platform-verifier`, `rustls-pki-types` (feature `std`), `tokio`, `tracing`; test-only `rcgen`, `tokio-rustls`, `tempfile`. Not `url`: `axon-http` uses `reqwest::Url`, and the `url` entry arrives with its first user in Task 5), `backend/clippy.toml`, `backend/deny.toml`
 - Modify: `backend/crates/http/Cargo.toml`, `backend/crates/http/src/lib.rs`
 - Create: `backend/crates/http/src/options.rs`, `src/tls.rs`, `src/client.rs`, `src/tls_tests.rs`
 - Modify: `backend/crates/core/tests/constructor_guard.rs`
 
 **Interfaces:**
+
 - Produces, re-exported at the crate root:
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSource { Native, Platform }`: `Native` loads the platform store through `rustls_native_certs::load_native_certs()` into a `RootCertStore` (the server's default); `Platform` uses `rustls_platform_verifier::Verifier::new_with_extra_roots` (the clients' default from 04).
   - `#[derive(Clone, Debug)] pub struct HttpOptions { pub roots: RootSource, pub extra_ca_files: Vec<PathBuf>, pub connect_timeout: Duration, pub request_timeout: Duration, pub user_agent: String }` with `#[must_use] pub fn new(roots: RootSource, user_agent: impl Into<String>) -> Self` (connect 10 s, request 30 s, no extra CA).
@@ -108,12 +110,11 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - No member `Cargo.toml` other than `crates/http/Cargo.toml` depends on `reqwest` in any spelling: a line whose trimmed text starts with `reqwest` followed by ` `, `.` or `=`; a table header ending in `.reqwest]` (`[dependencies.reqwest]`, `[dev-dependencies.reqwest]`, `[target.'…'.dependencies.reqwest]`); or a `package = "reqwest"` rename anywhere.
   - The workspace `reqwest` entry is written on one line, has `default-features = false`, and names neither `blocking` nor `cookies`.
   - `crates/http/Cargo.toml` names neither `"blocking"` nor `"cookies"` on any line, because a member's `features` add to the workspace entry's.
-  Its module doc says so.
+    Its module doc says so.
 
 - [x] **Step 1: Write the failing tests in `src/tls_tests.rs`** (declared in `lib.rs` as `#[cfg(test)] mod tls_tests;`)
 
   A helper generates, with `rcgen`, a CA and a leaf certificate for `localhost` (SANs `DNS:localhost`, `IP:127.0.0.1`, `extended_key_usages = [ExtendedKeyUsagePurpose::ServerAuth]`, valid from one day ago to 30 days ahead, since macOS's verifier refuses a server certificate without `serverAuth` or valid for more than 825 days, and rcgen's defaults have neither) signed by it, writes the CA PEM into a `tempfile::TempDir`, and serves the leaf with `tokio-rustls` on `127.0.0.1:0`, answering each connection with `HTTP/1.1 200 OK`, `content-length: 2`, body `ok`. Requests go to `https://localhost:<port>/` through `client.request(Method::GET, url).send()` (the raw `reqwest` send; Task 2 adds `HttpClient::send`).
-
   - `native_roots_with_extra_ca_reach_a_server_it_signed`: status 200, body `ok`.
   - `platform_roots_with_extra_ca_reach_a_server_it_signed`: the same with `RootSource::Platform`.
   - `server_signed_by_an_unknown_ca_is_refused`: both root sources without the extra CA give an error with `is_connect()`.
@@ -144,11 +145,13 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 ### Task 2: Sending: request ids, redaction, classified errors, redirects
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (`httpdate`, `uuid` already present; `wiremock` and `tracing-subscriber` (features `fmt`) for tests)
 - Modify: `backend/crates/http/Cargo.toml` (`wiremock` optional and as a dev-dependency; `[features] testkit = ["dep:wiremock"]`), `src/lib.rs`, `src/client.rs`
 - Create: `backend/crates/http/src/redact.rs`, `src/error.rs`, `src/redirect.rs`, `src/testkit.rs`, `src/client_tests.rs`
 
 **Interfaces:**
+
 - Consumes: `HttpClient`, `HttpOptions` (Task 1).
 - Produces, re-exported at the crate root:
   - `#[derive(Clone, PartialEq, Eq)] pub struct RedactedUrl(String)` with `Display` and `Debug` printing the string, and `#[must_use] pub fn redact_url(url: &Url) -> RedactedUrl`: the URL text with any userinfo replaced by `[REDACTED]@`, the value of every query parameter whose name matches (ASCII case-insensitively) `access_token`, `refresh_token`, `id_token`, `token`, `code`, `key`, `api_key`, `apikey`, `client_secret`, `password`, `sig` or `signature` replaced by `[REDACTED]`, and the fragment dropped. It is built as text, not through `Url` setters, which would percent-encode the brackets.
@@ -161,7 +164,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
     - `InvalidRequest { source }`, `"invalid request"`: `Permanent`.
     - `RetryNotAllowed { method: Method }`, `"{method} requests are not idempotent and are never retried"`: `Permanent` (Task 3 returns it).
     - `Decode { url, line: usize, column: usize }`, `"the body from {url} is not the JSON expected (line {line}, column {column})"`: `Permanent`. Added by the branch review: it keeps no source, because `serde_json`'s message quotes the value it rejected.
-    Every stored `reqwest::Error` is passed through `without_url()` first, because its `Display` would print the unredacted URL. `#[must_use] pub fn class(&self) -> ErrorClass`.
+      Every stored `reqwest::Error` is passed through `without_url()` first, because its `Display` would print the unredacted URL. `#[must_use] pub fn class(&self) -> ErrorClass`.
   - `pub fn error_for_status(response: Response) -> Result<Response, HttpError>`: `Ok` for 1xx to 3xx, otherwise `HttpError::Status` with `retry_after` from the `Retry-After` header.
   - `body.rs` (added by the branch review): `pub async fn read_bytes`, `read_text` and `read_json<T: DeserializeOwned>`, each taking a `Response`; their errors carry the redacted URL, and `read_json` decodes the bytes itself and fails with `Decode`. `clippy.toml` disallows `reqwest`'s own senders, body readers and `error_for_status` outside `axon-http`'s marked call sites.
   - `pub(crate) fn parse_retry_after(value: &HeaderValue, now: SystemTime) -> Option<Duration>`: non-negative integer seconds, or an HTTP date (`httpdate`) giving the time until then (`Duration::ZERO` when past); anything else `None`.
@@ -212,11 +215,13 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 ### Task 3: Opt-in retry with backoff and full jitter
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (`rand`), `backend/crates/http/Cargo.toml`, `src/lib.rs`
 - Create: `backend/crates/http/src/retry.rs`
 - Modify: `backend/crates/http/src/client_tests.rs`
 
 **Interfaces:**
+
 - Consumes: `execute`, `prepare`, `HttpError`, `ErrorClass`, `parse_retry_after` (Task 2). `send_with_retry` does not call `send`: it opens the request span once and calls `execute` for each attempt with the attempt number.
 - Produces, re-exported at the crate root:
   - `#[derive(Clone, Debug)] pub struct RetryPolicy { pub max_attempts: u32, pub base_delay: Duration, pub max_delay: Duration }`, `Default` = 3 attempts, 200 ms, 5 s. `max_attempts` below 1 counts as 1.
@@ -265,10 +270,12 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 ### Task 4: Environment selection and the process environment
 
 **Files:**
+
 - Modify: `backend/crates/config/Cargo.toml` (`thiserror`), `backend/crates/config/src/lib.rs`
 - Create: `backend/crates/config/src/environment.rs`, `backend/crates/config/src/error.rs`
 
 **Interfaces:**
+
 - Produces, re-exported at the crate root:
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Environment { Development, Qa, Production }` with `pub const fn as_str(self) -> &'static str` (`development`, `qa`, `production`), `Display`, and `pub const fn is_development(self) -> bool`.
   - `#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BuildProfile { Debug, Release }` with `#[must_use] pub const fn current() -> Self` (`Debug` when `cfg!(debug_assertions)`).
@@ -278,7 +285,6 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `error.rs`: `#[derive(Debug, thiserror::Error)] pub enum ConfigError`, starting with `InvalidEnvironment { value: String }` (`"AXON_ENV must be development, qa or production, not {value:?}"`), `EnvironmentRequired` (`"AXON_ENV is required in a release build: development, qa or production"`) and `NonUnicode { variable: String }` (`"environment variable {variable} is not valid Unicode"`). Tasks 5 and 6 add variants.
 
 - [x] **Step 1: Write the failing tests** (`#[cfg(test)] mod tests` in `environment.rs`)
-
   - `environment_parses_exact_names`: the three names parse; `"Production"`, `"prod"` and `" qa"` give `InvalidEnvironment` with that value.
   - `unset_environment_defaults_to_development_only_in_debug_builds`: `None` and `Some("")` give `Development` with `Debug` and `EnvironmentRequired` with `Release`.
   - `non_unicode_values_fail_only_under_the_axon_prefix`: build a non-Unicode `OsString` per platform (`OsString::from_wide(&[0xD800])` under `cfg(windows)`, `OsString::from_vec(vec![0xff])` under `cfg(unix)`); as the value of `AXON__LOG__LEVEL` it gives `NonUnicode { variable: "AXON__LOG__LEVEL" }`, as the value of `PATHEXT_TEST` it is skipped and the other pairs are kept.
@@ -305,17 +311,19 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 ### Task 5: Settings tree, committed config files and the six layers
 
 **Files:**
+
 - Modify: `backend/Cargo.toml` (`axon-http` by path; `figment` (feature `toml`), `secrecy` (feature `serde`), `humantime-serde`, `dotenvy`, `ipnet` (feature `serde`), `url` (feature `serde`))
 - Modify: `backend/crates/config/Cargo.toml` (also `axon-http`, `serde`, `serde_json`; dev-dependency `tempfile`), `src/lib.rs`, `src/error.rs`
 - Create: `backend/crates/config/src/settings.rs`, `src/sources.rs`, `src/load.rs`, `backend/crates/config/tests/load.rs`
 - Create: `backend/config/default.toml`, `development.toml`, `qa.toml`, `production.toml`
 - Modify: `docs/contracts/03. Infrastructure and tooling.md`:
-  - the `cert gen` bullet names its files: CA `axon-dev-ca.crt` and `axon-dev-ca.key`, server `axon.local.crt`, `axon.local.key` and `axon.local.pfx`;
-  - [Zitadel bootstrap](../contracts/03.%20Infrastructure%20and%20tooling.md#zitadel-bootstrap): the `steps.yaml` sentence reads "(so the `auth.bootstrap.admin_email` that `zitadel-bootstrap` writes matches; …)", and the last bullet reads "It writes the issuer, audience, the three client ids and `auth.bootstrap.admin_email = "admin@axon.com"` into `backend/config/local.toml`. Clients read the ids from `GET /api/v1/auth/config`. The bootstrap rule lives there, not in `development.toml`, because an empty variable means unset (02) and could never clear a value a committed file sets: a developer who wants `admin_subject` instead edits that git-ignored file. A rerun writes `admin_email` only when `local.toml` has no `[auth.bootstrap]` table, so such an edit survives.";
+  - the `cert gen` bullet names its files: CA `axon-dev-ca.crt` and `axon-dev-ca.key`, server `axongw.local.crt`, `axongw.local.key` and `axongw.local.pfx`;
+  - [Zitadel bootstrap](../contracts/03.%20Infrastructure%20and%20tooling.md#zitadel-bootstrap): the `steps.yaml` sentence reads "(so the `auth.bootstrap.admin_email` that `zitadel-bootstrap` writes matches; …)", and the last bullet reads "It writes the issuer, audience, the three client ids and `auth.bootstrap.admin_email = "admin@axongw.dev"` into `backend/config/local.toml`. Clients read the ids from `GET /api/v1/auth/config`. The bootstrap rule lives there, not in `development.toml`, because an empty variable means unset (02) and could never clear a value a committed file sets: a developer who wants `admin_subject` instead edits that git-ignored file. A rerun writes `admin_email` only when `local.toml` has no `[auth.bootstrap]` table, so such an edit survives.";
   - the `doctor` row `zitadel-bootstrap` reads "(`local.toml` has the ids and a bootstrap rule)".
-- Modify: `docs/contracts/02. Foundation.md`: the [Per-environment behavior](../contracts/02.%20Foundation.md#per-environment-behavior) row "Bootstrap admin" for development reads "`admin@axon.com` (Zitadel seed user, written to `local.toml` by `cargo xtask zitadel-bootstrap`)".
+- Modify: `docs/contracts/02. Foundation.md`: the [Per-environment behavior](../contracts/02.%20Foundation.md#per-environment-behavior) row "Bootstrap admin" for development reads "`admin@axongw.dev` (Zitadel seed user, written to `local.toml` by `cargo xtask zitadel-bootstrap`)".
 
 **Interfaces:**
+
 - Consumes: `Environment`, `BuildProfile`, `ConfigError` (Task 4).
 - Produces, in `settings.rs`, re-exported at the crate root. Every struct derives `Clone, Debug, Deserialize, Serialize` with `#[serde(deny_unknown_fields)]`; every `Duration` uses `#[serde(with = "humantime_serde")]`; every list has `#[serde(default)]`; every enum uses `#[serde(rename_all = "snake_case")]` unless stated. Secret fields serialize through Task 6's redacting serializers; until then they are `#[serde(skip_serializing)]`.
 
@@ -357,6 +365,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `pub struct ConfigPath(figment::value::magic::RelativePathBuf)`, deriving `Deserialize` with `#[serde(transparent)]` (so figment's relative-path handling still applies) and implementing `Serialize` by hand, with `#[must_use] pub fn resolved(&self) -> PathBuf` (`relative()`: a path from a TOML file joined to that file's directory) and `#[must_use] pub fn from_file(&self) -> bool` (`metadata_path().is_some()`); it serializes as the resolved path.
   - `trusted_proxies` entries deserialize from text through `deserialize_with`: a CIDR (`10.0.0.0/8`) or a bare address (`172.31.0.10`, `::1`, taken as a `/32` or `/128` host network).
   - Defaults live only in `default.toml`, never in `#[serde(default = …)]`, so the file is the one place to read them; the only code default is the empty list of `#[serde(default)]`. `user_agent` absent means `axon/<CARGO_PKG_VERSION>` (Task 6).
+
 - `sources.rs`: the env-like layers, each a `figment::Provider` whose data is a nested `Dict` built from `AXON__` keys, with `Metadata` whose `interpolater` maps a key path back to its variable name (`AXON__` plus the uppercased segments joined by `__`):
   - A key that starts with `AXON__` (exact case) is split on `__` after the prefix and each segment lowercased; an empty segment is a `ConfigIssue` (`"malformed variable name"`). Keys without the prefix are ignored (`AXON_ENV`, `AXON_CONFIG_DIR`, `AXON_SECRETS_FILE` and `AXON_ROLE` are read by name, not as settings).
   - `pub(crate) const LIST_KEYS: &[&str] = &["auth.oidc.audiences", "auth.oidc.scopes", "auth.oidc.algorithms", "server.cors.allowed_origins", "server.trusted_proxies", "http.extra_ca_files", "crypto.keys"]`: their values split on `,`, each entry trimmed; an empty value is an empty list; an empty entry inside a non-empty value is an issue (`"empty list entry"`). Every other key with an empty value is left out (unset). Values stay `Value::String`; `load` extracts with `Figment::extract_lossy`, which reads numbers and booleans from strings.
@@ -375,18 +384,17 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `error.rs` gains `#[derive(Clone, Debug, PartialEq, Eq)] pub struct ConfigIssue { pub key: String, pub layer: String, pub message: String }` (`Display`: `{key}: {message} (from {layer})`, with layer `not set` for a missing key), and the variants `ConfigFile`, `SecretsFileMissing`, `SecretsFileSyntax`, `ValueFile` above and `Invalid(Vec<ConfigIssue>)` (`"invalid configuration:"` followed by one issue per line, indented two spaces).
 - Committed files (values that 03's dev stack, `app` profile and smoke stack rely on):
   - `default.toml`: `server` binds `127.0.0.1:8080` and `127.0.0.1:8081`, `tls.enabled = false`, `trusted_proxies = []`, `shutdown_timeout = "30s"`, `cors.allowed_origins = []`; `database` `max_connections = 10`, `acquire_timeout = "5s"` (no `url`: every environment file sets it or the variable does); `auth` `mode = "oidc"`, `principal_cache_ttl = "5m"`, `oidc` `audiences = []`, `scopes = ["openid", "profile", "email", "offline_access"]`, `algorithms = ["RS256", "ES256"]`, `leeway = "60s"`, `jwks_refresh_interval = "1h"`, `userinfo = "fallback"`, `claims` with `email`, `email_verified`, `name`, `preferred_username` named as the standard claims; `audit.retention = "365d"`; `rate_limit` `ip` 1200 per minute burst 100, `provisioning` 10 per minute burst 5, `user` 600 per minute burst 60; `http` `connect_timeout = "10s"`, `request_timeout = "30s"`, `extra_ca_files = []`; `worker.audit_retention = "1d"`; `log` `format = "json"`, `level = "info"`.
-  - `development.toml`: binds `127.0.0.1:44410` and `127.0.0.1:44411`; `tls` enabled with `cert_path = "../../docker/shared/nginx/certs/axon.local.crt"` and `key_path = "../../docker/shared/nginx/certs/axon.local.key"`; `public_url = "https://axon.local:44410"`, `web_url = "https://axon.local:44415"`; `database.url = "postgres://localhost:5433/axon"`; `auth.oidc.issuer = "https://axon.local:44400"`; `http.extra_ca_files = ["../../docker/shared/nginx/certs/axon-dev-ca.crt"]`; `log` `format = "pretty"`, `level = "debug"`. Audiences, client ids and `auth.bootstrap.admin_email` come from `local.toml` (`cargo xtask zitadel-bootstrap`, 03); no `auth.bootstrap` key is committed, so a developer can choose `admin_subject` instead.
+  - `development.toml`: binds `127.0.0.1:44410` and `127.0.0.1:44411`; `tls` enabled with `cert_path = "../../docker/shared/nginx/certs/axongw.local.crt"` and `key_path = "../../docker/shared/nginx/certs/axongw.local.key"`; `public_url = "https://axongw.local:44410"`, `web_url = "https://axongw.local:44415"`; `database.url = "postgres://localhost:5433/axon"`; `auth.oidc.issuer = "https://axongw.local:44400"`; `http.extra_ca_files = ["../../docker/shared/nginx/certs/axon-dev-ca.crt"]`; `log` `format = "pretty"`, `level = "debug"`. Audiences, client ids and `auth.bootstrap.admin_email` come from `local.toml` (`cargo xtask zitadel-bootstrap`, 03); no `auth.bootstrap` key is committed, so a developer can choose `admin_subject` instead.
   - `qa.toml` and `production.toml`: binds `0.0.0.0:8080` and `0.0.0.0:8081` (inside the container; compose publishes on loopback, 03); everything else from the deployment's variables. Each file opens with a comment naming what the deployment must set.
 
 - [x] **Step 1: Write the failing tests in `tests/load.rs`**
 
   Helpers: a temp config dir holding copies of the committed files (read from `concat!(env!("CARGO_MANIFEST_DIR"), "/../../config")`) plus files a test adds, and `fn base_vars(dir) -> BTreeMap` with `AXON_CONFIG_DIR`, `AXON_ENV=development`, `AXON__DATABASE__USERNAME`, `AXON__DATABASE__PASSWORD`, `AXON__CRYPTO__KEYS`, `AXON__SERVER__TLS__ENABLED=false`, `AXON__HTTP__EXTRA_CA_FILES=` (empty), `AXON__AUTH__OIDC__AUDIENCES` and `AXON__AUTH__OIDC__WEB_CLIENT_ID`, enough to pass Task 6's validation too. All calls pass `BuildProfile::Debug`.
-
   - `layers_override_in_order`: `log.level` is `debug` (development.toml) over `info`; `warn` from `local.toml`; `error` from the secrets file; `trace` from `AXON__LOG__LEVEL`; `off` from `AXON__LOG__LEVEL__FILE`. Removing the top layer each time shows the one below.
   - `local_toml_applies_only_in_development`: with `AXON_ENV=qa` (plus the variables qa needs) a `local.toml` setting `log.level` is not applied and `warnings` contains `local.toml is ignored outside development`.
-  - `committed_files_deserialize_in_every_environment`: development, qa and production load with `base_vars` (qa and production add `AXON__SERVER__PUBLIC_URL`, `AXON__SERVER__WEB_URL`, `AXON__DATABASE__URL` and an `https` `AXON__AUTH__OIDC__ISSUER`); development gives binds `127.0.0.1:44410` and `:44411`, issuer `https://axon.local:44400`, no bootstrap rule (both `auth.bootstrap` fields `None`) and format `Pretty`; qa gives bind `0.0.0.0:8080` and `Json`.
+  - `committed_files_deserialize_in_every_environment`: development, qa and production load with `base_vars` (qa and production add `AXON__SERVER__PUBLIC_URL`, `AXON__SERVER__WEB_URL`, `AXON__DATABASE__URL` and an `https` `AXON__AUTH__OIDC__ISSUER`); development gives binds `127.0.0.1:44410` and `:44411`, issuer `https://axongw.local:44400`, no bootstrap rule (both `auth.bootstrap` fields `None`) and format `Pretty`; qa gives bind `0.0.0.0:8080` and `Json`.
   - `env_lists_split_on_commas_and_trim`: `" a , b "` gives `["a", "b"]`; an empty `AXON__AUTH__OIDC__SCOPES` gives `[]` over the default; `"a,,b"` gives an `Invalid` issue for `auth.oidc.audiences` with `empty list entry`; `AXON__CRYPTO__KEYS=v2:AAAA+/==,v1:BBBB` gives two entries.
-  - `empty_env_scalar_counts_as_unset`: `AXON__AUTH__OIDC__ISSUER=` leaves `https://axon.local:44400`; with `admin_email = "admin@axon.com"` in `local.toml`, `AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL=` leaves it.
+  - `empty_env_scalar_counts_as_unset`: `AXON__AUTH__OIDC__ISSUER=` leaves `https://axongw.local:44400`; with `admin_email = "admin@axongw.dev"` in `local.toml`, `AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL=` leaves it.
   - `file_variant_trims_one_newline_and_wins`: a file holding `trace\n` under `AXON__LOG__LEVEL__FILE` beside `AXON__LOG__LEVEL=error` gives `trace`; `trace\r\n` gives `trace`; `x\n\n` under `AXON__AUTH__BOOTSTRAP__ADMIN_SUBJECT__FILE` gives `x\n`.
   - `missing_value_file_names_variable_and_path`: `ValueFile`, whose text contains the variable and the path.
   - `secrets_file_missing_names_the_variable_and_vault_unpack`: `SecretsFileMissing`, whose text contains `AXON_SECRETS_FILE`, the path and `vault unpack`.
@@ -420,10 +428,12 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
 ### Task 6: Validation, paths, the redacted dump and the HTTP options
 
 **Files:**
+
 - Create: `backend/crates/config/src/validate.rs`, `src/redact.rs`, `backend/crates/config/tests/validate.rs`
 - Modify: `backend/crates/config/src/load.rs`, `src/settings.rs`, `src/lib.rs`
 
 **Interfaces:**
+
 - Consumes: `load`, `Settings`, `ConfigIssue`, `ConfigPath` (Task 5); `HttpOptions`, `RootSource` (Task 1).
 - Produces:
   - `load` runs every rule below on the extracted settings, collects all issues (each with its key and the layer from `find_metadata`, `not set` when absent) and returns `ConfigError::Invalid` when there is any. Warnings are added to `LoadedConfig::warnings`.
@@ -443,7 +453,6 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `impl HttpSettings { #[must_use] pub fn to_options(&self) -> axon_http::HttpOptions }`: `RootSource::Native`, the two timeouts, `user_agent` or `concat!("axon/", env!("CARGO_PKG_VERSION"))`, and the resolved `extra_ca_files`.
 
 - [x] **Step 1: Write the failing tests in `tests/validate.rs`** (Task 5's helpers, moved into `tests/common/mod.rs`)
-
   - `database_url_with_credentials_is_refused_without_echoing_them`: `postgres://u:pw-SENTINEL@h/db` gives an issue for `database.url` with the credentials message; the error's `Display` contains neither `pw-SENTINEL` nor `u:`; `mysql://h/db` gives the scheme message.
   - `oidc_mode_requires_issuer_audience_and_client`: each missing piece gives its issue. The missing issuer is checked in qa, whose committed file sets none (in development `development.toml` sets it and an empty variable cannot clear it); the missing audience and client are checked in development by leaving their variables out of `base_vars`, and those messages contain `cargo xtask zitadel-bootstrap`. An `http://` issuer is refused in qa and accepted in development.
   - `api_key_mode_checks_the_key_shape_without_echoing_it`: `mode = api_key` without a key, with `axk_` plus 42 characters, and with `axk_` plus 43 characters including `-` each give the shape issue; with 43 alphanumerics it loads and, with the development issuer still set, warns `auth.oidc is ignored in api_key mode`; no error text contains the key.
@@ -453,7 +462,7 @@ docs/contracts/03. Infrastructure and tooling.md   # names the dev certificate f
   - `tls_paths_are_checked_only_when_enabled`: enabled with a missing file gives an issue for `server.tls.cert_path`; the committed development paths with TLS off load without the files.
   - `relative_toml_paths_resolve_against_their_file`: a `local.toml` in the temp config dir with `cert_path = "../certs/a.crt"` (file created) resolves to `<dir>/../certs/a.crt`; `AXON__SERVER__TLS__CERT_PATH=certs/a.crt` gives the absolute-path issue; an absolute path from the variable loads.
   - `extra_ca_files_must_exist`.
-  - `cors_origins_must_be_origins_and_default_to_web_url`: `https://a.example/path` gives the origin issue; with none set, `cors_origins()` is `["https://axon.local:44415"]`; an explicit list is returned as given.
+  - `cors_origins_must_be_origins_and_default_to_web_url`: `https://a.example/path` gives the origin issue; with none set, `cors_origins()` is `["https://axongw.local:44415"]`; an explicit list is returned as given.
   - `trusted_proxies_accept_cidrs_and_bare_addresses`: `"10.0.0.0/8, 172.31.0.10, ::1"` gives three networks, the last two host networks; `"nope"` gives an issue for `server.trusted_proxies`.
   - `every_issue_is_reported_together`: an `http` issuer in qa and a missing `web_url` give one `Invalid` with both issues; its `Display` has one `key: message (from layer)` line per issue.
   - `redacted_dump_and_debug_hide_every_secret`: with sentinels as database username and password, two `crypto.keys` and an `api_key`, `redacted().to_string()` contains `[REDACTED]` and no sentinel, and `format!("{settings:?}")` contains no sentinel.

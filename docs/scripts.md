@@ -14,7 +14,7 @@ Six scripts at the repository root drive the local stack and the operator tasks.
 
 ## First run
 
-Follow the [First-run sequence](../README.md#first-run-sequence). In short: development secrets (`vault`, either `init` for new contributors or `unpack` for maintainers), the development certificate (`cert setup`), the `axon.local` hosts entry, the development infrastructure (`compose up`), Zitadel bootstrap (`cargo xtask zitadel-bootstrap` in `backend/`), the readiness check (`doctor check`), and the native server (`cargo serve`).
+Follow the [First-run sequence](../README.md#first-run-sequence). In short: development secrets (`vault`, either `init` for new contributors or `unpack` for maintainers), the development certificate (`cert setup`), the `axongw.local` hosts entry, the development infrastructure (`compose up`), Zitadel bootstrap (`cargo xtask zitadel-bootstrap` in `backend/`), the readiness check (`doctor check`), and the native server (`cargo serve`).
 
 ## `compose`
 
@@ -105,15 +105,15 @@ AXON_DOCTOR_OFFLINE=1 ./doctor.sh check development
 
 ## `cert`
 
-Generates and trusts the development TLS certificate for `axon.local`.
+Generates and trusts the development TLS certificate for `axongw.local`.
 
-| Command | Action                                                                                                                |
-| ------- | --------------------------------------------------------------------------------------------------------------------- |
-| `setup` | Generate the dev CA and server certificate, then trust the CA.                                                        |
-| `gen`   | Generate the dev CA and `axon.local` server certificate; renew the server certificate when it expires within 30 days. |
-| `trust` | Install the dev CA into the OS root store, replacing an older `Axon Development CA`.                                  |
+| Command | Action                                                                                                                  |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `setup` | Generate the dev CA and server certificate, then trust the CA.                                                          |
+| `gen`   | Generate the dev CA and `axongw.local` server certificate; renew the server certificate when it expires within 30 days. |
+| `trust` | Install the dev CA into the OS root store, replacing an older `Axon Development CA`.                                    |
 
-`--force` on `gen` or `setup` replaces the CA and server certificate; the new CA must be trusted again. `gen` is idempotent by default so reruns preserve the trusted CA; an incomplete CA without `--force` is refused. The hosts entry `127.0.0.1 axon.local` is documented in the [README](../README.md#first-run-sequence), not written by the script, because it needs an administrator. On Windows, `certutil -addstore Root` runs elevated; on Linux, `update-ca-certificates` or `trust anchor`, plus `~/.pki/nssdb` when NSS `certutil` is installed; on macOS, the System keychain.
+`--force` on `gen` or `setup` replaces the CA and server certificate; the new CA must be trusted again. `gen` is idempotent by default so reruns preserve the trusted CA; an incomplete CA without `--force` is refused. The hosts entry `127.0.0.1 axongw.local` is documented in the [README](../README.md#first-run-sequence), not written by the script, because it needs an administrator. On Windows, `certutil -addstore Root` runs elevated; on Linux, `update-ca-certificates` or `trust anchor`, plus `~/.pki/nssdb` when NSS `certutil` is installed; on macOS, the System keychain.
 
 ```bash
 ./cert.sh setup

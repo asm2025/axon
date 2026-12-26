@@ -67,10 +67,10 @@ production_path_kept_in_json_only() {
 }
 
 development_with_idp_origin() {
-  run_entrypoint "https://axon.local:44410" "development" "https://axon.local:44400"
+  run_entrypoint "https://axongw.local:44410" "development" "https://axongw.local:44400"
   t_eq 0 "$W_RC" "exit code"
-  t_eq '{"API_BASE_URL":"https://axon.local:44410","ENV":"development"}' "$(cat "$W_ROOT/config.json")" "config.json"
-  t_eq "connect-src 'self' https://axon.local:44410 https://axon.local:44400;" "$(cat "$W_CONF")" "csp connect-src"
+  t_eq '{"API_BASE_URL":"https://axongw.local:44410","ENV":"development"}' "$(cat "$W_ROOT/config.json")" "config.json"
+  t_eq "connect-src 'self' https://axongw.local:44410 https://axongw.local:44400;" "$(cat "$W_CONF")" "csp connect-src"
 }
 
 idp_url_with_path_reduced_to_origin() {

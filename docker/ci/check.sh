@@ -47,7 +47,7 @@ EOF
 .git/x
 .env
 docker/.env
-docker/shared/nginx/certs/axon.local.key
+docker/shared/nginx/certs/axongw.local.key
 docker/zitadel/machinekey/axon-bootstrap.json
 backend/config/local.toml
 backend/.env

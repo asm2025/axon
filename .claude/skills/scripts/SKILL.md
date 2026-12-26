@@ -12,7 +12,7 @@ Six root scripts own every operation; run the `.sh` or `.ps1` twin from any fold
 - `compose` owns the Docker stack: `docker/docker-compose.yml` plus one of `docker/docker-compose.development.yml`, `docker/docker-compose.qa.yml` or `docker/docker-compose.production.yml`. Project `axon`; development runs `axon-postgres`, `axon-zitadel`, `axon-zitadel-login`, `axon-nginx-infra` and the app profile's `axon-server`, `axon-web`, `axon-nginx-app`; qa and production run `axon-postgres`, `axon-api`, `axon-worker`, `axon-web`; network `axon-net`; volume `axon-<env>-pgdata`.
 - `db` owns the database: psql, backup, restore, drop, prepare and tests.
 - `vault` owns the encrypted archive `!ref/vault.7z` and `!ref/vault/<env>/`.
-- `cert` owns the development CA and `axon.local` certificate under `docker/shared/nginx/certs/`.
+- `cert` owns the development CA and `axongw.local` certificate under `docker/shared/nginx/certs/`.
 - `doctor` owns read-only machine and deployment checks.
 - `js` owns pnpm in `web/` and the web quality gate.
 
