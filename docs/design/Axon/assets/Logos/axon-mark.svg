@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Axon" style="color:var(--ink-logo, currentColor)">
-  <title>Axon</title>
-  <path d="M2.5 16H12" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
-  <path d="M12 16C18 16 18.5 6.5 24.5 6.5M12 16H24.5M12 16C18 16 18.5 25.5 24.5 25.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"></path>
-  <circle cx="27" cy="6.5" r="2.75" fill="currentColor"></circle>
-  <circle cx="27" cy="16" r="2.75" fill="currentColor"></circle>
-  <circle cx="27" cy="25.5" r="2.75" fill="currentColor"></circle>
-  <circle cx="12" cy="16" r="5" fill="var(--signal, #f04f1c)"></circle>
-</svg>
