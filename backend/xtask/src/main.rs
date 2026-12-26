@@ -183,7 +183,7 @@ fn run_bootstrap_command(options: BootstrapOptions) -> Result<bool> {
     let status = |created| if created { "created" } else { "existing" };
     let flags = result.created_flags;
     println!(
-        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axongw.local ({}); wrote {}",
+        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axongw.dev ({}); wrote {}",
         status(flags.project),
         status(flags.web),
         status(flags.app),

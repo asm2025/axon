@@ -546,7 +546,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         let user_query = json!({
             "queries": [{
                 "emailQuery": {
-                    "emailAddress": "member@axongw.local",
+                    "emailAddress": "member@axongw.dev",
                     "method": "TEXT_QUERY_METHOD_EQUALS"
                 }
             }]
@@ -642,7 +642,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         assert_eq!(
             recorded(&state, "user_import"),
             [json!({
-                "userName": "member@axongw.local",
+                "userName": "member@axongw.dev",
                 "profile": {
                     "firstName": "Axon",
                     "lastName": "Member",
@@ -650,7 +650,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
                     "preferredLanguage": "en"
                 },
                 "email": {
-                    "email": "member@axongw.local",
+                    "email": "member@axongw.dev",
                     "isEmailVerified": true
                 },
                 "password": "AxonDevMember1!",

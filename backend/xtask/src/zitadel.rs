@@ -653,7 +653,7 @@ pub(crate) async fn run_bootstrap(
     let (web_client_id, web) = client.ensure_oidc_app(&project_id, &web_app_spec()).await?;
     let (app_client_id, app) = client.ensure_oidc_app(&project_id, &app_app_spec()).await?;
     let (cli_client_id, cli) = client.ensure_oidc_app(&project_id, &cli_app_spec()).await?;
-    let member = client.ensure_member("member@axongw.local").await?;
+    let member = client.ensure_member("member@axongw.dev").await?;
     Ok(BootstrapResult {
         issuer: normalized_issuer(issuer),
         project_id,

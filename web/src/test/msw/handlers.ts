@@ -50,7 +50,7 @@ export function activeMemberMe(): Me {
     user: {
       created_at: "2026-01-01T00:00:00Z",
       display_name: "Mia Member",
-      email: "member@axongw.local",
+      email: "member@axongw.dev",
       email_verified: true,
       id: "u-member",
       role: "member",
@@ -82,7 +82,7 @@ export function pendingMe(): Me {
     user: {
       created_at: "2026-01-01T00:00:00Z",
       display_name: "Pat Pending",
-      email: "pending@axongw.local",
+      email: "pending@axongw.dev",
       email_verified: true,
       id: "u-pending",
       role: "member",

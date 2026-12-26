@@ -69,7 +69,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    ./compose.sh up
    ```
 
-5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.local` test account, and `backend/config/local.toml`:
+5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.dev` test account, and `backend/config/local.toml`:
 
    ```bash
    cd backend
@@ -79,10 +79,10 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
 
    Development seed credentials (local stack only):
 
-   | Role   | Email                 | Initial password  | Notes                                       |
-   | ------ | --------------------- | ----------------- | ------------------------------------------- |
-   | Admin  | `admin@axongw.dev`    | `P@$$w0rd`        | Password change required on first sign-in.  |
-   | Member | `member@axongw.local` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
+   | Role   | Email               | Initial password  | Notes                                       |
+   | ------ | ------------------- | ----------------- | ------------------------------------------- |
+   | Admin  | `admin@axongw.dev`  | `P@$$w0rd`        | Password change required on first sign-in.  |
+   | Member | `member@axongw.dev` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
 
 6. **Verify the environment** with the read-only diagnostics script:
 

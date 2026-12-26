@@ -166,7 +166,7 @@ certificate_and_hosts() {
   seed_cert_files
   rm -f "$SEED/docker/shared/nginx/certs/axongw.local.pfx"
   AXON_FAKE_DIR="$d" TWIN_ENV_AXON_DOCTOR_ONLY=certificate twin doctor check development
-  run_certificate_case 'certificate missing file' 1 FAIL 'axon\.local\.pfx.*cert\.(sh|ps1) gen'
+  run_certificate_case 'certificate missing file' 1 FAIL 'axongw\.local\.pfx.*cert\.(sh|ps1) gen'
   t_eq "" "$(cat "$(half_log)")" "$HALF missing certificate skips openssl"
 
   t_sandbox
@@ -231,28 +231,28 @@ certificate_and_hosts() {
   t_sandbox
   write_hosts $'127.0.0.1 localhost axongw.local # dev\n'
   TWIN_ENV_AXON_HOSTS_FILE=hosts TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts pass' 0 PASS 'maps axon\.local to 127\.0\.0\.1$'
+  run_hosts_case 'hosts pass' 0 PASS 'maps axongw\.local to 127\.0\.0\.1$'
   t_eq "" "$(cat "$(half_log)")" "$HALF hosts no tool calls"
 
   t_sandbox
   write_hosts $'127.0.0.1 localhost myaxongw.local\n# 127.0.0.1 axongw.local\n127.0.0.1 myaxongw.local\n'
   TWIN_ENV_AXON_HOSTS_FILE=hosts TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts partial and commented' 1 FAIL "; add '127\.0\.0\.1 axon\.local'( to |$)"
+  run_hosts_case 'hosts partial and commented' 1 FAIL "; add '127\.0\.0\.1 axongw\.local'( to |$)"
 
   t_sandbox
   write_hosts $'127.0.0.1 other.local\n::1 axongw.local\n'
   TWIN_ENV_AXON_HOSTS_FILE=hosts TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts IPv6 entry only' 1 FAIL "; add '127\.0\.0\.1 axon\.local'( to |$)"
+  run_hosts_case 'hosts IPv6 entry only' 1 FAIL "; add '127\.0\.0\.1 axongw\.local'( to |$)"
 
   t_sandbox
   TWIN_ENV_AXON_HOSTS_FILE=missing-hosts-file TWIN_ENV_AXON_DOCTOR_ONLY=hosts twin doctor check development
-  run_hosts_case 'hosts missing file' 1 FAIL "; add '127\.0\.0\.1 axon\.local'( to |$)"
+  run_hosts_case 'hosts missing file' 1 FAIL "; add '127\.0\.0\.1 axongw\.local'( to |$)"
 }
 
 check_cert_logs_pass() {
   local log
   log=$(cat "$(half_log)")
-  t_match '^openssl	verify	-CAfile	.*axon-dev-ca\.crt	-purpose	sslserver	-verify_hostname	axon\.local	.*axon\.local\.crt' \
+  t_match '^openssl	verify	-CAfile	.*axon-dev-ca\.crt	-purpose	sslserver	-verify_hostname	axongw\.local	.*axongw\.local\.crt' \
     "$log" "$HALF certificate verify args"
   t_match 'openssl	x509	-checkend	2592000	-noout	-in	' "$log" "$HALF certificate expiry check"
 }
@@ -327,7 +327,7 @@ trusted_discovery() {
   seed_local_toml $'[auth.oidc]\nissuer = "https://axongw.local:44400"\n'
   printf '{"issuer":"https://wrong.example"}\n' > "$d/curl.stdout"
   TWIN_AXON_OS=linux AXON_FAKE_DIR="$d" TWIN_ENV_AXON_DOCTOR_ONLY=identity twin doctor check development
-  run_discovery_case 'wrong issuer' 1 FAIL 'issuer does not match https://axon\.local:44400'
+  run_discovery_case 'wrong issuer' 1 FAIL 'issuer does not match https://axongw\.local:44400'
 
   printf '{"issuer":"https://own.example"}\n' > "$d/curl.stdout"
   local own
@@ -358,7 +358,7 @@ check_windows_curl_flag() {
   local log
   log=$(cat "$(half_log)")
   t_match '--ssl-revoke-best-effort' "$log" "$HALF windows curl adds revocation best effort"
-  t_match 'https://axon\.local:44400/\.well-known/openid-configuration' "$log" "$HALF discovery URL"
+  t_match 'https://axongw\.local:44400/\.well-known/openid-configuration' "$log" "$HALF discovery URL"
 }
 
 check_linux_curl_no_windows_flag() {
@@ -484,7 +484,7 @@ app_client_id = "app-id"
 cli_client_id = "cli-id"
 
 [auth.bootstrap]
-admin_email = "admin#tag@axongw.local" # comment
+admin_email = "admin#tag@axongw.dev" # comment
 '
   t_sandbox
   seed_local_toml "$hash_email"
@@ -496,7 +496,7 @@ admin_email = "admin#tag@axongw.local" # comment
   for inline in \
     "auth = { oidc = { $ids }, bootstrap = { admin_subject = 'sub-1' } }" \
     $'[auth]\noidc = { '"$ids"$' } # comment\nbootstrap = { admin_subject = "sub-1" }' \
-    $'["auth" . oidc]\naudiences = ["a"]\nweb_client_id = "w"\napp_client_id = "a"\ncli_client_id = "c"\n[auth]\nbootstrap."admin_email" = "a@axongw.local"'; do
+    $'["auth" . oidc]\naudiences = ["a"]\nweb_client_id = "w"\napp_client_id = "a"\ncli_client_id = "c"\n[auth]\nbootstrap."admin_email" = "a@axongw.dev"'; do
     t_sandbox
     seed_local_toml "$inline"
     TWIN_ENV_AXON_DOCTOR_ONLY=zitadel-bootstrap twin doctor check development

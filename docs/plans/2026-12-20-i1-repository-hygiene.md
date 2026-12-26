@@ -32,7 +32,7 @@
 - `assets/*.svg` are byte-identical copies of `docs/design/system/assets/Logos/*.svg` (04's `cargo xtask tokens --check` will fail on any difference).
 - `CLAUDE.md` contains exactly the line `@AGENTS.md` and a final newline.
 - US English everywhere (color, behavior, license as noun and verb, catalog).
-- No personal data (names, email addresses) in any new file. The design-system seed users `admin@axongw.dev` and `member@axongw.local` are fixtures, not personal data.
+- No personal data (names, email addresses) in any new file. The design-system seed users `admin@axongw.dev` and `member@axongw.dev` are fixtures, not personal data.
 - Commit messages are Conventional Commits and end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, passed as a second `-m`. Each commit stages only its task's **Files** list.
 
 ## Review Focus

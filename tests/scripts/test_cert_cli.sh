@@ -162,7 +162,7 @@ check_windows_trust_ok() {
     $'certutil\t-delstore\tRoot\tAxon Development CA' \
     $'certutil\t-addstore\tRoot\t<root>/docker/shared/nginx/certs/axon-dev-ca.crt')
   t_eq "$expected" "$(norm_log)" "$HALF windows trust log"
-  t_match '127\.0\.0\.1 axon\.local' "$(tr -d '\r' < "$OUT")" "$HALF windows trust hosts reminder"
+  t_match '127\.0\.0\.1 axongw\.local' "$(tr -d '\r' < "$OUT")" "$HALF windows trust hosts reminder"
 }
 
 check_windows_trust_add_fails() {
@@ -385,7 +385,7 @@ trust_macos_delete_failure_is_quiet() {
 check_macos_delete_quiet() {
   t_eq 0 "$RC" "$HALF macos delete failure exit"
   t_eq "" "$(tr -d '\r' < "$ERR")" "$HALF macos delete failure stderr is quiet"
-  t_match '127\.0\.0\.1 axon\.local' "$(tr -d '\r' < "$OUT")" "$HALF macos delete failure hosts reminder"
+  t_match '127\.0\.0\.1 axongw\.local' "$(tr -d '\r' < "$OUT")" "$HALF macos delete failure hosts reminder"
 }
 
 gen_all_present_checks_expiry_only() {
@@ -433,7 +433,7 @@ check_setup_gen_then_trust() {
     $'certutil\t-delstore\tRoot\tAxon Development CA' \
     $'certutil\t-addstore\tRoot\t<root>/docker/shared/nginx/certs/axon-dev-ca.crt')
   t_eq "$expected" "$(norm_log)" "$HALF setup gen then trust log"
-  t_match '127\.0\.0\.1 axon\.local' "$(tr -d '\r' < "$OUT")" "$HALF setup hosts reminder"
+  t_match '127\.0\.0\.1 axongw\.local' "$(tr -d '\r' < "$OUT")" "$HALF setup hosts reminder"
 }
 
 t_case help_everywhere help_everywhere

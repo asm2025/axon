@@ -99,8 +99,8 @@ check_generated_cert() {
   fi
   verify_chain
   out=$("$REAL_OPENSSL" x509 -in "$(ospath "$crt")" -noout -text 2>/dev/null)
-  t_match 'DNS:axon\.local' "$out" "$HALF SAN DNS:axongw.local"
-  t_match 'DNS:\*\.axon\.local' "$out" "$HALF SAN wildcard DNS"
+  t_match 'DNS:axongw\.local' "$out" "$HALF SAN DNS:axongw.local"
+  t_match 'DNS:\*\.axongw\.local' "$out" "$HALF SAN wildcard DNS"
   t_match 'IP Address:127\.0\.0\.1' "$out" "$HALF SAN 127.0.0.1"
   t_match 'IP Address:0:0:0:0:0:0:0:1' "$out" "$HALF SAN ::1"
   t_match 'TLS Web Server Authentication' "$out" "$HALF extendedKeyUsage serverAuth"

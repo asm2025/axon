@@ -8,7 +8,7 @@
   3. Run `./compose.sh up`, then in `backend/` run `cargo xtask zitadel-bootstrap`.
   4. Open `https://axongw.local:44400/.well-known/openid-configuration` in a browser: TLS is trusted and the JSON has `"issuer":"https://axongw.local:44400"`. `curl https://axongw.local:44400/.well-known/openid-configuration` without `--cacert` answers the same after the CA is trusted and the hosts entry exists.
   5. Check `backend/config/local.toml` has `auth.oidc.issuer = "https://axongw.local:44400"`, `audiences` holding the project id, `web_client_id`, `app_client_id`, `cli_client_id`, and `auth.bootstrap.admin_email = "admin@axongw.dev"`. It has no `scopes` key: Zitadel v4.22.1 puts the project id in the access token `aud` by default, so `default.toml`'s scope list applies (Step 0 of the I4 plan).
-  6. Sign into `https://axongw.local:44400/ui/console` as `admin@axongw.dev` with the initial password `P@$$w0rd`; Zitadel prompts for a password change at first sign-in. Verify `member@axongw.local` with `AxonDevMember1!` can sign in too.
+  6. Sign into `https://axongw.local:44400/ui/console` as `admin@axongw.dev` with the initial password `P@$$w0rd`; Zitadel prompts for a password change at first sign-in. Verify `member@axongw.dev` with `AxonDevMember1!` can sign in too.
   7. Note for device sign-in: Zitadel's `/oauth/v2/device_authorization` returns `verification_uri` `https://axongw.local:44400/device`, which redirects to `/ui/login/device`; the Login V2 device page is at `https://axongw.local:44400/ui/v2/login/device`. Both routes go through `axon-nginx-infra` on 44400.
 - **Why an agent cannot:** it needs the elevated hosts-file edit and root-store trust on a developer's Windows machine, and a person signing in through the browser.
 - **Trigger:** 03 I4 exit.
