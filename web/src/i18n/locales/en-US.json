@@ -63,14 +63,46 @@
     "users_pending": "{{label}}, {{total}} pending",
     "mobile_navigation": "Mobile navigation",
     "role_member": "member",
-    "role_admin": "admin"
+    "role_admin": "admin",
+    "role_owner": "owner"
   },
   "home": {
     "title": "Home",
     "body": "Your account at a glance. Create a gateway token or a team to get started.",
     "next_steps": "Next steps",
     "create_token": "Create a gateway token",
-    "create_team": "Create a team"
+    "create_team": "Create a team",
+    "name": "Name",
+    "email": "Email",
+    "role": "Role",
+    "status": "Status",
+    "auth_mode": "Auth mode",
+    "teams": "Teams",
+    "local_key": "Local key"
+  },
+  "profile": {
+    "title": "Profile",
+    "identity_title": "Identity",
+    "name": "Name",
+    "email": "Email",
+    "email_verified": "Verified",
+    "email_unverified": "Not verified",
+    "manage_account": "Manage account at identity provider",
+    "api_key_body": "This deployment uses one local key. There is no separate account to manage here.",
+    "account_title": "Account",
+    "role": "Role",
+    "status": "Status",
+    "member_since": "Member since",
+    "teams": "Teams",
+    "teams_empty": "You have not joined a team yet.",
+    "danger_title": "Danger zone",
+    "delete_body": "Deleting your account removes you from axon. This cannot be undone.",
+    "delete_account": "Delete my axon account",
+    "delete_title": "Delete my axon account",
+    "delete_description": "This removes your account and your memberships. Type your display name to confirm.",
+    "delete_input_label": "Display name",
+    "deleting": "Deleting…",
+    "sole_team_owner_guidance": "Add another active owner to each team or delete the team first, then delete your account."
   },
   "section": {
     "placeholder": "This screen arrives with the full web client."

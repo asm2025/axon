@@ -5,6 +5,7 @@ import { DisabledPage } from "@/pages/disabled-page";
 import { HomePage } from "@/pages/home-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { PendingPage } from "@/pages/pending-page";
+import { ProfilePage } from "@/pages/profile-page";
 import { SectionPlaceholderPage } from "@/pages/section-placeholder-page";
 import { SignInPage } from "@/pages/sign-in-page";
 import { RequireActive, RequireAdmin, RequireDisabled, RequirePending } from "@/routes/guards";
@@ -39,7 +40,7 @@ export function createAppRoutes(): RouteObject[] {
         }
       >
         <Route index element={<HomePage />} />
-        <Route path="profile" element={<SectionPlaceholderPage section="profile" />} />
+        <Route path="profile" element={<ProfilePage />} />
         <Route path="tokens" element={<SectionPlaceholderPage section="tokens" />} />
         <Route path="teams" element={<SectionPlaceholderPage section="teams" />} />
         <Route
