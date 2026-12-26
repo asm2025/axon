@@ -226,8 +226,9 @@ impl Respond for FakeZitadel {
             return ResponseTemplate::new(status);
         }
         if let Some(call) = state.refused_call
-            && method == "POST"
+            && method != "GET"
             && path.ends_with(call)
+            && !(method == "PUT" && call == "policies/label")
         {
             return ResponseTemplate::new(403);
         }
@@ -418,6 +419,20 @@ impl Respond for FakeZitadel {
                     .uploads
                     .push((asset, content_type, request.body.clone()));
                 ResponseTemplate::new(200)
+            }
+            ("PUT", ["admin", "v1", "restrictions"]) => {
+                state.calls.push("PUT restrictions".to_owned());
+                state
+                    .requests
+                    .push(("restrictions".to_owned(), body_of(request)));
+                ResponseTemplate::new(200).set_body_json(json!({"details": {}}))
+            }
+            ("PUT", ["v2", "settings", "hosted_login_translation"]) => {
+                state.calls.push("PUT translation".to_owned());
+                state
+                    .requests
+                    .push(("translation".to_owned(), body_of(request)));
+                ResponseTemplate::new(200).set_body_json(json!({"etag": "e"}))
             }
             _ => ResponseTemplate::new(404).set_body_json(json!({"code": 5})),
         }
@@ -856,6 +871,8 @@ async fn bootstrap_brands_the_default_organization() {
             "upload logo/dark",
             "upload font",
             "activate",
+            "PUT restrictions",
+            "PUT translation",
         ]
     );
     let design_system = repo_root().join("docs/design/system");
@@ -877,6 +894,33 @@ async fn bootstrap_brands_the_default_organization() {
         let bytes = fs::read(design_system.join(file)).unwrap();
         assert!(contains(&bytes), "{asset} does not carry {file}");
     }
+}
+
+#[tokio::test]
+async fn bootstrap_limits_the_login_to_the_web_locales_and_renames_its_field() {
+    let key = test_key();
+    let (state, server) = fake_server().await;
+    let issuer = Url::parse(&server.uri()).unwrap();
+    let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
+
+    run_bootstrap(&test_client(), &issuer, &key.machine, now, &test_branding())
+        .await
+        .unwrap();
+
+    let state = state.lock().unwrap();
+    // `en-US.json` is the only file in `web/src/i18n/locales`.
+    assert_eq!(
+        recorded(&state, "restrictions"),
+        [json!({"allowedLanguages": {"list": ["en"]}})]
+    );
+    assert_eq!(
+        recorded(&state, "translation"),
+        [json!({
+            "instance": true,
+            "locale": "en",
+            "translations": {"loginname": {"labels": {"loginname": "Email"}}},
+        })]
+    );
 }
 
 #[tokio::test]
@@ -905,6 +949,8 @@ async fn rerun_accepts_an_unchanged_label_policy() {
             "upload logo/dark",
             "upload font",
             "activate",
+            "PUT restrictions",
+            "PUT translation",
         ]
     );
 }
@@ -928,7 +974,13 @@ async fn refused_branding_fails_the_bootstrap() {
     for status in [400, 403] {
         errors.push(branding_error(|state| state.label_policy_status = Some(status)).await);
     }
-    for call in ["policies/label", "label/logo/dark", "label/_activate"] {
+    for call in [
+        "policies/label",
+        "label/logo/dark",
+        "label/_activate",
+        "v1/restrictions",
+        "hosted_login_translation",
+    ] {
         errors.push(branding_error(|state| state.refused_call = Some(call)).await);
     }
     for text in errors {

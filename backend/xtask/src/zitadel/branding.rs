@@ -1,7 +1,10 @@
-//! Applies the design system's colors, logos and font to the default organization's Zitadel login.
+//! Applies the design system's colors, logos and font to the default organization's Zitadel login, limits
+//! its languages to the web client's and names its first field.
 //!
-//! Zitadel uses the same policy for its console and emails, and has no setting that separates them.
+//! Zitadel uses the same policy for its emails, and has no setting that separates them. Its console
+//! keeps its own colors.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -15,8 +18,11 @@ use super::{ZitadelClient, endpoint, is_unchanged};
 use crate::tokens::schema;
 
 const DESIGN_SYSTEM: &str = "docs/design/system";
+const WEB_LOCALES: &str = "web/src/i18n/locales";
 const POLICY_PATH: &str = "management/v1/policies/label";
 const ASSET_PATH: &str = "assets/v1/org/policy/label";
+const RESTRICTIONS_PATH: &str = "admin/v1/restrictions";
+const TRANSLATION_PATH: &str = "v2/settings/hosted_login_translation";
 const BOUNDARY: &str = "axon-xtask-branding-4f1c9a7e52d8";
 const REFUSED: &str = "Zitadel refused the login branding";
 
@@ -35,10 +41,11 @@ const ASSETS: [(&str, &str, &str); 3] = [
     ("font", "fonts/Onest-Variable.woff2", "font/woff2"),
 ];
 
-/// The label policy and the multipart uploads that brand the login, read from the design system.
+/// What makes the login look like axon, read from the design system and the web client.
 pub(crate) struct Branding {
     pub(super) policy: LabelPolicy,
     uploads: Vec<Upload>,
+    languages: BTreeSet<String>,
 }
 
 struct Upload {
@@ -94,8 +101,30 @@ impl Branding {
                 Ok(Upload { asset, body })
             })
             .collect::<Result<_>>()?;
-        Ok(Self { policy, uploads })
+        Ok(Self {
+            policy,
+            uploads,
+            languages: web_languages(root)?,
+        })
     }
+}
+
+/// The languages the web client is translated into. Zitadel names them without a region.
+fn web_languages(root: &Path) -> Result<BTreeSet<String>> {
+    let folder = root.join(WEB_LOCALES);
+    let read = || format!("cannot read {}", folder.display());
+    let mut languages = BTreeSet::new();
+    for entry in fs::read_dir(&folder).with_context(read)? {
+        let path = entry.with_context(read)?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+            && let Some(locale) = path.file_stem().and_then(|stem| stem.to_str())
+        {
+            languages.insert(locale.split('-').next().unwrap_or(locale).to_owned());
+        }
+    }
+    Ok(languages)
 }
 
 /// Encodes one `file` part. The workspace's `reqwest` is built without its `multipart` feature.
@@ -133,6 +162,22 @@ impl ZitadelClient {
         let activate = format!("{POLICY_PATH}/_activate");
         accept(
             self.send_raw(Method::POST, &activate, &serde_json::json!({}))
+                .await?,
+        )?;
+        let restrictions =
+            serde_json::json!({ "allowedLanguages": { "list": &branding.languages } });
+        accept(
+            self.send_raw(Method::PUT, RESTRICTIONS_PATH, &restrictions)
+                .await?,
+        )?;
+        // Zitadel says "Loginname", but axon knows its accounts by their email.
+        let translation = serde_json::json!({
+            "instance": true,
+            "locale": "en",
+            "translations": { "loginname": { "labels": { "loginname": "Email" } } },
+        });
+        accept(
+            self.send_raw(Method::PUT, TRANSLATION_PATH, &translation)
                 .await?,
         )?;
         Ok(created)

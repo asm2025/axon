@@ -251,7 +251,7 @@ What Zitadel v4.22.1 does, read from its source:
 - Login V2 loads an uploaded font. It does not show the icon, so do not upload one.
 - An unchanged update answers 400 with "has not been changed", not the "No changes" text that `ensure_oidc_app` matches.
 - Login V2 caches branding for up to 60 minutes.
-- **Side effect:** Zitadel applies the same policy to its console and emails for this organization. No setting separates them. This is accepted for the development instance only.
+- **Side effect:** Zitadel applies the same policy to its console and emails for this organization. No setting separates them. This is accepted for the development instance only. (Corrected on 2026-12-26: this holds for emails only. The console compiles in its own colors; see contract 03.)
 
 Request mapping (`LabelPolicy`, camelCase JSON; the dark value goes in the field with the `Dark` suffix):
 

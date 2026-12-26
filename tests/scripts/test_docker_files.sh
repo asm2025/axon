@@ -177,6 +177,29 @@ development_server_recovers_from_a_restart() {
   t_match "^    restart: unless-stopped$" "$service" "development axon-server restart policy"
 }
 
+# Login V2 hardcodes its alert colors, and its light theme text is unreadable, so infra.conf sets them.
+login_alert_uses_the_light_warning_token() {
+  local token conf
+  token=$(tr -d '\r' < "$REPO/docs/design/system/tokens.json" |
+    awk '/"name": "warning"/ { inside = 1 } inside && /"light":/ { gsub(/[",]/, "", $2); print $2; exit }')
+  t_match '^#[0-9a-f]{6}$' "$token" "light warning token parsed from tokens.json"
+  conf=$(tr -d '\r' < "$REPO/docker/shared/nginx/infra.conf")
+  t_match "html:not\(\.dark\) \.text-yellow-600\{color:${token}\}" "$conf" \
+    "infra.conf gives the light login alert the warning token"
+}
+
+# With one locale the picker has nothing to offer. A second locale must bring it back.
+login_language_picker_follows_the_web_locales() {
+  local locales conf rule='.w-32:has(> button[aria-haspopup="listbox"]){display:none}'
+  locales=$(find "$REPO/web/src/i18n/locales" -name '*.json' | wc -l)
+  conf=$(cat "$REPO/docker/shared/nginx/infra.conf")
+  if [ "$locales" -eq 1 ]; then
+    t_true "infra.conf hides the language picker" grep -Fq -- "$rule" <<< "$conf"
+  else
+    t_not_contains "$rule" "$conf" "infra.conf with $locales web locales"
+  fi
+}
+
 t_case rust_version_matches rust_version_matches
 t_case node_and_pnpm_versions_match node_and_pnpm_versions_match
 t_case deployment_variables_agree deployment_variables_agree
@@ -184,4 +207,6 @@ t_case smoke_ignores_ambient_project smoke_ignores_ambient_project
 t_case check_removes_its_temp_folders check_removes_its_temp_folders
 t_case web_listens_on_ipv4_only web_listens_on_ipv4_only
 t_case development_server_recovers_from_a_restart development_server_recovers_from_a_restart
+t_case login_alert_uses_the_light_warning_token login_alert_uses_the_light_warning_token
+t_case login_language_picker_follows_the_web_locales login_language_picker_follows_the_web_locales
 t_done

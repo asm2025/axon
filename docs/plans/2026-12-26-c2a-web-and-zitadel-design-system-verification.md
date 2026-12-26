@@ -25,6 +25,19 @@ The 14 px warning “Could not create session for user” was readable in dark m
 the amber text on pale yellow was difficult to read. Chrome reported `lab(62.7799 22.4197 86.1544)`
 for the text. Its approximate sRGB contrast against even pure white is only 2.93:1.
 
+**Contrast fixed (2026-12-26).** Login V2 hardcodes the alert's colors, so the branding cannot change
+them. `infra.conf` now gives the light theme's alert the design system's `warning` token. Measured in
+the hosted login with an unknown login name, on the alert's real background: 2.59:1 before and 5.23:1
+after in light, and an unchanged 13.54:1 in dark. The wrong password message uses the same component,
+but was not measured. Fresh admin sign-in and sign-out in both themes remain open.
+
+**Theme, languages and label fixed (2026-12-26).** The user found that a theme chosen on the login name
+page was lost on the password page. Login V2 sets the system theme each time a page mounts; `theme.js`
+now keeps the choice in the `axon.theme` cookie, which axon uses too. Checked in a browser up to the
+password prompt, from a dark system to light and from a light system to dark: the login opens in axon's
+theme, the choice survives Continue and a reload, and axon opens in the theme chosen in the login. The
+language picker is hidden, because axon has only English, and the first field says "Email".
+
 - **Item:** open `https://axongw.local:44415` and sign in as `admin@axongw.dev`, then as
   `member@axongw.dev`. For each, enter a wrong password first and confirm that the error message is
   readable, use the password toggle, sign in, land in axon, and sign out. Do it once in the light and
@@ -34,29 +47,28 @@ for the text. Its approximate sRGB contrast against even pure white is only 2.93
 
 ## Zitadel console with the organization's branding
 
-**Partial (2026-12-26, b6e7706).** As admin, inspected Users, Filter, New and the empty create-user
-form in light and dark modes. The list and form labels were legible. The organization's Current
-Settings preview showed the Axon logo and dark background, but the actual console retained Zitadel
-branding. New used a blue background in both modes (`#5469d4` in light and `#2073c4` in dark).
-The expected red button was absent. Restored dark mode and created no users.
+**Resolved (2026-12-26): the expectation was wrong.** The check assumed that Zitadel applies the login
+branding to its console. The v4.22.1 source and the served stylesheet show that the console's colors
+are compiled in (`#5469d4` in light, `#2073c4` in dark), so its blue buttons are correct. It reads only
+the icon, the signed-out page's logo and the watermark setting from the policy, and the bootstrap
+uploads no icon. Contract 03 now says so.
 
-- **Item:** open the Zitadel console at `https://axongw.local:44400/ui/console` as `admin@axongw.dev`
-  and confirm that lists, forms and buttons are readable in the light and dark themes. Zitadel applies
-  the login branding to its console too. White text on a red button in the dark theme is a known limit
-  (contract 03).
-- **Why an agent cannot:** it needs an administrator session in the console.
-- **Trigger:** before 04 C3 starts.
+As admin at b6e7706, the Users list, Filter, New and the empty create-user form were legible in light
+and dark. Current Settings showed the Axon logo because its preview shows the login, not the console.
 
 ## Touch use on a real device
 
-**Still open (2026-12-26).** No connected Android device was available through ADB. A physical
+**Still open (2026-12-26).** A phone cannot reach the development stack yet: its ports are published on
+loopback only, and a phone neither resolves `axongw.local` nor trusts the development CA. No connected
+Android device was available through ADB. A physical
 phone or tablet is still needed for the touch and home indicator checks.
 
 - **Item:** on a phone or tablet that can reach the development stack, sign in and use the bottom bar,
   the More sheet, the theme switcher and Sign out. Confirm that every control is easy to hit, that the
   sheet closes by tapping outside it, and that nothing is hidden behind the device's home indicator.
 - **Why an agent cannot:** it needs a physical touch device; the agent checked emulated ones only.
-- **Trigger:** before 04 C3 starts.
+- **Trigger:** once a phone can reach the stack, which is [deferred](2026-12-26-c2a-web-and-zitadel-design-system-deferred.md).
+  The user has an Android phone and an iPhone. It does not hold up 04 C3.
 
 ## Admin sign-in follow-up (2026-12-26)
 

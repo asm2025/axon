@@ -23,7 +23,7 @@ function stubMatchMedia(prefersLight: boolean): void {
 
 describe("theme-init.js", () => {
   beforeEach(() => {
-    window.localStorage.clear();
+    document.cookie = "axon.theme=; Path=/; Max-Age=0";
     document.documentElement.removeAttribute("data-theme");
   });
 
@@ -45,7 +45,7 @@ describe("theme-init.js", () => {
 
   it("theme_init_applies_explicit_stored_preference_and_ignores_invalid", () => {
     const setStored = (value: string) => {
-      window.localStorage.setItem("axon.theme", value);
+      document.cookie = `axon.theme=${value}; Path=/`;
       document.documentElement.removeAttribute("data-theme");
     };
 
@@ -64,22 +64,12 @@ describe("theme-init.js", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
   });
 
-  it("theme_init_survives_throwing_local_storage", () => {
+  it("theme_init_survives_throwing_cookies", () => {
     stubMatchMedia(false);
-    const original = Object.getOwnPropertyDescriptor(window, "localStorage");
-    Object.defineProperty(window, "localStorage", {
-      configurable: true,
-      get() {
-        throw new DOMException("denied", "SecurityError");
-      },
+    vi.spyOn(document, "cookie", "get").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
     });
-    try {
-      expect(() => runScript()).not.toThrow();
-      expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    } finally {
-      if (original) {
-        Object.defineProperty(window, "localStorage", original);
-      }
-    }
+    expect(() => runScript()).not.toThrow();
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 });

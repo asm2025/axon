@@ -56,11 +56,16 @@ function blockStorage(): void {
       throw new DOMException("denied", "SecurityError");
     });
   }
+  for (const access of ["get", "set"] as const) {
+    vi.spyOn(document, "cookie", access as "get").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+  }
 }
 
 describe("ThemeProvider", () => {
   beforeEach(() => {
-    window.localStorage.clear();
+    document.cookie = "axon.theme=; Path=/; Max-Age=0";
     document.documentElement.removeAttribute("data-theme");
   });
 
@@ -82,7 +87,7 @@ describe("ThemeProvider", () => {
     expect(screen.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
 
     await user.click(screen.getByRole("button", { name: "Light" }));
-    expect(window.localStorage.getItem("axon.theme")).toBe("light");
+    expect(document.cookie).toBe("axon.theme=light");
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
 
@@ -93,6 +98,22 @@ describe("ThemeProvider", () => {
     act(() => media.set(true));
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("theme_provider_rereads_the_preference_when_the_page_comes_back", () => {
+    installMatchMedia(false);
+    render(
+      <ThemeProvider>
+        <ThemeSwitcher />
+      </ThemeProvider>,
+    );
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    // The login, on another port of the same host, can change the cookie while this page is cached.
+    document.cookie = "axon.theme=light; Path=/";
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 
   it("theme_provider_tracks_system_changes_without_storage", () => {

@@ -69,7 +69,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    ./compose.sh up
    ```
 
-5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.dev` test account, and `backend/config/local.toml`, and to give the Zitadel login axon's colors, logo and font:
+5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.dev` test account, and `backend/config/local.toml`, and to give the Zitadel login axon's colors, logo, font and languages:
 
    ```bash
    cd backend

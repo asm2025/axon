@@ -3,8 +3,6 @@ import { createContext, useContext } from "react";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
-export const THEME_STORAGE_KEY = "axon.theme";
-
 export function resolveTheme(pref: ThemePreference, prefersLight: boolean): ResolvedTheme {
   if (pref === "system") {
     return prefersLight ? "light" : "dark";

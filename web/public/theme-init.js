@@ -3,9 +3,9 @@
 
   var preference = "system";
   try {
-    var stored = window.localStorage.getItem("axon.theme");
-    if (stored === "light" || stored === "dark") {
-      preference = stored;
+    var stored = /(?:^|; )axon\.theme=(light|dark)(?:;|$)/.exec(document.cookie);
+    if (stored !== null) {
+      preference = stored[1];
     }
   } catch (error) {
     preference = "system";

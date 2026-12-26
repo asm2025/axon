@@ -8,7 +8,7 @@
 //!   logos; with `--check` it compares them and verifies the Flutter TTF and app icon checksums.
 //! - `zitadel-bootstrap` creates the development Zitadel project, OIDC applications and member
 //!   user idempotently, writes their ids into `backend/config/local.toml`, and applies the design
-//!   system's colors, logos and font to the Zitadel login.
+//!   system's colors, logos and font and the web client's languages to the Zitadel login.
 
 mod local_toml;
 mod openapi;
