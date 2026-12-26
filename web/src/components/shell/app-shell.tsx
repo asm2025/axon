@@ -41,7 +41,7 @@ export function AppShell(): React.JSX.Element {
         <Sidebar me={me} pendingCount={pendingCount} onSignOut={handleSignOut} />
         <MobileNav me={me} pendingCount={pendingCount} onSignOut={handleSignOut} />
         <main className="min-[600px]:pl-[var(--rail-width)] min-[960px]:pl-[var(--sidebar-width)]">
-          <div className="mx-auto w-full max-w-[var(--content-max)] px-4 pt-16 pb-24 min-[600px]:px-6 min-[600px]:pt-7 min-[600px]:pb-8">
+          <div className="mx-auto w-full max-w-[var(--content-max)] px-4 pt-16 pb-24 min-[600px]:px-[var(--space-6)] min-[600px]:pt-[var(--space-7)] min-[600px]:pb-[var(--space-8)]">
             <Outlet />
           </div>
         </main>

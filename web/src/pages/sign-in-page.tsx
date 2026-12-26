@@ -1,9 +1,10 @@
 import { Lock } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate } from "react-router";
-import type { ApiProblemError } from "@/api/problem";
+import { Navigate, useLocation } from "react-router";
+import { isApiProblemError, type ApiProblemError } from "@/api/problem";
 import { useAuth } from "@/auth/auth-context";
+import { readRedirectState } from "@/auth/oidc";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
 import { StatusLayout } from "@/components/shell/status-layout";
 import { Button } from "@/components/ui/button";
@@ -12,13 +13,14 @@ import { Field } from "@/components/ui/input";
 export function SignInPage(): React.JSX.Element {
   const { bootstrap, state, signInOidc, signInApiKey, refreshMe } = useAuth();
   const { t } = useTranslation();
+  const { returnTo } = readRedirectState(useLocation().state);
   const [key, setKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [keyProblem, setKeyProblem] = useState<ApiProblemError | null>(null);
   const mode = bootstrap.auth.mode;
 
   if (state.status === "authenticated") {
-    return <Navigate to="/" replace />;
+    return <Navigate to={returnTo} replace />;
   }
   if (state.status === "pending") {
     return <Navigate to="/pending" replace />;
@@ -57,7 +59,8 @@ export function SignInPage(): React.JSX.Element {
     );
   }
 
-  const returnTo = state.returnTo;
+  const sessionProblem =
+    isApiProblemError(state.error) && keyProblem === null && !submitting ? state.error : null;
 
   async function handleApiKeySubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -72,7 +75,7 @@ export function SignInPage(): React.JSX.Element {
 
   return (
     <StatusLayout env={bootstrap.runtime.env}>
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-[var(--space-5)]">
         <div className="flex flex-col gap-1">
           <h1 className="heading-1 text-ink">{t("auth.sign_in_title")}</h1>
           {mode === "oidc" ? (
@@ -86,6 +89,14 @@ export function SignInPage(): React.JSX.Element {
           <p role="alert" className="text-danger text-[12px] leading-[18px]">
             {t("auth.callback_failed")}
           </p>
+        ) : null}
+
+        {sessionProblem !== null ? (
+          <ProblemAlert
+            code={sessionProblem.code}
+            detail={sessionProblem.detail}
+            requestId={sessionProblem.requestId}
+          />
         ) : null}
 
         {mode === "oidc" ? (

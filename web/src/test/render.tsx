@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
+import { useAuth, type AuthContextValue } from "@/auth/auth-context";
 import { AuthProvider } from "@/auth/auth-provider";
 import type { OidcUserManagerLike } from "@/auth/oidc";
 import { Toaster } from "@/components/ui/toaster";
@@ -27,6 +28,11 @@ export function renderApp(options: RenderAppOptions = {}) {
   const userManager = options.userManager;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(createAppRoutes(), { initialEntries });
+  const captured: { current: AuthContextValue | null } = { current: null };
+  function CaptureAuth(): null {
+    captured.current = useAuth();
+    return null;
+  }
   const tree = (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
@@ -35,6 +41,7 @@ export function renderApp(options: RenderAppOptions = {}) {
           userManagerFactory={userManager ? () => userManager : undefined}
           initialPath={initialEntry}
         >
+          <CaptureAuth />
           <RouterProvider router={router} />
           <Toaster />
         </AuthProvider>
@@ -42,5 +49,11 @@ export function renderApp(options: RenderAppOptions = {}) {
     </QueryClientProvider>
   );
   const rendered = render(options.strict ? <StrictMode>{tree}</StrictMode> : tree);
-  return { ...rendered, router, queryClient };
+  function getAuth(): AuthContextValue {
+    if (captured.current === null) {
+      throw new Error("Auth context was not captured.");
+    }
+    return captured.current;
+  }
+  return { ...rendered, router, queryClient, getAuth };
 }

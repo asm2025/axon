@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/auth/auth-context";
 import { StatusLayout } from "@/components/shell/status-layout";
 
@@ -9,8 +9,12 @@ export function AuthCallbackPage(): React.JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
+  const isOidc = bootstrap.auth.mode === "oidc";
 
   useEffect(() => {
+    if (!isOidc) {
+      return;
+    }
     const url = `${window.location.origin}${location.pathname}${location.search}${location.hash}`;
     let active = true;
     void completeOidcCallback(url).then((result) => {
@@ -20,13 +24,17 @@ export function AuthCallbackPage(): React.JSX.Element {
       if (result.ok) {
         navigate(result.returnTo, { replace: true });
       } else {
-        navigate("/sign-in", { replace: true });
+        navigate("/sign-in", { replace: true, state: { returnTo: result.returnTo } });
       }
     });
     return () => {
       active = false;
     };
-  }, [completeOidcCallback, location.hash, location.pathname, location.search, navigate]);
+  }, [completeOidcCallback, isOidc, location.hash, location.pathname, location.search, navigate]);
+
+  if (!isOidc) {
+    return <Navigate to="/" replace />;
+  }
 
   return (
     <StatusLayout env={bootstrap.runtime.env}>

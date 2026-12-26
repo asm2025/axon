@@ -38,7 +38,6 @@
     "callback_title": "Completing sign-in",
     "callback_body": "axon is confirming your session.",
     "callback_failed": "Sign-in could not be completed. Try again.",
-    "session_restore_failed": "Your session could not be restored. Sign in again.",
     "sign_out": "Sign out",
     "checking_session": "Checking your session…"
   },
@@ -55,7 +54,7 @@
     "sign_out": "Sign out",
     "open_menu": "Open menu",
     "close_menu": "Close menu",
-    "pending_users": "Pending users",
+    "users_pending": "{{label}}, {{total}} pending",
     "mobile_navigation": "Mobile navigation",
     "role_member": "member",
     "role_admin": "admin"

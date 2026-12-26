@@ -11,4 +11,18 @@ describe("app.css", () => {
     expect(tokensIndex).toBeGreaterThanOrEqual(0);
     expect(tailwindIndex).toBeLessThan(tokensIndex);
   });
+
+  it("app_css_keeps_the_numeric_tailwind_spacing_scale", () => {
+    // The design's steps 5 to 8 are 24 to 64 px, so mapping them would turn h-7 into 48 px.
+    const css = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
+    expect(css).not.toMatch(/--spacing-\d/);
+  });
+
+  it("app_css_makes_touch_targets_44px_wide_and_high", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
+    const coarse = css.slice(css.indexOf("@media (pointer: coarse)"));
+    const rule = /\.ax-touch[^{]*\{([^}]*)\}/.exec(coarse)?.[1] ?? "";
+    expect(rule).toContain("min-width: 44px");
+    expect(rule).toContain("min-height: 44px");
+  });
 });

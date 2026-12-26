@@ -1,4 +1,4 @@
-import { LogOut, MoreHorizontal, UserRound, X } from "lucide-react";
+import { LogOut, MoreHorizontal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router";
 import type { components } from "@/api/schema";
@@ -14,16 +14,18 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { ADMIN_NAV, PRIMARY_NAV, type NavItem } from "@/components/shell/nav-items";
+import {
+  ADMIN_NAV,
+  NAV_LINK_CLASS,
+  PRIMARY_NAV,
+  PROFILE_NAV,
+  type NavItem,
+} from "@/components/shell/nav-items";
 import { cn } from "@/lib/utils";
 
 type Me = components["schemas"]["Me"];
 
-const ALL_NAV_PATHS: { labelKey: string; to: string }[] = [
-  ...PRIMARY_NAV.map((item) => ({ labelKey: item.labelKey, to: item.to })),
-  ...ADMIN_NAV.map((item) => ({ labelKey: item.labelKey, to: item.to })),
-  { labelKey: "shell.profile", to: "/profile" },
-];
+const ALL_NAV_PATHS: NavItem[] = [...PRIMARY_NAV, ...ADMIN_NAV, PROFILE_NAV];
 
 function SheetNavLink({ item, badge }: { item: NavItem; badge?: number }): React.JSX.Element {
   const { t } = useTranslation();
@@ -34,19 +36,26 @@ function SheetNavLink({ item, badge }: { item: NavItem; badge?: number }): React
       <NavLink
         to={item.to}
         end={item.end}
-        aria-label={label}
-        className={({ isActive }) =>
-          cn(
-            "ax-touch flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2 text-[14px] leading-[22px]",
-            isActive ? "bg-accent-soft text-ink font-medium" : "text-ink-muted hover:bg-raised",
-          )
-        }
+        aria-label={badge ? t("shell.users_pending", { label, total: badge }) : label}
+        className={NAV_LINK_CLASS}
       >
-        <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
-        <span>{label}</span>
-        {badge !== undefined && badge > 0 ? (
-          <span className="label-mono text-ink ml-auto tabular-nums">{badge}</span>
-        ) : null}
+        {({ isActive }) => (
+          <>
+            {isActive ? (
+              <span aria-hidden="true" className="bg-accent absolute inset-y-1 left-0 w-0.5" />
+            ) : null}
+            <Icon
+              size={20}
+              strokeWidth={1.5}
+              aria-hidden="true"
+              className={isActive ? "text-accent" : undefined}
+            />
+            <span>{label}</span>
+            {badge ? (
+              <span className="label-mono text-ink ml-auto tabular-nums">{badge}</span>
+            ) : null}
+          </>
+        )}
       </NavLink>
     </SheetClose>
   );
@@ -159,16 +168,7 @@ export function MobileNav({
                 </div>
               ) : null}
               <div className="border-line flex flex-col gap-1 border-t pt-3">
-                <SheetClose asChild>
-                  <NavLink
-                    to="/profile"
-                    aria-label={t("shell.profile")}
-                    className="ax-touch text-ink-muted hover:bg-raised flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2 text-[14px] leading-[22px]"
-                  >
-                    <UserRound size={20} strokeWidth={1.5} aria-hidden="true" />
-                    <span>{t("shell.profile")}</span>
-                  </NavLink>
-                </SheetClose>
+                <SheetNavLink item={PROFILE_NAV} />
               </div>
               <div className="border-line border-t pt-3">
                 <ThemeSwitcher variant="labeled" />

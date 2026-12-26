@@ -15,7 +15,7 @@ export function DisabledPage(): React.JSX.Element | null {
 
   return (
     <StatusLayout env={bootstrap.runtime.env}>
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-[var(--space-5)]">
         <h1 className="heading-1 text-ink">{t("disabled.title")}</h1>
         {problem !== null ? (
           <ProblemAlert code={problem.code} detail={problem.detail} requestId={problem.requestId} />

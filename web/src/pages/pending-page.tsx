@@ -8,6 +8,7 @@ export function PendingPage(): React.JSX.Element | null {
   const { bootstrap, state, refreshMe, signOut } = useAuth();
   const { t } = useTranslation();
   const [refreshing, setRefreshing] = useState(false);
+  const [stillPending, setStillPending] = useState(false);
 
   if (state.status !== "pending") {
     return null;
@@ -16,8 +17,11 @@ export function PendingPage(): React.JSX.Element | null {
 
   async function handleCheck(): Promise<void> {
     setRefreshing(true);
+    setStillPending(false);
     try {
       await refreshMe();
+      // Any other outcome has replaced this page by now.
+      setStillPending(true);
     } finally {
       setRefreshing(false);
     }
@@ -25,7 +29,7 @@ export function PendingPage(): React.JSX.Element | null {
 
   return (
     <StatusLayout env={bootstrap.runtime.env}>
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-[var(--space-5)]">
         <div className="flex flex-col gap-1">
           <h1 className="heading-1 text-ink">{t("pending.title")}</h1>
           <p className="text-ink-muted text-[14px] leading-[22px]">{t("pending.body")}</p>
@@ -48,6 +52,10 @@ export function PendingPage(): React.JSX.Element | null {
             <p className="text-ink-muted text-[12px] leading-[18px]">{t("pending.teams_empty")}</p>
           )}
         </div>
+
+        <p role="status" className="text-ink-muted text-[12px] leading-[18px] empty:hidden">
+          {stillPending ? t("pending.still_pending") : null}
+        </p>
 
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void handleCheck()} disabled={refreshing}>

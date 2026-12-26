@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, Outlet } from "react-router";
+import { Navigate, Outlet, useLocation } from "react-router";
 import type { ApiProblemError } from "@/api/problem";
 import { useAuth } from "@/auth/auth-context";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
@@ -34,6 +34,7 @@ function ErrorView({ error }: { error: ApiProblemError }): React.JSX.Element {
 
 export function RequireActive({ children }: { children?: ReactNode }): React.JSX.Element {
   const { state } = useAuth();
+  const { pathname, search, hash } = useLocation();
   switch (state.status) {
     case "bootstrapping":
     case "loading_profile":
@@ -41,7 +42,7 @@ export function RequireActive({ children }: { children?: ReactNode }): React.JSX
     case "redirecting":
       return <LoadingView labelKey="auth.signing_in" />;
     case "unauthenticated":
-      return <Navigate to="/sign-in" replace />;
+      return <Navigate to="/sign-in" replace state={{ returnTo: `${pathname}${search}${hash}` }} />;
     case "pending":
       return <Navigate to="/pending" replace />;
     case "disabled":

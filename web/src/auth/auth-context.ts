@@ -9,11 +9,7 @@ type Me = components["schemas"]["Me"];
 export type AuthState =
   | { status: "bootstrapping" }
   | { status: "redirecting" }
-  | {
-      status: "unauthenticated";
-      error: ApiProblemError | string | null;
-      returnTo: string;
-    }
+  | { status: "unauthenticated"; error: ApiProblemError | string | null }
   | { status: "loading_profile" }
   | { status: "authenticated"; me: Me }
   | { status: "pending"; me: Me }

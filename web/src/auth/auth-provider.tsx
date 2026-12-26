@@ -73,15 +73,19 @@ export function AuthProvider({
 }): React.JSX.Element {
   const queryClient = useQueryClient();
   const mode = bootstrap.auth.mode;
-  const rawInitialPath =
-    initialPath ?? `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  const resolvedInitialPath = sanitizeReturnTo(rawInitialPath);
+  const [bootPath] = useState(
+    () =>
+      initialPath ?? `${window.location.pathname}${window.location.search}${window.location.hash}`,
+  );
 
   const [state, setState] = useState<AuthState>({ status: "bootstrapping" });
   const accessTokenRef = useRef<string | null>(null);
   const oidcUserRef = useRef<OidcUserLike | null>(null);
   const managerRef = useRef<OidcUserManagerLike | null>(null);
   const sessionActiveRef = useRef(false);
+  // Sign-out increments this, so work started in an earlier session can tell that it is stale.
+  const sessionRef = useRef(0);
+  const renewalRef = useRef<Promise<OidcUserLike | null> | null>(null);
   const signOutRef = useRef<Promise<void> | null>(null);
   const bootRef = useRef<Promise<void> | null>(null);
   const callbackCacheRef = useRef<Map<string, Promise<CallbackResult>>>(new Map());
@@ -115,9 +119,10 @@ export function AuthProvider({
     accessTokenRef.current = null;
     oidcUserRef.current = null;
     sessionActiveRef.current = false;
+    sessionRef.current += 1;
     queryClient.clear();
     safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
-    setState({ status: "unauthenticated", error: null, returnTo: resolvedInitialPath });
+    setState({ status: "unauthenticated", error: null });
 
     if (mode === "api_key") {
       safeSessionRemove(API_KEY_STORAGE_KEY);
@@ -126,6 +131,14 @@ export function AuthProvider({
     const manager = managerRef.current;
     if (manager === null) {
       return;
+    }
+    // Set before anything is awaited: a reload during revocation must not sign in again.
+    safeSessionSet(OIDC_SIGNED_OUT_KEY, "1");
+    try {
+      // A renewal in flight stores a rotated refresh token, which is then the one to revoke.
+      await renewalRef.current;
+    } catch {
+      // A failed renewal leaves the stored user as it was.
     }
     try {
       await manager.revokeTokens(["refresh_token"]);
@@ -137,13 +150,12 @@ export function AuthProvider({
     } catch {
       // Removing the stored user is best effort too.
     }
-    safeSessionSet(OIDC_SIGNED_OUT_KEY, "1");
     try {
       await manager.signoutRedirect(idToken ? { id_token_hint: idToken } : {});
     } catch {
       // No end-session endpoint or a navigation failure: stay signed out without redirecting.
     }
-  }, [mode, queryClient, resolvedInitialPath]);
+  }, [mode, queryClient]);
 
   const beginSignOut = useCallback((): Promise<void> => {
     if (signOutRef.current === null) {
@@ -170,9 +182,11 @@ export function AuthProvider({
       return null;
     }
     const manager = getManager();
+    const session = sessionRef.current;
     try {
-      const renewed = await manager.signinSilent();
-      if (renewed === null || !renewed.access_token) {
+      renewalRef.current = manager.signinSilent();
+      const renewed = await renewalRef.current;
+      if (session !== sessionRef.current || renewed === null || !renewed.access_token) {
         return null;
       }
       const merged: OidcUserLike = {
@@ -191,6 +205,8 @@ export function AuthProvider({
         return null;
       }
       throw toNetworkProblemError();
+    } finally {
+      renewalRef.current = null;
     }
   }, [getManager, mode]);
 
@@ -222,25 +238,34 @@ export function AuthProvider({
           accessTokenRef.current = null;
           sessionActiveRef.current = false;
         }
-        setState({ status: "unauthenticated", error: problem, returnTo: resolvedInitialPath });
+        setState({ status: "unauthenticated", error: problem });
         return;
       }
       setState({ status: "error", error: problem });
     },
-    [mode, resolvedInitialPath],
+    [mode],
   );
 
   const loadProfile = useCallback(async (): Promise<void> => {
-    setState({ status: "loading_profile" });
+    const session = sessionRef.current;
+    // The pending screen reports its own progress, so it stays while the status is checked.
+    setState((current) => (current.status === "pending" ? current : { status: "loading_profile" }));
+    let problem: ApiProblemError;
     try {
       const { data, error, response } = await apiClient.GET("/api/v1/me");
       if (response.ok && data) {
-        applyMe(data);
+        if (session === sessionRef.current) {
+          applyMe(data);
+        }
         return;
       }
-      handleProfileFailure(toApiProblemError(error ?? null, response));
+      problem = toApiProblemError(error ?? null, response);
     } catch (caught) {
-      handleProfileFailure(isApiProblemError(caught) ? caught : toNetworkProblemError());
+      problem = isApiProblemError(caught) ? caught : toNetworkProblemError();
+    }
+    // A 401 has already ended the session through the client, and still has to say why.
+    if (session === sessionRef.current || problem.status === 401) {
+      handleProfileFailure(problem);
     }
   }, [apiClient, applyMe, handleProfileFailure]);
 
@@ -252,12 +277,12 @@ export function AuthProvider({
         sessionActiveRef.current = true;
         await loadProfile();
       } else {
-        setState({ status: "unauthenticated", error: null, returnTo: resolvedInitialPath });
+        setState({ status: "unauthenticated", error: null });
       }
       return;
     }
 
-    if (isCallbackPath(rawInitialPath)) {
+    if (isCallbackPath(bootPath)) {
       return;
     }
 
@@ -279,12 +304,12 @@ export function AuthProvider({
     if (safeSessionGet(OIDC_SIGNED_OUT_KEY) !== null) {
       safeSessionRemove(OIDC_SIGNED_OUT_KEY);
       safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
-      setState({ status: "unauthenticated", error: null, returnTo: resolvedInitialPath });
+      setState({ status: "unauthenticated", error: null });
       return;
     }
     if (safeSessionGet(OIDC_SILENT_ATTEMPT_KEY) !== null) {
       safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
-      setState({ status: "unauthenticated", error: null, returnTo: resolvedInitialPath });
+      setState({ status: "unauthenticated", error: null });
       return;
     }
 
@@ -293,36 +318,42 @@ export function AuthProvider({
     try {
       await manager.signinRedirect({
         prompt: "none",
-        state: { returnTo: resolvedInitialPath, silentAttempt: true },
+        state: { returnTo: sanitizeReturnTo(bootPath), silentAttempt: true },
       });
     } catch (error) {
       safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
-      setState({
-        status: "unauthenticated",
-        error: errorMessage(error),
-        returnTo: resolvedInitialPath,
-      });
+      setState({ status: "unauthenticated", error: errorMessage(error) });
     }
-  }, [getManager, loadProfile, mode, rawInitialPath, resolvedInitialPath]);
+  }, [bootPath, getManager, loadProfile, mode]);
 
   useEffect(() => {
     bootRef.current ??= boot();
   }, [boot]);
 
+  useEffect(() => {
+    // Back from the IdP can restore this page from the back/forward cache with its state intact,
+    // so boot does not run again and the redirect would seem to be in progress forever.
+    function handlePageShow(event: PageTransitionEvent): void {
+      if (!event.persisted) {
+        return;
+      }
+      safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
+      setState((current) =>
+        current.status === "redirecting" ? { status: "unauthenticated", error: null } : current,
+      );
+    }
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
+
   const completeOidcCallbackImpl = useCallback(
     async (url: string): Promise<CallbackResult> => {
-      const manager = getManager();
       safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
       try {
-        const completed = await manager.signinRedirectCallback(url);
-        safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
+        const completed = await getManager().signinRedirectCallback(url);
         const redirectState = readRedirectState(completed.state);
         if (!completed.access_token) {
-          setState({
-            status: "unauthenticated",
-            error: "sign_in_failed",
-            returnTo: redirectState.returnTo,
-          });
+          setState({ status: "unauthenticated", error: "sign_in_failed" });
           return {
             ok: false,
             returnTo: redirectState.returnTo,
@@ -341,16 +372,16 @@ export function AuthProvider({
           error: null,
         };
       } catch (error) {
-        safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
         const record = asRecord(error);
         const redirectState = readRedirectState(record?.state);
-        const message = typeof record?.error === "string" ? record.error : errorMessage(error);
-        const silentFailure = isSilentLoginError(error);
-        setState({
-          status: "unauthenticated",
-          error: message,
-          returnTo: redirectState.returnTo,
-        });
+        // Having no IdP session is the normal answer to the silent attempt, not a failure to show.
+        const silentFailure = redirectState.silentAttempt === true && isSilentLoginError(error);
+        const message = silentFailure
+          ? null
+          : typeof record?.error === "string"
+            ? record.error
+            : errorMessage(error);
+        setState({ status: "unauthenticated", error: message });
         return {
           ok: false,
           returnTo: redirectState.returnTo,
@@ -378,7 +409,7 @@ export function AuthProvider({
 
   const signInOidc = useCallback(
     async (returnTo?: string): Promise<void> => {
-      const target = sanitizeReturnTo(returnTo ?? resolvedInitialPath);
+      const target = sanitizeReturnTo(returnTo);
       safeSessionRemove(OIDC_SIGNED_OUT_KEY);
       safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
       setState({ status: "redirecting" });
@@ -386,14 +417,10 @@ export function AuthProvider({
         const manager = getManager();
         await manager.signinRedirect({ state: { returnTo: target } });
       } catch (error) {
-        setState({
-          status: "unauthenticated",
-          error: errorMessage(error),
-          returnTo: target,
-        });
+        setState({ status: "unauthenticated", error: errorMessage(error) });
       }
     },
-    [getManager, resolvedInitialPath],
+    [getManager],
   );
 
   const signInApiKey = useCallback(
@@ -413,17 +440,17 @@ export function AuthProvider({
         const problem = toApiProblemError(error ?? null, response);
         accessTokenRef.current = previousToken;
         sessionActiveRef.current = previousActive;
-        setState({ status: "unauthenticated", error: null, returnTo: resolvedInitialPath });
+        setState({ status: "unauthenticated", error: null });
         return problem;
       } catch (caught) {
         accessTokenRef.current = previousToken;
         sessionActiveRef.current = previousActive;
         const problem = isApiProblemError(caught) ? caught : toNetworkProblemError();
-        setState({ status: "unauthenticated", error: null, returnTo: resolvedInitialPath });
+        setState({ status: "unauthenticated", error: null });
         return problem;
       }
     },
-    [apiClient, applyMe, resolvedInitialPath],
+    [apiClient, applyMe],
   );
 
   const value = useMemo<AuthContextValue>(

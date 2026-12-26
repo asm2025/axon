@@ -131,6 +131,8 @@ describe("App", () => {
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
     const signInButtons = screen.getAllByRole("button", { name: "Sign in" });
     expect(signInButtons).toHaveLength(1);
+    // A normal first visit is not a failed sign-in.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const signInButton = signInButtons[0];
     if (signInButton === undefined) {
       throw new Error("Sign in button is missing.");
@@ -288,8 +290,8 @@ describe("App", () => {
     await screen.findByRole("heading", { name: "Home" });
     const sidebar = screen.getByTestId("sidebar");
     expect(within(sidebar).getByRole("link", { name: "Audit" })).toBeInTheDocument();
-    const usersLink = within(sidebar).getByRole("link", { name: "Users" });
-    await waitFor(() => expect(within(usersLink).getByText("3")).toBeInTheDocument());
+    const usersLink = await within(sidebar).findByRole("link", { name: "Users, 3 pending" });
+    expect(within(usersLink).getByText("3")).toBeInTheDocument();
     expect(within(sidebar).getByText("▲")).toBeInTheDocument();
     expect(within(sidebar).getByText("production")).toBeInTheDocument();
     const url = new URL(capturedUrl);
@@ -319,7 +321,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "More" }));
     const dialog = await screen.findByRole("dialog");
     const sheet = within(dialog);
-    expect(sheet.getByRole("link", { name: "Users" })).toBeInTheDocument();
+    expect(await sheet.findByRole("link", { name: "Users, 2 pending" })).toBeInTheDocument();
     expect(sheet.getByRole("link", { name: "Audit" })).toBeInTheDocument();
     expect(sheet.getByRole("link", { name: "Profile" })).toBeInTheDocument();
     expect(sheet.getByRole("group", { name: "Theme" })).toBeInTheDocument();
@@ -328,6 +330,126 @@ describe("App", () => {
     expect(sheet.getByRole("button", { name: "Dark" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Close menu" }).querySelector("svg")).not.toBeNull();
+  });
+
+  it("nav_links_keep_their_classes_inside_radix_slots", async () => {
+    server.use(
+      meHandler(activeAdminMe()),
+      http.get(`${API_ORIGIN}/api/v1/admin/users`, () => HttpResponse.json(userPage(0))),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/audit"] });
+    await screen.findByRole("heading", { name: "Audit" });
+    const sidebarLinks = within(screen.getByTestId("sidebar")).getAllByRole("link");
+    await userEvent.setup().click(screen.getByRole("button", { name: "More" }));
+    const sheetLinks = within(await screen.findByRole("dialog")).getAllByRole("link");
+    expect(sheetLinks).toHaveLength(3);
+
+    for (const link of [...sidebarLinks, ...sheetLinks]) {
+      // Radix Slot joins class names as text, so a className function would end up as source code.
+      expect(link.className).not.toContain("=>");
+      expect(link).toHaveClass("ax-touch");
+    }
+    const activeLinks = [...sidebarLinks, ...sheetLinks].filter(
+      (link) => link.getAttribute("aria-current") === "page",
+    );
+    expect(activeLinks).toHaveLength(2);
+    for (const link of activeLinks) {
+      expect(link).toHaveClass("text-ink-muted", "aria-[current=page]:bg-accent-soft");
+      expect(link.querySelector("svg")).toHaveClass("text-accent");
+    }
+  });
+
+  it("api_key_sign_in_returns_to_the_requested_page", async () => {
+    server.use(meHandler(activeMemberMe()));
+    const { router } = renderApp({
+      bootstrap: apiKeyBootstrap(),
+      initialEntries: ["/tokens?page=2"],
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Local key"), VALID_API_KEY);
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("heading", { name: "Tokens" });
+    expect(router.state.location.pathname).toBe("/tokens");
+    expect(router.state.location.search).toBe("?page=2");
+  });
+
+  it("rejected_stored_key_explains_why_the_session_ended", async () => {
+    window.sessionStorage.setItem(API_KEY_STORAGE_KEY, BAD_API_KEY);
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () =>
+        problemResponse(unauthenticatedProblem("req-stored-key")),
+      ),
+    );
+    renderApp({ bootstrap: apiKeyBootstrap(), initialEntries: ["/"] });
+    await screen.findByLabelText("Local key");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your session is not valid. Sign in again.");
+    expect(alert).toHaveTextContent("unauthenticated");
+    expect(alert).toHaveTextContent("req-stored-key");
+  });
+
+  it("callback_route_in_api_key_mode_leaves_for_the_app", async () => {
+    window.sessionStorage.setItem(API_KEY_STORAGE_KEY, VALID_API_KEY);
+    server.use(meHandler(activeMemberMe()));
+    renderApp({
+      bootstrap: apiKeyBootstrap(),
+      initialEntries: ["/auth/callback?code=old&state=old"],
+    });
+    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+  });
+
+  it("expired_session_returns_to_the_page_the_user_was_on", async () => {
+    server.use(
+      meHandler(activeMemberMe()),
+      http.get(`${API_ORIGIN}/api/v1/teams`, () => problemResponse(unauthenticatedProblem())),
+    );
+    const manager = makeManager({
+      signinSilent: async () => {
+        throw errorResponseLike("invalid_grant", undefined);
+      },
+    });
+    const { router, getAuth } = renderApp({ userManager: manager, initialEntries: ["/tokens"] });
+    await screen.findByRole("heading", { name: "Tokens" });
+    await act(async () => {
+      await router.navigate("/teams#members");
+    });
+    await act(async () => {
+      await getAuth().apiClient.GET("/api/v1/teams");
+    });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in" }));
+    await waitFor(() =>
+      expect(manager.signinRedirect).toHaveBeenCalledWith({
+        state: { returnTo: "/teams#members" },
+      }),
+    );
+  });
+
+  it("pending_check_keeps_the_page_and_reports_no_change", async () => {
+    let meCalls = 0;
+    let release: () => void = () => undefined;
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, async () => {
+        meCalls += 1;
+        if (meCalls > 1) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return HttpResponse.json(pendingMe());
+      }),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Check status" }));
+    await waitFor(() => expect(meCalls).toBe(2));
+    expect(screen.getByRole("heading", { name: "Waiting for approval" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checking status…" })).toBeDisabled();
+    expect(screen.queryByText("Your account is still waiting for approval.")).toBeNull();
+
+    release();
+    expect(
+      await screen.findByText("Your account is still waiting for approval."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check status" })).toBeEnabled();
   });
 
   it("bootstrap_error_screen_shows_problem_and_recovers_on_retry", async () => {

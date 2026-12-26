@@ -14,7 +14,7 @@ export function SectionPlaceholderPage({
   const { t } = useTranslation();
 
   return (
-    <section className="flex flex-col gap-5">
+    <section className="flex flex-col gap-[var(--space-5)]">
       <h1 className="heading-1 text-ink">{t(`shell.${section}`)}</h1>
       <p className="text-ink-muted text-[14px] leading-[22px]">{t("section.placeholder")}</p>
       {section === "profile" ? (

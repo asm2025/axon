@@ -6,9 +6,8 @@ import { useAuth } from "@/auth/auth-context";
 import { AxonLockup, AxonMark } from "@/components/brand/axon-logo";
 import { EnvChip } from "@/components/status/env-chip";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
-import { ADMIN_NAV, PRIMARY_NAV, type NavItem } from "@/components/shell/nav-items";
+import { ADMIN_NAV, NAV_LINK_CLASS, PRIMARY_NAV, type NavItem } from "@/components/shell/nav-items";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 type Me = components["schemas"]["Me"];
 
@@ -30,15 +29,8 @@ function SidebarLink({ item, badge }: { item: NavItem; badge?: number }): React.
         <NavLink
           to={item.to}
           end={item.end}
-          aria-label={label}
-          className={({ isActive }) =>
-            cn(
-              "ax-touch relative flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2 text-[14px] leading-[22px] transition-colors duration-120 ease-out",
-              isActive
-                ? "bg-accent-soft text-ink font-medium"
-                : "text-ink-muted hover:bg-raised hover:text-ink",
-            )
-          }
+          aria-label={badge ? t("shell.users_pending", { label, total: badge }) : label}
+          className={NAV_LINK_CLASS}
         >
           {({ isActive }) => (
             <>
@@ -85,7 +77,7 @@ export function Sidebar({
       data-testid="sidebar"
       className="border-line bg-ground fixed inset-y-0 left-0 z-30 hidden w-[var(--rail-width)] flex-col border-r min-[600px]:flex min-[960px]:w-[var(--sidebar-width)]"
     >
-      <div className="flex items-center gap-2 px-3 py-3 min-[960px]:px-4">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-3 min-[960px]:px-4">
         <AxonMark className="h-9 w-9 shrink-0 min-[960px]:hidden" />
         <div className="hidden min-[960px]:block">
           <AxonLockup />
@@ -120,7 +112,7 @@ export function Sidebar({
         ) : null}
       </nav>
 
-      <div className="border-line flex flex-col gap-2 border-t p-2 min-[960px]:p-3">
+      <div className="border-line flex flex-col gap-2 border-t p-1.5 min-[960px]:p-3">
         <div className="flex justify-center min-[960px]:justify-start">
           <ThemeSwitcher variant="compact" className="flex-col min-[960px]:flex-row" />
         </div>

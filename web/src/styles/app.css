@@ -31,15 +31,6 @@
   --radius-lg: var(--radius-lg);
   --radius-full: var(--radius-full);
 
-  --spacing-1: var(--space-1);
-  --spacing-2: var(--space-2);
-  --spacing-3: var(--space-3);
-  --spacing-4: var(--space-4);
-  --spacing-5: var(--space-5);
-  --spacing-6: var(--space-6);
-  --spacing-7: var(--space-7);
-  --spacing-8: var(--space-8);
-
   --width-sidebar: var(--sidebar-width);
   --width-rail: var(--rail-width);
   --container-content: var(--content-max);
@@ -116,12 +107,8 @@
     .ax-touch input,
     .ax-touch [role="button"],
     .ax-touch [role="tab"] {
-      min-height: 44px;
-    }
-
-    .ax-touch button,
-    .ax-touch [role="button"] {
       min-width: 44px;
+      min-height: 44px;
     }
   }
 }

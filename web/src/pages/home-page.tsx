@@ -10,7 +10,7 @@ export function HomePage(): React.JSX.Element | null {
   }
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-[var(--space-6)]">
       <div className="flex flex-col gap-1">
         <h1 className="heading-1 text-ink">{t("home.title")}</h1>
         <p className="text-ink-muted text-[14px] leading-[22px]">{state.me.user.display_name}</p>

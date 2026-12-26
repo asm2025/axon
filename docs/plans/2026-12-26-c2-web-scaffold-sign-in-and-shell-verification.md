@@ -10,6 +10,8 @@ unpacked development vault and a real browser, so an agent cannot do them.
   in the shell, that reloading the page restores the session through the `prompt=none` redirect
   without returning to `/sign-in`, that DevTools shows `localStorage` holds only `axon.theme` and
   `sessionStorage` holds no access or refresh tokens, and that signing out completes through Zitadel.
+  Then click Sign in, press the browser's Back button on the Zitadel login page, and confirm that the
+  sign-in button is there again, with no error message.
 - **Why an agent cannot:** it needs the running dev stack, Zitadel sign-in credentials and manual
   browser inspection of storage.
 - **Trigger:** C2 exit.
