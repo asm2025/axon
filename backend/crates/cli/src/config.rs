@@ -212,11 +212,10 @@ pub fn canonical_url_string(url: &Url) -> String {
 #[must_use]
 pub fn server_key(url: &Url) -> String {
     let canonical = canonical_url_string(url);
-    match Sha256Hash::new().compute_hash_string(&canonical) {
-        Ok(hash) => hash,
-        // `Sha256Hash` over a byte slice has no failure path; the empty string is unreachable.
-        Err(_) => String::new(),
-    }
+    // `Sha256Hash` over a byte slice has no failure path; an error would be unreachable.
+    Sha256Hash::new()
+        .compute_hash_string(&canonical)
+        .unwrap_or_default()
 }
 
 /// Resolves the server URL with the precedence `--server` flag, non-empty `AXON_SERVER`, then
@@ -299,15 +298,13 @@ pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> 
                 let outcome = file
                     .write_all(bytes)
                     .and_then(|()| file.sync_all())
-                    .map_err(|error| {
+                    .inspect_err(|_| {
                         let _ = fs::remove_file(&temp);
-                        error
                     })
                     .and_then(|()| {
                         drop(file);
-                        fs::rename(&temp, path).map_err(|error| {
+                        fs::rename(&temp, path).inspect_err(|_| {
                             let _ = fs::remove_file(&temp);
-                            error
                         })
                     });
                 return outcome;
@@ -346,7 +343,7 @@ mod tests {
     };
     use crate::error::{CliError, ExitStatus};
 
-    fn usage(error: CliError) -> bool {
+    fn usage(error: &CliError) -> bool {
         matches!(error, CliError::Usage(_)) && error.exit_status() == ExitStatus::Usage
     }
 
@@ -376,9 +373,9 @@ mod tests {
 
         let empty_config = CliConfig::default();
         let error = resolve_server_url(None, Some(""), &empty_config).unwrap_err();
-        assert!(usage(error));
+        assert!(usage(&error));
         let error = resolve_server_url(None, None, &empty_config).unwrap_err();
-        assert!(usage(error));
+        assert!(usage(&error));
     }
 
     #[test]
@@ -393,18 +390,18 @@ mod tests {
 
         for raw in bad_urls {
             assert!(usage(
-                resolve_server_url(Some(raw), None, &CliConfig::default()).unwrap_err()
+                &resolve_server_url(Some(raw), None, &CliConfig::default()).unwrap_err()
             ));
             assert!(usage(
-                resolve_server_url(None, Some(raw), &CliConfig::default()).unwrap_err()
+                &resolve_server_url(None, Some(raw), &CliConfig::default()).unwrap_err()
             ));
 
             let config = CliConfig {
                 server: Some(raw.to_owned()),
                 color: ColorPreference::Auto,
             };
-            assert!(usage(resolve_server_url(None, None, &config).unwrap_err()));
-            assert!(usage(canonical_server_url(raw).unwrap_err()));
+            assert!(usage(&resolve_server_url(None, None, &config).unwrap_err()));
+            assert!(usage(&canonical_server_url(raw).unwrap_err()));
         }
     }
 
@@ -460,10 +457,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let paths = CliPaths::with_root(dir.path().to_path_buf());
         fs::write(paths.config_file(), "[output]\ncolor = \"rainbow\"\n").unwrap();
-        assert!(usage(CliConfig::load(&paths).unwrap_err()));
+        assert!(usage(&CliConfig::load(&paths).unwrap_err()));
 
         fs::write(paths.config_file(), "server = [").unwrap();
-        assert!(usage(CliConfig::load(&paths).unwrap_err()));
+        assert!(usage(&CliConfig::load(&paths).unwrap_err()));
     }
 
     #[test]

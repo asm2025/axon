@@ -120,6 +120,7 @@ pub fn probe(backend: &dyn SecretBackend, server_url: &Url) -> Result<(), Backen
 }
 
 /// One server's two-entry session in the OS keyring, serialized by a file lock.
+#[derive(Clone)]
 pub struct KeyringStore {
     backend: Arc<dyn SecretBackend>,
     primary: String,

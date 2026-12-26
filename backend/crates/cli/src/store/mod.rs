@@ -18,6 +18,7 @@ use crate::config::{CliPaths, server_key};
 use crate::error::CliError;
 
 /// The concrete store a CLI command works over.
+#[derive(Clone)]
 pub enum CliStore {
     /// The two-entry OS keyring store.
     Keyring(KeyringStore),

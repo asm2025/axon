@@ -9,6 +9,7 @@ use axon_client::StoreError;
 use crate::config::ensure_private_dir;
 
 /// The path of one server's refresh lock file.
+#[derive(Clone, Debug)]
 pub struct FileLock {
     path: PathBuf,
 }

@@ -15,6 +15,7 @@ use crate::config::write_private_atomic;
 use crate::store::lock::{FileLock, FileLockGuard};
 
 /// One server's session in an owner-only JSON file.
+#[derive(Clone)]
 pub struct InsecureFileStore {
     path: PathBuf,
     lock: FileLock,

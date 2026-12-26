@@ -1,7 +1,13 @@
 //! Design-system terminal output: ANSI colors, status glyphs, human renderers and the `--json`
 //! renderers.
 
+#![expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "the renderer signatures take &Palette as the plan's interface specifies"
+)]
+
 use std::error::Error as StdError;
+use std::fmt::Write as _;
 
 use axon_client::{ApiError, ClientError, DeviceCode, Revocation, SignOutOutcome};
 use axon_core::GatewayTokenId;
@@ -262,27 +268,24 @@ fn format_optional_utc(time: Option<OffsetDateTime>) -> String {
 pub fn render_whoami(me: &Me, palette: &Palette) -> String {
     let user = &me.user;
     let mut out = String::new();
-    out.push_str(&palette.bold(&user.display_name));
-    out.push('\n');
+    let _ = writeln!(out, "{}", palette.bold(&user.display_name));
     if let Some(email) = &user.email {
-        out.push_str(&format!("  Email: {email}\n"));
+        let _ = writeln!(out, "  Email: {email}");
     }
-    out.push_str(&format!("  Role: {}\n", user_role_str(user.role)));
-    out.push_str(&format!(
-        "  Status: {}\n",
-        user_status_badge(user.status, palette)
-    ));
-    out.push_str(&format!("  User id: {}\n", user.id));
+    let _ = writeln!(out, "  Role: {}", user_role_str(user.role));
+    let _ = writeln!(out, "  Status: {}", user_status_badge(user.status, palette));
+    let _ = writeln!(out, "  User id: {}", user.id);
     if me.teams.is_empty() {
         out.push_str("  Teams: none\n");
     } else {
         out.push_str("  Teams:\n");
         for membership in &me.teams {
-            out.push_str(&format!(
-                "    {} · {}\n",
+            let _ = writeln!(
+                out,
+                "    {} · {}",
                 membership.team.name,
                 team_role_str(membership.role)
-            ));
+            );
         }
     }
     out
@@ -301,33 +304,31 @@ pub fn render_whoami_json(me: &Me) -> Result<String, CliError> {
 #[must_use]
 pub fn render_status(report: &StatusReport, palette: &Palette) -> String {
     let mut out = String::new();
-    out.push_str(&format!("Server: {}\n", report.server));
-    out.push_str(&format!(
-        "Health: {}\n",
-        probe_badge(report.health, palette)
-    ));
-    out.push_str(&format!("Ready: {}\n", probe_badge(report.ready, palette)));
+    let _ = writeln!(out, "Server: {}", report.server);
+    let _ = writeln!(out, "Health: {}", probe_badge(report.health, palette));
+    let _ = writeln!(out, "Ready: {}", probe_badge(report.ready, palette));
     if let Some(mode) = report.auth_mode {
-        out.push_str(&format!("Auth mode: {}\n", auth_mode_str(mode)));
+        let _ = writeln!(out, "Auth mode: {}", auth_mode_str(mode));
     }
     if let Some(issuer) = &report.issuer {
-        out.push_str(&format!("Issuer: {issuer}\n"));
+        let _ = writeln!(out, "Issuer: {issuer}");
     }
     let signed_in = match report.signed_in {
         Some(true) => palette.healthy("Yes"),
         Some(false) => palette.idle("No"),
         None => palette.idle("Unknown"),
     };
-    out.push_str(&format!("Signed in: {signed_in}\n"));
+    let _ = writeln!(out, "Signed in: {signed_in}");
     if let Some(me) = &report.identity {
-        out.push_str(&format!(
-            "Identity: {} ({}, {})\n",
+        let _ = writeln!(
+            out,
+            "Identity: {} ({}, {})",
             me.user.display_name,
             user_role_str(me.user.role),
             user_status_badge(me.user.status, palette)
-        ));
+        );
     } else if let Some(note) = &report.identity_note {
-        out.push_str(&format!("Identity: {}\n", palette.muted(note)));
+        let _ = writeln!(out, "Identity: {}", palette.muted(note));
     }
     out
 }
@@ -463,9 +464,7 @@ pub fn render_token_revoked_json(id: GatewayTokenId) -> Result<String, CliError>
 /// Renders `axon logout`.
 #[must_use]
 pub fn render_logout(outcome: &SignOutOutcome, palette: &Palette) -> String {
-    let line = if !outcome.was_signed_in {
-        palette.idle("Not signed in.")
-    } else {
+    let line = if outcome.was_signed_in {
         match outcome.revocation {
             Revocation::Revoked => palette.healthy("Signed out. The refresh token was revoked."),
             Revocation::NotSupported => {
@@ -478,6 +477,8 @@ pub fn render_logout(outcome: &SignOutOutcome, palette: &Palette) -> String {
                 palette.healthy("Signed out. There was no refresh token to revoke.")
             }
         }
+    } else {
+        palette.idle("Not signed in.")
     };
     format!("{line}\n")
 }
@@ -513,10 +514,9 @@ pub fn render_logout_json(outcome: &SignOutOutcome) -> Result<String, CliError> 
 #[must_use]
 pub fn render_device_prompt(code: &DeviceCode, palette: &Palette) -> String {
     let mut out = String::new();
-    out.push_str(&palette.live("Sign in to axon"));
-    out.push('\n');
-    out.push_str(&format!("  Open: {}\n", code.verification_uri));
-    out.push_str(&format!("  Code: {}\n", palette.bold(&code.user_code)));
+    let _ = writeln!(out, "{}", palette.live("Sign in to axon"));
+    let _ = writeln!(out, "  Open: {}", code.verification_uri);
+    let _ = writeln!(out, "  Code: {}", palette.bold(&code.user_code));
     out
 }
 
@@ -529,7 +529,7 @@ pub fn render_error(error: &CliError, palette: &Palette) -> String {
         CliError::Client(ClientError::Store(store)) => {
             let mut out = format!("{}\n", palette.danger(&format!("{GLYPH_DOWN} {store}")));
             if let Some(source) = deepest_source(store) {
-                out.push_str(&format!("  {}\n", palette.muted(&source)));
+                let _ = writeln!(out, "  {}", palette.muted(&source));
             }
             out
         }
@@ -547,9 +547,9 @@ fn render_api_error(api: &ApiError, palette: &Palette) -> String {
         Some(request_id) => format!("{code} · {request_id}"),
         None => code,
     };
-    out.push_str(&format!("  {}\n", palette.muted(&second)));
+    let _ = writeln!(out, "  {}", palette.muted(&second));
     if let Some(detail) = &api.problem.detail {
-        out.push_str(&format!("  {detail}\n"));
+        let _ = writeln!(out, "  {detail}");
     }
     out
 }
