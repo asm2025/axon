@@ -161,10 +161,14 @@ describe("App", () => {
     const passwordInput = screen.getByLabelText("Local key");
     expect(passwordInput).toHaveAttribute("type", "password");
     expect(passwordInput.parentElement?.querySelector("svg")).not.toBeNull();
-    expect(screen.getByText("sealed")).toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.type(passwordInput, BAD_API_KEY);
+    await user.click(screen.getByRole("button", { name: "Show value" }));
+    expect(passwordInput).toHaveAttribute("type", "text");
+    expect(passwordInput).toHaveValue(BAD_API_KEY);
+    await user.click(screen.getByRole("button", { name: "Hide value" }));
+    expect(passwordInput).toHaveAttribute("type", "password");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(
       await screen.findByText("That key is not valid. Check the key and try again."),

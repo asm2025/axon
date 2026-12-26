@@ -1,4 +1,6 @@
-import type { ComponentProps, ReactNode } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 export interface InputProps extends ComponentProps<"input"> {
@@ -16,6 +18,10 @@ export function Input({
   adornment,
   ...props
 }: InputProps): React.JSX.Element {
+  const [visible, setVisible] = useState(false);
+  const { t } = useTranslation();
+  const password = props.type === "password";
+  const Icon = visible ? EyeOff : Eye;
   const input = (
     <input
       aria-invalid={invalid || undefined}
@@ -26,13 +32,15 @@ export function Input({
         invalid && "border-danger",
         leadingIcon && "pl-9",
         adornment && "pr-16",
+        password && (adornment ? "pr-24" : "pr-10"),
         className,
       )}
       {...props}
+      type={password && visible ? "text" : props.type}
     />
   );
 
-  if (!leadingIcon && !adornment) {
+  if (!leadingIcon && !adornment && !password) {
     return input;
   }
 
@@ -45,9 +53,26 @@ export function Input({
       ) : null}
       {input}
       {adornment ? (
-        <span className="label-mono text-ink-faint pointer-events-none absolute right-3">
+        <span
+          className={cn(
+            "label-mono text-ink-faint pointer-events-none absolute",
+            password ? "right-10" : "right-3",
+          )}
+        >
           {adornment}
         </span>
+      ) : null}
+      {password ? (
+        <button
+          type="button"
+          disabled={props.disabled}
+          aria-controls={props.id}
+          aria-label={t(visible ? "auth.hide_secret" : "auth.show_secret")}
+          className="text-ink-muted hover:text-ink focus-visible:outline-focus absolute right-0 flex h-full w-10 items-center justify-center rounded-[var(--radius-sm)] focus-visible:outline-2"
+          onClick={() => setVisible(!visible)}
+        >
+          <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+        </button>
       ) : null}
     </div>
   );
