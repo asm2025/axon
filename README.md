@@ -69,13 +69,15 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    ./compose.sh up
    ```
 
-5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.dev` test account, and `backend/config/local.toml`, and to give the Zitadel login axon's colors, logo, font and languages:
+5. **Bootstrap Zitadel** to create the `axon` project, OIDC clients (`axon-web`, `axon-app`, `axon-cli`), the `member@axongw.dev` test account, and `backend/config/local.toml`, to give the Zitadel login axon's colors, logo, font and languages, and to close public organization registration and require verified organization domains:
 
    ```bash
    cd backend
    cargo xtask zitadel-bootstrap
    cd ..
    ```
+
+   Run the bootstrap again after every Zitadel upgrade: `./compose.sh up` upgrades the images, but an existing instance keeps its old registration and domain settings until the bootstrap changes them.
 
    The login page caches its branding for up to an hour. If it was already open before the bootstrap, run `./compose.sh restart` to see the change at once. If `axon-server` then stays stopped, its container predates its restart policy: run `./compose.sh up --app` once to recreate it. To undo the branding, reset it for the `Axon` organization in the Zitadel console; the next bootstrap applies it again.
 
