@@ -145,7 +145,7 @@ export function MobileNav({
                 <button
                   type="button"
                   aria-label={t("shell.close_menu")}
-                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink caption rounded-[var(--radius-sm)] px-2 py-1"
+                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink inline-flex items-center justify-center rounded-[var(--radius-sm)] px-2 py-1"
                 >
                   <X size={20} strokeWidth={1.5} aria-hidden="true" />
                 </button>

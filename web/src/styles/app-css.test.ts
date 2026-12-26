@@ -29,7 +29,7 @@ describe("app.css", () => {
   it("components_use_type_recipes_for_body_and_caption", () => {
     const root = resolve(process.cwd(), "src");
     const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
-      (name) => name.endsWith(".tsx") && !name.endsWith(".test.tsx"),
+      (name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name),
     );
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {

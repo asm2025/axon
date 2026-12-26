@@ -158,6 +158,7 @@ struct FakeState {
     requests: Vec<(String, Value)>,
     label_policy: Option<Value>,
     label_policy_status: Option<u16>,
+    refused_call: Option<&'static str>,
     uploads: Vec<(String, String, Vec<u8>)>,
     calls: Vec<String>,
 }
@@ -223,6 +224,12 @@ impl Respond for FakeZitadel {
         }
         if let Some(status) = state.fail_after_token {
             return ResponseTemplate::new(status);
+        }
+        if let Some(call) = state.refused_call
+            && method == "POST"
+            && path.ends_with(call)
+        {
+            return ResponseTemplate::new(403);
         }
         let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
         match (method, segments.as_slice()) {
@@ -902,22 +909,33 @@ async fn rerun_accepts_an_unchanged_label_policy() {
     );
 }
 
-#[tokio::test]
-async fn refused_branding_fails_the_bootstrap() {
+async fn branding_error(refuse: impl FnOnce(&mut FakeState)) -> String {
     let key = test_key();
     let (state, server) = fake_server().await;
-    state.lock().unwrap().label_policy_status = Some(403);
+    refuse(&mut state.lock().unwrap());
     let issuer = Url::parse(&server.uri()).unwrap();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
-
     let error = run_bootstrap(&test_client(), &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap_err();
+    format!("{error:#}")
+}
 
-    let text = format!("{error:#}");
-    assert!(
-        text.contains("Zitadel refused the login branding"),
-        "{text}"
-    );
-    assert!(!text.contains(ACCESS_TOKEN), "{text}");
+#[tokio::test]
+async fn refused_branding_fails_the_bootstrap() {
+    let mut errors = Vec::new();
+    // A 400 without the "has not been changed" message is a refusal like any other.
+    for status in [400, 403] {
+        errors.push(branding_error(|state| state.label_policy_status = Some(status)).await);
+    }
+    for call in ["policies/label", "label/logo/dark", "label/_activate"] {
+        errors.push(branding_error(|state| state.refused_call = Some(call)).await);
+    }
+    for text in errors {
+        assert!(
+            text.contains("Zitadel refused the login branding"),
+            "{text}"
+        );
+        assert!(!text.contains(ACCESS_TOKEN), "{text}");
+    }
 }

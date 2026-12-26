@@ -2,7 +2,7 @@
 
 # StatusBadge
 
-Status labels for provider health, Kaggle sessions, audit results and environments — always a glyph, a word and a colour together.
+Status labels for provider health, Kaggle sessions, audit results and environments — always a glyph, a word and a color together.
 
 `axon.StatusBadge` · Status
 

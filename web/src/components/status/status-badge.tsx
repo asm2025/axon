@@ -35,7 +35,7 @@ export function StatusBadge({
         {GLYPHS[state]}
       </span>
       <span className={state === "idle" ? "text-ink-muted" : COLORS[state]}>{label}</span>
-      {meta ? <span className="text-ink-muted tabular-nums">{meta}</span> : null}
+      {meta ? <span className="metric text-ink-muted">{meta}</span> : null}
     </span>
   );
 }

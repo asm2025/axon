@@ -96,6 +96,11 @@ describe("StatusBadge", () => {
     rerender(<StatusBadge state="idle" label="No session" />);
     expect(screen.getByText("No session")).toHaveClass("text-ink-muted");
   });
+
+  it("status_badge_shows_its_meta_as_a_metric", () => {
+    render(<StatusBadge state="down" label="Cooldown" meta="reset 00:42" />);
+    expect(screen.getByText("reset 00:42")).toHaveClass("metric", "text-ink-muted");
+  });
 });
 
 describe("ProblemAlert", () => {

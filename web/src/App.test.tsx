@@ -404,7 +404,12 @@ describe("App", () => {
     const more = await screen.findByRole("button", { name: "More" });
     const user = userEvent.setup();
     await user.click(more);
-    await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Close menu" })).toHaveClass(
+      "inline-flex",
+      "items-center",
+      "justify-center",
+    );
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(more).toHaveFocus();

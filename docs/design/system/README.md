@@ -41,7 +41,7 @@ Two themes, plus **System** (follow `prefers-color-scheme`). Dark is the referen
 | Rule    | `line`        | Every structural hairline                     |
 | Edge    | `line-strong` | Input and control borders that must be seen   |
 
-- Text: `ink` for primary content, `ink-muted` for secondary, `ink-faint` for eyebrows, placeholders and idle states. `ink-faint` is below 4.5:1 on some grounds (see its usage note): never use it for anything the user must read to act.
+- Text: `ink` for primary content, `ink-muted` for secondary, `ink-faint` for eyebrows, placeholders and idle glyphs. `ink-faint` is below 4.5:1 on some grounds (see its usage note): never use it for anything the user must read to act.
 - `accent` (vermilion — `#ff5a26` dark, `#c43a0b` light) is the only chromatic UI color besides status. Fill primary buttons with `accent` and label them in `on-accent`. Active nav item: `accent-soft` background, `ink` label, a 2px `accent` bar on the leading edge of the row (an indicator, not a card border).
 - `signal` (`#f04f1c`) is the brand constant for the logo, cover and icon. Do not use it in UI controls.
 - No gradients, glows, glass or blur anywhere. Floating layers (menus, popovers, command palette) get `surface`, a `line` border and `shadow-float`; nothing else casts a shadow.
@@ -56,7 +56,7 @@ Provider health, Kaggle sessions and audit results share one vocabulary. Every s
 | Healthy / session active          | ●     | `success`   | Provider list, Kaggle session running, 2xx                                     |
 | Rate-limited / degraded / warming | ▲     | `warning`   | 429 with reset time, p95 over budget, Kaggle session starting                  |
 | Down / circuit open               | ✕     | `danger`    | 5xx, timeouts, open breaker, failed auth                                       |
-| Idle / cold / disabled            | ○     | `ink-faint` | No Kaggle session, provider turned off, pending user                           |
+| Idle / cold / disabled            | ○     | `ink-faint` | No Kaggle session, provider turned off, pending user; the word is `ink-muted`  |
 
 Put the remaining quota or reset time next to the word in `metric` ("▲ Rate-limited · resets 00:42").
 
