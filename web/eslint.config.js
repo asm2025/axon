@@ -7,7 +7,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist/", "coverage/", "src/api/schema.d.ts", "public/theme-init.js"],
+    ignores: [
+      "dist/",
+      "coverage/",
+      "test-results/",
+      "playwright-report/",
+      "src/api/schema.d.ts",
+      "public/theme-init.js",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.strict,

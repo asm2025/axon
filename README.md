@@ -224,7 +224,7 @@ bash docker/ci/smoke.sh
 ./js.sh audit
 ```
 
-`axon-server` is tested in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it. `cargo xtask openapi --check` needs Node and `./js.sh install`; pass `--rust-only` on a machine without Node (CI never passes it).
+`axon-server` is tested in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it. `cargo xtask openapi --check` needs Node and `./js.sh install`; pass `--rust-only` on a machine without Node (CI never passes it). The opt-in Zitadel smoke test runs from `web/` with `pnpm run test:e2e` against the running dev stack (`AXON_E2E_BASE_URL` optional) after `pnpm exec playwright install chromium`, with `AXON_E2E_ADMIN_EMAIL`, `AXON_E2E_ADMIN_PASSWORD`, `AXON_E2E_MEMBER_EMAIL` and `AXON_E2E_MEMBER_PASSWORD` set.
 
 ## Documentation
 
