@@ -200,6 +200,16 @@ login_language_picker_follows_the_web_locales() {
   fi
 }
 
+# Login V2 fixes security problems together with the API, so the two images must share a version.
+zitadel_and_login_versions_match() {
+  local compose zitadel login
+  compose=$(tr -d '\r' < "$REPO/docker/docker-compose.development.yml")
+  zitadel=$(sed -n 's#^ *image: ghcr.io/zitadel/zitadel:##p' <<< "$compose")
+  login=$(sed -n 's#^ *image: ghcr.io/zitadel/zitadel-login:##p' <<< "$compose")
+  t_match '^v[0-9]+\.[0-9]+\.[0-9]+$' "$zitadel" "axon-zitadel image tag"
+  t_eq "$zitadel" "$login" "axon-zitadel-login image tag"
+}
+
 t_case rust_version_matches rust_version_matches
 t_case node_and_pnpm_versions_match node_and_pnpm_versions_match
 t_case deployment_variables_agree deployment_variables_agree
@@ -209,4 +219,5 @@ t_case web_listens_on_ipv4_only web_listens_on_ipv4_only
 t_case development_server_recovers_from_a_restart development_server_recovers_from_a_restart
 t_case login_alert_uses_the_light_warning_token login_alert_uses_the_light_warning_token
 t_case login_language_picker_follows_the_web_locales login_language_picker_follows_the_web_locales
+t_case zitadel_and_login_versions_match zitadel_and_login_versions_match
 t_done

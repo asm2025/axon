@@ -158,6 +158,7 @@ struct FakeState {
     requests: Vec<(String, Value)>,
     label_policy: Option<Value>,
     label_policy_status: Option<u16>,
+    domain_policy: Option<Value>,
     refused_call: Option<&'static str>,
     uploads: Vec<(String, String, Vec<u8>)>,
     calls: Vec<String>,
@@ -425,6 +426,21 @@ impl Respond for FakeZitadel {
                 state
                     .requests
                     .push(("restrictions".to_owned(), body_of(request)));
+                ResponseTemplate::new(200).set_body_json(json!({"details": {}}))
+            }
+            ("PUT", ["admin", "v1", "policies", "domain"]) => {
+                state.calls.push("PUT domain policy".to_owned());
+                let body = body_of(request);
+                state
+                    .requests
+                    .push(("domain_policy".to_owned(), body.clone()));
+                if state.domain_policy.as_ref() == Some(&body) {
+                    return ResponseTemplate::new(400).set_body_json(json!({
+                        "code": 9,
+                        "message": "Organization Domain Policy has not been changed",
+                    }));
+                }
+                state.domain_policy = Some(body);
                 ResponseTemplate::new(200).set_body_json(json!({"details": {}}))
             }
             ("PUT", ["v2", "settings", "hosted_login_translation"]) => {
@@ -872,6 +888,7 @@ async fn bootstrap_brands_the_default_organization() {
             "upload font",
             "activate",
             "PUT restrictions",
+            "PUT domain policy",
             "PUT translation",
         ]
     );
@@ -897,7 +914,7 @@ async fn bootstrap_brands_the_default_organization() {
 }
 
 #[tokio::test]
-async fn bootstrap_limits_the_login_to_the_web_locales_and_renames_its_field() {
+async fn bootstrap_restricts_the_instance_and_renames_the_login_field() {
     let key = test_key();
     let (state, server) = fake_server().await;
     let issuer = Url::parse(&server.uri()).unwrap();
@@ -911,7 +928,18 @@ async fn bootstrap_limits_the_login_to_the_web_locales_and_renames_its_field() {
     // `en-US.json` is the only file in `web/src/i18n/locales`.
     assert_eq!(
         recorded(&state, "restrictions"),
-        [json!({"allowedLanguages": {"list": ["en"]}})]
+        [json!({
+            "disallowPublicOrgRegistration": true,
+            "allowedLanguages": {"list": ["en"]},
+        })]
+    );
+    assert_eq!(
+        recorded(&state, "domain_policy"),
+        [json!({
+            "userLoginMustBeDomain": false,
+            "validateOrgDomains": true,
+            "smtpSenderAddressMatchesInstanceDomain": false,
+        })]
     );
     assert_eq!(
         recorded(&state, "translation"),
@@ -924,7 +952,7 @@ async fn bootstrap_limits_the_login_to_the_web_locales_and_renames_its_field() {
 }
 
 #[tokio::test]
-async fn rerun_accepts_an_unchanged_label_policy() {
+async fn rerun_accepts_unchanged_policies() {
     let key = test_key();
     let (state, server) = fake_server().await;
     let http = test_client();
@@ -950,6 +978,7 @@ async fn rerun_accepts_an_unchanged_label_policy() {
             "upload font",
             "activate",
             "PUT restrictions",
+            "PUT domain policy",
             "PUT translation",
         ]
     );
@@ -979,6 +1008,7 @@ async fn refused_branding_fails_the_bootstrap() {
         "label/logo/dark",
         "label/_activate",
         "v1/restrictions",
+        "policies/domain",
         "hosted_login_translation",
     ] {
         errors.push(branding_error(|state| state.refused_call = Some(call)).await);

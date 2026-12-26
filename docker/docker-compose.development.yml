@@ -18,7 +18,7 @@ services:
       - axon-net
 
   axon-zitadel:
-    image: ghcr.io/zitadel/zitadel:v4.22.1
+    image: ghcr.io/zitadel/zitadel:v4.23.2
     container_name: axon-zitadel
     restart: unless-stopped
     command:
@@ -64,7 +64,7 @@ services:
       - axon-net
 
   axon-zitadel-login:
-    image: ghcr.io/zitadel/zitadel-login:v4.22.1
+    image: ghcr.io/zitadel/zitadel-login:v4.23.2
     container_name: axon-zitadel-login
     environment:
       ZITADEL_API_URL: http://axon-zitadel:8080

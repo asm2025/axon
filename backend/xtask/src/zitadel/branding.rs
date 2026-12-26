@@ -1,5 +1,6 @@
 //! Applies the design system's colors, logos and font to the default organization's Zitadel login, limits
-//! its languages to the web client's and names its first field.
+//! its languages to the web client's, names its first field, closes public organization registration
+//! and requires verified organization domains.
 //!
 //! Zitadel uses the same policy for its emails, and has no setting that separates them. Its console
 //! keeps its own colors.
@@ -22,9 +23,10 @@ const WEB_LOCALES: &str = "web/src/i18n/locales";
 const POLICY_PATH: &str = "management/v1/policies/label";
 const ASSET_PATH: &str = "assets/v1/org/policy/label";
 const RESTRICTIONS_PATH: &str = "admin/v1/restrictions";
+const DOMAIN_POLICY_PATH: &str = "admin/v1/policies/domain";
 const TRANSLATION_PATH: &str = "v2/settings/hosted_login_translation";
 const BOUNDARY: &str = "axon-xtask-branding-4f1c9a7e52d8";
-const REFUSED: &str = "Zitadel refused the login branding";
+const REFUSED: &str = "Zitadel refused the login branding or the instance settings";
 
 /// Each asset's name in Zitadel's upload path, its file in the design system and its media type.
 const ASSETS: [(&str, &str, &str); 3] = [
@@ -164,12 +166,16 @@ impl ZitadelClient {
             self.send_raw(Method::POST, &activate, &serde_json::json!({}))
                 .await?,
         )?;
-        let restrictions =
-            serde_json::json!({ "allowedLanguages": { "list": &branding.languages } });
+        // Instances created before v4.23.1 leave public organization registration open.
+        let restrictions = serde_json::json!({
+            "disallowPublicOrgRegistration": true,
+            "allowedLanguages": { "list": &branding.languages },
+        });
         accept(
             self.send_raw(Method::PUT, RESTRICTIONS_PATH, &restrictions)
                 .await?,
         )?;
+        self.require_domain_verification().await?;
         // Zitadel says "Loginname", but axon knows its accounts by their email.
         let translation = serde_json::json!({
             "instance": true,
@@ -181,6 +187,26 @@ impl ZitadelClient {
                 .await?,
         )?;
         Ok(created)
+    }
+
+    /// Instances created before v4.23.0 let an organization claim a domain without proving control of it.
+    async fn require_domain_verification(&self) -> Result<()> {
+        // The request replaces the whole policy. The other two values are Zitadel's defaults.
+        let policy = serde_json::json!({
+            "userLoginMustBeDomain": false,
+            "validateOrgDomains": true,
+            "smtpSenderAddressMatchesInstanceDomain": false,
+        });
+        let response = self
+            .send_raw(Method::PUT, DOMAIN_POLICY_PATH, &policy)
+            .await?;
+        if response.status() == StatusCode::BAD_REQUEST {
+            if !is_unchanged(response, "has not been changed").await {
+                bail!("{REFUSED}: it answered 400 to the domain policy");
+            }
+            return Ok(());
+        }
+        accept(response)
     }
 
     async fn write_label_policy(&self, policy: &LabelPolicy) -> Result<bool> {
