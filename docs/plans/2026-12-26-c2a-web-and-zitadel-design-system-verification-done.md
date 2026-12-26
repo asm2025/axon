@@ -15,6 +15,11 @@ server and API readiness returned `ok`. The bootstrap reported existing login br
 
 ## Full sign-in through the branded login
 
+**Resolved (2026-12-26, ecaa03b).** The user repeated the admin check in the light and dark themes and
+confirmed that it works. The user's screenshots of the password page show "Could not create session for
+user" clearly readable in both, with the Axon logo, the password toggle and the chosen theme in place.
+The member runs had already passed. The notes below are the history of this check.
+
 **Partial, with a readability issue (2026-12-26, b6e7706).** Chrome showed the Axon logo. For the
 member, both light and dark runs exercised a wrong password, Show and Hide password, successful
 sign-in to `/pending` and sign-out to `/sign-in`. For the admin, the existing session reached
@@ -58,17 +63,8 @@ and dark. Current Settings showed the Axon logo because its preview shows the lo
 
 ## Touch use on a real device
 
-**Still open (2026-12-26).** A phone cannot reach the development stack yet: its ports are published on
-loopback only, and a phone neither resolves `axongw.local` nor trusts the development CA. No connected
-Android device was available through ADB. A physical
-phone or tablet is still needed for the touch and home indicator checks.
-
-- **Item:** on a phone or tablet that can reach the development stack, sign in and use the bottom bar,
-  the More sheet, the theme switcher and Sign out. Confirm that every control is easy to hit, that the
-  sheet closes by tapping outside it, and that nothing is hidden behind the device's home indicator.
-- **Why an agent cannot:** it needs a physical touch device; the agent checked emulated ones only.
-- **Trigger:** once a phone can reach the stack, which is [deferred](2026-12-26-c2a-web-and-zitadel-design-system-deferred.md).
-  The user has an Android phone and an iPhone. It does not hold up 04 C3.
+**Moved (2026-12-26)** to the [deferred checks](2026-12-26-c2a-web-and-zitadel-design-system-verification-deferred.md): it waits until a phone can
+reach the development stack.
 
 ## Admin sign-in follow-up (2026-12-26)
 
@@ -78,4 +74,6 @@ and sign-out cycle in each theme remains open.
 
 The [C2 follow-up](2026-12-26-c2-web-scaffold-sign-in-and-shell-verification-done.md) confirmed
 admin reauthentication to Teams and sign-out through the account menu. The sign-in theme was
-not recorded for this run, so the two-theme admin check remains open.
+not recorded for this run, so the two-theme admin check remained open.
+
+**Resolved (2026-12-26, ecaa03b)** by the two-theme admin check above.
