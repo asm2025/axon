@@ -1,0 +1,15 @@
+<!-- @dsCard group="Forms" height=250 subtitle="Text, secret key, select, invalid" -->
+<div class="ax">
+
+<div class="demo">
+  <div class="ax-field"><label for="n">Display name</label><div class="ax-input"><input id="n" value="Groq — team key"></div><div class="ax-help">Shown in the fallback chain and usage reports.</div></div>
+  <div class="ax-field"><label for="k">API key</label><div class="ax-input ax-input--mono"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.25"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><input id="k" type="password" value="gsk_7Hq2mY9rT4vXc83f9a"><span class="ax-adorn">sealed</span></div><div class="ax-help">Encrypted with AES-GCM before it is stored. You won't see it again.</div></div>
+  <div class="ax-field"><label for="m">Default model</label><div class="ax-input ax-input--mono"><select id="m"><option>llama-3.3-70b-versatile</option><option>mixtral-8x7b-32768</option></select></div></div>
+  <div class="ax-field"><label for="b">Base URL</label><div class="ax-input ax-input--mono" data-invalid><input id="b" value="http://localhost:11434" aria-invalid="true"></div><div class="ax-help ax-help--err">✕ Unreachable from the server: connection refused.</div></div>
+</div>
+</div>
+<style>
+  html, body { margin:0; background:var(--ground); }
+  .demo{padding:24px;display:grid;grid-template-columns:1fr 1fr;gap:20px 24px}
+</style>
+<script></script>

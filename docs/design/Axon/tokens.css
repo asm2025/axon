@@ -1,0 +1,202 @@
+/* Axon — generated from tokens.json */
+:root, [data-theme="dark"] {
+  --ground: #121012; /* App background behind the sidebar and workspace. The deepest layer in dark, the warm off-white page in light. */
+  --surface: #1b181a; /* Elevated panels: chat transcript column, tables, vault and provider panels, sheets on mobile. Separated from `ground` by a `line` hairline, never a shadow. */
+  --raised: #242022; /* Raised controls: inputs, secondary buttons, segmented controls, hovered rows, inline code and code blocks. */
+  --line: #2f2a2d; /* 1px hairline that gives structure: panel edges, table rules, sidebar divider, section rules. Decorative (below 3:1 by design); never the only edge of an interactive control. */
+  --line-strong: #756c70; /* Borders that must be seen: text inputs, checkboxes, the composer, toggles at rest. Meets 3:1 on `ground` and `surface` in both themes. */
+  --ink: #f4eff1; /* Primary text and icons on `ground`, `surface`, `raised` and `accent-soft`. 13:1+ everywhere. */
+  --ink-muted: #aea4a9; /* Secondary text: descriptions, table secondary columns, timestamps, inactive nav labels. Passes 4.5:1 on `ground`, `surface`, `raised` in both themes. */
+  --ink-faint: #8c8388; /* Tertiary text: eyebrows, placeholders, disabled labels, idle/cold states. Dark: 4.5:1 on `ground` and `surface` only (4.38 on `raised`). Light: 4.5:1 on `surface` only (4.46 on `ground`, 4.2 on `raised`): on those grounds use it at 24px+ or for non-essential text, or step up to `ink-muted`. */
+  --ink-logo: var(--ink); /* The logo's single ink (`--ink-logo`). Aliases `ink` so the mark follows the theme. */
+  --signal: #f04f1c; /* Brand vermilion, constant across themes: the relay node in the logo, the cover, app icon. Not for UI controls — use `accent`. 3.25:1 on light `ground`, 5.27:1 on dark. */
+  --accent: #ff5a26; /* The one UI accent. Primary button fill, active nav indicator, the serving-provider badge, streaming caret, focus ring, links. Text-safe on `ground`, `surface`, `raised` (4.5:1+) in both themes. Spend it once or twice per screen. */
+  --on-accent: #121012; /* Text and icons on an `accent` fill. Dark theme uses charcoal (6.1:1), light uses white (5.3:1). */
+  --accent-soft: #2b1912; /* Tint behind the active nav item, the selected row and the serving provider in a fallback chain. `ink` and `accent` text both pass on it. */
+  --focus: var(--accent); /* Focus ring: 2px solid, 2px offset. 4.5:1+ on every surface in both themes. */
+  --success: #4cc38a; /* Healthy provider, active Kaggle session, 2xx in audit. Always paired with a word and the ● glyph. */
+  --warning: #f2b33d; /* Rate-limited, degraded latency, Kaggle session warming, keys near expiry. Always paired with a word and the ▲ glyph. */
+  --danger: #f2557a; /* Provider down, circuit open, 5xx, destructive actions. Always paired with a word and the ✕ glyph — success and danger are close in lightness, so the glyph carries the difference. */
+  --shadow-float: 0 12px 32px rgba(0,0,0,0.5); /* Menus, popovers, command palette, toasts only — always with a `line` border. */
+}
+[data-theme="light"] {
+  --ground: #f6f3f1;
+  --surface: #ffffff;
+  --raised: #f1ece9;
+  --line: #e5ddd9;
+  --line-strong: #8f858a;
+  --ink: #1d1a1c;
+  --ink-muted: #5f565b;
+  --ink-faint: #776e73;
+  --ink-logo: var(--ink);
+  --accent: #c43a0b;
+  --on-accent: #ffffff;
+  --accent-soft: #fdeee7;
+  --focus: var(--accent);
+  --success: #1d7a4f;
+  --warning: #8a5a00;
+  --danger: #b4183f;
+  --shadow-float: 0 12px 32px rgba(29,26,28,0.12);
+}
+:root {
+  --space-1: 4px; /* Icon-to-label gap, badge inner padding (vertical). */
+  --space-2: 8px; /* Inline gaps, compact control padding, gap between badges. */
+  --space-3: 12px; /* Control horizontal padding, list row vertical padding. */
+  --space-4: 16px; /* Panel padding on mobile, gap between form fields. */
+  --space-5: 24px; /* Panel padding on desktop, gap between related panels. */
+  --space-6: 32px; /* Workspace gutter, gap between sections. */
+  --space-7: 48px; /* Top padding of a view, separation between major groups. */
+  --space-8: 64px; /* Empty-state breathing room. */
+  --radius-xs: 3px; /* Status badges, provider chips, keyboard keys, inline code. */
+  --radius-sm: 6px; /* Buttons, inputs, segmented controls, nav items. */
+  --radius-md: 10px; /* Panels, the chat composer, code blocks, menus. */
+  --radius-lg: 16px; /* Mobile sheets and dialogs. The app icon uses 224/1024 of its tile. */
+  --radius-full: 999px; /* Status dots, avatar, toggle tracks. */
+  --sidebar-width: 248px; /* Persistent left sidebar on web and desktop (collapses to 64px rail below 960px). */
+  --rail-width: 64px; /* Collapsed sidebar rail: logo mark at 36px, icons only. */
+  --content-max: 1120px; /* Max width of management views (Providers, Vault, Usage). */
+  --chat-measure: 720px; /* Max width of the chat transcript column (~75 characters of body-lg). */
+  --hairline: 1px; /* Every border and rule. */
+  --focus-width: 2px; /* Focus ring width and offset. */
+  --font-display: "Bricolage Grotesque", "Onest", system-ui, sans-serif;
+  --font-sans: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-display-xl: 700 56px/60px var(--font-display); /* Marketing-free hero moments only: empty workspace greeting, onboarding. One per screen. */
+  --text-display-lg: 700 40px/44px var(--font-display); /* Page titles on wide layouts (Usage, Providers). */
+  --text-heading-1: 700 28px/32px var(--font-display); /* View titles, mobile page titles. */
+  --text-heading-2: 650 20px/26px var(--font-display); /* Section headings inside a view. */
+  --text-heading-3: 650 16px/22px var(--font-display); /* Panel and card titles, dialog titles. */
+  --text-body-lg: 400 16px/26px var(--font-sans); /* Chat message body (assistant and user turns). */
+  --text-body: 400 14px/22px var(--font-sans); /* Default UI text: forms, tables, descriptions, settings. */
+  --text-body-strong: 550 14px/22px var(--font-sans); /* Emphasis inside UI text, nav labels when active, button labels. */
+  --text-caption: 400 12px/18px var(--font-sans); /* Helper text under inputs, footnotes, tooltips. */
+  --text-eyebrow: 500 11px/16px var(--font-mono); /* Section labels and eyebrows. Always uppercase (text-transform: uppercase). */
+  --text-label-mono: 500 12px/16px var(--font-mono); /* Model ids, provider ids, header names (`X-Gateway-Provider`), environment badge, request ids. */
+  --text-metric: 500 13px/20px var(--font-mono); /* Token counts, latency, cost, percentages in tables. Always tabular-nums. */
+  --text-metric-lg: 600 28px/32px var(--font-mono); /* Headline numbers on Usage (requests today, tokens, error rate). Tabular-nums. */
+  --text-code: 400 13px/20px var(--font-mono); /* Code blocks, CLI transcripts, JSON payloads in the audit view. */
+}
+.display-xl {
+  font-family: var(--font-display);
+  font-size: 56px;
+  line-height: 60px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variation-settings: 'opsz' 96;
+}
+.display-lg {
+  font-family: var(--font-display);
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  font-variation-settings: 'opsz' 72;
+}
+.heading-1 {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variation-settings: 'opsz' 48;
+}
+.heading-2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  font-variation-settings: 'opsz' 24;
+}
+.heading-3 {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-variation-settings: 'opsz' 16;
+}
+.body-lg {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+.label-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.metric {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.metric-lg {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("fonts/BricolageGrotesque-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Onest";
+  src: url("fonts/Onest-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
