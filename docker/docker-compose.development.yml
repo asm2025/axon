@@ -132,6 +132,8 @@ services:
     profiles: ["app"]
     image: axon-server:dev
     container_name: axon-server
+    # `compose restart` does not wait for Postgres, and the server exits when it cannot connect.
+    restart: on-failure:5
     build:
       context: ..
       dockerfile: docker/server.Dockerfile
