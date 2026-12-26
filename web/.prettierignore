@@ -1,0 +1,6 @@
+dist
+coverage
+pnpm-lock.yaml
+src/api/schema.d.ts
+src/styles/tokens.css
+public/axon-*.svg

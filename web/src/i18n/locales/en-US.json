@@ -1,0 +1,93 @@
+{
+  "errors": {
+    "bad_request": "The request could not be read. Check what was sent and try again.",
+    "unauthenticated": "Your session is not valid. Sign in again.",
+    "account_pending": "Your account is waiting for approval.",
+    "account_disabled": "Your account has been disabled. Ask an administrator to re-enable it.",
+    "forbidden": "You do not have permission to do that.",
+    "gateway_token_not_allowed": "A gateway token cannot be used for this action. Sign in as a user instead.",
+    "not_found": "The item was not found. It may have been removed.",
+    "method_not_allowed": "That action is not supported here.",
+    "conflict": "That change conflicts with the current state. Reload and try again.",
+    "last_admin": "axon needs at least one active administrator.",
+    "last_team_owner": "A team needs at least one owner.",
+    "sole_team_owner": "This user is the only active owner of one or more teams.",
+    "token_limit_reached": "You have reached the limit of gateway tokens.",
+    "payload_too_large": "The request is too large.",
+    "unsupported_media_type": "That content type is not supported.",
+    "validation_failed": "Some fields need attention. Check them and try again.",
+    "invite_invalid": "This invite is not valid or has been revoked.",
+    "rate_limited": "Too many requests. Wait a moment and try again.",
+    "internal": "Something went wrong on the server. Try again.",
+    "service_unavailable": "The service is temporarily unavailable. Try again in a moment.",
+    "request_timeout": "The request took too long. Try again.",
+    "network_error": "axon could not be reached. Check your connection and try again.",
+    "wrong_api_key": "That key is not valid. Check the key and try again.",
+    "unknown": "Something went wrong. Try again."
+  },
+  "auth": {
+    "sign_in_title": "Sign in to axon",
+    "sign_in_oidc_body": "Use your organization account to continue.",
+    "sign_in_button": "Sign in",
+    "signing_in": "Signing in…",
+    "api_key_label": "Local key",
+    "api_key_placeholder": "Paste your local key",
+    "api_key_help": "The key is kept in this tab only and is cleared when you sign out.",
+    "signing_out": "Signing out…",
+    "callback_title": "Completing sign-in",
+    "callback_body": "axon is confirming your session.",
+    "callback_failed": "Sign-in could not be completed. Try again.",
+    "session_restore_failed": "Your session could not be restored. Sign in again.",
+    "sign_out": "Sign out",
+    "checking_session": "Checking your session…"
+  },
+  "shell": {
+    "primary_navigation": "Primary navigation",
+    "admin_navigation": "Admin",
+    "home": "Home",
+    "tokens": "Tokens",
+    "teams": "Teams",
+    "users": "Users",
+    "audit": "Audit",
+    "profile": "Profile",
+    "more": "More",
+    "sign_out": "Sign out",
+    "open_menu": "Open menu",
+    "close_menu": "Close menu",
+    "pending_users": "Pending users",
+    "role_member": "member",
+    "role_admin": "admin"
+  },
+  "pending": {
+    "title": "Waiting for approval",
+    "body": "An administrator needs to approve your account before you can use axon.",
+    "teams_title": "Teams you have joined",
+    "teams_empty": "You have not joined a team yet.",
+    "check_status": "Check status",
+    "checking_status": "Checking status…",
+    "still_pending": "Your account is still waiting for approval."
+  },
+  "disabled": {
+    "title": "Account disabled",
+    "body": "Your account has been disabled. Ask an administrator to re-enable it.",
+    "check_again": "Check again"
+  },
+  "bootstrap": {
+    "loading": "Starting axon…",
+    "error_title": "axon could not start",
+    "error_body": "The client could not load its configuration."
+  },
+  "theme": {
+    "label": "Theme",
+    "system": "System",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "common": {
+    "retry": "Retry",
+    "cancel": "Cancel",
+    "close": "Close",
+    "loading": "Loading…",
+    "sign_out": "Sign out"
+  }
+}
