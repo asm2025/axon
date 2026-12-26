@@ -27,12 +27,12 @@ export function Input({
       aria-invalid={invalid || undefined}
       data-invalid={invalid ? "" : undefined}
       className={cn(
-        "ax-touch border-line-strong bg-raised text-ink placeholder:text-ink-faint focus-visible:border-focus focus-visible:outline-focus disabled:text-ink-faint h-[34px] w-full rounded-[var(--radius-sm)] border px-3 text-[14px] leading-[22px] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed",
+        "ax-touch border-line-strong bg-raised text-ink placeholder:text-ink-muted focus-visible:border-focus focus-visible:outline-focus disabled:text-ink-faint h-[34px] w-full rounded-[var(--radius-sm)] border px-3 text-[14px] leading-[22px] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed",
         mono && "label-mono",
         invalid && "border-danger",
         leadingIcon && "pl-9",
         adornment && "pr-16",
-        password && (adornment ? "pr-24" : "pr-10"),
+        password && (adornment ? "pr-24" : "pr-11"),
         className,
       )}
       {...props}
@@ -55,8 +55,8 @@ export function Input({
       {adornment ? (
         <span
           className={cn(
-            "label-mono text-ink-faint pointer-events-none absolute",
-            password ? "right-10" : "right-3",
+            "label-mono text-ink-muted pointer-events-none absolute",
+            password ? "right-11" : "right-3",
           )}
         >
           {adornment}
@@ -68,7 +68,7 @@ export function Input({
           disabled={props.disabled}
           aria-controls={props.id}
           aria-label={t(visible ? "auth.hide_secret" : "auth.show_secret")}
-          className="text-ink-muted hover:text-ink focus-visible:outline-focus absolute right-0 flex h-full w-10 items-center justify-center rounded-[var(--radius-sm)] focus-visible:outline-2"
+          className="ax-touch text-ink-muted hover:text-ink focus-visible:outline-focus absolute right-0 flex h-full w-11 items-center justify-center rounded-[var(--radius-sm)] focus-visible:outline-2"
           onClick={() => setVisible(!visible)}
         >
           <Icon size={16} strokeWidth={1.5} aria-hidden="true" />

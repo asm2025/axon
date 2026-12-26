@@ -42,6 +42,8 @@ export function createOidcUserManager(
     automaticSilentRenew: false,
     monitorSession: false,
     revokeTokenTypes: ["refresh_token"],
+    // The library waits forever by default, and sign-out waits for the revocation.
+    requestTimeoutInSeconds: 10,
   });
 }
 

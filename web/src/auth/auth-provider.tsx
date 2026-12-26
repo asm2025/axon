@@ -2,10 +2,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createApiClient } from "@/api/client";
 import {
+  ApiProblemError,
   isApiProblemError,
   toApiProblemError,
   toNetworkProblemError,
-  type ApiProblemError,
 } from "@/api/problem";
 import type { components } from "@/api/schema";
 import {
@@ -113,27 +113,19 @@ export function AuthProvider({
     return managerRef.current;
   }, [bootstrap.auth.oidc, userManagerFactory]);
 
-  const performSignOut = useCallback(async (): Promise<void> => {
-    const user = oidcUserRef.current;
-    const idToken = user?.id_token ?? undefined;
+  const clearSession = useCallback((): void => {
     accessTokenRef.current = null;
     oidcUserRef.current = null;
     sessionActiveRef.current = false;
     sessionRef.current += 1;
     queryClient.clear();
     safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
-    setState({ status: "unauthenticated", error: null });
-
     if (mode === "api_key") {
       safeSessionRemove(API_KEY_STORAGE_KEY);
-      return;
     }
-    const manager = managerRef.current;
-    if (manager === null) {
-      return;
-    }
-    // Set before anything is awaited: a reload during revocation must not sign in again.
-    safeSessionSet(OIDC_SIGNED_OUT_KEY, "1");
+  }, [mode, queryClient]);
+
+  const discardTokens = useCallback(async (manager: OidcUserManagerLike): Promise<void> => {
     try {
       // A renewal in flight stores a rotated refresh token, which is then the one to revoke.
       await renewalRef.current;
@@ -150,12 +142,30 @@ export function AuthProvider({
     } catch {
       // Removing the stored user is best effort too.
     }
+  }, []);
+
+  const performSignOut = useCallback(async (): Promise<void> => {
+    const idToken = oidcUserRef.current?.id_token ?? undefined;
+    clearSession();
+    const manager = managerRef.current;
+    if (mode === "api_key" || manager === null) {
+      setState({ status: "unauthenticated", error: null });
+      return;
+    }
+    // Sign-in stays out of reach until this ends, or its redirect would race the one below.
+    setState({ status: "signing_out" });
+    // Set before anything is awaited: a reload during revocation must not sign in again.
+    safeSessionSet(OIDC_SIGNED_OUT_KEY, "1");
+    await discardTokens(manager);
     try {
       await manager.signoutRedirect(idToken ? { id_token_hint: idToken } : {});
     } catch {
       // No end-session endpoint or a navigation failure: stay signed out without redirecting.
     }
-  }, [mode, queryClient]);
+    setState((current) =>
+      current.status === "signing_out" ? { status: "unauthenticated", error: null } : current,
+    );
+  }, [clearSession, discardTokens, mode]);
 
   const beginSignOut = useCallback((): Promise<void> => {
     if (signOutRef.current === null) {
@@ -166,12 +176,21 @@ export function AuthProvider({
     return signOutRef.current;
   }, [performSignOut]);
 
-  const onUnauthorized = useCallback(() => {
-    if (!sessionActiveRef.current) {
-      return;
-    }
-    void beginSignOut();
-  }, [beginSignOut]);
+  // The server ended the session, not the user. Going to the IdP's end-session endpoint would reload
+  // the app and lose the page the user was on and the reason, so only the local session ends.
+  const onUnauthorized = useCallback(
+    (problem: ApiProblemError) => {
+      if (!sessionActiveRef.current) {
+        return;
+      }
+      clearSession();
+      setState({ status: "unauthenticated", error: problem });
+      if (managerRef.current !== null) {
+        void discardTokens(managerRef.current);
+      }
+    },
+    [clearSession, discardTokens],
+  );
 
   const renewSession = useCallback(async (): Promise<string | null> => {
     if (mode !== "oidc") {
@@ -226,25 +245,17 @@ export function AuthProvider({
     [bootstrap.runtime.apiBaseUrl, fetchOption, getAccessToken, renewSession, onUnauthorized],
   );
 
-  const handleProfileFailure = useCallback(
-    (problem: ApiProblemError) => {
-      if (problem.status === 403 && problem.code === "account_disabled") {
-        setState({ status: "disabled", problem });
-        return;
-      }
-      if (problem.status === 401) {
-        if (mode === "api_key") {
-          safeSessionRemove(API_KEY_STORAGE_KEY);
-          accessTokenRef.current = null;
-          sessionActiveRef.current = false;
-        }
-        setState({ status: "unauthenticated", error: problem });
-        return;
-      }
-      setState({ status: "error", error: problem });
-    },
-    [mode],
-  );
+  const handleProfileFailure = useCallback((problem: ApiProblemError) => {
+    if (problem.status === 403 && problem.code === "account_disabled") {
+      setState({ status: "disabled", problem });
+      return;
+    }
+    if (problem.status === 401) {
+      setState({ status: "unauthenticated", error: problem });
+      return;
+    }
+    setState({ status: "error", error: problem });
+  }, []);
 
   const loadProfile = useCallback(async (): Promise<void> => {
     const session = sessionRef.current;
@@ -263,8 +274,8 @@ export function AuthProvider({
     } catch (caught) {
       problem = isApiProblemError(caught) ? caught : toNetworkProblemError();
     }
-    // A 401 has already ended the session through the client, and still has to say why.
-    if (session === sessionRef.current || problem.status === 401) {
+    // A 401 has already ended the session through the client, which also reported why.
+    if (session === sessionRef.current) {
       handleProfileFailure(problem);
     }
   }, [apiClient, applyMe, handleProfileFailure]);
@@ -339,7 +350,9 @@ export function AuthProvider({
       }
       safeSessionRemove(OIDC_SILENT_ATTEMPT_KEY);
       setState((current) =>
-        current.status === "redirecting" ? { status: "unauthenticated", error: null } : current,
+        current.status === "redirecting" || current.status === "signing_out"
+          ? { status: "unauthenticated", error: null }
+          : current,
       );
     }
     window.addEventListener("pageshow", handlePageShow);
@@ -424,7 +437,20 @@ export function AuthProvider({
   );
 
   const signInApiKey = useCallback(
-    async (key: string): Promise<ApiProblemError | null> => {
+    async (input: string): Promise<ApiProblemError | null> => {
+      const key = input.trim();
+      // fetch refuses to build a header from other characters, which would look like a network error.
+      if (!/^[\x20-\x7e]+$/.test(key)) {
+        return new ApiProblemError({
+          status: 401,
+          code: "unauthenticated",
+          title: "The key is not valid.",
+          requestId: null,
+          detail: null,
+          teams: null,
+          retryAfterSeconds: null,
+        });
+      }
       const previousToken = accessTokenRef.current;
       const previousActive = sessionActiveRef.current;
       accessTokenRef.current = key;

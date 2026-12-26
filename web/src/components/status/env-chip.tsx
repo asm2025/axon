@@ -25,3 +25,26 @@ export function EnvChip({
     </span>
   );
 }
+
+// The rail has no room for the chip, so it marks production alone.
+export function EnvMark({
+  env,
+  className,
+}: {
+  env: AppEnv;
+  className?: string;
+}): React.JSX.Element | null {
+  if (env !== "production") {
+    return null;
+  }
+  return (
+    <span
+      role="img"
+      aria-label={env}
+      title={env}
+      className={cn("label-mono text-warning", className)}
+    >
+      ▲
+    </span>
+  );
+}

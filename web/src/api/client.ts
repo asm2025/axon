@@ -1,4 +1,5 @@
 import createClient from "openapi-fetch";
+import { toApiProblemError, type ApiProblemError } from "@/api/problem";
 import type { paths } from "@/api/schema";
 
 export type AxonApiClient = ReturnType<typeof createClient<paths>>;
@@ -8,13 +9,25 @@ export interface ApiClientOptions {
   getAccessToken: () => string | null;
   // The new token; null when the session is over; rejects when renewal could not be tried.
   renewSession: () => Promise<string | null>;
-  onUnauthorized: () => void;
+  // Called with the 401 that ended the session.
+  onUnauthorized: (problem: ApiProblemError) => void;
   fetch?: typeof fetch;
 }
 
 interface TrackedRequest {
   clone: Request;
   token: string;
+}
+
+async function readProblem(response: Response): Promise<ApiProblemError> {
+  let body: unknown = null;
+  try {
+    // A clone, because the caller still reads the response.
+    body = await response.clone().json();
+  } catch {
+    // Not JSON: the status alone describes the problem.
+  }
+  return toApiProblemError(body, response);
 }
 
 export function createApiClient(options: ApiClientOptions): AxonApiClient {
@@ -61,7 +74,7 @@ export function createApiClient(options: ApiClientOptions): AxonApiClient {
       } else {
         nextToken = await renewSessionOnce();
         if (nextToken === null) {
-          options.onUnauthorized();
+          options.onUnauthorized(await readProblem(response));
           return response;
         }
       }
@@ -70,7 +83,7 @@ export function createApiClient(options: ApiClientOptions): AxonApiClient {
       retryRequest.headers.set("Authorization", `Bearer ${nextToken}`);
       const retryResponse = await fetchImpl(retryRequest);
       if (retryResponse.status === 401) {
-        options.onUnauthorized();
+        options.onUnauthorized(await readProblem(retryResponse));
       }
       return retryResponse;
     },

@@ -17,7 +17,7 @@ export function HomePage(): React.JSX.Element | null {
       </div>
       <div className="flex flex-col gap-2">
         <p className="text-ink-muted text-[14px] leading-[22px]">{t("home.body")}</p>
-        <h2 className="eyebrow text-ink-faint">{t("home.next_steps")}</h2>
+        <h2 className="eyebrow text-ink-muted">{t("home.next_steps")}</h2>
         <ul className="text-ink flex flex-col gap-1 text-[14px] leading-[22px]">
           <li>{t("home.create_token")}</li>
           <li>{t("home.create_team")}</li>

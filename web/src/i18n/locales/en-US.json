@@ -52,8 +52,6 @@
     "audit": "Audit",
     "profile": "Profile",
     "more": "More",
-    "sign_out": "Sign out",
-    "open_menu": "Open menu",
     "close_menu": "Close menu",
     "users_pending": "{{label}}, {{total}} pending",
     "mobile_navigation": "Mobile navigation",
@@ -85,8 +83,7 @@
   },
   "disabled": {
     "title": "Account disabled",
-    "body": "Your account has been disabled. Ask an administrator to re-enable it.",
-    "check_again": "Check again"
+    "body": "Your account has been disabled. Ask an administrator to re-enable it."
   },
   "bootstrap": {
     "loading": "Starting axon…",
@@ -100,10 +97,6 @@
     "dark": "Dark"
   },
   "common": {
-    "retry": "Retry",
-    "cancel": "Cancel",
-    "close": "Close",
-    "loading": "Loading…",
-    "sign_out": "Sign out"
+    "retry": "Retry"
   }
 }

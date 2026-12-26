@@ -136,6 +136,34 @@ describe("api_key auth mode", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("key_that_no_header_can_carry_reads_as_a_wrong_key", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(ACTIVE_ME));
+    const auth = renderApiKey(fetchFn as unknown as typeof fetch);
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated"),
+    );
+
+    for (const key of ["axk_1a2b3c4d\u2022\u2022\u2022", `${VALID_KEY}\u200b`, "  "]) {
+      const result = await act(async () => auth.getAuth().signInApiKey(key));
+      expect(result?.code).toBe("unauthenticated");
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("pasted_key_is_stored_without_surrounding_whitespace", async () => {
+    const auth = renderApiKey(
+      vi.fn(async () => jsonResponse(ACTIVE_ME)) as unknown as typeof fetch,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated"),
+    );
+    await act(async () => {
+      await auth.getAuth().signInApiKey(` ${VALID_KEY}\n`);
+    });
+    expect(window.sessionStorage.getItem(API_KEY_STORAGE_KEY)).toBe(VALID_KEY);
+  });
+
   it("restores_valid_key_on_reload_and_clears_invalid_key", async () => {
     window.sessionStorage.setItem(API_KEY_STORAGE_KEY, VALID_KEY);
     const validFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

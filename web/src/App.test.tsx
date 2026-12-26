@@ -296,7 +296,9 @@ describe("App", () => {
     expect(within(sidebar).getByRole("link", { name: "Audit" })).toBeInTheDocument();
     const usersLink = await within(sidebar).findByRole("link", { name: "Users, 3 pending" });
     expect(within(usersLink).getByText("3")).toBeInTheDocument();
-    expect(within(sidebar).getByText("▲")).toBeInTheDocument();
+    const railMark = within(sidebar).getByRole("img", { name: "production" });
+    expect(railMark).toHaveTextContent("▲");
+    expect(railMark).toHaveClass("min-[960px]:hidden");
     expect(within(sidebar).getByText("production")).toBeInTheDocument();
     const url = new URL(capturedUrl);
     expect(url.searchParams.get("status")).toBe("pending");
@@ -420,12 +422,28 @@ describe("App", () => {
     await act(async () => {
       await getAuth().apiClient.GET("/api/v1/teams");
     });
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your session is not valid. Sign in again.",
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() =>
       expect(manager.signinRedirect).toHaveBeenCalledWith({
         state: { returnTo: "/teams#members" },
       }),
     );
+    // The real redirect leaves the page, so the assertions above hold only without it.
+    expect(manager.signoutRedirect).not.toHaveBeenCalled();
+  });
+
+  it("sign_out_in_progress_offers_no_sign_in_button", async () => {
+    server.use(meHandler(activeMemberMe()));
+    const manager = makeManager({ revokeTokens: () => new Promise<void>(() => undefined) });
+    renderApp({ userManager: manager, initialEntries: ["/"] });
+    await screen.findByRole("heading", { name: "Home" });
+    const sidebar = within(screen.getByTestId("sidebar"));
+    await userEvent.setup().click(sidebar.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("Signing out…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
   });
 
   it("pending_check_keeps_the_page_and_reports_no_change", async () => {

@@ -41,6 +41,8 @@ export function RequireActive({ children }: { children?: ReactNode }): React.JSX
       return <LoadingView labelKey="auth.checking_session" />;
     case "redirecting":
       return <LoadingView labelKey="auth.signing_in" />;
+    case "signing_out":
+      return <LoadingView labelKey="auth.signing_out" />;
     case "unauthenticated":
       return <Navigate to="/sign-in" replace state={{ returnTo: `${pathname}${search}${hash}` }} />;
     case "pending":
@@ -62,6 +64,8 @@ export function RequirePending({ children }: { children?: ReactNode }): React.JS
       return <LoadingView labelKey="auth.checking_session" />;
     case "redirecting":
       return <LoadingView labelKey="auth.signing_in" />;
+    case "signing_out":
+      return <LoadingView labelKey="auth.signing_out" />;
     case "unauthenticated":
       return <Navigate to="/sign-in" replace />;
     case "authenticated":
@@ -83,6 +87,8 @@ export function RequireDisabled({ children }: { children?: ReactNode }): React.J
       return <LoadingView labelKey="auth.checking_session" />;
     case "redirecting":
       return <LoadingView labelKey="auth.signing_in" />;
+    case "signing_out":
+      return <LoadingView labelKey="auth.signing_out" />;
     case "unauthenticated":
       return <Navigate to="/sign-in" replace />;
     case "authenticated":

@@ -3,10 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
-import { EnvChip } from "@/components/status/env-chip";
+import { EnvChip, EnvMark } from "@/components/status/env-chip";
 import { StatusBadge } from "@/components/status/status-badge";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/toaster";
 import { ThemeProvider } from "@/theme/theme";
@@ -24,6 +26,29 @@ describe("EnvChip", () => {
     rerender(<EnvChip env="qa" />);
     expect(screen.getByText(/qa/)).toBeInTheDocument();
     expect(screen.queryByText("▲")).not.toBeInTheDocument();
+  });
+});
+
+describe("EnvMark", () => {
+  it("env_mark_shows_only_in_production", () => {
+    const { container, rerender } = render(<EnvMark env="production" />);
+    expect(screen.getByRole("img", { name: "production" })).toHaveTextContent("▲");
+    rerender(<EnvMark env="qa" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("Button", () => {
+  it("disabled_button_drops_its_fill_so_the_label_stays_readable", () => {
+    render(<Button disabled>Signing in…</Button>);
+    expect(screen.getByRole("button")).toHaveClass("disabled:bg-transparent");
+  });
+});
+
+describe("Field", () => {
+  it("secret_toggle_is_a_full_touch_target", () => {
+    render(<Field label="Key" htmlFor="key" type="password" />);
+    expect(screen.getByRole("button", { name: "Show value" })).toHaveClass("ax-touch");
   });
 });
 

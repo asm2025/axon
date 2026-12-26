@@ -4,7 +4,7 @@ import { NavLink } from "react-router";
 import type { components } from "@/api/schema";
 import { useAuth } from "@/auth/auth-context";
 import { AxonLockup, AxonMark } from "@/components/brand/axon-logo";
-import { EnvChip } from "@/components/status/env-chip";
+import { EnvChip, EnvMark } from "@/components/status/env-chip";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { ADMIN_NAV, NAV_LINK_CLASS, PRIMARY_NAV, type NavItem } from "@/components/shell/nav-items";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -72,10 +72,12 @@ export function Sidebar({
   const isAdmin = me.user.role === "admin";
   const authMode = bootstrap.auth.mode;
 
+  // The whole sidebar scrolls, not the navigation alone: on a phone held sideways the logo and the
+  // footer would leave the navigation room for a single link.
   return (
     <aside
       data-testid="sidebar"
-      className="border-line bg-ground fixed inset-y-0 left-0 z-30 hidden w-[var(--rail-width)] flex-col border-r min-[600px]:flex min-[960px]:w-[var(--sidebar-width)]"
+      className="border-line bg-ground fixed inset-y-0 left-0 z-30 hidden w-[var(--rail-width)] [scrollbar-width:thin] flex-col overflow-x-hidden overflow-y-auto border-r min-[600px]:flex min-[960px]:w-[var(--sidebar-width)]"
     >
       <div className="flex flex-wrap items-center gap-2 px-3 py-3 min-[960px]:px-4">
         <AxonMark className="h-9 w-9 shrink-0 min-[960px]:hidden" />
@@ -83,11 +85,12 @@ export function Sidebar({
           <AxonLockup />
         </div>
         <EnvChip env={bootstrap.runtime.env} className="ml-auto hidden min-[960px]:inline-flex" />
+        <EnvMark env={bootstrap.runtime.env} className="w-full text-center min-[960px]:hidden" />
       </div>
 
       <nav
         aria-label={t("shell.primary_navigation")}
-        className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-2"
+        className="flex flex-1 flex-col gap-1 px-2 py-2"
       >
         {PRIMARY_NAV.map((item) => (
           <SidebarLink key={item.to} item={item} />
@@ -98,7 +101,7 @@ export function Sidebar({
             aria-label={t("shell.admin_navigation")}
             className="mt-4 flex flex-col gap-1"
           >
-            <p className="eyebrow text-ink-faint hidden px-2 pb-1 min-[960px]:block">
+            <p className="eyebrow text-ink-muted hidden px-2 pb-1 min-[960px]:block">
               {t("shell.admin_navigation")}
             </p>
             {ADMIN_NAV.map((item) => (

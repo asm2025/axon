@@ -230,6 +230,7 @@ describe("auth storage helpers", () => {
     expect(stateStore._store).not.toBeInstanceOf(InMemoryWebStorage);
     expect(settings.automaticSilentRenew).toBe(false);
     expect(settings.monitorSession).toBe(false);
+    expect(settings.requestTimeoutInSeconds).toBe(10);
     expect(settings.redirect_uri).toBe("https://axongw.local:44415/auth/callback");
     expect(settings.post_logout_redirect_uri).toBe("https://axongw.local:44415");
     expect(settings.response_type).toBe("code");
@@ -442,7 +443,7 @@ describe("OIDC auth flow", () => {
   });
 
   it("refresh_skips_silent_renew_when_no_refresh_token_exists", async () => {
-    // Without a refresh token, a 401 signs out cleanly without calling signinSilent.
+    // Without a refresh token, a 401 ends the session without calling signinSilent.
     const managerNoRefresh = makeManager({
       getUser: async () => user({ refresh_token: null, access_token: "token-1" }),
     });
@@ -465,7 +466,7 @@ describe("OIDC auth flow", () => {
     });
     expect(managerNoRefresh.signinSilent).not.toHaveBeenCalled();
     await waitFor(() => expect(managerNoRefresh.removeUser).toHaveBeenCalledTimes(1));
-    expect(managerNoRefresh.signoutRedirect).toHaveBeenCalledTimes(1);
+    expect(managerNoRefresh.signoutRedirect).not.toHaveBeenCalled();
     first.rendered.unmount();
     window.sessionStorage.clear();
 
@@ -567,7 +568,7 @@ describe("OIDC auth flow", () => {
     expect(auth.getAuth().state.status).toBe("authenticated");
   });
 
-  it("concurrent_refused_renewals_sign_out_once", async () => {
+  it("concurrent_refused_renewals_end_the_session_once_without_leaving_the_page", async () => {
     const manager = makeManager({
       getUser: async () => user({ access_token: "token-1", refresh_token: "refresh-1" }),
       signinSilent: async () => {
@@ -597,9 +598,14 @@ describe("OIDC auth flow", () => {
     });
     await waitFor(() => expect(manager.revokeTokens).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(manager.removeUser).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(manager.signoutRedirect).toHaveBeenCalledTimes(1));
     expect(manager.signinSilent).toHaveBeenCalledTimes(1);
-    expect(window.sessionStorage.getItem(OIDC_SIGNED_OUT_KEY)).toBe("1");
+    // Going to the end-session endpoint would reload the app and lose the page and the reason.
+    expect(manager.signoutRedirect).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(OIDC_SIGNED_OUT_KEY)).toBeNull();
+    expect(auth.getAuth().state).toMatchObject({
+      status: "unauthenticated",
+      error: { code: "unauthenticated", requestId: "req-1" },
+    });
   });
 
   it("sign_out_revokes_refresh_token_and_prevents_immediate_bounce", async () => {
@@ -692,8 +698,80 @@ describe("OIDC auth flow", () => {
     act(() => {
       void auth.getAuth().signOut();
     });
-    expect(auth.getAuth().state.status).toBe("unauthenticated");
+    expect(auth.getAuth().state.status).toBe("signing_out");
     expect(window.sessionStorage.getItem(OIDC_SIGNED_OUT_KEY)).toBe("1");
+  });
+
+  it("sign_out_offers_sign_in_again_when_the_redirect_fails", async () => {
+    const manager = makeManager({
+      getUser: async () => user(),
+      signoutRedirect: async () => {
+        throw new Error("No end session endpoint");
+      },
+    });
+    const auth = renderAuth({
+      manager,
+      fetchFn: vi.fn(async () => jsonResponse(ACTIVE_ME)) as unknown as typeof fetch,
+    });
+    await waitFor(() => expect(auth.getAuth().state.status).toBe("authenticated"));
+    await act(async () => {
+      await auth.getAuth().signOut();
+    });
+    expect(auth.getAuth().state).toEqual({ status: "unauthenticated", error: null });
+  });
+
+  it("back_from_the_end_session_page_restores_the_sign_in_screen", async () => {
+    const manager = makeManager({
+      getUser: async () => user(),
+      signoutRedirect: () => new Promise<void>(() => undefined),
+    });
+    const auth = renderAuth({
+      manager,
+      fetchFn: vi.fn(async () => jsonResponse(ACTIVE_ME)) as unknown as typeof fetch,
+    });
+    await waitFor(() => expect(auth.getAuth().state.status).toBe("authenticated"));
+    act(() => {
+      void auth.getAuth().signOut();
+    });
+    await waitFor(() => expect(manager.signoutRedirect).toHaveBeenCalledTimes(1));
+    expect(auth.getAuth().state.status).toBe("signing_out");
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    expect(auth.getAuth().state).toEqual({ status: "unauthenticated", error: null });
+  });
+
+  it("profile_refused_during_sign_out_does_not_offer_sign_in_early", async () => {
+    let finishProfile: (response: Response) => void = () => undefined;
+    let meCalls = 0;
+    const fetchFn = vi.fn(async () => {
+      meCalls += 1;
+      if (meCalls === 1) {
+        return jsonResponse(ACTIVE_ME);
+      }
+      return new Promise<Response>((resolve) => {
+        finishProfile = resolve;
+      });
+    });
+    const auth = renderAuth({
+      manager: makeManager({
+        getUser: async () => user(),
+        revokeTokens: () => new Promise<void>(() => undefined),
+      }),
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+    await waitFor(() => expect(auth.getAuth().state.status).toBe("authenticated"));
+    let refresh: Promise<void> = Promise.resolve();
+    act(() => {
+      refresh = auth.getAuth().refreshMe();
+    });
+    await waitFor(() => expect(meCalls).toBe(2));
+    await act(async () => {
+      void auth.getAuth().signOut();
+      finishProfile(problemResponse(401, "unauthenticated"));
+      await refresh;
+    });
+    expect(auth.getAuth().state.status).toBe("signing_out");
   });
 
   it("renewal_that_finishes_after_sign_out_is_revoked_and_not_used", async () => {

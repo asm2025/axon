@@ -60,3 +60,15 @@ unpacked development vault and a real browser, so an agent cannot do them.
 - **Why an agent cannot:** it needs visual inspection at real viewport sizes and pointer types.
 - **Trigger:** C2 exit.
 - **Resolved:** 2026-12-26: the user confirmed the check is done.
+
+## Expired session and sign-out after the C2 review fixes (`oidc` mode)
+
+- **Item:** sign in as `admin@axongw.dev` and open `/teams`. In the Zitadel console, terminate that
+  user's session and shorten the access token lifetime, wait for the token to expire, then switch to
+  another tab and back. Confirm that the browser stays on axon, that the sign-in screen says "Your
+  session is not valid. Sign in again." with `unauthenticated`, and that signing in returns to
+  `/teams`. Then click Sign out and confirm that "Signing out…" shows, with no Sign in button, until
+  Zitadel's sign-out page takes over. Restore the original lifetime.
+- **Why an agent cannot:** it needs the Zitadel console, sign-in credentials and a real browser
+  session.
+- **Trigger:** before 04 C3 starts.

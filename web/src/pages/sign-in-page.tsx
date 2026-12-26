@@ -35,10 +35,12 @@ export function SignInPage(): React.JSX.Element {
       </StatusLayout>
     );
   }
-  if (state.status === "redirecting") {
+  if (state.status === "redirecting" || state.status === "signing_out") {
     return (
       <StatusLayout env={bootstrap.runtime.env}>
-        <p className="text-ink-muted text-[14px] leading-[22px]">{t("auth.signing_in")}</p>
+        <p className="text-ink-muted text-[14px] leading-[22px]">
+          {t(state.status === "redirecting" ? "auth.signing_in" : "auth.signing_out")}
+        </p>
       </StatusLayout>
     );
   }
