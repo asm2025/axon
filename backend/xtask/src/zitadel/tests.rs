@@ -159,6 +159,7 @@ struct FakeState {
     label_policy: Option<Value>,
     label_policy_status: Option<u16>,
     domain_policy: Option<Value>,
+    domain_policy_status: Option<u16>,
     refused_call: Option<&'static str>,
     uploads: Vec<(String, String, Vec<u8>)>,
     calls: Vec<String>,
@@ -434,6 +435,10 @@ impl Respond for FakeZitadel {
                 state
                     .requests
                     .push(("domain_policy".to_owned(), body.clone()));
+                if let Some(status) = state.domain_policy_status {
+                    return ResponseTemplate::new(status)
+                        .set_body_json(json!({"code": 3, "message": "Invalid domain policy"}));
+                }
                 if state.domain_policy.as_ref() == Some(&body) {
                     return ResponseTemplate::new(400).set_body_json(json!({
                         "code": 9,
@@ -1003,6 +1008,7 @@ async fn refused_branding_fails_the_bootstrap() {
     for status in [400, 403] {
         errors.push(branding_error(|state| state.label_policy_status = Some(status)).await);
     }
+    errors.push(branding_error(|state| state.domain_policy_status = Some(400)).await);
     for call in [
         "policies/label",
         "label/logo/dark",
