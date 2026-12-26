@@ -5,16 +5,19 @@ import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 
 export function StatusLayout({
   env,
+  logo = true,
   children,
 }: {
   env?: AppEnv;
+  /** False when the page shows the logo itself. */
+  logo?: boolean;
   children: ReactNode;
 }): React.JSX.Element {
   return (
     <div className="bg-ground flex min-h-screen flex-col">
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 min-[600px]:px-[var(--space-6)]">
-        <AxonLockup className="shrink-0" />
-        <div className="flex items-center gap-2">
+        {logo ? <AxonLockup className="shrink-0" /> : null}
+        <div className="ml-auto flex items-center gap-2">
           {env ? <EnvChip env={env} /> : null}
           <ThemeSwitcher variant="compact" />
         </div>

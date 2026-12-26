@@ -246,7 +246,8 @@ describe("App", () => {
 
     const sidebar = screen.getByTestId("sidebar");
     expect(within(sidebar).getByText("Mia Member")).toBeInTheDocument();
-    await user.click(within(sidebar).getByRole("button", { name: "Sign out" }));
+    await user.click(within(sidebar).getByRole("button", { name: "Mia Member, account menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
     await waitFor(() => expect(manager.removeUser).toHaveBeenCalledTimes(1));
     expect(manager.signoutRedirect).toHaveBeenCalledTimes(1);
   });
@@ -293,9 +294,10 @@ describe("App", () => {
     expect(within(sidebar).queryByRole("group", { name: "Admin" })).not.toBeInTheDocument();
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
     expect(container.textContent).not.toContain("Admin");
-    const themeGroup = within(sidebar).getByRole("group", { name: "Theme" });
-    expect(themeGroup).toHaveClass("flex-col");
-    expect(themeGroup).toHaveClass("min-[960px]:flex-row");
+    expect(within(sidebar).queryByRole("group", { name: "Theme" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("workspace-bar")).getByRole("group", { name: "Theme" }),
+    ).toBeInTheDocument();
     const user = userEvent.setup();
     await user.hover(within(sidebar).getByRole("link", { name: "Home" }));
     const tooltip = await screen.findByRole("tooltip");
@@ -396,6 +398,36 @@ describe("App", () => {
     expect(router.state.location.pathname).toBe("/");
     expect(screen.queryByRole("group", { name: "Admin" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Users/ })).not.toBeInTheDocument();
+  });
+
+  it("account_menu_opens_profile_marks_it_and_returns_focus", async () => {
+    server.use(meHandler(activeMemberMe()));
+    const { router } = renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    await screen.findByRole("heading", { name: "Home" });
+    const card = screen.getByRole("button", { name: "Mia Member, account menu" });
+    const user = userEvent.setup();
+    await user.click(card);
+    await user.click(await screen.findByRole("menuitem", { name: "Profile" }));
+    await screen.findByRole("heading", { name: "Profile" });
+    expect(
+      within(screen.getByRole("main")).queryByRole("group", { name: "Theme" }),
+    ).not.toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/profile");
+    await user.click(card);
+    expect(await screen.findByRole("menuitem", { name: "Profile" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(card).toHaveFocus();
+  });
+
+  it("sign_in_shows_the_logo_once_as_its_title", async () => {
+    renderApp({ bootstrap: apiKeyBootstrap(), initialEntries: ["/"] });
+    const title = await screen.findByRole("heading", { name: "Sign in to axon" });
+    expect(document.querySelectorAll("svg[role=img]")).toHaveLength(1);
+    expect(title.querySelector("svg[role=img]")).not.toBeNull();
   });
 
   it("more_sheet_closes_on_escape_and_returns_focus", async () => {
@@ -534,7 +566,9 @@ describe("App", () => {
     renderApp({ userManager: manager, initialEntries: ["/"] });
     await screen.findByRole("heading", { name: "Home" });
     const sidebar = within(screen.getByTestId("sidebar"));
-    await userEvent.setup().click(sidebar.getByRole("button", { name: "Sign out" }));
+    const user = userEvent.setup();
+    await user.click(sidebar.getByRole("button", { name: "Mia Member, account menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
     expect(await screen.findByText("Signing out…")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
   });

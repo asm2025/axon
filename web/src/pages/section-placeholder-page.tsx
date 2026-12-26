@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/auth/auth-context";
-import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 
 export type PlaceholderSection = "profile" | "tokens" | "teams" | "users" | "audit";
@@ -24,7 +23,6 @@ export function SectionPlaceholderPage({
               {state.me.user.display_name} · {t(`shell.role_${state.me.user.role}`)}
             </p>
           ) : null}
-          <ThemeSwitcher variant="labeled" className="self-start" />
           <div>
             <Button variant="secondary" onClick={() => void signOut()}>
               {t("auth.sign_out")}

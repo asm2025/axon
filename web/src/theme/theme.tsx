@@ -1,11 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { safeLocalGet, safeLocalSet } from "@/lib/local-storage";
+import { useMediaQuery } from "@/lib/use-media-query";
 import {
   THEME_STORAGE_KEY,
   ThemeContext,
@@ -20,57 +15,13 @@ function isThemePreference(value: string | null): value is ThemePreference {
 }
 
 function readStoredPreference(): ThemePreference {
-  try {
-    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (isThemePreference(stored)) {
-      return stored;
-    }
-  } catch {
-    // Storage is unavailable; fall back to the default.
-  }
-  return "system";
-}
-
-function writeStoredPreference(preference: ThemePreference): void {
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, preference);
-  } catch {
-    // Storage is unavailable; keep the preference in memory only.
-  }
-}
-
-function readPrefersLight(): boolean {
-  try {
-    if (typeof window.matchMedia === "function") {
-      return window.matchMedia(LIGHT_QUERY).matches;
-    }
-  } catch {
-    // Media queries are unavailable; default to dark.
-  }
-  return false;
-}
-
-function subscribeToLightQuery(onStoreChange: () => void): () => void {
-  if (typeof window.matchMedia !== "function") {
-    return () => undefined;
-  }
-  let media: MediaQueryList;
-  try {
-    media = window.matchMedia(LIGHT_QUERY);
-  } catch {
-    return () => undefined;
-  }
-  if (typeof media.addEventListener === "function") {
-    media.addEventListener("change", onStoreChange);
-    return () => media.removeEventListener("change", onStoreChange);
-  }
-  media.addListener(onStoreChange);
-  return () => media.removeListener(onStoreChange);
+  const stored = safeLocalGet(THEME_STORAGE_KEY);
+  return isThemePreference(stored) ? stored : "system";
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [preference, setPreferenceState] = useState<ThemePreference>(readStoredPreference);
-  const prefersLight = useSyncExternalStore(subscribeToLightQuery, readPrefersLight, () => false);
+  const prefersLight = useMediaQuery(LIGHT_QUERY);
   const resolved = resolveTheme(preference, prefersLight);
 
   useEffect(() => {
@@ -79,7 +30,7 @@ export function ThemeProvider({ children }: { children: ReactNode }): React.JSX.
 
   const setPreference = useCallback((next: ThemePreference) => {
     setPreferenceState(next);
-    writeStoredPreference(next);
+    safeLocalSet(THEME_STORAGE_KEY, next);
   }, []);
 
   const value = useMemo(

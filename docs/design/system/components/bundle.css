@@ -295,8 +295,9 @@
 }
 .ax-side__brand {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
     padding: 0 var(--space-2);
     color: var(--ink-logo);
 }
@@ -364,19 +365,31 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    width: 100%;
     padding: var(--space-3);
-    border-top: var(--hairline) solid var(--line);
+    border: var(--hairline) solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--ink);
+    text-align: start;
+    cursor: pointer;
+}
+.ax-user:hover {
+    border-color: var(--line-strong);
+}
+.ax-user__more {
+    margin-inline-start: auto;
+    color: var(--ink-muted);
 }
 .ax-avatar {
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-full);
-    background: var(--raised);
-    border: var(--hairline) solid var(--line);
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
     display: grid;
     place-items: center;
-    font: 600 12px/1 var(--font-sans);
-    color: var(--ink-muted);
+    font: 700 13px/1 var(--font-display);
+    color: var(--on-accent);
     flex: none;
 }
 .ax-user__name {
@@ -803,13 +816,6 @@
 /* Utilities */
 .ax [hidden] {
     display: none !important;
-}
-.ax-side__foot .ax-seg {
-    display: flex;
-}
-.ax-side__foot .ax-seg button {
-    flex: 1;
-    justify-content: center;
 }
 .ax-table td {
     white-space: nowrap;

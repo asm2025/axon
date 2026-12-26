@@ -3,7 +3,7 @@ import { Outlet } from "react-router";
 import { toApiProblemError } from "@/api/problem";
 import { useAuth } from "@/auth/auth-context";
 import { MobileNav } from "@/components/shell/mobile-nav";
-import { Sidebar } from "@/components/shell/sidebar";
+import { SidebarFrame } from "@/components/shell/sidebar-frame";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 export function AppShell(): React.JSX.Element {
@@ -38,13 +38,14 @@ export function AppShell(): React.JSX.Element {
   return (
     <TooltipProvider>
       <div className="bg-ground min-h-screen">
-        <Sidebar me={me} pendingCount={pendingCount} onSignOut={handleSignOut} />
         <MobileNav me={me} pendingCount={pendingCount} onSignOut={handleSignOut} />
-        <main className="min-[600px]:pl-[var(--rail-width)] min-[960px]:pl-[var(--sidebar-width)]">
-          <div className="mx-auto w-full max-w-[var(--content-max)] px-4 pt-16 pb-24 min-[600px]:px-[var(--space-6)] min-[600px]:pt-[var(--space-7)] min-[600px]:pb-[var(--space-8)]">
-            <Outlet />
-          </div>
-        </main>
+        <SidebarFrame me={me} pendingCount={pendingCount} onSignOut={handleSignOut}>
+          <main>
+            <div className="mx-auto w-full max-w-[var(--content-max)] px-4 pt-16 pb-24 min-[600px]:px-[var(--space-6)] min-[600px]:pt-[var(--space-5)] min-[600px]:pb-[var(--space-8)]">
+              <Outlet />
+            </div>
+          </main>
+        </SidebarFrame>
       </div>
     </TooltipProvider>
   );

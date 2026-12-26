@@ -56,6 +56,28 @@
                 >
             </nav>
             <div class="ax-side__foot">
+                <button type="button" class="ax-user" aria-haspopup="menu" aria-label="Asm, account menu">
+                    <div class="ax-avatar">AS</div>
+                    <div>
+                        <div class="ax-user__name">Asm</div>
+                        <div class="ax-user__role">admin · oidc</div>
+                    </div>
+                    <svg class="ax-user__more" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3.5" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="8" cy="12.5" r="1" /></svg>
+                </button>
+            </div>
+        </aside>
+        <main class="ax-main">
+            <header class="ax-top">
+                <h1>Refactor the SSE normalizer</h1>
+                <span class="ax-chip">model: axon/auto</span><span class="ax-spacer"></span>
+                <button class="ax-btn ax-btn--ghost ax-btn--sm">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="5" y="5" width="8.5" height="8.5" rx="1.25" />
+                        <path d="M3 10.5V3.5a1 1 0 0 1 1-1h6.5" /></svg
+                    >Copy as curl</button
+                ><button class="ax-btn ax-btn--secondary ax-btn--sm">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>New chat
+                </button>
                 <div class="ax-seg" role="group" aria-label="Theme" data-theme-switch>
                     <button type="button" data-v="system" aria-pressed="false" title="System" aria-label="System">
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -73,27 +95,6 @@
                         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.25 4.25 0 0 0 6.5 6.5z" /></svg>
                     </button>
                 </div>
-                <div class="ax-user">
-                    <div class="ax-avatar">AS</div>
-                    <div>
-                        <div class="ax-user__name">Asm</div>
-                        <div class="ax-user__role">admin · oidc</div>
-                    </div>
-                </div>
-            </div>
-        </aside>
-        <main class="ax-main">
-            <header class="ax-top">
-                <h1>Refactor the SSE normalizer</h1>
-                <span class="ax-chip">model: axon/auto</span><span class="ax-spacer"></span>
-                <button class="ax-btn ax-btn--ghost ax-btn--sm">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <rect x="5" y="5" width="8.5" height="8.5" rx="1.25" />
-                        <path d="M3 10.5V3.5a1 1 0 0 1 1-1h6.5" /></svg
-                    >Copy as curl</button
-                ><button class="ax-btn ax-btn--secondary ax-btn--sm">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>New chat
-                </button>
             </header>
             <div class="ax-chat">
                 <div class="ax-transcript">

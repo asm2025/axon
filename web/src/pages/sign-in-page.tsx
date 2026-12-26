@@ -5,6 +5,7 @@ import { Navigate, useLocation } from "react-router";
 import { isApiProblemError, type ApiProblemError } from "@/api/problem";
 import { useAuth } from "@/auth/auth-context";
 import { readRedirectState } from "@/auth/oidc";
+import { AxonLockup } from "@/components/brand/axon-logo";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
 import { StatusLayout } from "@/components/shell/status-layout";
 import { StatusError, StatusLoading } from "@/components/shell/status-views";
@@ -59,10 +60,12 @@ export function SignInPage(): React.JSX.Element {
   }
 
   return (
-    <StatusLayout env={bootstrap.runtime.env}>
+    <StatusLayout env={bootstrap.runtime.env} logo={false}>
       <div className="flex flex-col gap-[var(--space-5)]">
-        <div className="flex flex-col gap-1">
-          <h1 className="heading-1 text-ink">{t("auth.sign_in_title")}</h1>
+        <div className="flex flex-col items-center gap-3 text-center">
+          <h1 aria-label={t("auth.sign_in_title")}>
+            <AxonLockup className="h-14" />
+          </h1>
           {mode === "oidc" ? (
             <p className="text-ink-muted body">{t("auth.sign_in_oidc_body")}</p>
           ) : null}

@@ -1,4 +1,4 @@
-<!-- @dsCard group="Shell" height=660 width=300 subtitle="Navigation, environment, theme, user" -->
+<!-- @dsCard group="Shell" height=660 width=300 subtitle="Navigation, environment, user" -->
 <div class="ax">
     <div style="width: 248px; height: 640px; display: flex">
         <aside class="ax-side">
@@ -56,30 +56,14 @@
                 >
             </nav>
             <div class="ax-side__foot">
-                <div class="ax-seg" role="group" aria-label="Theme" data-theme-switch>
-                    <button type="button" data-v="system" aria-pressed="false" title="System" aria-label="System">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect x="2" y="3" width="12" height="8" rx="1" />
-                            <path d="M6 13.5h4" />
-                        </svg>
-                    </button>
-                    <button type="button" data-v="light" aria-pressed="false" title="Light" aria-label="Light">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="8" cy="8" r="2.75" />
-                            <path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />
-                        </svg>
-                    </button>
-                    <button type="button" data-v="dark" aria-pressed="true" title="Dark" aria-label="Dark">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.25 4.25 0 0 0 6.5 6.5z" /></svg>
-                    </button>
-                </div>
-                <div class="ax-user">
+                <button type="button" class="ax-user" aria-haspopup="menu" aria-label="Asm, account menu">
                     <div class="ax-avatar">AS</div>
                     <div>
                         <div class="ax-user__name">Asm</div>
                         <div class="ax-user__role">admin · oidc</div>
                     </div>
-                </div>
+                    <svg class="ax-user__more" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3.5" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="8" cy="12.5" r="1" /></svg>
+                </button>
             </div>
         </aside>
     </div>
@@ -94,24 +78,3 @@
         width: 248px;
     }
 </style>
-<script>
-    (function () {
-        var root = document.documentElement,
-            mq = window.matchMedia("(prefers-color-scheme: light)");
-        function apply(v) {
-            root.setAttribute("data-theme", v === "system" ? (mq.matches ? "light" : "dark") : v);
-            document.querySelectorAll("[data-theme-switch] button").forEach(function (b) {
-                b.setAttribute("aria-pressed", String(b.dataset.v === v));
-            });
-        }
-        document.querySelectorAll("[data-theme-switch] button").forEach(function (b) {
-            b.addEventListener("click", function () {
-                apply(b.dataset.v);
-            });
-        });
-        var cur = root.getAttribute("data-theme") || "dark";
-        document.querySelectorAll("[data-theme-switch] button").forEach(function (b) {
-            b.setAttribute("aria-pressed", String(b.dataset.v === cur));
-        });
-    })();
-</script>

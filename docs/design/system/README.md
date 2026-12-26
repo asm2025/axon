@@ -6,7 +6,7 @@ This system covers four clients — the REST/SSE server's own pages, `axon-cli`,
 
 1. **Show the route.** Every answer names the provider and model that served it (`X-Gateway-Provider`, `X-Gateway-Model`). The serving provider is the one place `accent` appears in a transcript.
 2. **Structure from alignment, not containers.** Separate regions with a 1px `line` hairline and whitespace (`space-5`, `space-6`). No shadowed cards, no nested boxes.
-3. **One accent, spent sparingly.** `accent` marks the primary action, the active location and the live route — at most two places per screen. Everything else is `ink`, `ink-muted`, `ink-faint` on warm neutrals.
+3. **One accent, spent sparingly.** `accent` marks the primary action, the active location and the live route — at most two places per screen, not counting the user's avatar in the sidebar. Everything else is `ink`, `ink-muted`, `ink-faint` on warm neutrals.
 4. **Numbers are data.** Token counts, latency, cost and quotas are set in `metric` / `metric-lg` (JetBrains Mono, `tabular-nums`) so columns line up and values don't jitter while streaming.
 5. **Secrets never render.** Keys are shown as a mono prefix plus a mask (`gsk_••••••••3f9a`), never in full, not even on reveal-hover.
 
@@ -71,9 +71,9 @@ Put the remaining quota or reset time next to the word in `metric` ("▲ Rate-li
 ## Spacing and layout
 
 - 4px base: `space-1` … `space-8`. Use `space-5` (24px) inside desktop panels and `space-4` (16px) on mobile; `space-6` as the workspace gutter.
-- **Shell:** a persistent left sidebar (`sidebar-width`, 248px) on `ground` with a `line` divider, holding the lockup, primary navigation (Chat, Providers, Vault, Usage, Audit, Admin), the environment indicator and the user card at the bottom. Below 960px it collapses to `rail-width` (64px) with the 36px mark; on phones it becomes a bottom navigation bar plus a sheet.
+- **Shell:** a left sidebar (`sidebar-width`, 248px by default; the user can resize or unpin it) on `ground` with a `line` divider, holding the lockup, primary navigation (Chat, Providers, Vault, Usage, Audit, Admin), the environment indicator under the lockup and the user card, which opens the account menu, at the bottom. The theme switcher sits at the top right of the workspace. Below 960px it collapses to `rail-width` (64px) with the 36px mark; on phones it becomes a bottom navigation bar plus a sheet.
 - **Environment indicator:** `label-mono` text in a `radius-xs` chip with a `line` border — `development`, `qa`, `production`. Production adds a `warning` ▲ so nobody mistakes it for a sandbox.
-- **Theme switcher:** a three-segment control (System / Light / Dark) in the user card menu and in Settings; System is the default.
+- **Theme switcher:** a three-segment control (System / Light / Dark) at the top right of the workspace, and in the More sheet on phones; System is the default.
 - Management views cap at `content-max` (1120px); the chat transcript at `chat-measure` (720px).
 - Tables: no zebra stripes, no vertical rules; `line` between rows, `eyebrow` column headers, numbers right-aligned in `metric`.
 
