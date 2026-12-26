@@ -20,11 +20,11 @@ export function SectionPlaceholderPage({
       {section === "profile" ? (
         <div className="flex flex-col gap-3">
           {state.status === "authenticated" ? (
-            <p className="text-ink body">
+            <p className="text-ink body wrap-anywhere">
               {state.me.user.display_name} · {t(`shell.role_${state.me.user.role}`)}
             </p>
           ) : null}
-          <ThemeSwitcher variant="labeled" />
+          <ThemeSwitcher variant="labeled" className="self-start" />
           <div>
             <Button variant="secondary" onClick={() => void signOut()}>
               {t("auth.sign_out")}

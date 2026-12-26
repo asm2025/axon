@@ -7,6 +7,7 @@ import { AxonLockup, AxonMark } from "@/components/brand/axon-logo";
 import { EnvChip, EnvMark } from "@/components/status/env-chip";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { ADMIN_NAV, NAV_LINK_CLASS, PRIMARY_NAV, type NavItem } from "@/components/shell/nav-items";
+import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 type Me = components["schemas"]["Me"];
@@ -22,6 +23,7 @@ function initials(name: string): string {
 function SidebarLink({ item, badge }: { item: NavItem; badge?: number }): React.JSX.Element {
   const { t } = useTranslation();
   const label = t(item.labelKey);
+  const name = badge ? t("shell.users_pending", { label, total: badge }) : label;
   const Icon = item.icon;
   return (
     <Tooltip>
@@ -29,13 +31,16 @@ function SidebarLink({ item, badge }: { item: NavItem; badge?: number }): React.
         <NavLink
           to={item.to}
           end={item.end}
-          aria-label={badge ? t("shell.users_pending", { label, total: badge }) : label}
-          className={NAV_LINK_CLASS}
+          aria-label={name}
+          className={cn(NAV_LINK_CLASS, "justify-center min-[960px]:justify-start")}
         >
           {({ isActive }) => (
             <>
               {isActive ? (
-                <span aria-hidden="true" className="bg-accent absolute inset-y-1 left-0 w-0.5" />
+                <span
+                  aria-hidden="true"
+                  className="bg-accent absolute inset-y-2 left-0 w-0.5 rounded-full"
+                />
               ) : null}
               <Icon
                 size={16}
@@ -45,14 +50,16 @@ function SidebarLink({ item, badge }: { item: NavItem; badge?: number }): React.
               />
               <span className="hidden min-[960px]:inline">{label}</span>
               {badge !== undefined && badge > 0 ? (
-                <span className="label-mono text-ink ml-auto tabular-nums">{badge}</span>
+                <span className="label-mono text-ink ml-auto hidden tabular-nums min-[960px]:inline">
+                  {badge}
+                </span>
               ) : null}
             </>
           )}
         </NavLink>
       </TooltipTrigger>
       <TooltipContent side="right" className="min-[960px]:hidden">
-        {label}
+        {name}
       </TooltipContent>
     </Tooltip>
   );
@@ -101,7 +108,7 @@ export function Sidebar({
             aria-label={t("shell.admin_navigation")}
             className="mt-4 flex flex-col gap-1"
           >
-            <p className="eyebrow text-ink-muted hidden px-2 pb-1 min-[960px]:block">
+            <p className="eyebrow text-ink-muted hidden px-3 pb-1 min-[960px]:block">
               {t("shell.admin_navigation")}
             </p>
             {ADMIN_NAV.map((item) => (
@@ -122,14 +129,16 @@ export function Sidebar({
         <NavLink
           to="/profile"
           aria-label={me.user.display_name}
-          className="ax-touch hover:bg-raised flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5"
+          className="ax-touch hover:bg-raised flex items-center justify-center gap-3 rounded-[var(--radius-sm)] px-2 py-1.5 min-[960px]:justify-start"
         >
-          <span className="bg-raised text-ink caption flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-medium">
+          <span className="bg-raised border-line text-ink-muted caption flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border font-medium">
             {initials(me.user.display_name)}
           </span>
           <span className="hidden min-w-0 flex-col min-[960px]:flex">
-            <span className="text-ink body-strong truncate">{me.user.display_name}</span>
-            <span className="text-ink-muted caption truncate">
+            <span className="text-ink truncate text-[13px] leading-[18px] font-medium">
+              {me.user.display_name}
+            </span>
+            <span className="label-mono text-ink-muted truncate">
               {t(`shell.role_${me.user.role}`)} · {authMode}
             </span>
           </span>

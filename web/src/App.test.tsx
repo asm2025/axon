@@ -16,6 +16,7 @@ import {
   configJsonHandler,
   meHandler,
   oidcBootstrap,
+  pendingCountHandler,
   pendingMe,
   problem,
   problemResponse,
@@ -370,6 +371,59 @@ describe("App", () => {
     expect(sheet.getByRole("button", { name: "Dark" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Close menu" }).querySelector("svg")).not.toBeNull();
+  });
+
+  it("four_digit_pending_count_stays_out_of_the_rail", async () => {
+    server.use(meHandler(activeAdminMe()), pendingCountHandler(1234));
+    renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    const sidebar = await screen.findByTestId("sidebar");
+    const link = await within(sidebar).findByRole("link", { name: "Users, 1234 pending" });
+    expect(within(link).getByText("1234")).toHaveClass("hidden", "min-[960px]:inline");
+    await userEvent.setup().hover(link);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Users, 1234 pending");
+  });
+
+  it("demoted_admin_loses_admin_navigation", async () => {
+    server.use(meHandler(activeAdminMe()), pendingCountHandler(2));
+    const { router, getAuth } = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/admin/users"],
+    });
+    await screen.findByRole("heading", { name: "Users" });
+    server.use(meHandler(activeMemberMe()));
+    await act(() => getAuth().refreshMe());
+    await screen.findByRole("heading", { name: "Home" });
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.queryByRole("group", { name: "Admin" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Users/ })).not.toBeInTheDocument();
+  });
+
+  it("more_sheet_closes_on_escape_and_returns_focus", async () => {
+    server.use(meHandler(activeMemberMe()));
+    renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    const more = await screen.findByRole("button", { name: "More" });
+    const user = userEvent.setup();
+    await user.click(more);
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(more).toHaveFocus();
+  });
+
+  it("unknown_route_keeps_the_shell", async () => {
+    server.use(meHandler(activeMemberMe()));
+    renderApp({ userManager: makeManager(), initialEntries: ["/nope"] });
+    await screen.findByRole("heading", { name: "Page not found" });
+    expect(screen.getByTestId("sidebar")).toBeInTheDocument();
+  });
+
+  it("long_display_name_can_wrap_on_home", async () => {
+    const me = activeMemberMe();
+    const name = "N".repeat(80);
+    server.use(meHandler({ ...me, user: { ...me.user, display_name: name } }));
+    renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    await screen.findByRole("heading", { name: "Home" });
+    expect(within(screen.getByRole("main")).getByText(name)).toHaveClass("wrap-anywhere");
   });
 
   it("nav_links_keep_their_classes_inside_radix_slots", async () => {

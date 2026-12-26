@@ -42,7 +42,10 @@ function SheetNavLink({ item, badge }: { item: NavItem; badge?: number }): React
         {({ isActive }) => (
           <>
             {isActive ? (
-              <span aria-hidden="true" className="bg-accent absolute inset-y-1 left-0 w-0.5" />
+              <span
+                aria-hidden="true"
+                className="bg-accent absolute inset-y-2 left-0 w-0.5 rounded-full"
+              />
             ) : null}
             <Icon
               size={20}
@@ -155,7 +158,7 @@ export function MobileNav({
                   aria-label={t("shell.admin_navigation")}
                   className="flex flex-col gap-1"
                 >
-                  <p className="eyebrow text-ink-faint px-2">{t("shell.admin_navigation")}</p>
+                  <p className="eyebrow text-ink-muted px-3">{t("shell.admin_navigation")}</p>
                   {ADMIN_NAV.map((item) => (
                     <SheetNavLink
                       key={item.to}
@@ -176,7 +179,7 @@ export function MobileNav({
                   type="button"
                   onClick={onSignOut}
                   aria-label={t("auth.sign_out")}
-                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink body inline-flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2"
+                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink body inline-flex items-center gap-3 rounded-[var(--radius-sm)] px-3 py-2"
                 >
                   <LogOut size={20} strokeWidth={1.5} aria-hidden="true" />
                   <span>{t("auth.sign_out")}</span>
