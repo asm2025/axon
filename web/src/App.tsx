@@ -1,0 +1,66 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { RouterProvider, createBrowserRouter } from "react-router";
+import { isApiProblemError, toNetworkProblemError, type ApiProblemError } from "@/api/problem";
+import { AuthProvider } from "@/auth/auth-provider";
+import { Toaster } from "@/components/ui/toaster";
+import { loadBootstrapConfig, type BootstrapConfig } from "@/config/runtime";
+import { BootstrapErrorPage } from "@/pages/bootstrap-error-page";
+import { createAppRoutes } from "@/router";
+import { ThemeProvider } from "@/theme/theme";
+
+export function App(): React.JSX.Element {
+  const { t } = useTranslation();
+  const [queryClient] = useState(() => new QueryClient());
+  const router = useMemo(() => createBrowserRouter(createAppRoutes()), []);
+  const [bootstrap, setBootstrap] = useState<BootstrapConfig | null>(null);
+  const [error, setError] = useState<ApiProblemError | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void loadBootstrapConfig()
+      .then((config) => {
+        if (active) {
+          setBootstrap(config);
+        }
+      })
+      .catch((caught: unknown) => {
+        if (!active) {
+          return;
+        }
+        setError(isApiProblemError(caught) ? caught : toNetworkProblemError());
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+
+  function handleRetry(): void {
+    setError(null);
+    setBootstrap(null);
+    setAttempt((value) => value + 1);
+  }
+
+  return (
+    <ThemeProvider>
+      {bootstrap === null ? (
+        error !== null ? (
+          <BootstrapErrorPage error={error} onRetry={handleRetry} />
+        ) : (
+          <div className="bg-ground flex min-h-screen items-center justify-center px-4">
+            <p className="text-ink-muted text-[14px] leading-[22px]">{t("bootstrap.loading")}</p>
+          </div>
+        )
+      ) : (
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider bootstrap={bootstrap}>
+            <RouterProvider router={router} />
+            <Toaster />
+          </AuthProvider>
+        </QueryClientProvider>
+      )}
+    </ThemeProvider>
+  );
+}

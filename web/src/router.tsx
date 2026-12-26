@@ -1,0 +1,65 @@
+import { createRoutesFromElements, Route, type RouteObject } from "react-router";
+import { AppShell } from "@/components/shell/app-shell";
+import { AuthCallbackPage } from "@/pages/auth-callback-page";
+import { DisabledPage } from "@/pages/disabled-page";
+import { HomePage } from "@/pages/home-page";
+import { NotFoundPage } from "@/pages/not-found-page";
+import { PendingPage } from "@/pages/pending-page";
+import { SectionPlaceholderPage } from "@/pages/section-placeholder-page";
+import { SignInPage } from "@/pages/sign-in-page";
+import { RequireActive, RequireAdmin, RequireDisabled, RequirePending } from "@/routes/guards";
+
+export function createAppRoutes(): RouteObject[] {
+  return createRoutesFromElements(
+    <>
+      <Route path="/sign-in" element={<SignInPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      <Route
+        path="/pending"
+        element={
+          <RequirePending>
+            <PendingPage />
+          </RequirePending>
+        }
+      />
+      <Route
+        path="/disabled"
+        element={
+          <RequireDisabled>
+            <DisabledPage />
+          </RequireDisabled>
+        }
+      />
+      <Route
+        path="/"
+        element={
+          <RequireActive>
+            <AppShell />
+          </RequireActive>
+        }
+      >
+        <Route index element={<HomePage />} />
+        <Route path="profile" element={<SectionPlaceholderPage section="profile" />} />
+        <Route path="tokens" element={<SectionPlaceholderPage section="tokens" />} />
+        <Route path="teams" element={<SectionPlaceholderPage section="teams" />} />
+        <Route
+          path="admin/users"
+          element={
+            <RequireAdmin>
+              <SectionPlaceholderPage section="users" />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="admin/audit"
+          element={
+            <RequireAdmin>
+              <SectionPlaceholderPage section="audit" />
+            </RequireAdmin>
+          }
+        />
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </>,
+  );
+}

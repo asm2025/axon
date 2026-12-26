@@ -55,8 +55,23 @@
     "open_menu": "Open menu",
     "close_menu": "Close menu",
     "pending_users": "Pending users",
+    "mobile_navigation": "Mobile navigation",
     "role_member": "member",
     "role_admin": "admin"
+  },
+  "home": {
+    "title": "Home",
+    "body": "Your account at a glance. Create a gateway token or a team to get started.",
+    "next_steps": "Next steps",
+    "create_token": "Create a gateway token",
+    "create_team": "Create a team"
+  },
+  "section": {
+    "placeholder": "This screen arrives with the full web client."
+  },
+  "not_found": {
+    "title": "Page not found",
+    "body": "The page you asked for does not exist."
   },
   "pending": {
     "title": "Waiting for approval",
