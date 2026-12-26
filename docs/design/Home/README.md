@@ -17,5 +17,5 @@ The Home and internal views are design references. A live client should derive c
 
 The local token stylesheet, variable fonts, and logo artwork are snapshots of the axon design system. Lucide icons are included under LUCIDE-LICENSE. The password script mirrors the development login proxy script. Refresh both copies together.
 
-For the bundled Zitadel Login v4.22.1, the proxy serves the script on the login origin. It attaches a separate button to each password field, including fields added after navigation. Recheck label structure, keyboard operation, and each field after login image upgrades. An existing development stack needs the updated proxy mount on its next compose up. External identity providers manage their own login pages.
+For the bundled Zitadel Login V2, the proxy serves the script on the login origin. It attaches a separate button to each password field, including fields added after navigation. Recheck label structure, keyboard operation, and each field after login image upgrades. An existing development stack needs the updated proxy mount on its next compose up. External identity providers manage their own login pages.
 

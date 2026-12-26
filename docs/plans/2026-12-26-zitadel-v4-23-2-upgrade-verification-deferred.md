@@ -1,0 +1,20 @@
+# Zitadel v4.23.2 upgrade verification deferred (human checks waiting on an outside condition)
+
+## Forced password change
+
+- **Item:** on a fresh instance, sign in as `admin@axongw.dev` with the initial password. Zitadel asks
+  for a new password, and the change completes and signs in. Step 5 already checked the form's eye
+  buttons.
+- **Why an agent cannot:** it needs a new development volume, which deletes local data, and a person to
+  choose the new password.
+- **Trigger:** the next time the development volume is reset, or the fresh-machine entry in the
+  [I4 verification file](2026-12-21-i4-certificate-and-development-stack-verification.md), whichever
+  comes first.
+
+## Device sign-in
+
+- **Item:** approve a device code against `v4.23.2`, whose login changed its device action, and confirm
+  that `/api/v1/me` accepts the token.
+- **Why an agent cannot:** a person approves the code.
+- **Trigger:** the C4 exit. Item 1 of the C4 verification list (`cargo cli login`) settles this entry
+  when it runs on `v4.23.2`.
