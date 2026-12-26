@@ -75,3 +75,28 @@ unpacked development vault and a real browser, so an agent cannot do them.
   session.
 - **Trigger:** before 04 C3 starts.
 - **Inconclusive live run (2026-12-26).** Chrome reached `/teams` as Axon Admin with the access lifetime temporarily set to 0.025 hours (90 seconds). The original 12 hours was restored and verified on reload before console logout. After the 60-second JWT allowance elapsed, switching tabs still showed Teams. The app proxy recorded only the original pending-count request, so this did not exercise the rejected refresh. The Docker web image was built at 08:45 UTC, before fix `0f25f48` at 11:37 UTC. Repeat with the rebuilt client and a fresh admin sign-in.
+- **Retest (2026-12-26, b6e7706).** All 69 tests across `src/App.test.tsx`, `src/components/shell` and `src/auth` passed. These cover the changed shell and authentication logic independently of the live expiry check.
+- **Live retest (2026-12-26, b6e7706).** The rebuilt shell showed the resize handle, account menu and
+  one pending user on `/teams`. With a 90-second access lifetime, Chrome obtained a fresh admin session.
+  Restored 12 hours, verified it after reload, then signed the admin out of the console. After expiry
+  plus the 60-second allowance, switching Chrome tabs under automation left Teams visible. Through
+  15:17 UTC the app proxy showed only the initial admin users request at 15:11:38 UTC (200). No
+  refetch was observed, so the rejected refresh, alert, return path and transient sign-out state
+  remain unverified. Repeat the tab switch with browser automation detached before reloading.
+- **After browser handoff (2026-12-26).** At 15:21:25 UTC the pending-count request returned
+  401, the token endpoint returned 200 and the retry returned 200. Console logout did not force
+  the rejected refresh needed for this check. Chrome later showed the admin on Teams and Home
+  in separate tabs. Manual navigation after sign-in makes the automatic return path inconclusive.
+- **Isolated expiry attempt (2026-12-26).** To test rejection independently of console logout,
+  issued a new admin session on `/teams` at 15:25:01 UTC with a 36-second access token, a 108-second
+  maximum refresh lifetime and a 54-second idle lifetime. Restored and rechecked the original
+  values (12 hours, 90 days and 30 days) immediately afterward. With automation attached, switching
+  tabs produced no second pending-count request through 15:27:13 UTC. The result is still open.
+- **Resolved (2026-12-26, b6e7706).** With automation detached at 15:29:05 UTC, the pending-count
+  request returned 401 and Zitadel rejected the refresh with 400. The user's screenshots showed
+  “Your session is not valid. Sign in again.” with `unauthenticated` in axon, then Teams after
+  signing in. At 15:29:39 UTC the token exchange, `/api/v1/me` and pending-count request all
+  returned 200. Chrome confirmed the same test tab was back on `/teams` as Axon Admin.
+  Signing out from the account menu displayed “Signing out…” with no Sign in button. At 15:30:37 UTC
+  revocation returned 200 and Zitadel's end-session endpoint returned 302. Sign in was available
+  again on `/sign-in` after the redirect. The original token lifetimes were restored and verified.

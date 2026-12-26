@@ -16,6 +16,8 @@
 - **Why an agent cannot:** there is no Linux machine here to check the OS root stores and NSS databases.
 - **Trigger:** the first Linux developer machine.
 
+**Retest (2026-12-26, b6e7706).** Both checked-out shell scripts now pass `bash -n` directly in Ubuntu WSL. Plain curl returned the expected issuer using the installed CA. UID 1000, missing Docker integration and missing Linux Chrome, NSS certutil and p11-kit still limit the remaining checks.
+
 ## macOS trust
 
 - **Item:** `./cert.sh trust` on macOS (System keychain) adds the CA, and Chrome trusts `https://axongw.local:44400`.

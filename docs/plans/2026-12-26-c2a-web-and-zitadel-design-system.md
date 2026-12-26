@@ -323,6 +323,6 @@ Request mapping (`LabelPolicy`, camelCase JSON; the dark value goes in the field
   - The Zitadel console is still readable with the organization's branding, in both themes.
   - Touch targets and the More sheet on a real phone or tablet.
 
-- [ ] **Step 5: Remind the user** in the final report that "Expired session and sign-out after the C2 review fixes" in the [C2 verification file](2026-12-26-c2-web-scaffold-sign-in-and-shell-verification.md) is still open and is due before C3. Skip this if it has been resolved by then.
+- [x] **Step 5.** The [C2 expired-session and sign-out check](2026-12-26-c2-web-scaffold-sign-in-and-shell-verification-done.md) passed on 2026-12-26. No reminder is needed.
 
 - [ ] **Step 6: Commit.** `docs: record C2a in the contracts and list its human checks`
