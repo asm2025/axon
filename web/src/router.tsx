@@ -1,5 +1,6 @@
 import { createRoutesFromElements, Route, type RouteObject } from "react-router";
 import { AppShell } from "@/components/shell/app-shell";
+import { AdminUsersPage } from "@/pages/admin-users-page";
 import { AuthCallbackPage } from "@/pages/auth-callback-page";
 import { DisabledPage } from "@/pages/disabled-page";
 import { HomePage } from "@/pages/home-page";
@@ -66,7 +67,7 @@ export function createAppRoutes(): RouteObject[] {
           path="admin/users"
           element={
             <RequireAdmin>
-              <SectionPlaceholderPage section="users" />
+              <AdminUsersPage />
             </RequireAdmin>
           }
         />

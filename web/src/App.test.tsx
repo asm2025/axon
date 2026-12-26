@@ -16,6 +16,7 @@ import {
   configJsonHandler,
   meHandler,
   oidcBootstrap,
+  ownerlessTeamsHandler,
   pendingCountHandler,
   pendingMe,
   problem,
@@ -318,6 +319,7 @@ describe("App", () => {
     let capturedUrl = "";
     server.use(
       meHandler(activeAdminMe()),
+      ownerlessTeamsHandler(0),
       http.get(`${API_ORIGIN}/api/v1/admin/users`, ({ request }) => {
         capturedUrl = request.url;
         return HttpResponse.json(userPage(3));
@@ -387,7 +389,7 @@ describe("App", () => {
   });
 
   it("demoted_admin_loses_admin_navigation", async () => {
-    server.use(meHandler(activeAdminMe()), pendingCountHandler(2));
+    server.use(meHandler(activeAdminMe()), pendingCountHandler(2), ownerlessTeamsHandler(0));
     const { router, getAuth } = renderApp({
       userManager: makeManager(),
       initialEntries: ["/admin/users"],

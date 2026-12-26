@@ -55,10 +55,10 @@ function ConfirmDialogBody({
 
   return (
     <RadixAlertDialog.Portal>
-      <RadixAlertDialog.Overlay className="fixed inset-0 z-40 bg-black/50" />
+      <RadixAlertDialog.Overlay className="fixed inset-0 z-[55] bg-black/50" />
       <RadixAlertDialog.Content
         className={cn(
-          "border-line bg-surface text-ink fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-md)] border p-4 shadow-[var(--shadow-float)] focus:outline-none min-[600px]:p-[var(--space-5)]",
+          "border-line bg-surface text-ink fixed top-1/2 left-1/2 z-[60] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-md)] border p-4 shadow-[var(--shadow-float)] focus:outline-none min-[600px]:p-[var(--space-5)]",
         )}
       >
         <div className="flex flex-col gap-4">
