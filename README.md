@@ -81,7 +81,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
 
    | Role   | Email               | Initial password  | Notes                                       |
    | ------ | ------------------- | ----------------- | ------------------------------------------- |
-   | Admin  | `admin@axon.local`  | `AxonDevAdmin1!`  | Password change required on first sign-in.  |
+   | Admin  | `admin@axon.com`    | `P@$$w0rd`        | Password change required on first sign-in.  |
    | Member | `member@axon.local` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
 
 6. **Verify the environment** with the read-only diagnostics script:

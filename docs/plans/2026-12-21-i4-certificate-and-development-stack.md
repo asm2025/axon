@@ -51,7 +51,7 @@
 - **`cert` help on no command vs. Contract 03 line 126.** Contract 03 says both "Each prints help for `help`, `-h`, `--help` or no command" (line 135) and "`cert` takes `setup` (the default), `gen` and `trust`" (line 126). Having `./cert.sh` with no arguments run `setup` would mutate files and attempt root-store elevation unexpectedly, and breaks parity with `vault` and `compose`. `cert.{sh,ps1}` print help on no command (exit 0), and Task 5 removes `(the default)` from line 126 so Contract 03 is internally consistent.
 - **Zitadel `aud` scope in `local.toml` is a hypothesis, not a fact.** Zitadel is expected (per its reserved-scopes docs, unverified on v4.22.1) to put the project id (and the project's client ids) in the `aud` of an access token issued to an app of that project, with the scope `urn:zitadel:iam:org:project:id:<project_id>:aud` adding the id of another project. Task 4 Step 0 decodes a real access token (device flow on `axon-cli`) and settles it. Only if the project id is missing without the scope does `cargo xtask zitadel-bootstrap` write `scopes = ["openid", "profile", "email", "offline_access", "urn:zitadel:iam:org:project:id:<project_id>:aud"]` under `[auth.oidc]`, and only then does Task 5 add the note to Contract 03. Otherwise `local.toml` carries no `scopes` key and `default.toml`'s list applies. Step 0 records the outcome in this plan before the tests are written.
 - **`jsonwebtoken` without `use_pem` feature.** Workspace `Cargo.toml` pins `jsonwebtoken` with `default-features = false, features = ["aws_lc_rs"]` (no `use_pem`). `xtask` decodes the PEM private key from `axon-bootstrap.json` with workspace `base64`, supporting PKCS#1 (`BEGIN RSA PRIVATE KEY`, what Zitadel writes) and PKCS#8 (`BEGIN PRIVATE KEY`, unwrapped by `axon_auth::keys::pkcs1_from_pkcs8`, moved out of the testkit so it has one owner) before passing DER to `EncodingKey::from_rsa_der`. `xtask` already depends on `axon-auth` through `axon-api`, so the direct dependency adds nothing to the build; it must not enable `axon-auth/testkit`.
-- **`local.toml` update preserves user edits.** `xtask` edits the document with `toml_edit`, never by line matching. A rerun sets only the keys it owns under `[auth.oidc]` (`issuer`, `audiences`, `web_client_id`, `app_client_id`, `cli_client_id`, and `scopes` only if Step 0 requires it), keeps every other key the developer set there (`leeway`, `userinfo`, `account_url`, `[auth.oidc.claims]`), keeps comments and unrelated tables (e.g. `[log]`), and writes `[auth.bootstrap]\nadmin_email = "admin@axon.local"` ONLY when the parsed document has no `auth.bootstrap` table in any spelling (`[auth.bootstrap]`, `[ auth . bootstrap ]`, `[auth."bootstrap"]`, or dotted `bootstrap.admin_subject = …` under `[auth]`), so a developer's `admin_subject` (or emptied table) survives. A `local.toml` that does not parse is an error naming the file; it is never overwritten. A unit test loads the generated `local.toml` layered over `default.toml` + `development.toml` through `axon-config` to prove schema validity.
+- **`local.toml` update preserves user edits.** `xtask` edits the document with `toml_edit`, never by line matching. A rerun sets only the keys it owns under `[auth.oidc]` (`issuer`, `audiences`, `web_client_id`, `app_client_id`, `cli_client_id`, and `scopes` only if Step 0 requires it), keeps every other key the developer set there (`leeway`, `userinfo`, `account_url`, `[auth.oidc.claims]`), keeps comments and unrelated tables (e.g. `[log]`), and writes `[auth.bootstrap]\nadmin_email = "admin@axon.com"` ONLY when the parsed document has no `auth.bootstrap` table in any spelling (`[auth.bootstrap]`, `[ auth . bootstrap ]`, `[auth."bootstrap"]`, or dotted `bootstrap.admin_subject = …` under `[auth]`), so a developer's `admin_subject` (or emptied table) survives. A `local.toml` that does not parse is an error naming the file; it is never overwritten. A unit test loads the generated `local.toml` layered over `default.toml` + `development.toml` through `axon-config` to prove schema validity.
 - **Zitadel writes into mounts owned by someone else.** Zitadel's image runs as a non-root user. A named volume mounted at a path the image lacks (`/login-client`) is created owned by root, so Zitadel cannot write the PAT and first-instance setup fails. A one-shot `axon-zitadel-volume-init` service (image `postgres:18`, already pulled, `user: "0"`, `entrypoint: ["chown", "<uid>:<gid>", "/login-client"]` with the UID and GID read from the Zitadel image in Task 3's pre-checks) runs first, and `axon-zitadel` waits for it with `condition: service_completed_successfully`. The bind-mounted `docker/zitadel/machinekey/` is tracked through a `.gitkeep` so it exists, owned by the developer, before Docker would create it as root. Docker Desktop (Windows, macOS) ignores bind-mount ownership; on Linux, a developer whose UID differs from Zitadel's may still be refused, which is recorded for a Linux machine in `-verification-deferred.md` (Task 5).
 - **nginx keeps working when an upstream restarts.** Both nginx configs use Docker's resolver (`resolver 127.0.0.11 valid=10s ipv6=off;`) and variables in `proxy_pass` / `grpc_pass`, so a restarted `axon-zitadel`, `axon-zitadel-login`, `axon-server` or `axon-web` with a new address is found again, and `nginx -t` passes without the upstreams running.
 - **The fixed address `172.31.0.250` can never be taken.** The base file's IPAM gets `ip_range: 172.31.0.0/25`, so dynamic addresses come from `.1`–`.127` and `axon-nginx-app`'s static `.250` cannot collide.
@@ -330,10 +330,10 @@ git commit -m "feat(scripts): add the cert operator script and tests"
   - `FirstInstance.LoginClientPatPath: "/login-client/login-client.pat"`
   - `FirstInstance.Org.Name: "Axon"`
   - `FirstInstance.Org.Human`:
-    - `UserName: "admin@axon.local"`
+    - `UserName: "admin@axon.com"`
     - `FirstName: "Axon"`, `LastName: "Admin"`
-    - `Email: { Address: "admin@axon.local", Verified: true }`
-    - `Password: "AxonDevAdmin1!"`, `PasswordChangeRequired: true` (dev-only initial password; changed on first sign-in per Contract 03)
+    - `Email: { Address: "admin@axon.com", Verified: true }`
+    - `Password: "P@$$w0rd"`, `PasswordChangeRequired: true` (dev-only initial password; changed on first sign-in per Contract 03)
   - `FirstInstance.Org.Machine`:
     - `Machine: { Username: "axon-bootstrap", Name: "Axon Bootstrap" }`
     - `MachineKey: { Type: 1, ExpirationDate: "2099-01-01T00:00:00Z" }` (JSON key)
@@ -461,7 +461,7 @@ git commit -m "feat(docker): add Zitadel v4, nginx front doors and app profile t
 
 The stack from Task 3 is running and this machine's hosts file already maps `127.0.0.1 axon.local` (if it does not, stop and ask the human to add it; do not edit the hosts file). Using the machine key (a throwaway script under `!tmp/`, never printing the key, the assertion or the token), exchange a JWT profile assertion at `/oauth/v2/token` and record in this plan, under this step:
 1. Which API creates and searches projects, OIDC apps and human users on v4.22.1 (the v1 management API, e.g. `POST /management/v1/projects/_search`, `POST /management/v1/projects/{id}/apps/oidc`, or the v2 project/application/user services), with each request and response shape the code will use, including how a search by exact name is expressed and how "already exists" is reported (HTTP status and error code).
-2. With a throwaway project and a native app that has the device grant: run the device flow, approving it as `admin@axon.local` in the browser (a human step if the agent cannot drive the browser; then ask the human to approve the code), decode the access token's payload (claims only, never print the token), and record whether `aud` holds the project id **without** the scope `urn:zitadel:iam:org:project:id:<project_id>:aud`. This decides whether `local.toml` gets a `scopes` key (Review Focus). Delete the throwaway project afterwards.
+2. With a throwaway project and a native app that has the device grant: run the device flow, approving it as `admin@axon.com` in the browser (a human step if the agent cannot drive the browser; then ask the human to approve the code), decode the access token's payload (claims only, never print the token), and record whether `aud` holds the project id **without** the scope `urn:zitadel:iam:org:project:id:<project_id>:aud`. This decides whether `local.toml` gets a `scopes` key (Review Focus). Delete the throwaway project afterwards.
 3. That `/oauth/v2/authorize` for a test app redirects to `https://axon.local:44400/ui/v2/login/…` (Login V2 wiring).
 
 The wiremock fixtures of Step 1 copy these recorded shapes; nothing in Step 1 may guess an endpoint.
@@ -524,7 +524,7 @@ The wiremock fixtures of Step 1 copy these recorded shapes; nothing in Step 1 ma
     - If the parsed document has NO `auth.bootstrap` table in any spelling (`[auth.bootstrap]`, `[ auth . bootstrap ]`, `[auth."bootstrap"]`, or dotted `bootstrap.… = …` under `[auth]`), adds:
       ```toml
       [auth.bootstrap]
-      admin_email = "admin@axon.local"
+      admin_email = "admin@axon.com"
       ```
     - If `auth.bootstrap` already exists (whether `admin_subject = "..."`, `admin_email = "..."`, or empty), leaves it completely untouched.
     - Always writes LF line endings with a single trailing newline.
@@ -535,7 +535,7 @@ Move `pkcs1_from_pkcs8` and its tests to `axon_auth::keys` first (Step 2's `carg
 
 Tests to include in `local_toml.rs` and `zitadel.rs`:
 - `local_toml`:
-  - `writes_fresh_file_with_oidc_and_bootstrap`: checks every owned key, `scopes` present or absent exactly as Step 0 decided, and `admin_email = "admin@axon.local"`.
+  - `writes_fresh_file_with_oidc_and_bootstrap`: checks every owned key, `scopes` present or absent exactly as Step 0 decided, and `admin_email = "admin@axon.com"`.
   - `rerun_preserves_custom_bootstrap_admin_subject`: existing `[auth.bootstrap]\nadmin_subject = "sub-123"` survives unchanged while `[auth.oidc]` updates.
   - `rerun_preserves_empty_bootstrap_table_and_unrelated_sections`: existing empty `[auth.bootstrap]` and `[log]\nlevel = "trace"` survive unchanged.
   - `rerun_keeps_other_oidc_keys_and_comments`: existing `[auth.oidc]` with `userinfo = "always"`, `leeway = "90s"`, a comment, and `[auth.oidc.claims]` keeps all of them while the owned keys change.
@@ -615,8 +615,8 @@ Include the human checks required by Contract 03 I4 exit (and cross-reference th
    - Run `./cert.sh setup` (or `./cert.ps1 setup` in an elevated terminal) so `axon-dev-ca.crt` is in the Windows Root store.
    - Run `./compose.sh up`, then `cd backend && cargo xtask zitadel-bootstrap`.
    - Open `https://axon.local:44400/.well-known/openid-configuration` in a browser (or `curl https://axon.local:44400/.well-known/openid-configuration` without `--cacert`) -> trusted TLS, valid JSON with `"issuer":"https://axon.local:44400"`.
-   - Verify `backend/config/local.toml` is populated with issuer, audience, all three client ids, scopes (including project `aud`), and `auth.bootstrap.admin_email = "admin@axon.local"`.
-   - Sign into Zitadel (`https://axon.local:44400/ui/console`) as `admin@axon.local` (initial password `AxonDevAdmin1!`, prompted to change on first sign-in) and verify `member@axon.local` (`AxonDevMember1!`) can sign in too.
+   - Verify `backend/config/local.toml` is populated with issuer, audience, all three client ids, scopes (including project `aud`), and `auth.bootstrap.admin_email = "admin@axon.com"`.
+   - Sign into Zitadel (`https://axon.local:44400/ui/console`) as `admin@axon.com` (initial password `P@$$w0rd`, prompted to change on first sign-in) and verify `member@axon.local` (`AxonDevMember1!`) can sign in too.
 2. **Unblocked F6 and F7 live checks (triggers: `03 I4 done`):**
    - Link to `docs/plans/2026-12-13-f6-api-server-and-worker-verification.md` (`axon serve` accepting a Zitadel access token on `https://axon.local:44410/api/v1/me`, `/docs` OAuth2 sign-in with `axon-web`, worker `/health` & `/ready` on `44411`).
    - Link to `docs/plans/2026-12-20-f7-client-verification.md` (device flow with `axon-cli`, JWT `aud` holding project id, `/api/v1/me` accepting it, refresh token rotation).
@@ -632,7 +632,7 @@ Human checks that need a machine this one is not (same entry rules: the item, wh
 
 Agent work that belongs to a later phase (same entry rules):
 1. `docs/scripts.md` explains that p11-kit's `trust anchor --store` keeps an older Axon CA after `cert setup --force`, and how to remove it (`trust anchor --remove`), plus Firefox profiles with their own NSS store. Why not now: `docs/scripts.md` is I8's file. Trigger: I8.
-2. `README.md` carries the seed credentials (`admin@axon.local` / `AxonDevAdmin1!`, changed at first sign-in; `member@axon.local` / `AxonDevMember1!`) and the hosts-entry step as recorded in `-verification.md`. Why not now: `README.md` is I8's file. Trigger: I8.
+2. `README.md` carries the seed credentials (`admin@axon.com` / `P@$$w0rd`, changed at first sign-in; `member@axon.local` / `AxonDevMember1!`) and the hosts-entry step as recorded in `-verification.md`. Why not now: `README.md` is I8's file. Trigger: I8.
 
 - [x] **Step 6: Verify US English spelling**
 

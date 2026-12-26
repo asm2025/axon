@@ -38,7 +38,7 @@ const ACTIVE_ME = {
   user: {
     created_at: "2026-01-01T00:00:00Z",
     display_name: "Ada Admin",
-    email: "admin@axon.local",
+    email: "admin@axon.com",
     email_verified: true,
     id: "u1",
     role: "admin",

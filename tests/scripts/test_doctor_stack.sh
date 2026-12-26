@@ -108,7 +108,7 @@ development_order() {
   seed_dev_config 5433
   seed_dev_vault
   seed_cert_files
-  seed_local_toml $'[auth.oidc]\nissuer = "https://axon.local:44400"\naudiences = ["aud-1"]\nweb_client_id = "web-id"\napp_client_id = "app-id"\ncli_client_id = "cli-id"\n\n[auth.bootstrap]\nadmin_email = "admin@axon.local"\n'
+  seed_local_toml $'[auth.oidc]\nissuer = "https://axon.local:44400"\naudiences = ["aud-1"]\nweb_client_id = "web-id"\napp_client_id = "app-id"\ncli_client_id = "cli-id"\n\n[auth.bootstrap]\nadmin_email = "admin@axon.com"\n'
   write_hosts $'127.0.0.1 localhost axon.local\n::1 axon.local # dev\n'
   write_ready_responses "$T_TMP/stack-fake" "$sha" "$fingerprint"
   TWIN_AXON_OS=windows TWIN_ENV_AXON_HOSTS_FILE=hosts \
@@ -390,8 +390,8 @@ run_bootstrap_case() {
 
 bootstrap_shapes() {
   local fresh dotted quoted unrelated
-  fresh=$'[auth.oidc]\nissuer = "https://axon.local:44400"\naudiences = ["404974551210917891"]\nweb_client_id = "web-id"\napp_client_id = "app-id"\ncli_client_id = "cli-id"\n\n[auth.bootstrap]\nadmin_email = "admin@axon.local"\n'
-  dotted=$'auth.oidc.audiences = ["aud-1"]\nauth.oidc.web_client_id = "web-id"\nauth.oidc.app_client_id = "app-id"\nauth.oidc.cli_client_id = "cli-id"\nauth.bootstrap.admin_email = "admin@axon.local"\n'
+  fresh=$'[auth.oidc]\nissuer = "https://axon.local:44400"\naudiences = ["404974551210917891"]\nweb_client_id = "web-id"\napp_client_id = "app-id"\ncli_client_id = "cli-id"\n\n[auth.bootstrap]\nadmin_email = "admin@axon.com"\n'
+  dotted=$'auth.oidc.audiences = ["aud-1"]\nauth.oidc.web_client_id = "web-id"\nauth.oidc.app_client_id = "app-id"\nauth.oidc.cli_client_id = "cli-id"\nauth.bootstrap.admin_email = "admin@axon.com"\n'
   quoted=$'[auth.oidc]\naudiences = [\n  \'aud-1\', # first\n  "aud#2", # hash stays inside the string\n]\nweb_client_id = \'web-id\'\napp_client_id = "app-id" # comment\ncli_client_id = \'cli-id\'\n\n[auth.bootstrap]\nadmin_subject = \'subject-1\' # manual\n'
   unrelated=$'[other]\nweb_client_id = "wrong"\napp_client_id = "wrong"\ncli_client_id = "wrong"\naudiences = ["wrong"]\n[auth.oidc]\nweb_client_id = "web-id"\n'
 
@@ -423,7 +423,7 @@ app_client_id = "app-id"
 cli_client_id = "cli-id"
 
 [auth.bootstrap]
-admin_email = "admin@axon.local"
+admin_email = "admin@axon.com"
 '
   t_sandbox
   seed_local_toml "$empty_aud"
@@ -437,7 +437,7 @@ app_client_id = "app-id"
 cli_client_id = "cli-id"
 
 [auth.bootstrap]
-admin_email = "admin@axon.local"
+admin_email = "admin@axon.com"
 '
   t_sandbox
   seed_local_toml "$no_aud"
@@ -451,7 +451,7 @@ app_client_id = "app-id"
 cli_client_id = "cli-id"
 
 [auth.bootstrap]
-admin_email = "admin@axon.local"
+admin_email = "admin@axon.com"
 admin_subject = "subject-1"
 '
   t_sandbox

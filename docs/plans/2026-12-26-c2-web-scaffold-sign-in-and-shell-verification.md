@@ -6,7 +6,7 @@ unpacked development vault and a real browser, so an agent cannot do them.
 ## Native Vite dev server (`oidc` mode)
 
 - **Item:** with `./compose.sh up`, `cargo serve` in `backend/`, and `pnpm dev` in `web/`, open
-  `https://axon.local:44415` and sign in as `admin@axon.local` through Zitadel. Confirm that you land
+  `https://axon.local:44415` and sign in as `admin@axon.com` through Zitadel. Confirm that you land
   in the shell, that reloading the page restores the session through the `prompt=none` redirect
   without returning to `/sign-in`, that DevTools shows `localStorage` holds only `axon.theme` and
   `sessionStorage` holds no access or refresh tokens, and that signing out completes through Zitadel.
@@ -19,7 +19,7 @@ unpacked development vault and a real browser, so an agent cannot do them.
 ## Refresh-token rotation (`oidc` mode)
 
 - **Item:** in the Zitadel console's default settings, note the OIDC access token lifetime and set it
-  to a few minutes, then sign in again as `admin@axon.local`. After the token expires, switch to
+  to a few minutes, then sign in again as `admin@axon.com`. After the token expires, switch to
   another tab and back so the pending count is fetched again. Confirm in DevTools that the API answers
   `401`, that Zitadel's token endpoint receives one `POST` with `grant_type=refresh_token` returning a
   different `refresh_token`, and that the request is retried successfully without returning to

@@ -6,13 +6,13 @@ FirstInstance:
   Org:
     Name: "Axon"
     Human:
-      UserName: "admin@axon.local"
+      UserName: "admin@axon.com"
       FirstName: "Axon"
       LastName: "Admin"
       Email:
-        Address: "admin@axon.local"
+        Address: "admin@axon.com"
         Verified: true
-      Password: "AxonDevAdmin1!"
+      Password: "P@$$w0rd"
       PasswordChangeRequired: true
     Machine:
       Machine:

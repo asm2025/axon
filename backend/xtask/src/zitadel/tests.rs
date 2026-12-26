@@ -501,7 +501,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
 
     let first_toml = render_local_toml(None, &first).unwrap();
     let edited = first_toml.replacen(
-        "admin_email = \"admin@axon.local\"",
+        "admin_email = \"admin@axon.com\"",
         "admin_subject = \"sub-123\"",
         1,
     );

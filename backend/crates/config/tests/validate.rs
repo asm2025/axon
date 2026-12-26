@@ -307,7 +307,7 @@ fn bootstrap_rules_are_mutually_exclusive() {
     set(
         &mut vars,
         "AXON__AUTH__BOOTSTRAP__ADMIN_EMAIL",
-        "admin@axon.local",
+        "admin@axon.com",
     );
     let (issue, _) = issue_for(&vars, "auth.bootstrap.admin_subject");
     assert_eq!(
@@ -322,7 +322,7 @@ fn bootstrap_rules_are_mutually_exclusive() {
     write(
         &dir,
         "local.toml",
-        "[auth.bootstrap]\nadmin_email = \"admin@axon.local\"\n",
+        "[auth.bootstrap]\nadmin_email = \"admin@axon.com\"\n",
     );
     loaded(&base_vars(&dir));
 }

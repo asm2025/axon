@@ -9,7 +9,7 @@
 
 ## `README.md`: seed credentials and hosts entry
 
-- **Item:** `README.md` carries the seed credentials (`admin@axon.local` / `AxonDevAdmin1!`, changed at first sign-in; `member@axon.local` / `AxonDevMember1!`) and the hosts-entry step as recorded in `2026-12-21-i4-certificate-and-development-stack-verification.md`.
+- **Item:** `README.md` carries the seed credentials (`admin@axon.com` / `P@$$w0rd`, changed at first sign-in; `member@axon.local` / `AxonDevMember1!`) and the hosts-entry step as recorded in `2026-12-21-i4-certificate-and-development-stack-verification.md`.
 - **Why not now:** `README.md` is I8's file.
 - **Trigger:** I8.
 - **Resolved:** I8 Task 5 (2026-12-25): `README.md` carries both seed accounts and the hosts entry, checked against `2026-12-21-i4-certificate-and-development-stack-verification.md` and `docker/zitadel/steps.yaml`.

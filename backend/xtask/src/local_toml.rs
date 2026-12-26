@@ -11,7 +11,7 @@ use crate::zitadel::BootstrapResult;
 
 /// The name the error uses for the file, whatever path the caller chose.
 const LOCAL_TOML: &str = "backend/config/local.toml";
-const ADMIN_EMAIL: &str = "admin@axon.local";
+const ADMIN_EMAIL: &str = "admin@axon.com";
 
 /// Reads `path` when it exists and checks that it parses, so an unreadable file is reported before
 /// any Zitadel call. A missing file is `None`.
@@ -223,7 +223,7 @@ mod tests {
         assert!(oidc.get("scopes").is_none());
         assert_eq!(
             doc["auth"]["bootstrap"]["admin_email"].as_str(),
-            Some("admin@axon.local")
+            Some("admin@axon.com")
         );
     }
 
@@ -342,7 +342,7 @@ email = \"mail\"
         let doc = parse(&out);
         assert_eq!(
             doc["auth"]["bootstrap"]["admin_email"].as_str(),
-            Some("admin@axon.local")
+            Some("admin@axon.com")
         );
         assert_eq!(
             doc["auth"]["oidc"]["issuer"].as_str(),
@@ -419,7 +419,7 @@ email = \"mail\"
         );
         assert_eq!(
             settings.auth.bootstrap.admin_email.as_deref(),
-            Some("admin@axon.local")
+            Some("admin@axon.com")
         );
     }
 }

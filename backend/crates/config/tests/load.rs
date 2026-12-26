@@ -123,7 +123,7 @@ fn empty_env_scalar_counts_as_unset() {
     write(
         &dir,
         "local.toml",
-        "[auth.bootstrap]\nadmin_email = \"admin@axon.local\"\n",
+        "[auth.bootstrap]\nadmin_email = \"admin@axon.com\"\n",
     );
     let mut vars = base_vars(&dir);
     set(&mut vars, "AXON__AUTH__OIDC__ISSUER", "");
@@ -135,7 +135,7 @@ fn empty_env_scalar_counts_as_unset() {
     );
     assert_eq!(
         auth.bootstrap.admin_email.as_deref(),
-        Some("admin@axon.local")
+        Some("admin@axon.com")
     );
 }
 
