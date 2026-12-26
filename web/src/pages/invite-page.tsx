@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
 import { formatDateTime } from "@/lib/format";
 import { buildAppInviteDeepLink, extractInviteCode } from "@/lib/invite";
+import { useIsMounted } from "@/lib/use-is-mounted";
 
 type InvitePreview = components["schemas"]["InvitePreview"];
 
@@ -52,14 +53,27 @@ function InviteConfirm({
         <Button disabled={joining} onClick={() => void onJoin()}>
           {joining ? t("invite.joining") : t("invite.join")}
         </Button>
-        <Button variant="secondary" asChild>
-          <a href={buildAppInviteDeepLink(bootstrap.runtime.env, code)}>
-            {t("invite.open_in_app")}
-          </a>
-        </Button>
-        <Button variant="ghost" asChild>
-          <Link to={cancelTo}>{t("invite.cancel")}</Link>
-        </Button>
+        {joining ? (
+          <>
+            <Button variant="secondary" disabled>
+              {t("invite.open_in_app")}
+            </Button>
+            <Button variant="ghost" disabled>
+              {t("invite.cancel")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" asChild>
+              <a href={buildAppInviteDeepLink(bootstrap.runtime.env, code)}>
+                {t("invite.open_in_app")}
+              </a>
+            </Button>
+            <Button variant="ghost" asChild>
+              <Link to={cancelTo}>{t("invite.cancel")}</Link>
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -72,6 +86,7 @@ function useInviteJoinAction(): {
   const { state, refreshMe } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const isMounted = useIsMounted();
   const cancelTo = state.status === "pending" ? "/pending" : "/";
 
   async function handleJoin(flow: InviteRedemption): Promise<void> {
@@ -79,10 +94,12 @@ function useInviteJoinAction(): {
     if (joined === null) {
       return;
     }
-    await refreshMe();
+    if (isMounted()) {
+      const target = cancelTo === "/pending" ? "/pending" : `/teams/${joined.team.id}`;
+      void navigate(target, { replace: true });
+    }
     void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
-    const target = cancelTo === "/pending" ? "/pending" : `/teams/${joined.team.id}`;
-    void navigate(target, { replace: true });
+    void refreshMe();
   }
 
   return { handleJoin, cancelTo };

@@ -3,7 +3,7 @@ import { ChevronLeft } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
-import type { ApiProblemError } from "@/api/problem";
+import { isGoneProblem, type ApiProblemError } from "@/api/problem";
 import { queryKeys } from "@/api/query-keys";
 import type { components } from "@/api/schema";
 import { asProblem, unwrap, unwrapVoid } from "@/api/unwrap";
@@ -111,8 +111,9 @@ export function TeamDetailPage(): React.JSX.Element | null {
     );
   }
 
-  if (detailQuery.isError) {
-    const problem = asProblem(detailQuery.error);
+  const cached = detailQuery.data;
+  const problem = detailQuery.isError ? asProblem(detailQuery.error) : null;
+  if (problem !== null && (cached === undefined || isGoneProblem(problem))) {
     return (
       <section className="flex flex-col gap-[var(--space-6)]">
         {backLink}
@@ -126,10 +127,10 @@ export function TeamDetailPage(): React.JSX.Element | null {
     );
   }
 
-  const loaded = detailQuery.data;
-  if (loaded === undefined) {
+  if (cached === undefined) {
     return null;
   }
+  const loaded = cached;
 
   const invalidateDetail = (withInvites: boolean) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.teamDetail(teamId) });
@@ -139,7 +140,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
   };
 
   function openRename(): void {
-    setRenameName(loaded?.team.name ?? "");
+    setRenameName(loaded.team.name);
     setRenameError(null);
     setRenameProblem(null);
     setRenameOpen(true);
@@ -175,7 +176,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
       setRenameOpen(false);
       void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
       void queryClient.invalidateQueries({ queryKey: queryKeys.teamDetail(teamId) });
-      await refreshMe();
+      void refreshMe();
     } catch (caught) {
       setRenameProblem(asProblem(caught));
     } finally {
@@ -215,8 +216,8 @@ export function TeamDetailPage(): React.JSX.Element | null {
       );
       setCreatedCode(created.code);
       setInviteStep("reveal");
-      await queryClient.invalidateQueries({ queryKey: queryKeys.teamInvites(teamId) });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.teamDetail(teamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.teamInvites(teamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.teamDetail(teamId) });
     } catch (caught) {
       setInviteProblem(asProblem(caught));
     } finally {
@@ -276,7 +277,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
           if (confirm.member.user_id === selfId) {
             void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
             void queryClient.invalidateQueries({ queryKey: queryKeys.teamDetail(teamId) });
-            await refreshMe();
+            void refreshMe();
           } else {
             invalidateDetail(true);
           }
@@ -301,7 +302,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
           setConfirm(null);
           void navigate("/teams");
           void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
-          await refreshMe();
+          void refreshMe();
           break;
         }
         case "revoke-invite": {
@@ -324,7 +325,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
           setConfirm(null);
           void navigate("/teams");
           void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
-          await refreshMe();
+          void refreshMe();
           break;
         }
       }
@@ -429,6 +430,17 @@ export function TeamDetailPage(): React.JSX.Element | null {
           </>
         }
       />
+
+      {problem !== null ? (
+        <div className="flex flex-col gap-3">
+          <ProblemAlert code={problem.code} detail={problem.detail} requestId={problem.requestId} />
+          <div>
+            <Button variant="secondary" onClick={() => void detailQuery.refetch()}>
+              {t("common.retry")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-3">
         <h2 className="eyebrow text-ink-muted">{t("teams.members_title")}</h2>

@@ -5,6 +5,7 @@ import type { ApiProblemError } from "@/api/problem";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
+import { useReturnFocus } from "@/components/ui/use-return-focus";
 import { cn } from "@/lib/utils";
 
 export interface ConfirmDialogProps {
@@ -44,11 +45,11 @@ function ConfirmDialogBody({
   pending = false,
   error = null,
   errorExtra,
-  onOpenChange,
   onConfirm,
 }: ConfirmDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   const inputId = useId();
+  const returnFocus = useReturnFocus();
   const [typed, setTyped] = useState("");
 
   const blocked = confirmValue !== undefined && typed !== confirmValue;
@@ -58,6 +59,8 @@ function ConfirmDialogBody({
     <RadixAlertDialog.Portal>
       <RadixAlertDialog.Overlay className="fixed inset-0 z-[55] bg-black/50" />
       <RadixAlertDialog.Content
+        onOpenAutoFocus={returnFocus.onOpenAutoFocus}
+        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (pending) {
             event.preventDefault();
@@ -94,17 +97,11 @@ function ConfirmDialogBody({
           {errorExtra}
 
           <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              variant="secondary"
-              disabled={pending}
-              onClick={() => {
-                if (!pending) {
-                  onOpenChange(false);
-                }
-              }}
-            >
-              {t("common.cancel")}
-            </Button>
+            <RadixAlertDialog.Cancel asChild>
+              <Button variant="secondary" disabled={pending}>
+                {t("common.cancel")}
+              </Button>
+            </RadixAlertDialog.Cancel>
             <Button variant={variant} disabled={confirmDisabled} onClick={() => void onConfirm()}>
               {pending ? pendingLabel : confirmLabel}
             </Button>

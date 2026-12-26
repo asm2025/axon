@@ -260,4 +260,51 @@ describe("C3 primitives", () => {
     rerender(<UserStatusBadge status="disabled" />);
     expect(screen.getByText("disabled").parentElement).toHaveTextContent("○");
   });
+
+  function OpenerHarness({ kind }: { kind: "dialog" | "confirm" }): React.JSX.Element {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open it
+        </button>
+        {kind === "dialog" ? (
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent>
+              <DialogTitle>Details</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        ) : (
+          <ConfirmDialog
+            open={open}
+            onOpenChange={setOpen}
+            title="Revoke token"
+            description="This cannot be undone."
+            confirmLabel="Revoke"
+            pendingLabel="Revoking…"
+            onConfirm={() => undefined}
+          />
+        )}
+      </>
+    );
+  }
+
+  it("confirm_dialog_moves_focus_to_cancel_when_it_opens", async () => {
+    render(<OpenerHarness kind="confirm" />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open it" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  });
+
+  it.each(["dialog", "confirm"] as const)(
+    "closing_a_%s_returns_focus_to_the_control_that_opened_it",
+    async (kind) => {
+      render(<OpenerHarness kind={kind} />);
+      const user = userEvent.setup();
+      const opener = screen.getByRole("button", { name: "Open it" });
+      await user.click(opener);
+      await screen.findByRole(kind === "dialog" ? "dialog" : "alertdialog");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Open it" })).toHaveFocus());
+    },
+  );
 });

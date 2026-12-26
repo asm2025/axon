@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api/schema";
 import type { OidcUserLike, OidcUserManagerLike } from "@/auth/oidc";
@@ -585,5 +585,100 @@ describe("Teams pages", () => {
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(detailCalls).toBe(detailAtDelete);
     expect(inviteCalls).toBe(0);
+  });
+
+  function ownerDetailHandlers(refetch: () => Response | Promise<Response>) {
+    let detailCalls = 0;
+    const calls = () => detailCalls;
+    const handlers = [
+      meHandler(activeMemberMe()),
+      http.get(`${API_ORIGIN}/api/v1/teams/t-1`, () => {
+        detailCalls += 1;
+        return detailCalls > 1
+          ? refetch()
+          : HttpResponse.json(
+              sampleTeamDetail({ role: "owner", team: sampleTeam({ id: "t-1", name: "Core" }) }),
+            );
+      }),
+      http.get(`${API_ORIGIN}/api/v1/teams/t-1/invites`, () => HttpResponse.json([])),
+      http.post(`${API_ORIGIN}/api/v1/teams/t-1/invites`, () =>
+        HttpResponse.json({ invite: sampleInvite(), code: "axi_secret" }, { status: 201 }),
+      ),
+    ];
+    return { handlers, calls };
+  }
+
+  async function revealInvite(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+    await user.click(await screen.findByRole("button", { name: "Invite member" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Create invite" }));
+    await within(dialog).findByText(/axi_secret/);
+    return dialog;
+  }
+
+  it("invite_reveal_closes_while_the_team_refetch_is_slow", async () => {
+    const { handlers } = ownerDetailHandlers(async () => {
+      await delay("infinite");
+      return HttpResponse.json({});
+    });
+    server.use(...handlers);
+    renderApp({ userManager: makeManager(), initialEntries: ["/teams/t-1"] });
+    const user = userEvent.setup();
+    const dialog = await revealInvite(user);
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("a_failed_team_refetch_keeps_the_invite_reveal_and_reports_the_problem", async () => {
+    const { handlers } = ownerDetailHandlers(() =>
+      problemResponse(problem("rate_limited", 429, "req-429")),
+    );
+    server.use(...handlers);
+    renderApp({ userManager: makeManager(), initialEntries: ["/teams/t-1"] });
+    await revealInvite(userEvent.setup());
+    expect(await screen.findByText(/req-429/)).toBeInTheDocument();
+    expect(screen.getByText(/axi_secret/)).toBeInTheDocument();
+  });
+
+  it("a_team_that_is_gone_replaces_the_cached_page", async () => {
+    const { handlers, calls } = ownerDetailHandlers(() =>
+      problemResponse(problem("not_found", 404, "req-404")),
+    );
+    server.use(...handlers);
+    const { queryClient } = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/teams/t-1"],
+    });
+    await screen.findByRole("heading", { name: "Core" });
+    void queryClient.invalidateQueries({ queryKey: ["teams", "detail", "t-1"] });
+    expect(await screen.findByText(/req-404/)).toBeInTheDocument();
+    expect(calls()).toBe(2);
+    expect(screen.queryByRole("heading", { name: "Core" })).not.toBeInTheDocument();
+  });
+
+  it("creating_a_team_opens_it_without_waiting_for_the_list_refetch", async () => {
+    let listCalls = 0;
+    const created = sampleTeam({ id: "t-9", name: "Platform" });
+    server.use(
+      meHandler(activeMemberMe()),
+      http.get(`${API_ORIGIN}/api/v1/teams`, async () => {
+        listCalls += 1;
+        if (listCalls > 1) {
+          await delay("infinite");
+        }
+        return HttpResponse.json([]);
+      }),
+      http.post(`${API_ORIGIN}/api/v1/teams`, () => HttpResponse.json(created, { status: 201 })),
+      http.get(`${API_ORIGIN}/api/v1/teams/t-9`, () =>
+        HttpResponse.json(sampleTeamDetail({ role: "member", team: created })),
+      ),
+    );
+    const { router } = renderApp({ userManager: makeManager(), initialEntries: ["/teams"] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Create team" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Team name"), "Platform");
+    await user.click(within(dialog).getByRole("button", { name: "Create team" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/teams/t-9"));
   });
 });

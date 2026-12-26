@@ -120,7 +120,7 @@ export function TokensPage(): React.JSX.Element | null {
       );
       setCreatedSecret(created.secret);
       setStep("reveal");
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
     } catch (caught) {
       setCreateProblem(asProblem(caught));
     } finally {
@@ -142,7 +142,7 @@ export function TokensPage(): React.JSX.Element | null {
       );
       const revokedName = revokeTarget.name;
       setRevokeTarget(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
       toast.success(t("tokens.revoked", { name: revokedName }));
     } catch (caught) {
       setRevokeProblem(asProblem(caught));

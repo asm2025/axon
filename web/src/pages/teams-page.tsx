@@ -20,12 +20,14 @@ import {
 import { Field } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatDate } from "@/lib/format";
+import { useIsMounted } from "@/lib/use-is-mounted";
 
 export function TeamsPage(): React.JSX.Element {
   const { apiClient, refreshMe } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const isMounted = useIsMounted();
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
@@ -38,6 +40,16 @@ export function TeamsPage(): React.JSX.Element {
     queryKey: queryKeys.teams,
     queryFn: async () => unwrap(await apiClient.GET("/api/v1/teams")),
   });
+
+  // The refreshes run behind the navigation: waiting for them could pull the user back from a page
+  // they opened meanwhile.
+  function openTeam(id: string): void {
+    if (isMounted()) {
+      void navigate(`/teams/${id}`);
+    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
+    void refreshMe();
+  }
 
   function resetCreate(): void {
     setName("");
@@ -70,9 +82,7 @@ export function TeamsPage(): React.JSX.Element {
       const created = unwrap(await apiClient.POST("/api/v1/teams", { body: { name: trimmed } }));
       setCreateOpen(false);
       resetCreate();
-      await queryClient.invalidateQueries({ queryKey: queryKeys.teams });
-      await refreshMe();
-      void navigate(`/teams/${created.id}`);
+      openTeam(created.id);
     } catch (caught) {
       setProblem(asProblem(caught));
     } finally {
@@ -149,7 +159,7 @@ export function TeamsPage(): React.JSX.Element {
                   <td className="px-4 py-3">
                     <Link
                       to={`/teams/${membership.team.id}`}
-                      className="ax-touch body-strong text-ink focus-visible:outline-focus wrap-anywhere underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="ax-touch body-strong text-ink focus-visible:outline-focus inline-flex items-center wrap-anywhere underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
                     >
                       {membership.team.name}
                     </Link>
@@ -210,11 +220,7 @@ export function TeamsPage(): React.JSX.Element {
       <RedeemInviteDialog
         open={inviteOpen}
         onOpenChange={setInviteOpen}
-        onJoined={async (joined) => {
-          await queryClient.invalidateQueries({ queryKey: queryKeys.teams });
-          await refreshMe();
-          void navigate(`/teams/${joined.team.id}`);
-        }}
+        onJoined={(joined) => openTeam(joined.team.id)}
       />
     </section>
   );

@@ -249,6 +249,7 @@
     "teams_empty": "No teams yet.",
     "invited_by": "Invited by",
     "unknown_inviter": "Unknown or removed user",
+    "inviter_unavailable": "Name could not be loaded",
     "reenable": "Re-enable",
     "disable": "Disable user",
     "disable_title": "Disable user",
@@ -289,6 +290,10 @@
     "loading": "Loading audit events…",
     "empty": "No audit events match these filters.",
     "timeline_label": "Audit events",
+    "id_actor": "Actor",
+    "id_user": "User",
+    "id_team": "Team",
+    "id_item": "Item",
     "details_change": "{{from}} → {{to}}",
     "details_status": "status: {{status}}"
   },
@@ -364,7 +369,6 @@
     "previous": "Previous",
     "next": "Next",
     "showing_range": "{{start}}–{{end}} of {{total}}",
-    "loading": "Loading…",
-    "none": "None"
+    "loading": "Loading…"
   }
 }

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { onlineManager, focusManager } from "@tanstack/react-query";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api/schema";
 import type { OidcUserLike, OidcUserManagerLike } from "@/auth/oidc";
@@ -556,5 +556,54 @@ describe("Invite redemption", () => {
     releaseRedeem();
     await waitFor(() => expect(router.state.location.pathname).toBe("/teams/t-beta"));
     expect(await screen.findByRole("heading", { name: "Beta" })).toBeInTheDocument();
+  });
+
+  it("invite_page_offers_no_way_out_while_joining", async () => {
+    const alpha = team("t-alpha", "Alpha");
+    server.use(
+      meHandler(activeWith([])),
+      previewHandler(),
+      http.post(`${API_ORIGIN}/api/v1/invites/redeem`, async () => {
+        await delay("infinite");
+        return HttpResponse.json(membership(alpha));
+      }),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/invite#axi_one"] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Join team" }));
+    expect(await screen.findByRole("button", { name: "Joining…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open in the app" })).toBeDisabled();
+  });
+
+  it("leaving_the_invite_page_while_joining_does_not_pull_the_user_back", async () => {
+    const alpha = team("t-alpha", "Alpha");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let meCalls = 0;
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () => {
+        meCalls += 1;
+        return HttpResponse.json(activeWith(meCalls > 1 ? [membership(alpha)] : []));
+      }),
+      previewHandler(),
+      http.post(`${API_ORIGIN}/api/v1/invites/redeem`, async () => {
+        await held;
+        return HttpResponse.json(membership(alpha));
+      }),
+    );
+    const { router } = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/invite#axi_one"],
+    });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Join team" }));
+    await act(async () => {
+      await router.navigate("/");
+    });
+    release();
+    await waitFor(() => expect(meCalls).toBe(2));
+    expect(router.state.location.pathname).toBe("/");
   });
 });

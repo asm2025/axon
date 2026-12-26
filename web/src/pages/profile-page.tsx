@@ -105,7 +105,7 @@ export function ProfilePage(): React.JSX.Element | null {
                 href={accountUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="ax-touch body text-ink focus-visible:outline-focus underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="ax-touch body text-ink focus-visible:outline-focus inline-flex items-center underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
               >
                 {t("profile.manage_account")}
               </a>

@@ -43,7 +43,18 @@ export function AdminUsersPage(): React.JSX.Element {
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
   const selfId = state.status === "authenticated" ? state.me.user.id : "";
 
-  const [searchInput, setSearchInput] = useState(search);
+  // What the user typed and the URL does not hold yet, and what the debounce last wrote there.
+  const [searchDraft, setSearchDraft] = useState<string | null>(null);
+  const [writtenSearch, setWrittenSearch] = useState<string | null>(null);
+  const [seenSearch, setSeenSearch] = useState(search);
+  if (search !== seenSearch) {
+    setSeenSearch(search);
+    setWrittenSearch(null);
+    // Typing may have gone on past our own write, but any other change of the URL replaces the draft.
+    if (search !== writtenSearch || search === searchDraft) {
+      setSearchDraft(null);
+    }
+  }
   const [detailUserId, setDetailUserId] = useState<string | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [approveProblem, setApproveProblem] = useState<ApiProblemError | null>(null);
@@ -64,14 +75,15 @@ export function AdminUsersPage(): React.JSX.Element {
   );
 
   useEffect(() => {
-    if (searchInput === search) {
+    if (searchDraft === null || searchDraft === search) {
       return;
     }
     const id = window.setTimeout(() => {
-      updateParams({ search: searchInput, page: "1" }, true);
+      setWrittenSearch(searchDraft);
+      updateParams({ search: searchDraft, page: "1" }, true);
     }, 200);
     return () => window.clearTimeout(id);
-  }, [searchInput, search, updateParams]);
+  }, [searchDraft, search, updateParams]);
 
   const listParams = { search, status, page, page_size: PAGE_SIZE };
   const usersQuery = useQuery({
@@ -131,8 +143,8 @@ export function AdminUsersPage(): React.JSX.Element {
               aria-label={t("admin_users.search_label")}
               placeholder={t("admin_users.search_placeholder")}
               leadingIcon={<Search size={16} strokeWidth={1.5} aria-hidden="true" />}
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
+              value={searchDraft ?? search}
+              onChange={(event) => setSearchDraft(event.target.value)}
               autoComplete="off"
             />
           </div>

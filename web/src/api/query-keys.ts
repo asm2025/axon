@@ -26,6 +26,8 @@ export const queryKeys = {
   adminUserLists: ["admin", "users", "list"] as const,
   adminUsers: (params: AdminUsersParams) => ["admin", "users", "list", params] as const,
   adminUserDetail: (id: string) => ["admin", "users", "detail", id] as const,
+  // Apart from the detail: an inviter who is gone is cached here as null.
+  adminInviter: (id: string) => ["admin", "users", "inviter", id] as const,
   adminOwnerlessTeamsAll: ["admin", "ownerless-teams"] as const,
   adminOwnerlessTeams: (page: number) => ["admin", "ownerless-teams", page] as const,
   adminAuditAll: ["admin", "audit"] as const,

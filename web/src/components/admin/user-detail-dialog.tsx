@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { isApiProblemError, type ApiProblemError } from "@/api/problem";
+import { isApiProblemError, isGoneProblem, type ApiProblemError } from "@/api/problem";
 import { queryKeys } from "@/api/query-keys";
 import type { components } from "@/api/schema";
 import { asProblem, unwrap, unwrapVoid } from "@/api/unwrap";
@@ -77,7 +77,7 @@ function UserDetailBody({
         );
   const inviterQueries = useQueries({
     queries: invitedByIds.map((inviterId) => ({
-      queryKey: queryKeys.adminUserDetail(inviterId),
+      queryKey: queryKeys.adminInviter(inviterId),
       queryFn: async () => {
         try {
           return unwrap(
@@ -94,13 +94,16 @@ function UserDetailBody({
       },
     })),
   });
-  const inviterNames = new Map<string, string | null>();
+  const inviterNames = new Map<string, string>();
   invitedByIds.forEach((inviterId, index) => {
     const query = inviterQueries[index];
     if (query?.data !== undefined) {
-      inviterNames.set(inviterId, query.data === null ? null : query.data.user.display_name);
+      inviterNames.set(
+        inviterId,
+        query.data?.user.display_name ?? t("admin_users.unknown_inviter"),
+      );
     } else if (query?.isError) {
-      inviterNames.set(inviterId, null);
+      inviterNames.set(inviterId, t("admin_users.inviter_unavailable"));
     }
   });
 
@@ -117,8 +120,9 @@ function UserDetailBody({
     );
   }
 
-  if (detailQuery.isError) {
-    const problem = asProblem(detailQuery.error);
+  const loaded = detailQuery.data;
+  const problem = detailQuery.isError ? asProblem(detailQuery.error) : null;
+  if (problem !== null && (loaded === undefined || isGoneProblem(problem))) {
     return (
       <DialogContent className="max-w-xl">
         <DialogHeader>
@@ -136,7 +140,6 @@ function UserDetailBody({
     );
   }
 
-  const loaded = detailQuery.data;
   if (loaded === undefined) {
     return (
       <DialogContent className="max-w-xl">
@@ -209,7 +212,7 @@ function UserDetailBody({
           }),
         );
         setConfirm(null);
-        await invalidateAfterUserChange();
+        void invalidateAfterUserChange();
       } else if (confirm.kind === "role") {
         unwrap(
           await apiClient.PATCH("/api/v1/admin/users/{id}", {
@@ -218,7 +221,7 @@ function UserDetailBody({
           }),
         );
         setConfirm(null);
-        await invalidateAfterUserChange();
+        void invalidateAfterUserChange();
       } else {
         unwrapVoid(
           await apiClient.DELETE("/api/v1/admin/users/{id}", {
@@ -226,11 +229,9 @@ function UserDetailBody({
           }),
         );
         onClose();
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: queryKeys.adminUserLists }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.adminPendingCount }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.adminOwnerlessTeamsAll }),
-        ]);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.adminUserLists });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.adminPendingCount });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.adminOwnerlessTeamsAll });
       }
     } catch (caught) {
       setConfirmProblem(asProblem(caught));
@@ -300,6 +301,20 @@ function UserDetailBody({
         <DialogDescription>{t("admin_users.detail_description")}</DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-4">
+        {problem !== null ? (
+          <div className="flex flex-col gap-3">
+            <ProblemAlert
+              code={problem.code}
+              detail={problem.detail}
+              requestId={problem.requestId}
+            />
+            <div>
+              <Button variant="secondary" onClick={() => void detailQuery.refetch()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <dl className="border-line divide-line flex flex-col divide-y border-y">
           <div className="flex flex-wrap items-start justify-between gap-2 py-2">
             <dt className="eyebrow text-ink-faint">{t("admin_users.user_id")}</dt>
@@ -368,15 +383,7 @@ function UserDetailBody({
                   {membership.invited_by !== null && membership.invited_by !== undefined ? (
                     <p className="caption text-ink-muted">
                       {t("admin_users.invited_by")}{" "}
-                      {inviterNames.has(membership.invited_by) ? (
-                        inviterNames.get(membership.invited_by) === null ? (
-                          <span>{t("admin_users.unknown_inviter")}</span>
-                        ) : (
-                          <span>{inviterNames.get(membership.invited_by)}</span>
-                        )
-                      ) : (
-                        <span>{t("common.loading")}</span>
-                      )}
+                      <span>{inviterNames.get(membership.invited_by) ?? t("common.loading")}</span>
                     </p>
                   ) : null}
                 </li>

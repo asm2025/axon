@@ -27,7 +27,7 @@ export function OwnerlessTeamsSection(): React.JSX.Element | null {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmPending, setConfirmPending] = useState(false);
   const [confirmProblem, setConfirmProblem] = useState<ApiProblemError | null>(null);
-  const [makeOwnerPendingId, setMakeOwnerPendingId] = useState<string | null>(null);
+  const [makeOwnerPending, setMakeOwnerPending] = useState<string | null>(null);
   const [pageProblem, setPageProblem] = useState<ApiProblemError | null>(null);
 
   const ownerlessQuery = useQuery({
@@ -50,7 +50,7 @@ export function OwnerlessTeamsSection(): React.JSX.Element | null {
 
   async function handleMakeOwner(teamId: string, userId: string): Promise<void> {
     setPageProblem(null);
-    setMakeOwnerPendingId(userId);
+    setMakeOwnerPending(`${teamId}:${userId}`);
     try {
       unwrapVoid(
         await apiClient.POST("/api/v1/admin/teams/{id}/owners", {
@@ -62,7 +62,7 @@ export function OwnerlessTeamsSection(): React.JSX.Element | null {
     } catch (caught) {
       setPageProblem(asProblem(caught));
     } finally {
-      setMakeOwnerPendingId(null);
+      setMakeOwnerPending(null);
     }
   }
 
@@ -103,7 +103,7 @@ export function OwnerlessTeamsSection(): React.JSX.Element | null {
         );
       }
       setConfirm(null);
-      await invalidateAfterChange();
+      void invalidateAfterChange();
     } catch (caught) {
       setConfirmProblem(asProblem(caught));
     } finally {
@@ -212,10 +212,10 @@ export function OwnerlessTeamsSection(): React.JSX.Element | null {
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={makeOwnerPendingId === member.user_id}
+                            disabled={makeOwnerPending === `${item.team.id}:${member.user_id}`}
                             onClick={() => void handleMakeOwner(item.team.id, member.user_id)}
                           >
-                            {makeOwnerPendingId === member.user_id
+                            {makeOwnerPending === `${item.team.id}:${member.user_id}`
                               ? t("common.saving")
                               : t("admin_users.make_owner")}
                           </Button>

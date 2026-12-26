@@ -115,6 +115,11 @@ export function isApiProblemError(value: unknown): value is ApiProblemError {
   return value instanceof ApiProblemError;
 }
 
+/** The thing asked for is gone or no longer visible, so a cached copy of it must not stay on screen. */
+export function isGoneProblem(problem: ApiProblemError): boolean {
+  return problem.status === 403 || problem.status === 404;
+}
+
 export function isTransientProblem(problem: ApiProblemError): boolean {
   if (problem.code === "network_error") {
     return true;

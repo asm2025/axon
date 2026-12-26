@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api/schema";
 import type { OidcUserLike, OidcUserManagerLike } from "@/auth/oidc";
@@ -9,6 +9,8 @@ import {
   API_ORIGIN,
   accountDisabledProblem,
   activeAdminMe,
+  meHandler,
+  ownerlessTeamsHandler,
   problem,
   problemResponse,
   sampleOwnerlessTeam,
@@ -265,9 +267,8 @@ describe("Admin Users page", () => {
       .click(within(rowOf("Pat Pending")).getByRole("button", { name: "Details" }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("Ada Admin")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(within(dialog).getAllByText("Unknown or removed user")).toHaveLength(2),
-    );
+    expect(await within(dialog).findByText("Unknown or removed user")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Name could not be loaded")).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent("u-gone");
     expect(dialog).not.toHaveTextContent("u-error");
     expect(dialog).not.toHaveTextContent("Loading…");
@@ -805,5 +806,138 @@ describe("Admin Users page", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(ownerlessCalls).toBe(2));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("navigating_to_users_without_a_search_clears_the_search", async () => {
+    const requests: URL[] = [];
+    server.use(
+      meHandler(adminMe()),
+      ownerlessTeamsHandler(0),
+      adminUsersListHandler([testUser({ id: ACTIVE_ID, display_name: "Avery" })], (url) =>
+        requests.push(url),
+      ),
+    );
+    const { router } = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/admin/users?search=avery"],
+    });
+    await screen.findByDisplayValue("avery");
+    await userEvent.setup().click(screen.getAllByRole("link", { name: /Users/ })[0] as HTMLElement);
+    await waitFor(() => expect(screen.getByLabelText("Search users")).toHaveValue(""));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("a_user_removed_since_the_list_loaded_shows_not_found_after_an_inviter_lookup", async () => {
+    const gone = problemResponse(problem("not_found", 404, "req-gone"));
+    server.use(
+      meHandler(adminMe()),
+      ownerlessTeamsHandler(0),
+      adminUsersListHandler([
+        testUser({ id: ACTIVE_ID, display_name: "Avery" }),
+        testUser({ id: DELETED_ID, display_name: "Xen" }),
+      ]),
+      http.get(`${API_ORIGIN}/api/v1/admin/users/${ACTIVE_ID}`, () =>
+        HttpResponse.json(
+          sampleUserDetail({
+            user: testUser({ id: ACTIVE_ID, display_name: "Avery" }),
+            teams: [{ team: sampleTeam(), role: "member", invited_by: DELETED_ID }],
+          }),
+        ),
+      ),
+      http.get(`${API_ORIGIN}/api/v1/admin/users/${DELETED_ID}`, () => gone.clone()),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/users"] });
+    await screen.findByText("Xen");
+    const user = userEvent.setup();
+    await user.click(within(rowOf("Avery")).getByRole("button", { name: "Details" }));
+    expect(await screen.findByText("Unknown or removed user")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(within(rowOf("Xen")).getByRole("button", { name: "Details" }));
+    expect(await screen.findByText(/req-gone/)).toBeInTheDocument();
+  });
+
+  it("a_failed_or_slow_detail_refetch_keeps_the_user_detail_usable", async () => {
+    let detailCalls = 0;
+    server.use(
+      meHandler(adminMe()),
+      ownerlessTeamsHandler(0),
+      adminUsersListHandler([testUser({ id: ACTIVE_ID, display_name: "Avery" })]),
+      http.get(`${API_ORIGIN}/api/v1/admin/users/${ACTIVE_ID}`, async () => {
+        detailCalls += 1;
+        if (detailCalls === 2) {
+          return problemResponse(problem("rate_limited", 429, "req-429"));
+        }
+        if (detailCalls > 2) {
+          await delay("infinite");
+        }
+        return HttpResponse.json(
+          sampleUserDetail({
+            user: testUser({ id: ACTIVE_ID, display_name: "Avery", role: "member" }),
+            teams: [],
+          }),
+        );
+      }),
+      http.patch(`${API_ORIGIN}/api/v1/admin/users/${ACTIVE_ID}`, () =>
+        HttpResponse.json(testUser({ id: ACTIVE_ID, display_name: "Avery", role: "admin" })),
+      ),
+    );
+    const { queryClient } = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/admin/users"],
+    });
+    await screen.findByText("Avery");
+    const user = userEvent.setup();
+    await user.click(within(rowOf("Avery")).getByRole("button", { name: "Details" }));
+    await screen.findByRole("button", { name: "Make admin" });
+    void queryClient.invalidateQueries({ queryKey: ["admin", "users", "detail", ACTIVE_ID] });
+    expect(await screen.findByText(/req-429/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Make admin" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make admin" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Disable user" }));
+    const next = await screen.findByRole("alertdialog");
+    expect(within(next).getByRole("button", { name: "Disable user" })).toBeEnabled();
+  });
+
+  it("make_owner_marks_only_the_team_it_was_clicked_in", async () => {
+    const shared = {
+      user_id: ACTIVE_ID,
+      display_name: "Avery",
+      email: "avery@axongw.dev",
+      role: "member" as const,
+    };
+    server.use(
+      meHandler(adminMe()),
+      adminUsersListHandler([]),
+      http.get(`${API_ORIGIN}/api/v1/admin/teams/ownerless`, () =>
+        HttpResponse.json(
+          ownerlessPage([
+            sampleOwnerlessTeam({
+              team: sampleTeam({ id: "t-1", name: "One" }),
+              members: [shared],
+            }),
+            sampleOwnerlessTeam({
+              team: sampleTeam({ id: "t-2", name: "Two" }),
+              members: [shared],
+            }),
+          ]),
+        ),
+      ),
+      http.post(`${API_ORIGIN}/api/v1/admin/teams/t-1/owners`, async () => {
+        await delay("infinite");
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/users"] });
+    await screen.findByText("One");
+    await userEvent
+      .setup()
+      .click(within(articleOf("One")).getByRole("button", { name: "Make owner" }));
+    expect(await within(articleOf("One")).findByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(within(articleOf("Two")).getByRole("button", { name: "Make owner" })).toBeEnabled();
   });
 });

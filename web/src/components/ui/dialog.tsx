@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as RadixDialog } from "radix-ui";
 import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
+import { useReturnFocus } from "@/components/ui/use-return-focus";
 import { cn } from "@/lib/utils";
 
 export const Dialog = RadixDialog.Root;
@@ -18,14 +19,25 @@ export function DialogContent({
   dismissible = true,
   onEscapeKeyDown,
   onInteractOutside,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: DialogContentProps): React.JSX.Element {
   const { t } = useTranslation();
+  const returnFocus = useReturnFocus();
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay data-slot="dialog-overlay" className="fixed inset-0 z-40 bg-black/50" />
       <RadixDialog.Content
         aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          returnFocus.onOpenAutoFocus(event);
+          onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          returnFocus.onCloseAutoFocus(event);
+          onCloseAutoFocus?.(event);
+        }}
         onEscapeKeyDown={(event) => {
           if (!dismissible) {
             event.preventDefault();

@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api/schema";
 import type { OidcUserLike, OidcUserManagerLike } from "@/auth/oidc";
@@ -271,5 +271,48 @@ describe("Tokens page", () => {
     await waitFor(() => expect(deletedId).toBe("tok-1"));
     await waitFor(() => expect(screen.queryByText("ci-runner")).not.toBeInTheDocument());
     expect(screen.getByText("laptop")).toBeInTheDocument();
+  });
+
+  it("token_dialogs_do_not_wait_for_the_list_refetch", async () => {
+    let getCalls = 0;
+    const first = sampleToken({ id: "tok-1", name: "first" });
+    const second = sampleToken({ id: "tok-2", name: "second" });
+    server.use(
+      meHandler(activeMemberMe()),
+      http.get(`${API_ORIGIN}/api/v1/tokens`, async () => {
+        getCalls += 1;
+        if (getCalls > 1) {
+          await delay("infinite");
+        }
+        return HttpResponse.json([first, second]);
+      }),
+      http.post(`${API_ORIGIN}/api/v1/tokens`, () =>
+        HttpResponse.json({ token: first, secret: "axk_secret" }, { status: 201 }),
+      ),
+      http.delete(
+        `${API_ORIGIN}/api/v1/tokens/tok-1`,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/tokens"] });
+    const user = userEvent.setup();
+    await screen.findByText("first");
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "ci");
+    await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+    await within(dialog).findByText("axk_secret");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    const revokeButtons = screen.getAllByRole("button", { name: "Revoke" });
+    await user.click(revokeButtons[0] as HTMLElement);
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Revoke" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await user.click(revokeButtons[1] as HTMLElement);
+    const next = await screen.findByRole("alertdialog");
+    expect(within(next).getByRole("button", { name: "Revoke" })).toBeEnabled();
   });
 });

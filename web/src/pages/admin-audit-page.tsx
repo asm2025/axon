@@ -74,6 +74,24 @@ function computePresetFrom(ms: number): string {
   return new Date(Date.now() - ms).toISOString();
 }
 
+function AuditId({
+  label,
+  id,
+}: {
+  label: string;
+  id: string | null | undefined;
+}): React.JSX.Element | null {
+  if (id === null || id === undefined) {
+    return null;
+  }
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-1.5">
+      <span className="caption text-ink-muted">{label}</span>
+      <span className="label-mono text-ink-muted break-all">{id}</span>
+    </span>
+  );
+}
+
 export function AdminAuditPage(): React.JSX.Element {
   const { apiClient } = useAuth();
   const { t } = useTranslation();
@@ -92,7 +110,10 @@ export function AdminAuditPage(): React.JSX.Element {
     const raw = searchParams.get("user") ?? "";
     return isUuid(raw) ? raw : "";
   });
-  const [userError, setUserError] = useState<string | null>(null);
+  const [userError, setUserError] = useState<string | null>(() => {
+    const raw = searchParams.get("user") ?? "";
+    return raw.length > 0 && !isUuid(raw) ? t("admin_audit.user_error") : null;
+  });
   const [page, setPage] = useState(1);
 
   function selectRange(next: RangeOption): void {
@@ -102,6 +123,7 @@ export function AdminAuditPage(): React.JSX.Element {
     if (next === "custom") {
       setFrom("");
       setTo("");
+      applyCustom(customFrom, customTo);
       return;
     }
     if (next === "all") {
@@ -357,21 +379,11 @@ export function AdminAuditPage(): React.JSX.Element {
                   </span>
                   <span className="label-mono text-ink">{event.kind}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="label-mono text-ink-muted break-all">{event.actor_id}</span>
-                  {event.subject_user_id !== null && event.subject_user_id !== undefined ? (
-                    <span className="label-mono text-ink-muted break-all">
-                      {event.subject_user_id}
-                    </span>
-                  ) : null}
-                  {event.subject_team_id !== null && event.subject_team_id !== undefined ? (
-                    <span className="label-mono text-ink-muted break-all">
-                      {event.subject_team_id}
-                    </span>
-                  ) : null}
-                  {event.subject_id !== null && event.subject_id !== undefined ? (
-                    <span className="label-mono text-ink-muted break-all">{event.subject_id}</span>
-                  ) : null}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <AuditId label={t("admin_audit.id_actor")} id={event.actor_id} />
+                  <AuditId label={t("admin_audit.id_user")} id={event.subject_user_id} />
+                  <AuditId label={t("admin_audit.id_team")} id={event.subject_team_id} />
+                  <AuditId label={t("admin_audit.id_item")} id={event.subject_id} />
                   {details.length > 0 ? (
                     <span className="code text-ink-muted break-all">{details}</span>
                   ) : null}

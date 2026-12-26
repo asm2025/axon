@@ -292,4 +292,67 @@ describe("Admin Audit page", () => {
     expect(requests.filter((url) => url.searchParams.get("from") === firstFrom)).toHaveLength(1);
     expect(secondFrom).not.toBe(firstFrom);
   });
+
+  it("returning_to_the_custom_range_applies_the_dates_it_shows", async () => {
+    const requests: URL[] = [];
+    server.use(
+      meHandler(activeAdminMe()),
+      pendingCountHandler(0),
+      auditHandlerRecording([], requests),
+    );
+    const { queryClient } = renderApp({
+      userManager: makeManager(),
+      initialEntries: ["/admin/audit"],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Custom" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-12-01T10:00" } });
+    await user.click(screen.getByRole("button", { name: "24h" }));
+    await user.click(screen.getByRole("button", { name: "Custom" }));
+    expect(screen.getByLabelText("From")).toHaveValue("2026-12-01T10:00");
+    const [active] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["admin", "audit"], type: "active" });
+    expect(active?.queryKey[2]).toMatchObject({
+      from: new Date("2026-12-01T10:00").toISOString(),
+      to: "",
+    });
+  });
+
+  it("an_invalid_user_in_the_url_shows_the_field_error", async () => {
+    const requests: URL[] = [];
+    server.use(
+      meHandler(activeAdminMe()),
+      pendingCountHandler(0),
+      auditHandlerRecording([], requests),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/audit?user=nope"] });
+    expect(await screen.findByText("Enter a valid UUID.")).toBeInTheDocument();
+    await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+    expect(requests.every((url) => !url.searchParams.has("user"))).toBe(true);
+  });
+
+  it("audit_rows_label_each_id", async () => {
+    const event = sampleAuditEvent({
+      actor_id: "id-actor",
+      subject_user_id: "id-user",
+      subject_team_id: "id-team",
+      subject_id: "id-item",
+    });
+    server.use(
+      meHandler(activeAdminMe()),
+      pendingCountHandler(0),
+      auditHandlerRecording([event], []),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/audit"] });
+    const row = await screen.findByRole("listitem", { name: "" });
+    for (const [label, id] of [
+      ["Actor", "id-actor"],
+      ["User", "id-user"],
+      ["Team", "id-team"],
+      ["Item", "id-item"],
+    ] as const) {
+      expect(within(row).getByText(label).nextElementSibling).toHaveTextContent(id);
+    }
+  });
 });
