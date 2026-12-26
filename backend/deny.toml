@@ -1,6 +1,13 @@
 [graph]
 all-features = true
 
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "`zvariant`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+    { id = "RUSTSEC-2026-0371", reason = "`zbus_names`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+    { id = "RUSTSEC-2026-0372", reason = "`zvariant_derive`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+]
+
 [licenses]
 # ISC: `aws-lc-rs`, `rustls-webpki`, `untrusted`. BSD-3-Clause: `subtle`, `encoding_rs`.
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause"]
@@ -39,6 +46,9 @@ skip = [
     { crate = "thiserror@1", reason = "`forwarded-header-value` 0.1, which `tower_governor` 0.8 needs for its own key extractors, needs it; the rest of the tree is on 2" },
     { crate = "tower-http@0.6", reason = "`reqwest` 0.13 needs it; `axon-api` is on 0.7" },
     { crate = "untrusted@0.7", reason = "`jsonwebtoken` 12 keeps the default features of `aws-lc-rs`, whose ring-compatible APIs need it; `rustls-webpki` is on 0.9" },
+    { crate = "toml_edit@0.25", reason = "`proc-macro-crate` 3, which the `zbus` macros use at build time, needs it; the rest of the tree is on 0.22" },
+    { crate = "toml_datetime@1", reason = "`toml_edit` 0.25, which `proc-macro-crate` 3 needs at build time, needs it; the rest of the tree is on 0.6" },
+    { crate = "winnow@1", reason = "`toml_edit` 0.25, which `proc-macro-crate` 3 needs at build time, needs it; the rest of the tree is on 0.7" },
 ]
 
 # One TLS provider, `aws-lc-rs`: it offers post-quantum key exchange, which `rustls` no longer expects

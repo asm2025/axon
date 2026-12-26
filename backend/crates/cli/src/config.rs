@@ -1,0 +1,452 @@
+//! The CLI's own small config file, its paths, and server URL resolution.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use axon_client::Url;
+use emixcrypto::{HashAlgorithm as _, Sha256Hash};
+use etcetera::BaseStrategy as _;
+use toml_edit::{DocumentMut, Item};
+
+use crate::error::CliError;
+
+/// The directories the CLI keeps its config, locks and insecure session files in.
+#[derive(Clone, Debug)]
+pub struct CliPaths {
+    root: PathBuf,
+}
+
+impl CliPaths {
+    /// The platform's config root for axon: the OS data folder on macOS and the OS config folder
+    /// everywhere else, joined with `axon`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Other`] when the home directory cannot be located.
+    pub fn from_env() -> Result<Self, CliError> {
+        let strategy = etcetera::base_strategy::choose_native_strategy()
+            .map_err(|_| CliError::Other(anyhow::anyhow!("cannot locate the home directory")))?;
+        let base = if cfg!(target_os = "macos") {
+            strategy.data_dir()
+        } else {
+            strategy.config_dir()
+        };
+        Ok(Self::with_root(base.join("axon")))
+    }
+
+    /// Paths rooted at `root`, for tests and for callers that already know the directory.
+    #[must_use]
+    pub fn with_root(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// The root directory.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The CLI's config file.
+    #[must_use]
+    pub fn config_file(&self) -> PathBuf {
+        self.root.join("config.toml")
+    }
+
+    /// The refresh lock file of the server with `server_hash`.
+    #[must_use]
+    pub fn lock_file(&self, server_hash: &str) -> PathBuf {
+        self.root.join("locks").join(format!("{server_hash}.lock"))
+    }
+
+    /// The owner-only session file of the server with `server_hash`.
+    #[must_use]
+    pub fn insecure_session_file(&self, server_hash: &str) -> PathBuf {
+        self.root
+            .join("sessions")
+            .join(format!("{server_hash}.json"))
+    }
+}
+
+/// The color preference of the CLI's human output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorPreference {
+    /// Color only when standard output is a terminal.
+    #[default]
+    Auto,
+    /// Always color human output.
+    Always,
+    /// Never color human output.
+    Never,
+}
+
+/// What the CLI's `config.toml` holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CliConfig {
+    /// The server URL, when one is configured.
+    pub server: Option<String>,
+    /// The color preference of human output.
+    pub color: ColorPreference,
+}
+
+impl CliConfig {
+    /// Reads `config.toml`. A missing file is the default configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`] for invalid TOML, an unknown `output.color` value or a key of
+    /// the wrong type, and [`CliError::Io`] when the file cannot be read.
+    pub fn load(paths: &CliPaths) -> Result<Self, CliError> {
+        let path = paths.config_file();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(CliError::Io(error)),
+        };
+        let document = text
+            .parse::<DocumentMut>()
+            .map_err(|_| invalid_config("config.toml is not valid TOML"))?;
+        let server = match document.get("server") {
+            None => None,
+            Some(item) => Some(
+                item.as_str()
+                    .ok_or_else(|| invalid_config("server in config.toml must be a string"))?
+                    .to_owned(),
+            ),
+        };
+        let color = match document.get("output") {
+            None => ColorPreference::Auto,
+            Some(output) => {
+                let table = output
+                    .as_table()
+                    .ok_or_else(|| invalid_config("output in config.toml must be a table"))?;
+                match table.get("color") {
+                    None => ColorPreference::Auto,
+                    Some(color) => match color.as_str() {
+                        Some("auto") => ColorPreference::Auto,
+                        Some("always") => ColorPreference::Always,
+                        Some("never") => ColorPreference::Never,
+                        _ => {
+                            return Err(invalid_config(
+                                "output.color in config.toml must be auto, always, or never",
+                            ));
+                        }
+                    },
+                }
+            }
+        };
+        Ok(Self { server, color })
+    }
+
+    /// Writes `canonical_url` as `server` in `config.toml`, keeping existing comments and the
+    /// `[output]` table. The file is written atomically; the root directory is created owner-only
+    /// on Unix. No secret is ever written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`] when the existing file is not valid TOML, and [`CliError::Io`]
+    /// when the file cannot be written.
+    pub fn save_server(paths: &CliPaths, canonical_url: &str) -> Result<(), CliError> {
+        let path = paths.config_file();
+        let mut document = match fs::read_to_string(&path) {
+            Ok(text) => text
+                .parse::<DocumentMut>()
+                .map_err(|_| invalid_config("config.toml is not valid TOML"))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => DocumentMut::new(),
+            Err(error) => return Err(CliError::Io(error)),
+        };
+        set_server(&mut document, canonical_url);
+        write_atomic(&path, document.to_string().as_bytes())
+    }
+}
+
+fn set_server(document: &mut DocumentMut, canonical_url: &str) {
+    if let Some(item) = document.get_mut("server")
+        && let Some(value) = item.as_value_mut()
+    {
+        let decor = value.decor().clone();
+        *value = toml_edit::Value::from(canonical_url);
+        *value.decor_mut() = decor;
+        return;
+    }
+    document
+        .as_table_mut()
+        .insert("server", Item::Value(toml_edit::Value::from(canonical_url)));
+}
+
+fn invalid_config(message: &str) -> CliError {
+    CliError::Usage(message.to_owned())
+}
+
+/// Parses and checks a server URL. Invalid or insecure URLs are usage errors.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] when `raw` is not a URL or fails the client's
+/// [`check_url`](axon_client::check_url) rule.
+pub fn canonical_server_url(raw: &str) -> Result<Url, CliError> {
+    let mut url =
+        Url::parse(raw).map_err(|_| CliError::Usage("the server URL is not valid".to_owned()))?;
+    axon_client::check_url(&url).map_err(|_| {
+        CliError::Usage(
+            "the server URL must use https, or http on a loopback host, with no credentials, query or fragment"
+                .to_owned(),
+        )
+    })?;
+    let trimmed = url.path().trim_end_matches('/').to_owned();
+    if !trimmed.is_empty() && trimmed != url.path() {
+        url.set_path(&trimmed);
+    }
+    Ok(url)
+}
+
+/// `url` in the canonical text form used for config, keys and account names: the URL without a
+/// trailing slash on its path.
+#[must_use]
+pub fn canonical_url_string(url: &Url) -> String {
+    url.as_str().trim_end_matches('/').to_owned()
+}
+
+/// The lowercase hex SHA-256 of [`canonical_url_string`] of `url`.
+#[must_use]
+pub fn server_key(url: &Url) -> String {
+    let canonical = canonical_url_string(url);
+    match Sha256Hash::new().compute_hash_string(&canonical) {
+        Ok(hash) => hash,
+        // `Sha256Hash` over a byte slice has no failure path; the empty string is unreachable.
+        Err(_) => String::new(),
+    }
+}
+
+/// Resolves the server URL with the precedence `--server` flag, non-empty `AXON_SERVER`, then
+/// `server` in `config.toml`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] when no source is set or the chosen URL is invalid or insecure.
+pub fn resolve_server_url(
+    flag: Option<&str>,
+    env_server: Option<&str>,
+    config: &CliConfig,
+) -> Result<Url, CliError> {
+    if let Some(raw) = flag {
+        return canonical_server_url(raw);
+    }
+    if let Some(raw) = env_server.filter(|value| !value.is_empty()) {
+        return canonical_server_url(raw);
+    }
+    if let Some(raw) = config.server.as_deref() {
+        return canonical_server_url(raw);
+    }
+    Err(CliError::Usage(
+        "no server URL: pass --server, set AXON_SERVER, or set server in config.toml".to_owned(),
+    ))
+}
+
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    let parent = path.parent().ok_or_else(|| {
+        CliError::Other(anyhow::anyhow!("the config file has no parent directory"))
+    })?;
+    create_private_dir(parent).map_err(CliError::Io)?;
+    let file_name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| CliError::Other(anyhow::anyhow!("the config file has no name")))?;
+    let temp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let outcome = write_and_rename(&temp, path, bytes);
+    if outcome.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    outcome.map_err(CliError::Io)
+}
+
+fn write_and_rename(temp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        options.mode(0o600);
+    }
+    let mut file = options.open(temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temp, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::{
+        CliConfig, CliPaths, ColorPreference, canonical_server_url, resolve_server_url, server_key,
+    };
+    use crate::error::{CliError, ExitStatus};
+
+    fn usage(error: CliError) -> bool {
+        matches!(error, CliError::Usage(_)) && error.exit_status() == ExitStatus::Usage
+    }
+
+    #[test]
+    fn server_url_precedence_prefers_flag_then_env_then_config() {
+        let config = CliConfig {
+            server: Some("https://config.example".to_owned()),
+            color: ColorPreference::Auto,
+        };
+
+        let resolved = resolve_server_url(
+            Some("https://flag.example"),
+            Some("https://env.example"),
+            &config,
+        )
+        .unwrap();
+        assert_eq!(resolved.host_str(), Some("flag.example"));
+
+        let resolved = resolve_server_url(None, Some("https://env.example"), &config).unwrap();
+        assert_eq!(resolved.host_str(), Some("env.example"));
+
+        let resolved = resolve_server_url(None, Some(""), &config).unwrap();
+        assert_eq!(resolved.host_str(), Some("config.example"));
+
+        let resolved = resolve_server_url(None, None, &config).unwrap();
+        assert_eq!(resolved.host_str(), Some("config.example"));
+
+        let empty_config = CliConfig::default();
+        let error = resolve_server_url(None, Some(""), &empty_config).unwrap_err();
+        assert!(usage(error));
+        let error = resolve_server_url(None, None, &empty_config).unwrap_err();
+        assert!(usage(error));
+    }
+
+    #[test]
+    fn insecure_url_from_any_source_is_usage_error() {
+        let bad_urls = [
+            "http://example.com",
+            "http://localhost.example.com",
+            "https://user:pw@host",
+            "https://host?q=1",
+            "https://host#f",
+        ];
+
+        for raw in bad_urls {
+            assert!(usage(
+                resolve_server_url(Some(raw), None, &CliConfig::default()).unwrap_err()
+            ));
+            assert!(usage(
+                resolve_server_url(None, Some(raw), &CliConfig::default()).unwrap_err()
+            ));
+
+            let config = CliConfig {
+                server: Some(raw.to_owned()),
+                color: ColorPreference::Auto,
+            };
+            assert!(usage(resolve_server_url(None, None, &config).unwrap_err()));
+            assert!(usage(canonical_server_url(raw).unwrap_err()));
+        }
+    }
+
+    #[test]
+    fn canonical_url_and_key_match_across_slash_and_case_variants() {
+        let upper = canonical_server_url("https://AXONGW.LOCAL:44410/").unwrap();
+        let lower = canonical_server_url("https://axongw.local:44410").unwrap();
+        assert_eq!(server_key(&upper), server_key(&lower));
+        assert_eq!(server_key(&upper).len(), 64);
+        assert!(
+            server_key(&upper)
+                .chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+        );
+
+        let without = canonical_server_url("https://host/axon").unwrap();
+        let with = canonical_server_url("https://host/axon/").unwrap();
+        assert_eq!(server_key(&without), server_key(&with));
+
+        let first = canonical_server_url("https://host:44410").unwrap();
+        let second = canonical_server_url("https://host:44411").unwrap();
+        assert_ne!(server_key(&first), server_key(&second));
+    }
+
+    #[test]
+    fn config_round_trip_preserves_comments_and_color_preference() {
+        let dir = tempdir().unwrap();
+        let paths = CliPaths::with_root(dir.path().to_path_buf());
+        fs::write(
+            paths.config_file(),
+            "# my comment\n[output]\ncolor = \"never\"\n",
+        )
+        .unwrap();
+
+        CliConfig::save_server(&paths, "https://axongw.local:44410").unwrap();
+
+        let text = fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("# my comment"), "{text}");
+        let loaded = CliConfig::load(&paths).unwrap();
+        assert_eq!(loaded.server.as_deref(), Some("https://axongw.local:44410"));
+        assert_eq!(loaded.color, ColorPreference::Never);
+    }
+
+    #[test]
+    fn missing_config_file_returns_default() {
+        let dir = tempdir().unwrap();
+        let paths = CliPaths::with_root(dir.path().to_path_buf());
+        assert_eq!(CliConfig::load(&paths).unwrap(), CliConfig::default());
+    }
+
+    #[test]
+    fn invalid_color_value_is_usage_error() {
+        let dir = tempdir().unwrap();
+        let paths = CliPaths::with_root(dir.path().to_path_buf());
+        fs::write(paths.config_file(), "[output]\ncolor = \"rainbow\"\n").unwrap();
+        assert!(usage(CliConfig::load(&paths).unwrap_err()));
+
+        fs::write(paths.config_file(), "server = [").unwrap();
+        assert!(usage(CliConfig::load(&paths).unwrap_err()));
+    }
+
+    #[test]
+    fn config_root_follows_the_platform_variable() {
+        let paths = CliPaths::from_env().unwrap();
+        assert_eq!(paths.root().file_name(), Some(OsStr::new("axon")));
+        assert_eq!(paths.config_file(), paths.root().join("config.toml"));
+        assert_eq!(
+            paths.lock_file("abc"),
+            paths.root().join("locks").join("abc.lock")
+        );
+        assert_eq!(
+            paths.insecure_session_file("abc"),
+            paths.root().join("sessions").join("abc.json")
+        );
+        #[cfg(target_os = "macos")]
+        assert!(
+            paths
+                .root()
+                .to_string_lossy()
+                .contains("Library/Application Support"),
+            "{}",
+            paths.root().display()
+        );
+    }
+}
