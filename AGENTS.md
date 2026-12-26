@@ -58,6 +58,7 @@ Scoped web tests, in `web/`: `pnpm exec vitest run <path>`.
 
 ## Rules
 
+- Before writing or starting any plan that touches UI, read the [design system](docs/design/system/README.md) and relevant component examples. Reuse tokens and shared components. Plan visual, responsive and accessibility checks.
 - US English in everything, including identifiers and wire values.
 - Every concern has one owner: read the [ownership table](docs/contracts/01.%20Vision%20and%20architecture.md#dry-and-ownership) before adding a helper.
 - Generated files are regenerated, never edited by hand: `backend/openapi.json`, `backend/.sqlx/`, `web/src/api/schema.d.ts`, `web/src/styles/tokens.css`, `app/lib/ui/theme/tokens.g.dart`.

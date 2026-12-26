@@ -122,6 +122,23 @@ Generates and trusts the development TLS certificate for `axongw.local`.
 ./cert.sh trust
 ```
 
+**Windows curl.** If `curl.exe -V` lists Schannel, curl uses the Windows certificate store and checks revocation separately. The development CA signs the server certificate without publishing a revocation list. If `doctor.ps1 check` passes the certificate and trust checks but curl reports `CRYPT_E_NO_REVOCATION_CHECK`, pass `--ssl-revoke-best-effort` on the request or use PowerShell's `Invoke-RestMethod`:
+
+```powershell
+curl.exe --ssl-revoke-best-effort https://axongw.local:44400/.well-known/openid-configuration
+Invoke-RestMethod https://axongw.local:44400/.well-known/openid-configuration
+```
+
+`--ssl-revoke-best-effort` keeps chain and hostname verification enabled while tolerating missing or offline revocation list distribution points. Keep the option local to the request rather than weakening Windows-wide curl settings. See [curl on Windows](https://curl.se/docs/sslcerts.html) and [the option reference](https://curl.se/docs/manpage.html#--ssl-revoke-best-effort).
+
+**WSL.** WSL keeps its own Linux trust store, separate from Windows. After running `./cert.ps1 setup` on Windows, install the existing CA inside your WSL distribution without regenerating it:
+
+```bash
+./cert.sh trust
+```
+
+WSL mirrors the Windows `hosts` file automatically unless `generateHosts = false` is set in `/etc/wsl.conf`; if it is disabled, add `127.0.0.1 axongw.local` to `/etc/hosts` inside WSL as well.
+
 **p11-kit trust stores.** `trust anchor --store` keeps an older Axon CA after `./cert.sh setup --force`: the old and new CA can both be present. Find them with `trust list --filter=ca-anchors`, remove each with `sudo trust anchor --remove '<its pkcs11: URI>'`, and then run `./cert.sh trust`. Two entries carry the same label, so remove both.
 
 **Firefox.** On Windows and macOS, set `security.enterprise_roots.enabled` to `true` in `about:config` so Firefox reads the system store. On Linux, add the CA to the profile's own NSS store:

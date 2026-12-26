@@ -1,10 +1,12 @@
 # F6 verification (human checks)
 
-## The API and the worker against the dev stack
+## The API and the worker against the dev stack (resolved)
 
 - **Item:** against the dev stack of 03 I4, a Zitadel access token is accepted by `https://axongw.local:44410/api/v1/me`, `/docs` signs in through Zitadel with the web client, and the worker answers `/health` and `/ready` on 44411.
 - **Why an agent cannot:** it needs the vault, the certificate, the hosts entry, Zitadel and a person signing in.
 - **Trigger:** 03 I4 done (the dev stack running and `local.toml` written).
+
+- **Resolved (2026-12-26).** Chrome completed Swagger UI OAuth with PKCE through Zitadel on the Docker development stack. GET /api/v1/me returned 200 for the admin. Both /health and /ready returned status ok over trusted HTTPS on port 44411.
 
 ## The Unix signal branch of `axon serve` (resolved)
 

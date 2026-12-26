@@ -63,6 +63,8 @@ unpacked development vault and a real browser, so an agent cannot do them.
 
 ## Expired session and sign-out after the C2 review fixes (`oidc` mode)
 
+**Automated coverage (2026-12-26).** All 16 tests in `web/src/App.test.tsx` passed, including the expired-session alert, return path and sign-out state. The live browser check is tracked separately below.
+
 - **Item:** sign in as `admin@axongw.dev` and open `/teams`. In the Zitadel console, terminate that
   user's session and shorten the access token lifetime, wait for the token to expire, then switch to
   another tab and back. Confirm that the browser stays on axon, that the sign-in screen says "Your
@@ -72,3 +74,4 @@ unpacked development vault and a real browser, so an agent cannot do them.
 - **Why an agent cannot:** it needs the Zitadel console, sign-in credentials and a real browser
   session.
 - **Trigger:** before 04 C3 starts.
+- **Inconclusive live run (2026-12-26).** Chrome reached `/teams` as Axon Admin with the access lifetime temporarily set to 0.025 hours (90 seconds). The original 12 hours was restored and verified on reload before console logout. After the 60-second JWT allowance elapsed, switching tabs still showed Teams. The app proxy recorded only the original pending-count request, so this did not exercise the rejected refresh. The Docker web image was built at 08:45 UTC, before fix `0f25f48` at 11:37 UTC. Repeat with the rebuilt client and a fresh admin sign-in.
