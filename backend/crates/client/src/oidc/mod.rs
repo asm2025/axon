@@ -7,6 +7,7 @@ mod pkce;
 use std::fmt;
 use std::time::Duration;
 
+use aws_lc_rs::constant_time;
 use axon_core::wire::{AuthConfig, AuthMode};
 use axon_http::header::CONTENT_TYPE;
 use axon_http::{HttpClient, HttpError, Method, Response, Url, read_json};
@@ -36,7 +37,78 @@ pub struct OidcClient {
     token_endpoint: Url,
     device_authorization_endpoint: Option<Url>,
     authorization_endpoint: Option<Url>,
+    revocation_endpoint: Option<Url>,
+    end_session_endpoint: Option<Url>,
     sleep: Sleep,
+}
+
+/// How an attempt to revoke a refresh token ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revocation {
+    /// The provider accepted the revocation request.
+    Revoked,
+    /// There was no refresh token to revoke.
+    NotApplicable,
+    /// The discovery document names no revocation endpoint.
+    NotSupported,
+    /// The request failed or the provider answered with an error.
+    Failed,
+}
+
+/// The URL of the provider's end-session endpoint, with the state that verifies its redirect.
+/// Its `Debug` prints neither the state nor the URL's `state` parameter.
+pub struct EndSession {
+    /// The end-session URL to open in the caller's browser.
+    pub url: Url,
+    state: SecretString,
+}
+
+impl fmt::Debug for EndSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = self.url.clone();
+        let pairs: Vec<(String, String)> = shown
+            .query_pairs()
+            .map(|(name, value)| {
+                let value = if name == "state" {
+                    "[REDACTED]".to_owned()
+                } else {
+                    value.into_owned()
+                };
+                (name.into_owned(), value)
+            })
+            .collect();
+        shown.set_query(None);
+        {
+            let mut query = shown.query_pairs_mut();
+            for (name, value) in pairs {
+                query.append_pair(&name, &value);
+            }
+        }
+        f.debug_struct("EndSession")
+            .field("url", &shown.as_str())
+            .field("state", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl EndSession {
+    /// Verifies the `state` of the post-logout redirect against the one this URL carried.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::StateMismatch`] when `returned_state` does not match.
+    pub fn verify_state(&self, returned_state: &str) -> Result<(), ClientError> {
+        if constant_time::verify_slices_are_equal(
+            returned_state.as_bytes(),
+            self.state.expose_secret().as_bytes(),
+        )
+        .is_ok()
+        {
+            Ok(())
+        } else {
+            Err(ClientError::StateMismatch)
+        }
+    }
 }
 
 /// The tokens a grant returned, with the issuer that minted them.
@@ -76,6 +148,10 @@ struct DiscoveryDocument {
     device_authorization_endpoint: Option<Url>,
     #[serde(default)]
     authorization_endpoint: Option<Url>,
+    #[serde(default)]
+    revocation_endpoint: Option<Url>,
+    #[serde(default)]
+    end_session_endpoint: Option<Url>,
 }
 
 /// The body of an OAuth error answer (RFC 6749 section 5.2).
@@ -182,6 +258,12 @@ impl OidcClient {
         if let Some(endpoint) = &document.authorization_endpoint {
             check_url(endpoint)?;
         }
+        if let Some(endpoint) = &document.revocation_endpoint {
+            check_url(endpoint)?;
+        }
+        if let Some(endpoint) = &document.end_session_endpoint {
+            check_url(endpoint)?;
+        }
 
         Ok(Self {
             http: http.clone(),
@@ -191,6 +273,8 @@ impl OidcClient {
             token_endpoint,
             device_authorization_endpoint: document.device_authorization_endpoint,
             authorization_endpoint: document.authorization_endpoint,
+            revocation_endpoint: document.revocation_endpoint,
+            end_session_endpoint: document.end_session_endpoint,
             sleep: device::default_sleep(),
         })
     }
@@ -276,6 +360,54 @@ impl OidcClient {
             expires_in: answer.expires_in.map(Duration::from_secs),
             refresh_token: answer.refresh_token.map(SecretString::from),
         })
+    }
+
+    /// Asks the provider to revoke `refresh_token` (RFC 7009), when discovery named a revocation
+    /// endpoint. Best effort: every failure is [`Revocation::Failed`], and the token is never
+    /// logged or returned.
+    pub async fn revoke(&self, refresh_token: &SecretString) -> Revocation {
+        let Some(endpoint) = self.revocation_endpoint.clone() else {
+            return Revocation::NotSupported;
+        };
+        let form = [
+            ("token", refresh_token.expose_secret()),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", self.client_id.as_str()),
+        ];
+        match self.post_form(endpoint, &form).await {
+            Ok(response) if response.status().is_success() => Revocation::Revoked,
+            _ => Revocation::Failed,
+        }
+    }
+
+    /// Builds the provider's end-session URL for `post_logout_redirect_uri` with `client_id` and a
+    /// fresh `state`, when discovery named an end-session endpoint. It carries no `id_token_hint`,
+    /// because a session keeps no ID token, and `post_logout_redirect_uri` is not checked by
+    /// [`check_url`](crate::check_url): on mobile it uses a private-use scheme.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Random`] when the random source fails.
+    pub fn end_session(
+        &self,
+        post_logout_redirect_uri: &Url,
+    ) -> Result<Option<EndSession>, ClientError> {
+        let Some(endpoint) = &self.end_session_endpoint else {
+            return Ok(None);
+        };
+        let state = pkce::random_base64url::<{ pkce::STATE_BYTES }>()?;
+        let mut url = endpoint.clone();
+        url.query_pairs_mut()
+            .append_pair("client_id", &self.client_id)
+            .append_pair(
+                "post_logout_redirect_uri",
+                post_logout_redirect_uri.as_str(),
+            )
+            .append_pair("state", &state);
+        Ok(Some(EndSession {
+            url,
+            state: SecretString::from(state),
+        }))
     }
 
     /// Posts `form` to `url` as an `application/x-www-form-urlencoded` body, without retrying.
@@ -613,6 +745,163 @@ mod tests {
             matches!(error, ClientError::InsecureUrl { .. }),
             "{error:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn discovery_refuses_insecure_revocation_and_end_session_endpoints() {
+        for (field, insecure) in [
+            ("revocation_endpoint", "http://idp.example.com/revoke"),
+            ("end_session_endpoint", "http://idp.example.com/end_session"),
+        ] {
+            let server = MockServer::start().await;
+            let base = server.uri();
+            let document = json!({
+                "issuer": base,
+                "token_endpoint": format!("{base}/token"),
+                "device_authorization_endpoint": format!("{base}/device_authorization"),
+                "authorization_endpoint": format!("{base}/authorize"),
+                field: insecure,
+            });
+            Mock::given(method("GET"))
+                .and(path("/.well-known/openid-configuration"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(document))
+                .mount(&server)
+                .await;
+
+            let Err(error) =
+                OidcClient::from_config(&http(), &config(&base), ClientKind::Cli).await
+            else {
+                panic!("an insecure {field} was accepted");
+            };
+            assert!(
+                matches!(error, ClientError::InsecureUrl { .. }),
+                "{field}: {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn revoke_sends_form_and_handles_missing_and_failing_endpoints() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "issuer": base,
+                "token_endpoint": format!("{base}/token"),
+                "revocation_endpoint": format!("{base}/revoke"),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/revoke"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = client_for(&base).await;
+
+        let revocation = client.revoke(&SecretString::from("refresh-secret")).await;
+        assert_eq!(revocation, super::Revocation::Revoked);
+        let requests = server.received_requests().await.unwrap();
+        let revoke_request = requests
+            .iter()
+            .find(|request| request.url.path() == "/revoke")
+            .expect("a revocation request");
+        assert_eq!(
+            form_fields(revoke_request),
+            BTreeMap::from([
+                ("token".to_owned(), "refresh-secret".to_owned()),
+                ("token_type_hint".to_owned(), "refresh_token".to_owned()),
+                ("client_id".to_owned(), "axon-test-cli".to_owned()),
+            ])
+        );
+
+        let failing = MockServer::start().await;
+        let failing_base = failing.uri();
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "issuer": failing_base,
+                "token_endpoint": format!("{failing_base}/token"),
+                "revocation_endpoint": format!("{failing_base}/revoke"),
+            })))
+            .mount(&failing)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/revoke"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&failing)
+            .await;
+        let failing_client = client_for(&failing_base).await;
+        assert_eq!(
+            failing_client
+                .revoke(&SecretString::from("refresh-secret"))
+                .await,
+            super::Revocation::Failed
+        );
+
+        let absent = MockServer::start().await;
+        mount_discovery(&absent).await;
+        let absent_client = client_for(&absent.uri()).await;
+        assert_eq!(
+            absent_client
+                .revoke(&SecretString::from("refresh-secret"))
+                .await,
+            super::Revocation::NotSupported
+        );
+        assert!(
+            absent
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .all(|request| request.url.path() != "/revoke")
+        );
+    }
+
+    #[tokio::test]
+    async fn end_session_url_has_expected_params_and_no_id_token_hint() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "issuer": base,
+                "token_endpoint": format!("{base}/token"),
+                "end_session_endpoint": format!("{base}/end_session"),
+            })))
+            .mount(&server)
+            .await;
+        let client = client_for(&base).await;
+        let redirect = Url::parse("io.github.asm2025.axon.dev:/auth/logout").unwrap();
+
+        let end_session = client
+            .end_session(&redirect)
+            .unwrap()
+            .expect("an end-session URL");
+        let params: BTreeMap<String, String> = end_session
+            .url
+            .query_pairs()
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect();
+        assert_eq!(end_session.url.path(), "/end_session");
+        assert_eq!(params["client_id"], "axon-test-cli");
+        assert_eq!(params["post_logout_redirect_uri"], redirect.as_str());
+        assert_eq!(params["state"].len(), 22);
+        assert!(!params.contains_key("id_token_hint"));
+
+        let state = params["state"].clone();
+        assert!(end_session.verify_state(&state).is_ok());
+        let error = end_session.verify_state("wrong-state").unwrap_err();
+        assert!(matches!(error, ClientError::StateMismatch), "{error:?}");
+        let debug = format!("{end_session:?}");
+        assert!(!debug.contains(&state), "{debug}");
+        assert!(debug.contains("EndSession"), "{debug}");
+
+        let absent = MockServer::start().await;
+        mount_discovery(&absent).await;
+        let absent_client = client_for(&absent.uri()).await;
+        assert!(absent_client.end_session(&redirect).unwrap().is_none());
     }
 
     #[tokio::test]

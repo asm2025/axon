@@ -17,7 +17,7 @@ use super::{OidcClient, TokenSet};
 const VERIFIER_BYTES: usize = 32;
 
 /// The bytes of the `state` parameter: 16 bytes encode to 22 base64url characters.
-const STATE_BYTES: usize = 16;
+pub(super) const STATE_BYTES: usize = 16;
 
 /// A started authorization code sign-in: the URL to open and the pending code exchange.
 pub struct PkceStart {
@@ -129,7 +129,7 @@ impl PkcePending {
 }
 
 /// `BYTES` random bytes, base64url without padding.
-fn random_base64url<const BYTES: usize>() -> Result<String, ClientError> {
+pub(super) fn random_base64url<const BYTES: usize>() -> Result<String, ClientError> {
     let mut bytes = [0_u8; BYTES];
     aws_lc_rs::rand::fill(&mut bytes).map_err(|_| ClientError::Random)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))

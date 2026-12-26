@@ -2,14 +2,14 @@
 //! grants. A client id must be present, and an authorization code is good only for the client id it
 //! was issued to; the device and refresh grants take any.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
-use url::form_urlencoded;
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -243,7 +243,7 @@ impl TestIssuer {
     }
 }
 
-/// Serves `/device_authorization` and `/token` of the issuer at `issuer`.
+/// Serves `/device_authorization`, `/token`, `/revoke` and `/end_session` of the issuer at `issuer`.
 pub(super) async fn mount(server: &MockServer, state: &Arc<Mutex<State>>, issuer: &str) {
     Mock::given(method("POST"))
         .and(path("/device_authorization"))
@@ -258,6 +258,20 @@ pub(super) async fn mount(server: &MockServer, state: &Arc<Mutex<State>>, issuer
         .respond_with(Token {
             state: Arc::clone(state),
             issuer: issuer.to_owned(),
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/revoke"))
+        .respond_with(Revoke {
+            state: Arc::clone(state),
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/end_session"))
+        .respond_with(EndSession {
+            state: Arc::clone(state),
         })
         .mount(server)
         .await;
@@ -327,6 +341,59 @@ impl Respond for Token {
             "refresh_token": grant.refresh_token,
         });
         no_store(ResponseTemplate::new(200).set_body_json(body))
+    }
+}
+
+/// `POST /revoke` (RFC 7009).
+struct Revoke {
+    state: Arc<Mutex<State>>,
+}
+
+impl Respond for Revoke {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let form = form_of(request);
+        if require(&form, "client_id").is_err() {
+            return error(INVALID_REQUEST);
+        }
+        let Ok(token) = require(&form, "token") else {
+            return error(INVALID_REQUEST);
+        };
+        let mut state = lock(&self.state);
+        if state.revocation_failing {
+            return ResponseTemplate::new(500);
+        }
+        let live = state.oauth.refresh_live.remove(token).is_some();
+        if live {
+            state.oauth.refresh_spent.insert(token.to_owned());
+        }
+        state.revoked_tokens.push(token.to_owned());
+        ResponseTemplate::new(200)
+    }
+}
+
+/// `GET /end_session`.
+struct EndSession {
+    state: Arc<Mutex<State>>,
+}
+
+impl Respond for EndSession {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let params: BTreeMap<String, String> = request
+            .url
+            .query_pairs()
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect();
+        lock(&self.state).end_session_requests.push(params.clone());
+        let Some(redirect) = params.get("post_logout_redirect_uri") else {
+            return ResponseTemplate::new(200);
+        };
+        let Ok(mut target) = Url::parse(redirect) else {
+            return ResponseTemplate::new(400);
+        };
+        if let Some(state) = params.get("state") {
+            target.query_pairs_mut().append_pair("state", state);
+        }
+        ResponseTemplate::new(302).insert_header("Location", target.as_str())
     }
 }
 

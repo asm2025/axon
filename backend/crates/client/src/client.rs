@@ -1,6 +1,6 @@
 //! The API client: a checked base URL, the requests it sends and the responses it decodes.
 
-use axon_core::wire::AuthConfig;
+use axon_core::wire::{AuthConfig, Health};
 use axon_http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axon_http::{HttpClient, HttpOptions, Method, Response, Url, read_json};
 use secrecy::{ExposeSecret, SecretString};
@@ -51,6 +51,29 @@ impl AxonClient {
     /// `HttpError::Decode` when the body is not an `AuthConfig`.
     pub async fn auth_config(&self) -> Result<AuthConfig, ClientError> {
         let response = self.send(&Call::get("api/v1/auth/config"), None).await?;
+        decode(response).await
+    }
+
+    /// The server's liveness answer (`GET /health`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of sending the request, and [`ClientError::Http`] with
+    /// `HttpError::Decode` when the body is not a `Health`.
+    pub async fn health(&self) -> Result<Health, ClientError> {
+        let response = self.send(&Call::get("health"), None).await?;
+        decode(response).await
+    }
+
+    /// The server's readiness answer (`GET /ready`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Api`] when the server answers 503 with a problem document, the
+    /// errors of sending the request, and [`ClientError::Http`] with `HttpError::Decode` when the
+    /// body is not a `Health`.
+    pub async fn ready(&self) -> Result<Health, ClientError> {
+        let response = self.send(&Call::get("ready"), None).await?;
         decode(response).await
     }
 
@@ -432,6 +455,43 @@ mod tests {
             .downcast_ref::<ClientError>()
             .expect("the source is the inner ClientError");
         assert!(std::ptr::eq(cloned_found, inner.as_ref()));
+    }
+
+    #[tokio::test]
+    async fn health_and_ready_decode_status_and_503_problem() {
+        let server = MockServer::start().await;
+        let client = client_for(&server.uri());
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})))
+            .mount(&server)
+            .await;
+        let ready = json!({
+            "type": "urn:axon:problem:service_unavailable",
+            "title": "Service unavailable",
+            "status": 503,
+            "code": "service_unavailable",
+        });
+        Mock::given(method("GET"))
+            .and(path("/ready"))
+            .respond_with(
+                ResponseTemplate::new(503)
+                    .set_body_raw(ready.to_string(), "application/problem+json")
+                    .insert_header("retry-after", "5"),
+            )
+            .mount(&server)
+            .await;
+
+        let health = client.health().await.unwrap();
+        assert_eq!(health.status, "ok");
+
+        let error = client.ready().await.unwrap_err();
+        let ClientError::Api(api) = &error else {
+            panic!("expected Api error, got {error:?}");
+        };
+        assert_eq!(api.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(api.problem.code, ErrorCode::ServiceUnavailable);
+        assert_eq!(api.retry_after, Some(Duration::from_secs(5)));
     }
 
     #[tokio::test]

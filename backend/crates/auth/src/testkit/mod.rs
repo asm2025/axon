@@ -5,7 +5,7 @@ mod jwks;
 mod keys;
 mod oauth;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axon_config::{
@@ -117,6 +117,9 @@ struct State {
     userinfo_requests: usize,
     userinfo: HashMap<String, Value>,
     userinfo_failing: bool,
+    revocation_failing: bool,
+    revoked_tokens: Vec<String>,
+    end_session_requests: Vec<BTreeMap<String, String>>,
     oauth: oauth::OAuth,
 }
 
@@ -145,6 +148,9 @@ impl TestIssuer {
             userinfo_requests: 0,
             userinfo: HashMap::new(),
             userinfo_failing: false,
+            revocation_failing: false,
+            revoked_tokens: Vec::new(),
+            end_session_requests: Vec::new(),
             oauth: oauth::OAuth::default(),
         }));
         let server = MockServer::start().await;
@@ -158,6 +164,8 @@ impl TestIssuer {
             "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"),
             "device_authorization_endpoint": format!("{base}/device_authorization"),
+            "revocation_endpoint": format!("{base}/revoke"),
+            "end_session_endpoint": format!("{base}/end_session"),
         });
         Mock::given(method("GET"))
             .and(path("/.well-known/openid-configuration"))
@@ -250,6 +258,23 @@ impl TestIssuer {
     /// While `failing`, `/userinfo` answers 500.
     pub fn fail_userinfo(&self, failing: bool) {
         lock(&self.state).userinfo_failing = failing;
+    }
+
+    /// While `failing`, `/revoke` answers 500.
+    pub fn fail_revocation(&self, failing: bool) {
+        lock(&self.state).revocation_failing = failing;
+    }
+
+    /// The tokens presented to `/revoke`, in order.
+    #[must_use]
+    pub fn revoked_tokens(&self) -> Vec<String> {
+        lock(&self.state).revoked_tokens.clone()
+    }
+
+    /// The query parameters of each `/end_session` request, in order.
+    #[must_use]
+    pub fn end_session_requests(&self) -> Vec<BTreeMap<String, String>> {
+        lock(&self.state).end_session_requests.clone()
     }
 }
 
@@ -452,6 +477,7 @@ mod tests {
     use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
     use serde_json::{Value, json};
     use time::Duration;
+    use url::form_urlencoded;
 
     use super::*;
     use crate::codes::has_gateway_shape;
@@ -462,6 +488,19 @@ mod tests {
         if let Some(token) = bearer {
             request = request.bearer_auth(token);
         }
+        client.send(request).await.unwrap()
+    }
+
+    async fn post_form(url: &str, pairs: &[(&str, &str)]) -> Response {
+        let client = test_client().unwrap();
+        let mut serializer = form_urlencoded::Serializer::new(String::new());
+        for (name, value) in pairs {
+            serializer.append_pair(name, value);
+        }
+        let request = client
+            .request(Method::POST, Url::parse(url).unwrap())
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(serializer.finish());
         client.send(request).await.unwrap()
     }
 
@@ -508,10 +547,115 @@ mod tests {
             "authorization_endpoint",
             "token_endpoint",
             "device_authorization_endpoint",
+            "revocation_endpoint",
+            "end_session_endpoint",
         ] {
             let endpoint = document[name].as_str().unwrap();
             assert!(endpoint.starts_with(&format!("{base}/")), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn revocation_invalidates_a_live_refresh_token_and_can_fail() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let base = issuer.issuer();
+        let device: Value = read_json(
+            post_form(
+                &format!("{base}/device_authorization"),
+                &[("client_id", "axon-test-cli")],
+            )
+            .await,
+        )
+        .await
+        .unwrap();
+        let user_code = device["user_code"].as_str().unwrap();
+        let device_code = device["device_code"].as_str().unwrap();
+        assert!(issuer.approve_device(user_code, "alice"));
+        let tokens: Value = read_json(
+            post_form(
+                &format!("{base}/token"),
+                &[
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                    ("client_id", "axon-test-cli"),
+                    ("device_code", device_code),
+                ],
+            )
+            .await,
+        )
+        .await
+        .unwrap();
+        let refresh_token = tokens["refresh_token"].as_str().unwrap().to_owned();
+
+        let revoked = post_form(
+            &format!("{base}/revoke"),
+            &[
+                ("client_id", "axon-test-cli"),
+                ("token", refresh_token.as_str()),
+            ],
+        )
+        .await;
+        assert_eq!(revoked.status(), StatusCode::OK);
+        assert_eq!(issuer.revoked_tokens(), [refresh_token.clone()]);
+
+        let refused: Value = read_json(
+            post_form(
+                &format!("{base}/token"),
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", "axon-test-cli"),
+                    ("refresh_token", refresh_token.as_str()),
+                ],
+            )
+            .await,
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused["error"], json!("invalid_grant"));
+
+        let unknown = post_form(
+            &format!("{base}/revoke"),
+            &[("client_id", "axon-test-cli"), ("token", "unknown-token")],
+        )
+        .await;
+        assert_eq!(unknown.status(), StatusCode::OK);
+
+        issuer.fail_revocation(true);
+        let failed = post_form(
+            &format!("{base}/revoke"),
+            &[("client_id", "axon-test-cli"), ("token", "another-token")],
+        )
+        .await;
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn end_session_redirects_with_state() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let response = get(
+            &format!(
+                "{}/end_session?client_id=axon-test-app&post_logout_redirect_uri=http%3A%2F%2F127.0.0.1%3A9999%2Fauth%2Flogout&state=abc",
+                issuer.issuer()
+            ),
+            None,
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::FOUND);
+        let location = response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(location, "http://127.0.0.1:9999/auth/logout?state=abc");
+        let recorded = issuer.end_session_requests();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0]["client_id"], "axon-test-app");
+        assert_eq!(
+            recorded[0]["post_logout_redirect_uri"],
+            "http://127.0.0.1:9999/auth/logout"
+        );
+        assert_eq!(recorded[0]["state"], "abc");
     }
 
     #[tokio::test]

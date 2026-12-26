@@ -30,6 +30,6 @@ impl<S: TokenStore> Session<S> {
     pub async fn delete_me(&self, request: &DeleteMeRequest) -> Result<(), ClientError> {
         let call = Call::delete("api/v1/me").json(request)?;
         self.call_empty(call).await?;
-        self.sign_out().await
+        self.sign_out().await.map(|_| ())
     }
 }

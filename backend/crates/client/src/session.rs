@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axon_core::wire::{AuthMode, ErrorCode, OidcConfig};
 use axon_core::{Clock, SystemClock};
-use axon_http::{Response, StatusCode};
+use axon_http::{Response, StatusCode, Url};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
@@ -15,13 +15,28 @@ use tracing::debug;
 
 use crate::client::{AxonClient, Call, decode};
 use crate::error::{ClientError, ClientKind, OAuthError};
-use crate::oidc::{OidcClient, TokenSet};
+use crate::oidc::{EndSession, OidcClient, Revocation, TokenSet};
 use crate::store::{StoredSession, TokenStore};
 
 /// How close to its expiry an access token is refreshed before a request is sent. For an access
 /// token this session obtained itself with a lifetime under twice this skew, half its lifetime is
 /// used instead, so a short-lived token is not refreshed before every request.
 pub const REFRESH_SKEW: Duration = Duration::from_secs(30);
+
+/// How long sign-out waits for resolving the identity provider and revoking the refresh token.
+const SIGN_OUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How sign-out ended: whether there was a session, how revoking its refresh token ended, and the
+/// provider's end-session URL when one was asked for and the provider names an endpoint.
+#[derive(Debug)]
+pub struct SignOutOutcome {
+    /// Whether a session was stored before sign-out.
+    pub was_signed_in: bool,
+    /// Whether the refresh token was revoked.
+    pub revocation: Revocation,
+    /// The end-session URL, when one was asked for and built.
+    pub end_session: Option<EndSession>,
+}
 
 /// The signed-in session over a token [`TokenStore`]: it attaches the stored credential to each
 /// request, refreshes it when it is about to expire or the server answers 401, and keeps the
@@ -38,6 +53,8 @@ pub struct Session<S: TokenStore> {
     /// The last access token this session obtained, with the skew its lifetime calls for. A
     /// `std` mutex: it is never held across an `await`.
     issued: StdMutex<Option<Issued>>,
+    /// The deadline sign-out gives resolving the provider and revoking.
+    sign_out_timeout: Duration,
 }
 
 /// What the in-process refresh gate remembers about the last attempt.
@@ -132,6 +149,7 @@ impl<S: TokenStore> Session<S> {
             attempts: AtomicU64::new(0),
             oidc: RwLock::new(None),
             issued: StdMutex::new(None),
+            sign_out_timeout: SIGN_OUT_TIMEOUT,
         }
     }
 
@@ -139,6 +157,20 @@ impl<S: TokenStore> Session<S> {
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
+        self
+    }
+
+    /// Replaces the sign-out deadline, for tests.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the timeout hook lets the sign-out unit tests shorten the deadline"
+        )
+    )]
+    pub(crate) fn with_sign_out_timeout(mut self, timeout: Duration) -> Self {
+        self.sign_out_timeout = timeout;
         self
     }
 
@@ -200,14 +232,139 @@ impl<S: TokenStore> Session<S> {
             .await
     }
 
-    /// Clears the stored session and the cached one. A refresh in flight, in this process or in
-    /// another sharing the store, finishes first, so its tokens cannot be saved over the sign-out.
+    /// Clears the stored session and the cached one, then revokes the refresh token best effort at
+    /// the issuer that minted it, and reports how revocation ended. A refresh in flight, in this
+    /// process or in another sharing the store, finishes first, so its tokens cannot be saved over
+    /// the sign-out; a rotated token still held in memory is the one revoked.
     ///
     /// # Errors
     ///
-    /// Returns [`ClientError::Store`] when the store cannot be locked or cleared.
-    pub async fn sign_out(&self) -> Result<(), ClientError> {
-        self.replace_session(None).await
+    /// Returns [`ClientError::Store`] when the store cannot be locked or cleared. Discovery, issuer
+    /// and revocation failures never prevent the local sign-out; they report
+    /// [`Revocation::Failed`].
+    pub async fn sign_out(&self) -> Result<SignOutOutcome, ClientError> {
+        self.sign_out_inner(None).await
+    }
+
+    /// Like [`Session::sign_out`], and also builds the provider's end-session URL for
+    /// `post_logout_redirect_uri` when the session was OIDC and the provider names an endpoint.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Session::sign_out`].
+    pub async fn sign_out_with_end_session(
+        &self,
+        post_logout_redirect_uri: &Url,
+    ) -> Result<SignOutOutcome, ClientError> {
+        self.sign_out_inner(Some(post_logout_redirect_uri)).await
+    }
+
+    /// The sign-out algorithm: under the gate and the store lock, reconcile any unsaved rotation,
+    /// clear the store first, then resolve the provider and revoke within one deadline.
+    async fn sign_out_inner(
+        &self,
+        post_logout_redirect_uri: Option<&Url>,
+    ) -> Result<SignOutOutcome, ClientError> {
+        let mut gate = self.gate.lock().await;
+        let _store_guard = self.store.lock().await?;
+
+        let (loaded, load_failed) = match self.store.load().await {
+            Ok(loaded) => (loaded, false),
+            Err(_) => (None, true),
+        };
+        let mut signed_out = loaded;
+        if let Some(unsaved) = gate.unsaved.take() {
+            let still_spent = matches!(
+                &signed_out,
+                Some(StoredSession::Oidc { refresh_token: Some(stored), .. })
+                    if stored.expose_secret() == unsaved.spent_refresh_token.expose_secret()
+            );
+            if still_spent || load_failed {
+                signed_out = Some(unsaved.rotated);
+            }
+        }
+
+        self.store.clear().await?;
+        *self.cached.lock().await = None;
+        gate.unsaved = None;
+
+        if load_failed {
+            return Ok(SignOutOutcome {
+                was_signed_in: true,
+                revocation: Revocation::Failed,
+                end_session: None,
+            });
+        }
+        let Some(session) = signed_out else {
+            return Ok(SignOutOutcome {
+                was_signed_in: false,
+                revocation: Revocation::NotApplicable,
+                end_session: None,
+            });
+        };
+        match session {
+            StoredSession::ApiKey { .. } => Ok(SignOutOutcome {
+                was_signed_in: true,
+                revocation: Revocation::NotApplicable,
+                end_session: None,
+            }),
+            StoredSession::Oidc {
+                issuer,
+                refresh_token,
+                ..
+            } => {
+                if refresh_token.is_none() && post_logout_redirect_uri.is_none() {
+                    return Ok(SignOutOutcome {
+                        was_signed_in: true,
+                        revocation: Revocation::NotApplicable,
+                        end_session: None,
+                    });
+                }
+                let resolved = tokio::time::timeout(self.sign_out_timeout, async {
+                    let oidc = self.resolve_for_sign_out(&issuer).await?;
+                    if without_trailing_slash(oidc.issuer()) != without_trailing_slash(&issuer) {
+                        return Err(ClientError::IssuerMismatch);
+                    }
+                    let revocation = match &refresh_token {
+                        Some(token) => oidc.revoke(token).await,
+                        None => Revocation::NotApplicable,
+                    };
+                    let end_session = match post_logout_redirect_uri {
+                        Some(uri) => oidc.end_session(uri)?,
+                        None => None,
+                    };
+                    Ok::<_, ClientError>((revocation, end_session))
+                })
+                .await;
+                match resolved {
+                    Ok(Ok((revocation, end_session))) => Ok(SignOutOutcome {
+                        was_signed_in: true,
+                        revocation,
+                        end_session,
+                    }),
+                    _ => Ok(SignOutOutcome {
+                        was_signed_in: true,
+                        revocation: Revocation::Failed,
+                        end_session: None,
+                    }),
+                }
+            }
+        }
+    }
+
+    /// Resolves the OIDC client for sign-out: the cached client when its issuer matches the stored
+    /// issuer, otherwise the auth config's client. The caller checks the issuer before sending the
+    /// refresh token.
+    async fn resolve_for_sign_out(&self, stored_issuer: &str) -> Result<OidcClient, ClientError> {
+        if let Some(client) = self.oidc.read().await.clone()
+            && without_trailing_slash(client.issuer()) == without_trailing_slash(stored_issuer)
+        {
+            return Ok(client);
+        }
+        let config = self.client.auth_config().await?;
+        let oidc = OidcClient::from_config(self.client.http(), &config, self.kind).await?;
+        *self.oidc.write().await = Some(oidc.clone());
+        Ok(oidc)
     }
 
     /// Saves `session`, or clears the store when it is `None`, and caches the result. It holds
@@ -784,7 +941,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use axon_api::testkit::TestIssuer;
     use axon_core::ManualClock;
@@ -803,8 +960,8 @@ mod tests {
     use super::{REFRESH_SKEW, Session};
     use crate::client::{AxonClient, Call};
     use crate::error::{ClientError, ClientKind};
-    use crate::oidc::TokenSet;
     use crate::oidc::test_support;
+    use crate::oidc::{Revocation, TokenSet};
     use crate::store::{MemoryStore, StoreError, StoredSession, TokenStore};
 
     const START_UNIX: i64 = 1_765_000_000;
@@ -1041,6 +1198,7 @@ mod tests {
     #[derive(Clone)]
     struct FaultyStore {
         inner: MemoryStore,
+        fail_loads: Arc<AtomicBool>,
         fail_saves: Arc<AtomicBool>,
         fail_clears: Arc<AtomicBool>,
         fail_locks: Arc<AtomicBool>,
@@ -1050,6 +1208,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 inner: MemoryStore::default(),
+                fail_loads: Arc::new(AtomicBool::new(false)),
                 fail_saves: Arc::new(AtomicBool::new(false)),
                 fail_clears: Arc::new(AtomicBool::new(false)),
                 fail_locks: Arc::new(AtomicBool::new(false)),
@@ -1061,6 +1220,11 @@ mod tests {
         type Lock = <MemoryStore as TokenStore>::Lock;
 
         async fn load(&self) -> Result<Option<StoredSession>, StoreError> {
+            if self.fail_loads.load(Ordering::SeqCst) {
+                return Err(StoreError::new(std::io::Error::other(
+                    "the test store refuses loads",
+                )));
+            }
             self.inner.load().await
         }
 
@@ -2549,6 +2713,389 @@ mod tests {
         session.call::<Me>(Call::get("api/v1/me")).await.unwrap();
         let requests = me_requests(&api).await;
         assert_eq!(bearer(requests.last().unwrap()), Some("axk_new"));
+    }
+
+    async fn mount_discovery_with(idp: &MockServer, extra: &[(&str, String)]) {
+        let base = idp.uri();
+        let mut document = json!({
+            "issuer": base,
+            "token_endpoint": format!("{base}/token"),
+            "device_authorization_endpoint": format!("{base}/device_authorization"),
+            "authorization_endpoint": format!("{base}/authorize"),
+        });
+        for (name, value) in extra {
+            document[*name] = json!(value);
+        }
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(document))
+            .mount(idp)
+            .await;
+    }
+
+    async fn sign_in_oidc_for_sign_out(
+        issuer: &str,
+        api: &MockServer,
+        store: MemoryStore,
+    ) -> (Session<MemoryStore>, String, String) {
+        mount_oidc_config(api, issuer).await;
+        let clock = ManualClock::new(start_time());
+        let session = session_for(api, store, &clock);
+        let granted = tokens(
+            issuer,
+            "access-secret",
+            Some("refresh-secret"),
+            Some(Duration::from_secs(300)),
+        );
+        session.sign_in_with_tokens(granted).await.unwrap();
+        (
+            session,
+            "access-secret".to_owned(),
+            "refresh-secret".to_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn sign_out_revokes_refresh_token_and_clears_store() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        let store = MemoryStore::default();
+        let (session, _access, refresh) =
+            sign_in_oidc_for_sign_out(&issuer.issuer(), &api, store.clone()).await;
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::Revoked);
+        assert!(outcome.end_session.is_none());
+        assert!(store.load().await.unwrap().is_none());
+        assert_eq!(issuer.revoked_tokens(), [refresh.clone()]);
+        let oidc = test_support::client_for(&issuer.issuer()).await;
+        let error = oidc
+            .refresh(&SecretString::from(refresh))
+            .await
+            .unwrap_err();
+        let ClientError::OAuth(oauth) = &error else {
+            panic!("expected an OAuth error, got {error:?}");
+        };
+        assert_eq!(oauth.code, "invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn sign_out_clears_store_when_revocation_fails() {
+        let issuer = TestIssuer::start().await.unwrap();
+        issuer.fail_revocation(true);
+        let api = MockServer::start().await;
+        let store = MemoryStore::default();
+        let (session, _access, _refresh) =
+            sign_in_oidc_for_sign_out(&issuer.issuer(), &api, store.clone()).await;
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::Failed);
+        assert!(outcome.end_session.is_none());
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_clears_store_when_load_fails() {
+        let api = MockServer::start().await;
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli);
+        store
+            .inner
+            .save(&StoredSession::Oidc {
+                issuer: "https://idp.example".to_owned(),
+                access_token: SecretString::from("access"),
+                expires_at: None,
+                refresh_token: Some(SecretString::from("refresh")),
+            })
+            .await
+            .unwrap();
+        store.fail_loads.store(true, Ordering::SeqCst);
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::Failed);
+        assert!(outcome.end_session.is_none());
+        store.fail_loads.store(false, Ordering::SeqCst);
+        assert!(store.inner.load().await.unwrap().is_none());
+
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli);
+        store
+            .inner
+            .save(&StoredSession::ApiKey {
+                key: SecretString::from("axk_key"),
+            })
+            .await
+            .unwrap();
+        store.fail_clears.store(true, Ordering::SeqCst);
+        let error = session.sign_out().await.unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn sign_out_gives_up_on_a_hung_provider() {
+        let idp = MockServer::start().await;
+        let base = idp.uri();
+        mount_discovery_with(&idp, &[("revocation_endpoint", format!("{base}/revoke"))]).await;
+        Mock::given(method("POST"))
+            .and(path("/revoke"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .mount(&idp)
+            .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &base).await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock))
+            .with_sign_out_timeout(Duration::from_millis(200));
+        session
+            .sign_in_with_tokens(tokens(
+                &base,
+                "access",
+                Some("refresh"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let started = Instant::now();
+        let outcome = session.sign_out().await.unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(outcome.revocation, Revocation::Failed);
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_reports_not_supported_without_revocation_endpoint() {
+        let idp = MockServer::start().await;
+        test_support::mount_discovery(&idp).await;
+        let api = MockServer::start().await;
+        let store = MemoryStore::default();
+        let (session, _access, _refresh) =
+            sign_in_oidc_for_sign_out(&idp.uri(), &api, store.clone()).await;
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert_eq!(outcome.revocation, Revocation::NotSupported);
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_never_sends_refresh_token_to_foreign_issuer() {
+        let other = MockServer::start().await;
+        let base = other.uri();
+        mount_discovery_with(
+            &other,
+            &[
+                ("revocation_endpoint", format!("{base}/revoke")),
+                ("end_session_endpoint", format!("{base}/end_session")),
+            ],
+        )
+        .await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &base).await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                "https://issuer-a.example",
+                "access",
+                Some("refresh"),
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let redirect = Url::parse("http://127.0.0.1:9999/auth/logout").unwrap();
+        let outcome = session.sign_out_with_end_session(&redirect).await.unwrap();
+
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::Failed);
+        assert!(outcome.end_session.is_none());
+        assert!(store.load().await.unwrap().is_none());
+        assert!(
+            requests(&other, wiremock::http::Method::POST, "/revoke")
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_out_revokes_unsaved_rotated_token() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        let spent = stored_oidc(&store.inner).await.refresh_token.unwrap();
+        clock.set(start_time() + time::Duration::seconds(PAST_EXPIRY_SECS));
+        store.fail_saves.store(true, Ordering::SeqCst);
+        let error = session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)), "{error:?}");
+        let rotated = {
+            let gate = session.gate.lock().await;
+            let unsaved = gate.unsaved.as_ref().expect("an unsaved rotation");
+            match &unsaved.rotated {
+                StoredSession::Oidc {
+                    refresh_token: Some(token),
+                    ..
+                } => token.expose_secret().to_owned(),
+                _ => panic!("the unsaved rotation holds no refresh token"),
+            }
+        };
+        assert_ne!(rotated, spent);
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert_eq!(outcome.revocation, Revocation::Revoked);
+        assert_eq!(issuer.revoked_tokens(), [rotated]);
+        assert!(store.inner.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_in_api_key_mode_and_when_signed_out_is_not_applicable() {
+        let api = MockServer::start().await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_api_key(SecretString::from("axk_key"))
+            .await
+            .unwrap();
+
+        let outcome = session.sign_out().await.unwrap();
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::NotApplicable);
+        assert!(outcome.end_session.is_none());
+        assert!(store.load().await.unwrap().is_none());
+
+        let outcome = session.sign_out().await.unwrap();
+        assert!(!outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::NotApplicable);
+        assert!(outcome.end_session.is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_without_a_refresh_token_is_not_applicable() {
+        let idp = MockServer::start().await;
+        let base = idp.uri();
+        mount_discovery_with(&idp, &[("revocation_endpoint", format!("{base}/revoke"))]).await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &base).await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, store.clone(), &clock);
+        session
+            .sign_in_with_tokens(tokens(
+                &base,
+                "access",
+                None,
+                Some(Duration::from_secs(300)),
+            ))
+            .await
+            .unwrap();
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::NotApplicable);
+        assert!(store.load().await.unwrap().is_none());
+        assert!(
+            requests(&idp, wiremock::http::Method::POST, "/revoke")
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_out_with_end_session_builds_url_for_oidc_only() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        let store = MemoryStore::default();
+        let (session, _access, _refresh) =
+            sign_in_oidc_for_sign_out(&issuer.issuer(), &api, store).await;
+        let redirect = Url::parse("http://127.0.0.1:9999/auth/logout").unwrap();
+
+        let outcome = session.sign_out_with_end_session(&redirect).await.unwrap();
+        assert_eq!(outcome.revocation, Revocation::Revoked);
+        let end_session = outcome.end_session.expect("an end-session URL");
+        let state = end_session
+            .url
+            .query_pairs()
+            .find(|(name, _)| name == "state")
+            .map(|(_, value)| value.into_owned())
+            .expect("a state parameter");
+        assert!(end_session.verify_state(&state).is_ok());
+
+        let api_key_session = session_for(
+            &api,
+            MemoryStore::default(),
+            &ManualClock::new(start_time()),
+        );
+        api_key_session
+            .sign_in_with_api_key(SecretString::from("axk_key"))
+            .await
+            .unwrap();
+        let outcome = api_key_session
+            .sign_out_with_end_session(&redirect)
+            .await
+            .unwrap();
+        assert!(outcome.end_session.is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_logs_no_secrets() {
+        bridge_log_records();
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        let store = MemoryStore::default();
+        let clock = ManualClock::new(start_time());
+        let session = session_for(&api, store, &clock);
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        let granted = device_tokens(&issuer).await;
+        let access = granted.access_token.expose_secret().to_owned();
+        let refresh = granted
+            .refresh_token
+            .as_ref()
+            .expect("a refresh token")
+            .expose_secret()
+            .to_owned();
+        session.sign_in_with_tokens(granted).await.unwrap();
+        let redirect = Url::parse("http://127.0.0.1:9999/auth/logout").unwrap();
+
+        let (logs, _guard) = capture_logs_at(Level::TRACE);
+        let outcome = session.sign_out_with_end_session(&redirect).await.unwrap();
+        let state = outcome
+            .end_session
+            .expect("an end-session URL")
+            .url
+            .query_pairs()
+            .find(|(name, _)| name == "state")
+            .map(|(_, value)| value.into_owned())
+            .expect("a state parameter");
+        let text = logs.text();
+
+        for secret in [access.as_str(), refresh.as_str(), state.as_str()] {
+            assert!(!text.contains(secret), "a secret reached the logs: {text}");
+        }
     }
 
     /// A token answer whose access token lives 20 s, under twice the refresh skew.

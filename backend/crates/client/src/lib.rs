@@ -32,9 +32,10 @@ mod session;
 mod store;
 mod url_rule;
 
+pub use axon_http::{HttpOptions, RootSource, StatusCode, Url};
 pub use client::AxonClient;
 pub use error::{ApiError, ClientError, ClientKind, OAuthError};
-pub use oidc::{DeviceCode, OidcClient, PkcePending, PkceStart, TokenSet};
-pub use session::{REFRESH_SKEW, Session};
+pub use oidc::{DeviceCode, EndSession, OidcClient, PkcePending, PkceStart, Revocation, TokenSet};
+pub use session::{REFRESH_SKEW, Session, SignOutOutcome};
 pub use store::{MemoryStore, StoreError, StoredSession, TokenStore};
 pub use url_rule::check_url;

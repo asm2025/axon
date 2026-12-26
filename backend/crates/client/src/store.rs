@@ -81,7 +81,9 @@ impl StdError for StoreError {
 /// the CLI keeps a keyring, and the app keeps its platform's secure storage. An implementation
 /// keeps the stored session, and so the refresh token, in the operating system's secret store, and
 /// keeps the refresh lock outside it (a file lock for the CLI and desktop, an in-process lock on
-/// mobile), so the lock never hides or replaces the secrets.
+/// mobile), so the lock never hides or replaces the secrets. The CLI's owner-only file, which the
+/// user has to ask for with `login --insecure-file-store`, is the one exception to the secret
+/// store rule.
 ///
 /// # Refreshing across processes
 ///
