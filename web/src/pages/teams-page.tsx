@@ -7,6 +7,7 @@ import { queryKeys } from "@/api/query-keys";
 import { asProblem, unwrap } from "@/api/unwrap";
 import { useAuth } from "@/auth/auth-context";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
+import { RedeemInviteDialog } from "@/components/teams/redeem-invite-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -31,6 +32,7 @@ export function TeamsPage(): React.JSX.Element {
   const [nameError, setNameError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState<ApiProblemError | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   const teamsQuery = useQuery({
     queryKey: queryKeys.teams,
@@ -87,14 +89,19 @@ export function TeamsPage(): React.JSX.Element {
         title={t("teams.title")}
         description={t("teams.description")}
         actions={
-          <Button
-            onClick={() => {
-              resetCreate();
-              setCreateOpen(true);
-            }}
-          >
-            {t("teams.create")}
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setInviteOpen(true)}>
+              {t("teams.join_with_invite")}
+            </Button>
+            <Button
+              onClick={() => {
+                resetCreate();
+                setCreateOpen(true);
+              }}
+            >
+              {t("teams.create")}
+            </Button>
+          </>
         }
       />
 
@@ -199,6 +206,16 @@ export function TeamsPage(): React.JSX.Element {
           </form>
         </DialogContent>
       </Dialog>
+
+      <RedeemInviteDialog
+        open={inviteOpen}
+        onOpenChange={setInviteOpen}
+        onJoined={async (joined) => {
+          await queryClient.invalidateQueries({ queryKey: queryKeys.teams });
+          await refreshMe();
+          void navigate(`/teams/${joined.team.id}`);
+        }}
+      />
     </section>
   );
 }

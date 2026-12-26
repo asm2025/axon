@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { useAuth } from "@/auth/auth-context";
 import { StatusLayout } from "@/components/shell/status-layout";
+import { RedeemInviteDialog } from "@/components/teams/redeem-invite-dialog";
 import { Button } from "@/components/ui/button";
 
 export function PendingPage(): React.JSX.Element | null {
@@ -9,6 +11,7 @@ export function PendingPage(): React.JSX.Element | null {
   const { t } = useTranslation();
   const [refreshing, setRefreshing] = useState(false);
   const [stillPending, setStillPending] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   if (state.status !== "pending") {
     return null;
@@ -58,10 +61,21 @@ export function PendingPage(): React.JSX.Element | null {
           <Button onClick={() => void handleCheck()} disabled={refreshing}>
             {refreshing ? t("pending.checking_status") : t("pending.check_status")}
           </Button>
+          <Button variant="secondary" onClick={() => setInviteOpen(true)}>
+            {t("pending.have_invite")}
+          </Button>
           <Button variant="secondary" onClick={() => void signOut()}>
             {t("auth.sign_out")}
           </Button>
         </div>
+        <RedeemInviteDialog
+          open={inviteOpen}
+          onOpenChange={setInviteOpen}
+          onJoined={async (joined) => {
+            await refreshMe();
+            toast.success(t("pending.joined", { team: joined.team.name }));
+          }}
+        />
       </div>
     </StatusLayout>
   );

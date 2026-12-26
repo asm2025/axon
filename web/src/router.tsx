@@ -3,6 +3,7 @@ import { AppShell } from "@/components/shell/app-shell";
 import { AuthCallbackPage } from "@/pages/auth-callback-page";
 import { DisabledPage } from "@/pages/disabled-page";
 import { HomePage } from "@/pages/home-page";
+import { InvitePage } from "@/pages/invite-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { PendingPage } from "@/pages/pending-page";
 import { ProfilePage } from "@/pages/profile-page";
@@ -11,7 +12,13 @@ import { SignInPage } from "@/pages/sign-in-page";
 import { TeamDetailPage } from "@/pages/team-detail-page";
 import { TeamsPage } from "@/pages/teams-page";
 import { TokensPage } from "@/pages/tokens-page";
-import { RequireActive, RequireAdmin, RequireDisabled, RequirePending } from "@/routes/guards";
+import {
+  RequireActive,
+  RequireAdmin,
+  RequireDisabled,
+  RequirePending,
+  RequireSignedIn,
+} from "@/routes/guards";
 
 export function createAppRoutes(): RouteObject[] {
   return createRoutesFromElements(
@@ -32,6 +39,14 @@ export function createAppRoutes(): RouteObject[] {
           <RequireDisabled>
             <DisabledPage />
           </RequireDisabled>
+        }
+      />
+      <Route
+        path="/invite"
+        element={
+          <RequireSignedIn>
+            <InvitePage />
+          </RequireSignedIn>
         }
       />
       <Route

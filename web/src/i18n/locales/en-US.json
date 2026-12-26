@@ -142,6 +142,7 @@
     "rename": "Rename",
     "rename_title": "Rename team",
     "rename_description": "Everyone in the team sees the new name.",
+    "join_with_invite": "Join with invite",
     "invite_member": "Invite member",
     "invite_title": "Invite member",
     "invite_description": "Create an invite link for a new member.",
@@ -181,6 +182,25 @@
     "delete_description": "Delete {{name}} and everything it owns? Type the team name to confirm.",
     "deleting": "Deleting…"
   },
+  "invite": {
+    "title": "Join a team",
+    "description": "Open an invite link or paste the code you received.",
+    "dialog_description": "Paste the invite link or code to see the team you are joining.",
+    "code_label": "Invite link or code",
+    "code_placeholder": "https://…/invite#… or a code",
+    "code_help": "Paste the full invite link or just the code.",
+    "code_error": "Enter an invite link or code.",
+    "check": "Check invite",
+    "checking": "Checking…",
+    "checking_invite": "Checking invite…",
+    "confirm_title": "Confirm invite",
+    "team_label": "Team",
+    "expires": "The invite expires {{date}}.",
+    "join": "Join team",
+    "joining": "Joining…",
+    "open_in_app": "Open in the app",
+    "cancel": "Cancel"
+  },
   "profile": {
     "title": "Profile",
     "identity_title": "Identity",
@@ -219,7 +239,9 @@
     "teams_empty": "You have not joined a team yet.",
     "check_status": "Check status",
     "checking_status": "Checking status…",
-    "still_pending": "Your account is still waiting for approval."
+    "still_pending": "Your account is still waiting for approval.",
+    "have_invite": "I have an invite",
+    "joined": "You joined {{team}}."
   },
   "disabled": {
     "title": "Account disabled",

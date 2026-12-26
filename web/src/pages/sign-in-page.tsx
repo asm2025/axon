@@ -11,6 +11,7 @@ import { StatusLayout } from "@/components/shell/status-layout";
 import { StatusError, StatusLoading } from "@/components/shell/status-views";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
+import { isInvitePath } from "@/lib/invite";
 
 const KEY_PROBLEM_ID = "api-key-problem";
 
@@ -27,7 +28,7 @@ export function SignInPage(): React.JSX.Element {
     return <Navigate to={returnTo} replace />;
   }
   if (state.status === "pending") {
-    return <Navigate to="/pending" replace />;
+    return <Navigate to={isInvitePath(returnTo) ? returnTo : "/pending"} replace />;
   }
   if (state.status === "disabled") {
     return <Navigate to="/disabled" replace />;

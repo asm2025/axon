@@ -73,6 +73,29 @@ export function RequireDisabled({ children }: { children?: ReactNode }): React.J
   }
 }
 
+export function RequireSignedIn({ children }: { children?: ReactNode }): React.JSX.Element {
+  const { state } = useAuth();
+  const { pathname, search, hash } = useLocation();
+  switch (state.status) {
+    case "bootstrapping":
+    case "loading_profile":
+      return <StatusLoading labelKey="auth.checking_session" />;
+    case "redirecting":
+      return <StatusLoading labelKey="auth.signing_in" />;
+    case "signing_out":
+      return <StatusLoading labelKey="auth.signing_out" />;
+    case "unauthenticated":
+      return <Navigate to="/sign-in" replace state={{ returnTo: `${pathname}${search}${hash}` }} />;
+    case "disabled":
+      return <Navigate to="/disabled" replace />;
+    case "error":
+      return <StatusError error={state.error} />;
+    case "authenticated":
+    case "pending":
+      return <>{children ?? <Outlet />}</>;
+  }
+}
+
 export function RequireAdmin({ children }: { children?: ReactNode }): React.JSX.Element {
   const { state } = useAuth();
   if (state.status === "authenticated" && state.me.user.role === "admin") {
