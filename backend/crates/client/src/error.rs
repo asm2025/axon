@@ -73,6 +73,31 @@ pub struct OAuthError {
     pub description: Option<String>,
 }
 
+/// Why the loopback redirect receiver failed. Its messages are fixed text and never echo secrets
+/// or raw request data.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum LoopbackError {
+    /// The callback path is not a plain path starting with `/`.
+    #[error("the loopback callback path is invalid")]
+    InvalidPath,
+    /// The loopback listener could not bind.
+    #[error("cannot bind the loopback callback listener")]
+    Bind,
+    /// No matching callback arrived before the deadline.
+    #[error("the loopback callback timed out")]
+    Timeout,
+    /// The callback lacks a required query parameter.
+    #[error("the callback is missing the {name} parameter")]
+    MissingParameter {
+        /// The missing parameter's name.
+        name: &'static str,
+    },
+    /// The loopback receiver could not accept or read a connection.
+    #[error("the loopback callback failed")]
+    Io,
+}
+
 /// Why a client call or a sign-in failed.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -110,6 +135,8 @@ pub enum ClientError {
     Random,
     /// The token store failed.
     Store(StoreError),
+    /// The loopback redirect receiver failed.
+    Loopback(LoopbackError),
     /// A request body or query value cannot be encoded, or a request path cannot be joined to the
     /// base URL. The message names no value.
     Encode,
@@ -145,6 +172,7 @@ impl fmt::Display for ClientError {
             }
             Self::Random => f.write_str("cannot read random bytes"),
             Self::Store(error) => fmt::Display::fmt(error, f),
+            Self::Loopback(error) => fmt::Display::fmt(error, f),
             Self::Encode => f.write_str("the request cannot be encoded"),
             Self::RefreshFailed(error) => write!(f, "the token refresh failed: {error}"),
         }
@@ -157,6 +185,7 @@ impl StdError for ClientError {
             Self::Http(error) => Some(error),
             Self::Build(error) => Some(error),
             Self::Store(error) => Some(error),
+            Self::Loopback(error) => Some(error),
             // The `#[source]` attribute of a derived `Error` would pick `Arc<ClientError>`, which
             // implements `Error` itself; the source is the error inside the `Arc`.
             Self::RefreshFailed(error) => Some(&**error),
@@ -193,6 +222,12 @@ impl From<BuildError> for ClientError {
 impl From<StoreError> for ClientError {
     fn from(error: StoreError) -> Self {
         Self::Store(error)
+    }
+}
+
+impl From<LoopbackError> for ClientError {
+    fn from(error: LoopbackError) -> Self {
+        Self::Loopback(error)
     }
 }
 

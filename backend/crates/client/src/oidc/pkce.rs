@@ -29,6 +29,7 @@ pub struct PkceStart {
 
 /// An authorization code sign-in awaiting the identity provider's redirect. Its `Debug` prints
 /// neither the verifier nor the state.
+#[derive(Clone)]
 pub struct PkcePending {
     client: OidcClient,
     /// The redirect URI exactly as the authorization URL carried it.
@@ -91,6 +92,15 @@ impl OidcClient {
 }
 
 impl PkcePending {
+    /// Whether `returned` is the state this pending sign-in sent, compared in constant time.
+    pub(crate) fn matches_state(&self, returned: &str) -> bool {
+        constant_time::verify_slices_are_equal(
+            returned.as_bytes(),
+            self.state.expose_secret().as_bytes(),
+        )
+        .is_ok()
+    }
+
     /// Redeems the authorization code for tokens. The pending is consumed, so the code is
     /// exchanged once. A `returned_state` other than the one the authorization URL carried is
     /// refused with [`ClientError::StateMismatch`] before any request is sent.
@@ -102,12 +112,7 @@ impl PkcePending {
     /// OAuth error or a token type other than `Bearer`, [`ClientError::UnexpectedStatus`] for
     /// any other non-2xx answer, and the errors of sending the request or decoding its body.
     pub async fn exchange(self, code: &str, returned_state: &str) -> Result<TokenSet, ClientError> {
-        if constant_time::verify_slices_are_equal(
-            returned_state.as_bytes(),
-            self.state.expose_secret().as_bytes(),
-        )
-        .is_err()
-        {
+        if !self.matches_state(returned_state) {
             return Err(ClientError::StateMismatch);
         }
         let Self {

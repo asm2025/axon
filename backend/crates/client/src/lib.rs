@@ -27,6 +27,8 @@
 mod api;
 mod client;
 mod error;
+#[cfg(any(test, feature = "loopback"))]
+mod loopback;
 pub mod oidc;
 mod session;
 mod store;
@@ -34,7 +36,9 @@ mod url_rule;
 
 pub use axon_http::{HttpOptions, RootSource, StatusCode, Url};
 pub use client::AxonClient;
-pub use error::{ApiError, ClientError, ClientKind, OAuthError};
+pub use error::{ApiError, ClientError, ClientKind, LoopbackError, OAuthError};
+#[cfg(any(test, feature = "loopback"))]
+pub use loopback::{AuthorizationCallback, LogoutCallback, LoopbackReceiver};
 pub use oidc::{DeviceCode, EndSession, OidcClient, PkcePending, PkceStart, Revocation, TokenSet};
 pub use session::{REFRESH_SKEW, Session, SignOutOutcome};
 pub use store::{MemoryStore, StoreError, StoredSession, TokenStore};

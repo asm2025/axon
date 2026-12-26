@@ -20,12 +20,15 @@ tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 url.workspace = true
 
+[features]
+loopback = ["tokio/net", "tokio/io-util", "tokio/rt"]
+
 [dev-dependencies]
 axon-api = { workspace = true, features = ["testkit"] }
 axon-http = { workspace = true, features = ["testkit"] }
 axum.workspace = true
 sqlx.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
 wiremock.workspace = true
 
 [lints]
