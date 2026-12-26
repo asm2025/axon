@@ -15,6 +15,7 @@ unpacked development vault and a real browser, so an agent cannot do them.
 - **Why an agent cannot:** it needs the running dev stack, Zitadel sign-in credentials and manual
   browser inspection of storage.
 - **Trigger:** C2 exit.
+- **Resolved:** 2026-12-26: the user confirmed the check is done.
 
 ## Refresh-token rotation (`oidc` mode)
 
@@ -28,6 +29,7 @@ unpacked development vault and a real browser, so an agent cannot do them.
 - **Why an agent cannot:** it needs the Zitadel console and a live rotated refresh-token flow
   observed in a real browser.
 - **Trigger:** C2 exit (the `oidc-client-ts` risk check of contract 04).
+- **Resolved:** 2026-12-26: the user confirmed the check is done.
 
 ## Docker build (`oidc` mode)
 
@@ -38,6 +40,7 @@ unpacked development vault and a real browser, so an agent cannot do them.
 - **Why an agent cannot:** it needs the built image served behind the development TLS front door with
   a real browser and Zitadel.
 - **Trigger:** C2 exit.
+- **Resolved:** 2026-12-26: the user confirmed the check is done.
 
 ## `api_key` mode
 
@@ -47,6 +50,7 @@ unpacked development vault and a real browser, so an agent cannot do them.
   `sessionStorage` only (not `localStorage`), survives a tab reload, and clears on sign-out.
 - **Why an agent cannot:** it needs the vault's real local key and manual browser storage inspection.
 - **Trigger:** C2 exit.
+- **Resolved:** 2026-12-26: the user confirmed the check is done.
 
 ## Responsive shell and theming
 
@@ -55,3 +59,4 @@ unpacked development vault and a real browser, so an agent cannot do them.
   and confirm there is zero theme flash on reload.
 - **Why an agent cannot:** it needs visual inspection at real viewport sizes and pointer types.
 - **Trigger:** C2 exit.
+- **Resolved:** 2026-12-26: the user confirmed the check is done.

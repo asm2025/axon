@@ -19,7 +19,7 @@ axon is under active development, and some of the features below are not availab
 
 ## Getting started
 
-Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at the repository root. Substitute `.\<script>.ps1` on PowerShell for `./<script>.sh` below.
+Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at the repository root. On PowerShell, use `.\<script>.ps1` for `./<script>.sh` below, and `-Flag` for `--flag` (`-App` for `--app`).
 
 ### Prerequisites
 
@@ -28,7 +28,7 @@ Every operator script ships as a Bash (`.sh`) and PowerShell 7 (`.ps1`) twin at 
 - `sqlx-cli` (matching the workspace's `sqlx` version)
 - 7-Zip (`7z` or `7zz`)
 - OpenSSL (Git for Windows bundles one and `cert` finds it automatically)
-- Node.js (LTS) and pnpm — only for the React web client and TypeScript OpenAPI generation (`doctor` reports a `WARN` if absent)
+- Node.js 26 (26.15 or later, see [`web/.nvmrc`](web/.nvmrc)) and pnpm — only for the React web client and TypeScript OpenAPI generation (`doctor` reports a `WARN` if pnpm is absent)
 - Flutter and platform toolchains (e.g., Android SDK) — only for the desktop and mobile client (`doctor` reports a `WARN` if absent)
 
 Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerShell, set `$env:AXON_DOCTOR_ONLY = 'tools'` first and remove it afterward). Each `FAIL` row prints its install command.
@@ -79,10 +79,10 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
 
    Development seed credentials (local stack only):
 
-   | Role   | Email               | Initial password  | Notes                                       |
-   | ------ | ------------------- | ----------------- | ------------------------------------------- |
-   | Admin  | `admin@axongw.dev`  | `P@$$w0rd`        | Password change required on first sign-in.  |
-   | Member | `member@axongw.dev` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. |
+   | Role   | Email               | Initial password  | Notes                                                                                           |
+   | ------ | ------------------- | ----------------- | ----------------------------------------------------------------------------------------------- |
+   | Admin  | `admin@axongw.dev`  | `P@$$w0rd`        | Created with the Zitadel instance. Password change required on first sign-in.                   |
+   | Member | `member@axongw.dev` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. Stays pending in axon until an admin approves them. |
 
 6. **Verify the environment** with the read-only diagnostics script:
 
@@ -108,7 +108,14 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    pnpm dev
    ```
 
-   Open `https://axongw.local:44415`.
+   Open `https://axongw.local:44415` and sign in with the admin account above.
+
+To run the server and the web client as containers instead, stop the processes of steps 7 and 8, which use the same ports, then build the images and start the `app` profile:
+
+```bash
+./compose.sh build
+./compose.sh up --app
+```
 
 ### Development endpoints
 
@@ -148,15 +155,17 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 
 ```text
 axon/
+  app/          # Flutter client for desktop and mobile: fonts, icon and generated design tokens
   assets/       # Brand mark, lockups (-on-dark / -on-light), and app icon SVGs
   backend/      # Cargo workspace, config/<env>.toml, .sqlx/ offline cache, openapi.json
   deploy/       # Environment file templates for running the server without Compose
   docker/       # Base Compose file and environment overlays, images, nginx, Zitadel steps
-  docs/         # Contracts, plans, specs, ADRs, deployment, security, design system
+  docs/         # Contracts, plans, design system, and the scripts, configuration, deployment and security guides
+  scripts/      # lib/: Bash 3.2 and PowerShell 7 helpers of the operator scripts; ci/: CI checks
+  tests/        # scripts/: cross-shell operator-script test suite and fake executables
   web/          # React web client: Vite, TypeScript, Tailwind CSS, shadcn/ui, and its API types
-  scripts/lib/  # Shared Bash 3.2 and PowerShell 7 helpers for root operator scripts
-  tests/scripts/# Cross-shell operator-script test suite and fake executables
   !ref/         # Committed encrypted vault.7z; git-ignored extracted vault/ and backups/
+  !tmp/         # Git-ignored scratch space
 ```
 
 ### Backend crates
@@ -180,7 +189,7 @@ Dependencies point strictly downward; each concern has a single owner.
 
 ## Development checks
 
-Run Rust checks from `backend/` and script tests from the repository root:
+Run Rust checks from `backend/`, and script tests and Docker checks from the repository root:
 
 ```bash
 # Formatting, lints, supply chain, and OpenAPI parity (in backend/)
@@ -202,6 +211,10 @@ cargo sqlx prepare --workspace --check
 
 # Operator-script twin tests (Bash and PowerShell halves, from repo root in Git Bash / Bash)
 bash tests/scripts/run.sh
+
+# Docker build context and Compose checks, then a smoke test that builds and runs both images (from repo root in Git Bash / Bash)
+bash docker/ci/check.sh
+bash docker/ci/smoke.sh
 
 # React web client (from the repository root; pnpm commands run in web/)
 ./js.sh install
