@@ -114,3 +114,10 @@ export function toNetworkProblemError(): ApiProblemError {
 export function isApiProblemError(value: unknown): value is ApiProblemError {
   return value instanceof ApiProblemError;
 }
+
+export function isTransientProblem(problem: ApiProblemError): boolean {
+  if (problem.code === "network_error") {
+    return true;
+  }
+  return problem.status === 408 || problem.status === 429 || problem.status >= 500;
+}

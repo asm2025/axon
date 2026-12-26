@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RouterProvider, createBrowserRouter } from "react-router";
 import { ApiProblemError, isApiProblemError } from "@/api/problem";
+import { createQueryClient } from "@/api/query-client";
 import { AuthProvider } from "@/auth/auth-provider";
 import { StatusLayout } from "@/components/shell/status-layout";
 import { Toaster } from "@/components/ui/toaster";
@@ -29,7 +30,7 @@ function toBootstrapProblemError(caught: unknown): ApiProblemError {
 
 export function App(): React.JSX.Element {
   const { t } = useTranslation();
-  const [queryClient] = useState(() => new QueryClient());
+  const [queryClient] = useState(() => createQueryClient());
   const router = useMemo(() => createBrowserRouter(createAppRoutes()), []);
   const [bootstrap, setBootstrap] = useState<BootstrapConfig | null>(null);
   const [error, setError] = useState<ApiProblemError | null>(null);

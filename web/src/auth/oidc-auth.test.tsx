@@ -883,6 +883,90 @@ describe("OIDC auth flow", () => {
     }
   });
 
+  it("refresh_keeps_an_active_user_on_the_page_and_survives_a_transient_failure", async () => {
+    let meCalls = 0;
+    let finishPending: (response: Response) => void = () => undefined;
+    const fetchFn = vi.fn(async () => {
+      meCalls += 1;
+      if (meCalls === 2) {
+        return new Promise<Response>((resolve) => {
+          finishPending = resolve;
+        });
+      }
+      if (meCalls === 3) {
+        return problemResponse(503, "service_unavailable", "req-503");
+      }
+      if (meCalls === 4) {
+        throw new TypeError("Failed to fetch");
+      }
+      return jsonResponse(ACTIVE_ME);
+    });
+    const auth = renderAuth({
+      manager: makeManager({
+        getUser: async () => user({ access_token: "token-1", refresh_token: "refresh-1" }),
+      }),
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+    await waitFor(() => expect(auth.getAuth().state.status).toBe("authenticated"));
+
+    let refresh: Promise<void> = Promise.resolve();
+    act(() => {
+      refresh = auth.getAuth().refreshMe();
+    });
+    await waitFor(() => expect(meCalls).toBe(2));
+    expect(auth.getAuth().state.status).toBe("authenticated");
+    await act(async () => {
+      finishPending(jsonResponse(ACTIVE_ME));
+      await refresh;
+    });
+    expect(auth.getAuth().state.status).toBe("authenticated");
+
+    await act(async () => {
+      await auth.getAuth().refreshMe();
+    });
+    expect(auth.getAuth().state).toEqual({ status: "authenticated", me: ACTIVE_ME });
+
+    await act(async () => {
+      await auth.getAuth().refreshMe();
+    });
+    expect(auth.getAuth().state).toEqual({ status: "authenticated", me: ACTIVE_ME });
+  });
+
+  it("refresh_applies_a_new_role_and_a_disabled_account", async () => {
+    let meCalls = 0;
+    const demoted = {
+      ...ACTIVE_ME,
+      user: { ...ACTIVE_ME.user, role: "member" as const },
+    };
+    const fetchFn = vi.fn(async () => {
+      meCalls += 1;
+      if (meCalls === 2) {
+        return jsonResponse(demoted);
+      }
+      if (meCalls === 3) {
+        return problemResponse(403, "account_disabled", "req-403");
+      }
+      return jsonResponse(ACTIVE_ME);
+    });
+    const auth = renderAuth({
+      manager: makeManager({
+        getUser: async () => user({ access_token: "token-1", refresh_token: "refresh-1" }),
+      }),
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+    await waitFor(() => expect(auth.getAuth().state.status).toBe("authenticated"));
+
+    await act(async () => {
+      await auth.getAuth().refreshMe();
+    });
+    expect(auth.getAuth().state).toEqual({ status: "authenticated", me: demoted });
+
+    await act(async () => {
+      await auth.getAuth().refreshMe();
+    });
+    expect(auth.getAuth().state.status).toBe("disabled");
+  });
+
   it("keeps_error_state_with_retry_on_503_from_me", async () => {
     let meCalls = 0;
     const manager = makeManager({

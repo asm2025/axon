@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Outlet } from "react-router";
-import { toApiProblemError } from "@/api/problem";
+import { queryKeys } from "@/api/query-keys";
+import { unwrap } from "@/api/unwrap";
 import { useAuth } from "@/auth/auth-context";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { SidebarFrame } from "@/components/shell/sidebar-frame";
@@ -12,17 +13,14 @@ export function AppShell(): React.JSX.Element {
   const isAdmin = isAuthenticated && state.me.user.role === "admin";
 
   const { data: pendingPage } = useQuery({
-    queryKey: ["admin", "users", "pending-count"],
+    queryKey: queryKeys.adminPendingCount,
     enabled: isAdmin,
-    queryFn: async () => {
-      const result = await apiClient.GET("/api/v1/admin/users", {
-        params: { query: { status: "pending", page_size: 1 } },
-      });
-      if (!result.response.ok || result.data === undefined) {
-        throw toApiProblemError(result.error ?? null, result.response);
-      }
-      return result.data;
-    },
+    queryFn: async () =>
+      unwrap(
+        await apiClient.GET("/api/v1/admin/users", {
+          params: { query: { status: "pending", page_size: 1 } },
+        }),
+      ),
   });
 
   if (state.status !== "authenticated") {

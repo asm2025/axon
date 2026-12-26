@@ -4,6 +4,7 @@ import { createApiClient } from "@/api/client";
 import {
   ApiProblemError,
   isApiProblemError,
+  isTransientProblem,
   toApiProblemError,
   toNetworkProblemError,
 } from "@/api/problem";
@@ -79,6 +80,7 @@ export function AuthProvider({
   );
 
   const [state, setState] = useState<AuthState>({ status: "bootstrapping" });
+  const stateRef = useRef<AuthState>(state);
   const accessTokenRef = useRef<string | null>(null);
   const oidcUserRef = useRef<OidcUserLike | null>(null);
   const managerRef = useRef<OidcUserManagerLike | null>(null);
@@ -89,6 +91,10 @@ export function AuthProvider({
   const signOutRef = useRef<Promise<void> | null>(null);
   const bootRef = useRef<Promise<void> | null>(null);
   const callbackCacheRef = useRef<Map<string, Promise<CallbackResult>>>(new Map());
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const applyMe = useCallback((me: Me) => {
     if (me.user.status === "pending") {
@@ -259,8 +265,12 @@ export function AuthProvider({
 
   const loadProfile = useCallback(async (): Promise<void> => {
     const session = sessionRef.current;
-    // The pending screen reports its own progress, so it stays while the status is checked.
-    setState((current) => (current.status === "pending" ? current : { status: "loading_profile" }));
+    // A pending or signed-in user keeps the page while the profile is refreshed.
+    setState((current) =>
+      current.status === "pending" || current.status === "authenticated"
+        ? current
+        : { status: "loading_profile" },
+    );
     let problem: ApiProblemError;
     try {
       const { data, error, response } = await apiClient.GET("/api/v1/me");
@@ -274,8 +284,12 @@ export function AuthProvider({
     } catch (caught) {
       problem = isApiProblemError(caught) ? caught : toNetworkProblemError();
     }
-    // A 401 has already ended the session through the client, which also reported why.
     if (session === sessionRef.current) {
+      // A transient failure keeps the signed-in user on the page with the last known profile.
+      if (isTransientProblem(problem) && stateRef.current.status === "authenticated") {
+        return;
+      }
+      // A 401 has already ended the session through the client, which also reported why.
       handleProfileFailure(problem);
     }
   }, [apiClient, applyMe, handleProfileFailure]);
