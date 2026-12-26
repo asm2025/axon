@@ -1,0 +1,3 @@
+[31m✕ Request validation failed[0m
+  [2mvalidation_failed · 01JQZ00000000000000000000[0m
+  Name must not be empty.

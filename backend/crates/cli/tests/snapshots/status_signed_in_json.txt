@@ -1,0 +1,42 @@
+{
+  "server": "https://axongw.local:44410",
+  "health": "ok",
+  "ready": "ok",
+  "auth_mode": "oidc",
+  "issuer": "https://idp.example",
+  "signed_in": true,
+  "identity": {
+    "user": {
+      "id": "0190e8a0-0000-7000-8000-000000000001",
+      "display_name": "alice",
+      "email": "alice@example.com",
+      "email_verified": true,
+      "role": "member",
+      "status": "active",
+      "last_seen_at": "2025-12-31T23:00:00Z",
+      "created_at": "2026-01-01T00:00:00Z"
+    },
+    "teams": [
+      {
+        "team": {
+          "id": "0190e8a0-0000-7000-8000-000000000101",
+          "name": "Platform",
+          "created_at": "2026-01-01T00:00:00Z"
+        },
+        "role": "owner",
+        "invited_by": null
+      },
+      {
+        "team": {
+          "id": "0190e8a0-0000-7000-8000-000000000102",
+          "name": "Core",
+          "created_at": "2026-01-01T00:00:00Z"
+        },
+        "role": "member",
+        "invited_by": null
+      }
+    ],
+    "account_url": null
+  },
+  "identity_note": null
+}

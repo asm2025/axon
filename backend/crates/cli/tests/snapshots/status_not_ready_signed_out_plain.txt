@@ -1,0 +1,5 @@
+Server: https://axongw.local:44410
+Health: ● Ok
+Ready: ▲ Unavailable
+Auth mode: api_key
+Signed in: ○ No

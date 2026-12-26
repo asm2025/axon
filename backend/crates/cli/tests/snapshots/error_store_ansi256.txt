@@ -1,0 +1,2 @@
+[31m✕ the token store failed[0m
+  [2mthe keyring entry is too long[0m

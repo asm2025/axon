@@ -1,0 +1,2 @@
+✕ the token store failed
+  the keyring entry is too long

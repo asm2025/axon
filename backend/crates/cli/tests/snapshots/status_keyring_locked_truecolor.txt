@@ -1,0 +1,7 @@
+Server: https://axongw.local:44410
+Health: [32m● Ok[0m
+Ready: [32m● Ok[0m
+Auth mode: oidc
+Issuer: https://idp.example
+Signed in: [2m○ Unknown[0m
+Identity: [2mkeyring locked[0m

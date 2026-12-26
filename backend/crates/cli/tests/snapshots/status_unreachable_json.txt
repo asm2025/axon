@@ -1,0 +1,10 @@
+{
+  "server": "https://axongw.local:44410",
+  "health": "unreachable",
+  "ready": "unreachable",
+  "auth_mode": null,
+  "issuer": null,
+  "signed_in": false,
+  "identity": null,
+  "identity_note": null
+}

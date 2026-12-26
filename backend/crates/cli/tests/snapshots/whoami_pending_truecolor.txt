@@ -1,0 +1,5 @@
+[1mbob[0m
+  Role: member
+  Status: [2m○ Pending[0m
+  User id: 0190e8a0-0000-7000-8000-000000000002
+  Teams: none

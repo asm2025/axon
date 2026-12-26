@@ -1,0 +1,4 @@
+Server: https://axongw.local:44410
+Health: ✕ Unreachable
+Ready: ✕ Unreachable
+Signed in: ○ No

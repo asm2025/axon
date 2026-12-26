@@ -1,0 +1,8 @@
+alice
+  Email: alice@example.com
+  Role: member
+  Status: ● Active
+  User id: 0190e8a0-0000-7000-8000-000000000001
+  Teams:
+    Platform · owner
+    Core · member

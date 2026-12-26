@@ -1,0 +1,1 @@
+[32m● Signed out. The refresh token was revoked.[0m

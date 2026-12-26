@@ -1,0 +1,7 @@
+Server: https://axongw.local:44410
+Health: ● Ok
+Ready: ● Ok
+Auth mode: oidc
+Issuer: https://idp.example
+Signed in: ● Yes
+Identity: alice (member, ● Active)

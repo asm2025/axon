@@ -1,0 +1,1 @@
+● Signed out. There was no refresh token to revoke.

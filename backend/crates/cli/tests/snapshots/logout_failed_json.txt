@@ -1,0 +1,4 @@
+{
+  "was_signed_in": true,
+  "revocation": "failed"
+}

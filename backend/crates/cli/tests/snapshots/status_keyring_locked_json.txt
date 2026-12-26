@@ -1,0 +1,10 @@
+{
+  "server": "https://axongw.local:44410",
+  "health": "ok",
+  "ready": "ok",
+  "auth_mode": "oidc",
+  "issuer": "https://idp.example",
+  "signed_in": null,
+  "identity": null,
+  "identity_note": "keyring locked"
+}
