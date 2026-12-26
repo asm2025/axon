@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { RouterProvider, createBrowserRouter } from "react-router";
 import { ApiProblemError, isApiProblemError } from "@/api/problem";
 import { AuthProvider } from "@/auth/auth-provider";
+import { StatusLayout } from "@/components/shell/status-layout";
 import { Toaster } from "@/components/ui/toaster";
 import { loadBootstrapConfig, type BootstrapConfig } from "@/config/runtime";
 import { BootstrapErrorPage } from "@/pages/bootstrap-error-page";
@@ -65,9 +66,11 @@ export function App(): React.JSX.Element {
         error !== null ? (
           <BootstrapErrorPage error={error} onRetry={handleRetry} />
         ) : (
-          <div className="bg-ground flex min-h-screen items-center justify-center px-4">
-            <p className="text-ink-muted body">{t("bootstrap.loading")}</p>
-          </div>
+          <StatusLayout>
+            <p role="status" className="body text-ink-muted">
+              {t("bootstrap.loading")}
+            </p>
+          </StatusLayout>
         )
       ) : (
         <QueryClientProvider client={queryClient}>

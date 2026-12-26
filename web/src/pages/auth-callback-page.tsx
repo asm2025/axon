@@ -39,7 +39,7 @@ export function AuthCallbackPage(): React.JSX.Element {
   return (
     <StatusLayout env={bootstrap.runtime.env}>
       <div className="flex flex-col gap-1">
-        <h1 className="heading-2 text-ink">{t("auth.callback_title")}</h1>
+        <h1 className="heading-1 text-ink">{t("auth.callback_title")}</h1>
         <p className="text-ink-muted body">{t("auth.callback_body")}</p>
       </div>
     </StatusLayout>

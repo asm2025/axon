@@ -7,11 +7,14 @@ import { useAuth } from "@/auth/auth-context";
 import { readRedirectState } from "@/auth/oidc";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
 import { StatusLayout } from "@/components/shell/status-layout";
+import { StatusError, StatusLoading } from "@/components/shell/status-views";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/input";
 
+const KEY_PROBLEM_ID = "api-key-problem";
+
 export function SignInPage(): React.JSX.Element {
-  const { bootstrap, state, signInOidc, signInApiKey, refreshMe } = useAuth();
+  const { bootstrap, state, signInOidc, signInApiKey } = useAuth();
   const { t } = useTranslation();
   const { returnTo } = readRedirectState(useLocation().state);
   const [key, setKey] = useState("");
@@ -29,36 +32,16 @@ export function SignInPage(): React.JSX.Element {
     return <Navigate to="/disabled" replace />;
   }
   if (state.status === "bootstrapping" || state.status === "loading_profile") {
-    return (
-      <StatusLayout env={bootstrap.runtime.env}>
-        <p className="text-ink-muted body">{t("auth.checking_session")}</p>
-      </StatusLayout>
-    );
+    return <StatusLoading labelKey="auth.checking_session" />;
   }
-  if (state.status === "redirecting" || state.status === "signing_out") {
-    return (
-      <StatusLayout env={bootstrap.runtime.env}>
-        <p className="text-ink-muted body">
-          {t(state.status === "redirecting" ? "auth.signing_in" : "auth.signing_out")}
-        </p>
-      </StatusLayout>
-    );
+  if (state.status === "redirecting") {
+    return <StatusLoading labelKey="auth.signing_in" />;
+  }
+  if (state.status === "signing_out") {
+    return <StatusLoading labelKey="auth.signing_out" />;
   }
   if (state.status === "error") {
-    return (
-      <StatusLayout env={bootstrap.runtime.env}>
-        <div className="flex flex-col gap-4">
-          <ProblemAlert
-            code={state.error.code}
-            detail={state.error.detail}
-            requestId={state.error.requestId}
-          />
-          <div>
-            <Button onClick={() => void refreshMe()}>{t("common.retry")}</Button>
-          </div>
-        </div>
-      </StatusLayout>
-    );
+    return <StatusError error={state.error} />;
   }
 
   const sessionProblem =
@@ -86,8 +69,9 @@ export function SignInPage(): React.JSX.Element {
         </div>
 
         {typeof state.error === "string" ? (
-          <p role="alert" className="text-danger caption">
-            {t("auth.callback_failed")}
+          <p role="alert" className="text-danger caption flex items-center gap-1">
+            <span aria-hidden="true">✕</span>
+            <span>{t("auth.callback_failed")}</span>
           </p>
         ) : null}
 
@@ -118,11 +102,13 @@ export function SignInPage(): React.JSX.Element {
               help={t("auth.api_key_help")}
               leadingIcon={<Lock size={16} strokeWidth={1.5} aria-hidden="true" />}
               invalid={keyProblem !== null}
+              aria-describedby={keyProblem !== null ? KEY_PROBLEM_ID : undefined}
               value={key}
               onChange={(event) => setKey(event.target.value)}
             />
             {keyProblem !== null ? (
               <ProblemAlert
+                id={KEY_PROBLEM_ID}
                 code={keyProblem.code}
                 title={
                   keyProblem.code === "unauthenticated" ? t("errors.wrong_api_key") : undefined

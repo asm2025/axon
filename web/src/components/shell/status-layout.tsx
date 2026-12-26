@@ -20,9 +20,7 @@ export function StatusLayout({
         </div>
       </header>
       <main className="flex flex-1 items-start justify-center px-4 py-[var(--space-6)] min-[600px]:items-center min-[600px]:px-[var(--space-6)]">
-        <div className="border-line bg-surface text-ink w-full max-w-md rounded-[var(--radius-md)] border p-4 min-[600px]:p-[var(--space-5)]">
-          {children}
-        </div>
+        <div className="text-ink w-full max-w-md">{children}</div>
       </main>
     </div>
   );

@@ -14,7 +14,7 @@ export function BootstrapErrorPage({
   const { t } = useTranslation();
   return (
     <StatusLayout>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-[var(--space-5)]">
         <div className="flex flex-col gap-1">
           <h1 className="heading-1 text-ink">{t("bootstrap.error_title")}</h1>
           <p className="text-ink-muted body">{t("bootstrap.error_body")}</p>

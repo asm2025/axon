@@ -36,11 +36,11 @@ export function PendingPage(): React.JSX.Element | null {
         </div>
 
         <div className="flex flex-col gap-2">
-          <h2 className="eyebrow text-ink-faint">{t("pending.teams_title")}</h2>
+          <h2 className="eyebrow text-ink-muted">{t("pending.teams_title")}</h2>
           {me.teams.length > 0 ? (
-            <ul className="divide-line border-line flex flex-col divide-y rounded-[var(--radius-sm)] border">
+            <ul className="divide-line border-line flex flex-col divide-y border-y">
               {me.teams.map((membership) => (
-                <li key={membership.team.id} className="text-ink body px-3 py-2">
+                <li key={membership.team.id} className="text-ink body py-2 wrap-anywhere">
                   {membership.team.name}
                 </li>
               ))}

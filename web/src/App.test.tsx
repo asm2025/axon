@@ -187,6 +187,40 @@ describe("App", () => {
     expect(window.localStorage.length).toBe(0);
   });
 
+  it("rejected_key_describes_the_field_and_is_not_echoed", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () =>
+        problemResponse(unauthenticatedProblem("req-bad-key")),
+      ),
+    );
+    renderApp({ bootstrap: apiKeyBootstrap(), initialEntries: ["/"] });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Local key"), BAD_API_KEY);
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Local key")).toHaveAccessibleDescription(/That key is not valid/);
+    expect(document.body).not.toHaveTextContent(BAD_API_KEY);
+  });
+
+  it("profile_error_has_a_heading_and_retry", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () =>
+        problemResponse(problem("service_unavailable", 503, "req-503")),
+      ),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    expect(
+      await screen.findByRole("heading", { name: "Your account could not be loaded" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("session_check_is_announced", async () => {
+    server.use(http.get(`${API_ORIGIN}/api/v1/me`, () => new Promise<never>(() => undefined)));
+    renderApp({ userManager: makeManager(), initialEntries: ["/"] });
+    expect(await screen.findByRole("status")).toHaveTextContent("Checking your session…");
+  });
+
   it("pending_user_sees_joined_teams_refreshes_and_enters_shell_when_approved", async () => {
     let currentMe = pendingMe();
     let meCalls = 0;

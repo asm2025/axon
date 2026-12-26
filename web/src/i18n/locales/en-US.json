@@ -39,6 +39,7 @@
     "callback_title": "Completing sign-in",
     "callback_body": "axon is confirming your session.",
     "callback_failed": "Sign-in could not be completed. Try again.",
+    "profile_error_title": "Your account could not be loaded",
     "sign_out": "Sign out",
     "checking_session": "Checking your session…"
   },
