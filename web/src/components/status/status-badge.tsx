@@ -30,12 +30,12 @@ export function StatusBadge({
   className?: string;
 }): React.JSX.Element {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 text-[14px] leading-[22px]", className)}>
+    <span className={cn("label-mono inline-flex items-center gap-1.5", className)}>
       <span aria-hidden="true" className={COLORS[state]}>
         {GLYPHS[state]}
       </span>
-      <span className="text-ink">{label}</span>
-      {meta ? <span className="metric text-ink-muted">{meta}</span> : null}
+      <span className={state === "idle" ? "text-ink-muted" : COLORS[state]}>{label}</span>
+      {meta ? <span className="text-ink-muted tabular-nums">{meta}</span> : null}
     </span>
   );
 }

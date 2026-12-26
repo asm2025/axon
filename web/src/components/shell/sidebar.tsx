@@ -124,14 +124,12 @@ export function Sidebar({
           aria-label={me.user.display_name}
           className="ax-touch hover:bg-raised flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5"
         >
-          <span className="bg-raised text-ink flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px] leading-[16px] font-medium">
+          <span className="bg-raised text-ink caption flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-medium">
             {initials(me.user.display_name)}
           </span>
           <span className="hidden min-w-0 flex-col min-[960px]:flex">
-            <span className="text-ink truncate text-[14px] leading-[22px] font-medium">
-              {me.user.display_name}
-            </span>
-            <span className="text-ink-muted truncate text-[12px] leading-[18px]">
+            <span className="text-ink body-strong truncate">{me.user.display_name}</span>
+            <span className="text-ink-muted caption truncate">
               {t(`shell.role_${me.user.role}`)} · {authMode}
             </span>
           </span>
@@ -140,7 +138,7 @@ export function Sidebar({
           type="button"
           onClick={onSignOut}
           aria-label={t("auth.sign_out")}
-          className="ax-touch text-ink-muted hover:bg-raised hover:text-ink inline-flex items-center justify-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-[12px] leading-[18px]"
+          className="ax-touch text-ink-muted hover:bg-raised hover:text-ink caption inline-flex items-center justify-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5"
         >
           <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
           <span className="hidden min-[960px]:inline">{t("auth.sign_out")}</span>

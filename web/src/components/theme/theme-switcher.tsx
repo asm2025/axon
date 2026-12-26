@@ -41,11 +41,11 @@ export function ThemeSwitcher({
             aria-pressed={active}
             onClick={() => setPreference(option.value)}
             className={cn(
-              "ax-touch focus-visible:outline-focus inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[var(--radius-xs)] px-2 text-[12px] leading-[18px] transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-2",
-              active ? "bg-surface text-ink" : "text-ink-muted hover:text-ink",
+              "ax-touch focus-visible:outline-focus inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[var(--radius-xs)] px-2 text-[13px] leading-[18px] font-medium transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-2",
+              active ? "bg-surface text-ink ring-line ring-1" : "text-ink-muted hover:text-ink",
             )}
           >
-            <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+            <Icon strokeWidth={1.5} aria-hidden="true" className="size-5 min-[600px]:size-4" />
             {variant === "labeled" ? <span>{label}</span> : null}
           </button>
         );

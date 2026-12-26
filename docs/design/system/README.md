@@ -86,7 +86,7 @@ Put the remaining quota or reset time next to the word in `metric` ("▲ Rate-li
 
 - Hover: `raised` background on rows and ghost buttons; primary buttons darken nothing — they keep `accent` and gain nothing but the cursor.
 - Focus: a `focus-width` (2px) solid `focus` ring with a 2px offset on every focusable element, keyboard and touch alike. It passes 4.5:1 on all surfaces in both themes.
-- Disabled: `ink-faint` label, `line` border, no fill change; explain why in a tooltip or `caption`.
+- Disabled: `ink-faint` label, `line` border, transparent fill; explain why in a tooltip or `caption`.
 - Streaming: a 2px × 1em `accent` caret at the end of the growing message; the provider badge appears with the first chunk. Fallback retries happen before the first chunk, so show them as a single `caption` line above the answer ("Retried: groq ✕ 429 → openrouter ◆").
 - Motion is functional only: 120ms ease-out for hover and disclosure, 200ms for sheets. Respect `prefers-reduced-motion` (drop to instant; keep the caret static).
 

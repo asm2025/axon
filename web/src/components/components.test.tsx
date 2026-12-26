@@ -50,6 +50,24 @@ describe("Field", () => {
     render(<Field label="Key" htmlFor="key" type="password" />);
     expect(screen.getByRole("button", { name: "Show value" })).toHaveClass("ax-touch");
   });
+
+  it("field_joins_its_help_with_a_caller_description", () => {
+    render(
+      <>
+        <Field label="Key" htmlFor="key" help="Kept in this tab." aria-describedby="problem" />
+        <p id="problem">That key is not valid.</p>
+      </>,
+    );
+    expect(screen.getByLabelText("Key")).toHaveAccessibleDescription(
+      "That key is not valid. Kept in this tab.",
+    );
+  });
+
+  it("mono_input_uses_the_code_recipe", () => {
+    render(<Field label="Key" htmlFor="key" mono />);
+    expect(screen.getByLabelText("Key")).toHaveClass("code");
+    expect(screen.getByLabelText("Key")).not.toHaveClass("body");
+  });
 });
 
 describe("StatusBadge", () => {
@@ -71,6 +89,13 @@ describe("StatusBadge", () => {
       unmount();
     }
   });
+
+  it("status_badge_colors_the_word_and_keeps_idle_readable", () => {
+    const { rerender } = render(<StatusBadge state="down" label="Circuit open" />);
+    expect(screen.getByText("Circuit open")).toHaveClass("text-danger");
+    rerender(<StatusBadge state="idle" label="No session" />);
+    expect(screen.getByText("No session")).toHaveClass("text-ink-muted");
+  });
 });
 
 describe("ProblemAlert", () => {
@@ -83,6 +108,13 @@ describe("ProblemAlert", () => {
       .join(" ");
     expect(text).toContain("unauthenticated");
     expect(text).toContain("req-42");
+  });
+
+  it("problem_alert_wraps_long_request_ids", () => {
+    const requestId = "r".repeat(64);
+    render(<ProblemAlert id="p" code="internal" requestId={requestId} />);
+    expect(screen.getByRole("alert")).toHaveAttribute("id", "p");
+    expect(screen.getByText(requestId)).toHaveClass("break-all", "text-ink-muted");
   });
 });
 

@@ -84,9 +84,7 @@ export function MobileNav({
     <div data-testid="mobile-nav" className="min-[600px]:hidden">
       <header className="border-line bg-ground fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b px-3">
         <AxonMark className="h-6 w-6 shrink-0" />
-        <span className="text-ink truncate text-[14px] leading-[22px] font-medium">
-          {activeTitle}
-        </span>
+        <span className="text-ink body-strong truncate">{activeTitle}</span>
         <EnvChip env={bootstrap.runtime.env} className="ml-auto" />
       </header>
 
@@ -144,9 +142,9 @@ export function MobileNav({
                 <button
                   type="button"
                   aria-label={t("shell.close_menu")}
-                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink rounded-[var(--radius-sm)] px-2 py-1 text-[12px] leading-[18px]"
+                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink caption rounded-[var(--radius-sm)] px-2 py-1"
                 >
-                  <X size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <X size={20} strokeWidth={1.5} aria-hidden="true" />
                 </button>
               </SheetClose>
             </SheetHeader>
@@ -178,7 +176,7 @@ export function MobileNav({
                   type="button"
                   onClick={onSignOut}
                   aria-label={t("auth.sign_out")}
-                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink inline-flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2 text-[14px] leading-[22px]"
+                  className="ax-touch text-ink-muted hover:bg-raised hover:text-ink body inline-flex items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2"
                 >
                   <LogOut size={20} strokeWidth={1.5} aria-hidden="true" />
                   <span>{t("auth.sign_out")}</span>

@@ -12,7 +12,7 @@ function LoadingView({ labelKey }: { labelKey: string }): React.JSX.Element {
   const { t } = useTranslation();
   return (
     <StatusLayout env={bootstrap.runtime.env}>
-      <p className="text-ink-muted text-[14px] leading-[22px]">{t(labelKey)}</p>
+      <p className="text-ink-muted body">{t(labelKey)}</p>
     </StatusLayout>
   );
 }

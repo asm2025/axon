@@ -16,11 +16,11 @@ export function SectionPlaceholderPage({
   return (
     <section className="flex flex-col gap-[var(--space-5)]">
       <h1 className="heading-1 text-ink">{t(`shell.${section}`)}</h1>
-      <p className="text-ink-muted text-[14px] leading-[22px]">{t("section.placeholder")}</p>
+      <p className="text-ink-muted body">{t("section.placeholder")}</p>
       {section === "profile" ? (
         <div className="flex flex-col gap-3">
           {state.status === "authenticated" ? (
-            <p className="text-ink text-[14px] leading-[22px]">
+            <p className="text-ink body">
               {state.me.user.display_name} · {t(`shell.role_${state.me.user.role}`)}
             </p>
           ) : null}

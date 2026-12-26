@@ -27,8 +27,8 @@ export function Input({
       aria-invalid={invalid || undefined}
       data-invalid={invalid ? "" : undefined}
       className={cn(
-        "ax-touch border-line-strong bg-raised text-ink placeholder:text-ink-muted focus-visible:border-focus focus-visible:outline-focus disabled:text-ink-faint h-[34px] w-full rounded-[var(--radius-sm)] border px-3 text-[14px] leading-[22px] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed",
-        mono && "label-mono",
+        "ax-touch border-line-strong bg-raised text-ink placeholder:text-ink-muted focus-visible:border-focus focus-visible:outline-focus disabled:text-ink-faint h-[36px] w-full rounded-[var(--radius-sm)] border px-3 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed",
+        mono ? "code" : "body",
         invalid && "border-danger",
         leadingIcon && "pl-9",
         adornment && "pr-16",
@@ -99,15 +99,16 @@ export function Field({
   leadingIcon,
   adornment,
   className,
+  "aria-describedby": callerDescription,
   ...props
 }: FieldProps): React.JSX.Element {
   const isInvalid = invalid || Boolean(error);
   const helpId = help ? `${htmlFor}-help` : undefined;
   const errorId = error ? `${htmlFor}-error` : undefined;
-  const describedBy = errorId ?? helpId;
+  const describedBy = [callerDescription, errorId ?? helpId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-ink text-[14px] leading-[22px] font-medium">
+      <label htmlFor={htmlFor} className="text-ink text-[13px] leading-[18px] font-medium">
         {label}
       </label>
       <Input
@@ -121,12 +122,12 @@ export function Field({
         {...props}
       />
       {error ? (
-        <p id={errorId} className="text-danger flex items-center gap-1 text-[12px] leading-[18px]">
+        <p id={errorId} className="text-danger caption flex items-center gap-1">
           <span aria-hidden="true">✕</span>
           <span>{error}</span>
         </p>
       ) : help ? (
-        <p id={helpId} className="text-ink-muted text-[12px] leading-[18px]">
+        <p id={helpId} className="text-ink-muted caption">
           {help}
         </p>
       ) : null}

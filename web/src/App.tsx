@@ -66,7 +66,7 @@ export function App(): React.JSX.Element {
           <BootstrapErrorPage error={error} onRetry={handleRetry} />
         ) : (
           <div className="bg-ground flex min-h-screen items-center justify-center px-4">
-            <p className="text-ink-muted text-[14px] leading-[22px]">{t("bootstrap.loading")}</p>
+            <p className="text-ink-muted body">{t("bootstrap.loading")}</p>
           </div>
         )
       ) : (

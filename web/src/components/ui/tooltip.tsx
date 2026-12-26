@@ -29,7 +29,7 @@ export function TooltipContent({
       <RadixTooltip.Content
         sideOffset={sideOffset}
         className={cn(
-          "border-line bg-surface text-ink z-50 rounded-[var(--radius-sm)] border px-2 py-1 text-[12px] leading-[18px] shadow-[var(--shadow-float)]",
+          "border-line bg-surface text-ink caption z-50 rounded-[var(--radius-sm)] border px-2 py-1 shadow-[var(--shadow-float)]",
           className,
         )}
         {...props}

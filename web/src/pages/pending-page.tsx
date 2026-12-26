@@ -32,7 +32,7 @@ export function PendingPage(): React.JSX.Element | null {
       <div className="flex flex-col gap-[var(--space-5)]">
         <div className="flex flex-col gap-1">
           <h1 className="heading-1 text-ink">{t("pending.title")}</h1>
-          <p className="text-ink-muted text-[14px] leading-[22px]">{t("pending.body")}</p>
+          <p className="text-ink-muted body">{t("pending.body")}</p>
         </div>
 
         <div className="flex flex-col gap-2">
@@ -40,20 +40,17 @@ export function PendingPage(): React.JSX.Element | null {
           {me.teams.length > 0 ? (
             <ul className="divide-line border-line flex flex-col divide-y rounded-[var(--radius-sm)] border">
               {me.teams.map((membership) => (
-                <li
-                  key={membership.team.id}
-                  className="text-ink px-3 py-2 text-[14px] leading-[22px]"
-                >
+                <li key={membership.team.id} className="text-ink body px-3 py-2">
                   {membership.team.name}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-ink-muted text-[12px] leading-[18px]">{t("pending.teams_empty")}</p>
+            <p className="text-ink-muted caption">{t("pending.teams_empty")}</p>
           )}
         </div>
 
-        <p role="status" className="text-ink-muted text-[12px] leading-[18px] empty:hidden">
+        <p role="status" className="text-ink-muted caption empty:hidden">
           {stillPending ? t("pending.still_pending") : null}
         </p>
 

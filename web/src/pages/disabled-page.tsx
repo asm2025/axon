@@ -20,7 +20,7 @@ export function DisabledPage(): React.JSX.Element | null {
         {problem !== null ? (
           <ProblemAlert code={problem.code} detail={problem.detail} requestId={problem.requestId} />
         ) : (
-          <p className="text-ink-muted text-[14px] leading-[22px]">{t("disabled.body")}</p>
+          <p className="text-ink-muted body">{t("disabled.body")}</p>
         )}
         <div>
           <Button variant="secondary" onClick={() => void signOut()}>

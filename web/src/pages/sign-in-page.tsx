@@ -31,14 +31,14 @@ export function SignInPage(): React.JSX.Element {
   if (state.status === "bootstrapping" || state.status === "loading_profile") {
     return (
       <StatusLayout env={bootstrap.runtime.env}>
-        <p className="text-ink-muted text-[14px] leading-[22px]">{t("auth.checking_session")}</p>
+        <p className="text-ink-muted body">{t("auth.checking_session")}</p>
       </StatusLayout>
     );
   }
   if (state.status === "redirecting" || state.status === "signing_out") {
     return (
       <StatusLayout env={bootstrap.runtime.env}>
-        <p className="text-ink-muted text-[14px] leading-[22px]">
+        <p className="text-ink-muted body">
           {t(state.status === "redirecting" ? "auth.signing_in" : "auth.signing_out")}
         </p>
       </StatusLayout>
@@ -81,14 +81,12 @@ export function SignInPage(): React.JSX.Element {
         <div className="flex flex-col gap-1">
           <h1 className="heading-1 text-ink">{t("auth.sign_in_title")}</h1>
           {mode === "oidc" ? (
-            <p className="text-ink-muted text-[14px] leading-[22px]">
-              {t("auth.sign_in_oidc_body")}
-            </p>
+            <p className="text-ink-muted body">{t("auth.sign_in_oidc_body")}</p>
           ) : null}
         </div>
 
         {typeof state.error === "string" ? (
-          <p role="alert" className="text-danger text-[12px] leading-[18px]">
+          <p role="alert" className="text-danger caption">
             {t("auth.callback_failed")}
           </p>
         ) : null}

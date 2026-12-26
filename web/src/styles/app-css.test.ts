@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("app.css", () => {
@@ -24,5 +24,16 @@ describe("app.css", () => {
     const rule = /\.ax-touch[^{]*\{([^}]*)\}/.exec(coarse)?.[1] ?? "";
     expect(rule).toContain("min-width: 44px");
     expect(rule).toContain("min-height: 44px");
+  });
+
+  it("components_use_type_recipes_for_body_and_caption", () => {
+    const root = resolve(process.cwd(), "src");
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
+      (name) => name.endsWith(".tsx") && !name.endsWith(".test.tsx"),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(readFileSync(join(root, file), "utf8"), file).not.toMatch(/text-\[1[24]px\]/);
+    }
   });
 });

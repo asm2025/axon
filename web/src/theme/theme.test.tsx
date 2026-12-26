@@ -50,6 +50,14 @@ function installMatchMedia(initialPrefersLight: boolean): MediaController {
   return controller;
 }
 
+function blockStorage(): void {
+  for (const method of ["getItem", "setItem"] as const) {
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+  }
+}
+
 describe("ThemeProvider", () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -87,14 +95,22 @@ describe("ThemeProvider", () => {
     expect(screen.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("theme_provider_tracks_system_changes_without_storage", () => {
+    const media = installMatchMedia(false);
+    blockStorage();
+    render(
+      <ThemeProvider>
+        <ThemeSwitcher />
+      </ThemeProvider>,
+    );
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    act(() => media.set(true));
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
   it("theme_provider_survives_unavailable_storage", async () => {
     installMatchMedia(false);
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new DOMException("denied", "SecurityError");
-    });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("denied", "SecurityError");
-    });
+    blockStorage();
     const user = userEvent.setup();
     render(
       <ThemeProvider>

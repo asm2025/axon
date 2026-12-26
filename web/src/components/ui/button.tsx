@@ -4,18 +4,18 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "ax-touch inline-flex cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border text-[14px] leading-[22px] font-medium transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:pointer-events-none disabled:border-line disabled:bg-transparent disabled:text-ink-faint",
+  "ax-touch inline-flex cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border body-strong transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:pointer-events-none disabled:border-line disabled:bg-transparent disabled:text-ink-faint",
   {
     variants: {
       variant: {
         primary: "border-transparent bg-accent text-on-accent",
-        secondary: "border-line bg-raised text-ink hover:bg-surface",
+        secondary: "border-line bg-raised text-ink hover:border-line-strong",
         ghost: "border-transparent bg-transparent text-ink-muted hover:bg-raised hover:text-ink",
-        danger: "border-line bg-transparent text-danger hover:bg-raised",
+        danger: "border-line bg-transparent text-danger hover:border-danger",
       },
       size: {
         default: "h-[34px] px-3",
-        sm: "h-[28px] px-2 text-[12px] leading-[18px]",
+        sm: "h-[28px] px-2 text-[13px]",
         icon: "h-[34px] w-[34px] p-0",
       },
     },
