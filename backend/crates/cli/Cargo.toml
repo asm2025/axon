@@ -27,6 +27,7 @@ toml_edit.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["net"] }
 axon-api = { workspace = true, features = ["testkit"] }
 axon-http = { workspace = true, features = ["testkit"] }
 axum.workspace = true

@@ -20,5 +20,14 @@ clap.workspace = true
 axon-server = { workspace = true, optional = true }
 axon-cli = { workspace = true, optional = true }
 
+[dev-dependencies]
+axon-client.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock.workspace = true
+
 [lints]
 workspace = true

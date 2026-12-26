@@ -361,8 +361,15 @@ name = "axon"
 version = "0.1.0"
 dependencies = [
  "axon-cli",
+ "axon-client",
  "axon-server",
  "clap",
+ "secrecy",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]
