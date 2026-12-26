@@ -4,7 +4,9 @@ The automated tests and the browser checks with mock data are done. These checks
 the Zitadel console or a real device, so an agent cannot do them.
 
 First rebuild and start the app, so that the browser gets the C2a client: `./compose.sh build`, then
-`./compose.sh up --app`.
+`./compose.sh up --app`. Then run `./compose.sh restart` once and confirm with `./compose.sh ps` that
+`axon-server` becomes healthy again: this also gives the container its new restart policy, which has not
+been tried on a real stack.
 
 ## Full sign-in through the branded login
 

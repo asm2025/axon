@@ -77,7 +77,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    cd ..
    ```
 
-   The login page caches its branding for up to an hour. If it was already open before the bootstrap, run `./compose.sh restart` to see the change at once. To undo the branding, reset it for the `Axon` organization in the Zitadel console; the next bootstrap applies it again.
+   The login page caches its branding for up to an hour. If it was already open before the bootstrap, run `./compose.sh restart` to see the change at once. If `axon-server` then stays stopped, its container predates its restart policy: run `./compose.sh up --app` once to recreate it. To undo the branding, reset it for the `Axon` organization in the Zitadel console; the next bootstrap applies it again.
 
    Development seed credentials (local stack only):
 
@@ -187,7 +187,7 @@ Dependencies point strictly downward; each concern has a single owner.
 | `axon-client` | Shared typed API client, sign-in flows, and token storage contract.                                                                     |
 | `axon-cli`    | CLI composition library.                                                                                                                |
 | `axon`        | Unified binary with `server` and `cli` Cargo features.                                                                                  |
-| `xtask`       | OpenAPI document and TypeScript types (`openapi`), design tokens and shared assets (`tokens`), and dev IdP setup and login branding (`zitadel-bootstrap`). |
+| `xtask`       | OpenAPI document and TypeScript types (`openapi`), design tokens and shared assets (`tokens`), and dev IdP setup (`zitadel-bootstrap`). |
 
 ## Development checks
 

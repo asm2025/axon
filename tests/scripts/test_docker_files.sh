@@ -174,7 +174,7 @@ development_server_recovers_from_a_restart() {
   local service
   service=$(tr -d '\r' < "$REPO/docker/docker-compose.development.yml" |
     awk '/^  [a-z]/ { inside = ($1 == "axon-server:") } inside')
-  t_match "^    restart: on-failure:5$" "$service" "development axon-server restart policy"
+  t_match "^    restart: unless-stopped$" "$service" "development axon-server restart policy"
 }
 
 t_case rust_version_matches rust_version_matches
