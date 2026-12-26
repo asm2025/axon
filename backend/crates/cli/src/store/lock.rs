@@ -1,10 +1,12 @@
 //! The exclusive file lock that serializes refresh across `axon` processes.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use axon_client::StoreError;
+
+use crate::config::ensure_private_dir;
 
 /// The path of one server's refresh lock file.
 pub struct FileLock {
@@ -42,23 +44,6 @@ impl Drop for FileLockGuard {
         if let Some(file) = self.0.take() {
             let _ = file.unlock();
         }
-    }
-}
-
-/// Creates `path` and its parents with owner-only permissions on Unix.
-pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(path)
     }
 }
 

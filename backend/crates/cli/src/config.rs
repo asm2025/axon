@@ -157,7 +157,7 @@ impl CliConfig {
             Err(error) => return Err(CliError::Io(error)),
         };
         set_server(&mut document, canonical_url);
-        write_atomic(&path, document.to_string().as_bytes())
+        write_private_atomic(&path, document.to_string().as_bytes()).map_err(CliError::Io)
     }
 }
 
@@ -244,15 +244,28 @@ pub fn resolve_server_url(
     ))
 }
 
-fn create_private_dir(path: &Path) -> io::Result<()> {
+/// Creates `path` and its parents with owner-only permissions on Unix, and tightens an existing
+/// directory to `0700` on Unix.
+pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt as _;
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(path)
+            .create(path)?;
+        let metadata = fs::metadata(path)?;
+        if !metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the private path is not a directory",
+            ));
+        }
+        if metadata.permissions().mode() & 0o777 != 0o700 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
     }
     #[cfg(not(unix))]
     {
@@ -260,38 +273,65 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+/// Writes `bytes` to `path` atomically through an exclusively created temporary file in the same
+/// directory, with owner-only permissions on Unix.
+pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
-        CliError::Other(anyhow::anyhow!("the config file has no parent directory"))
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the private file has no parent directory",
+        )
     })?;
-    create_private_dir(parent).map_err(CliError::Io)?;
-    let file_name = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .ok_or_else(|| CliError::Other(anyhow::anyhow!("the config file has no name")))?;
-    let temp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    let outcome = write_and_rename(&temp, path, bytes);
-    if outcome.is_err() {
-        let _ = fs::remove_file(&temp);
+    ensure_private_dir(parent)?;
+    let file_name = path.file_name().and_then(OsStr::to_str).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "the private file has no name")
+    })?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    for attempt in 0..16_u32 {
+        let temp = parent.join(format!(
+            ".{file_name}.{}.{attempt}.{nonce}.tmp",
+            std::process::id()
+        ));
+        match open_private_temp(&temp) {
+            Ok(mut file) => {
+                let outcome = file
+                    .write_all(bytes)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| {
+                        let _ = fs::remove_file(&temp);
+                        error
+                    })
+                    .and_then(|()| {
+                        drop(file);
+                        fs::rename(&temp, path).map_err(|error| {
+                            let _ = fs::remove_file(&temp);
+                            error
+                        })
+                    });
+                return outcome;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
     }
-    outcome.map_err(CliError::Io)
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "cannot create a temporary file",
+    ))
 }
 
-fn write_and_rename(temp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn open_private_temp(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
 
         options.mode(0o600);
     }
-    let mut file = options.open(temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path)?;
-    Ok(())
+    options.open(path)
 }
 
 #[cfg(test)]

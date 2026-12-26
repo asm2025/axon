@@ -2,8 +2,8 @@
 //! later command while that file exists.
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use axon_client::{StoreError, StoredSession, TokenStore};
@@ -11,7 +11,8 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::store::lock::{FileLock, FileLockGuard, ensure_private_dir};
+use crate::config::write_private_atomic;
+use crate::store::lock::{FileLock, FileLockGuard};
 
 /// One server's session in an owner-only JSON file.
 pub struct InsecureFileStore {
@@ -145,7 +146,7 @@ impl TokenStore for InsecureFileStore {
         let bytes = serde_json::to_vec(&FileSession::from_stored(session))
             .map_err(|_| StoreError::new(io::Error::other("the session cannot be encoded")))?;
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || write_atomic(&path, &bytes))
+        tokio::task::spawn_blocking(move || write_private_atomic(&path, &bytes))
             .await
             .map_err(|_| StoreError::new(io::Error::other("the session file task failed")))?
             .map_err(StoreError::new)
@@ -166,45 +167,6 @@ impl TokenStore for InsecureFileStore {
     async fn lock(&self) -> Result<Self::Lock, StoreError> {
         self.lock.lock().await
     }
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the session file has no parent",
-        )
-    })?;
-    ensure_private_dir(parent)?;
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "the session file has no name")
-        })?;
-    let temp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    let outcome = write_and_rename(&temp, path, bytes);
-    if outcome.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    outcome
-}
-
-fn write_and_rename(temp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-
-        options.mode(0o600);
-    }
-    let mut file = options.open(temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path)?;
-    Ok(())
 }
 
 #[cfg(test)]
