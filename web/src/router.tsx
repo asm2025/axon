@@ -8,6 +8,8 @@ import { PendingPage } from "@/pages/pending-page";
 import { ProfilePage } from "@/pages/profile-page";
 import { SectionPlaceholderPage } from "@/pages/section-placeholder-page";
 import { SignInPage } from "@/pages/sign-in-page";
+import { TeamDetailPage } from "@/pages/team-detail-page";
+import { TeamsPage } from "@/pages/teams-page";
 import { TokensPage } from "@/pages/tokens-page";
 import { RequireActive, RequireAdmin, RequireDisabled, RequirePending } from "@/routes/guards";
 
@@ -43,7 +45,8 @@ export function createAppRoutes(): RouteObject[] {
         <Route index element={<HomePage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="tokens" element={<TokensPage />} />
-        <Route path="teams" element={<SectionPlaceholderPage section="teams" />} />
+        <Route path="teams" element={<TeamsPage />} />
+        <Route path="teams/:teamId" element={<TeamDetailPage />} />
         <Route
           path="admin/users"
           element={
