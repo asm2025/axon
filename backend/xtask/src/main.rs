@@ -7,7 +7,8 @@
 //! - `tokens` writes the web and Flutter design token files and mirrors the shared fonts and
 //!   logos; with `--check` it compares them and verifies the Flutter TTF and app icon checksums.
 //! - `zitadel-bootstrap` creates the development Zitadel project, OIDC applications and member
-//!   user idempotently, then writes their ids into `backend/config/local.toml`.
+//!   user idempotently, writes their ids into `backend/config/local.toml`, and applies the design
+//!   system's colors, logos and font to the Zitadel login.
 
 mod local_toml;
 mod openapi;
@@ -165,6 +166,7 @@ fn run_bootstrap_command(options: BootstrapOptions) -> Result<bool> {
         .unwrap_or_else(|| backend.join("config/local.toml"));
 
     let key = zitadel::MachineKey::read(&key_path)?;
+    let branding = zitadel::Branding::load(&root)?;
     let existing = local_toml::read_local_toml(&output_path)?;
     let mut http_options = HttpOptions::new(RootSource::Native, "axon-xtask");
     if let Some(ca_path) = ca_path {
@@ -177,18 +179,19 @@ fn run_bootstrap_command(options: BootstrapOptions) -> Result<bool> {
             .enable_all()
             .build()
             .context("cannot start the Tokio runtime")?;
-        runtime.block_on(zitadel::run_bootstrap(&http, &issuer, &key, now))?
+        runtime.block_on(zitadel::run_bootstrap(&http, &issuer, &key, now, &branding))?
     };
     local_toml::write_local_toml(&output_path, existing.as_deref(), &result)?;
     let status = |created| if created { "created" } else { "existing" };
     let flags = result.created_flags;
     println!(
-        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axongw.dev ({}); wrote {}",
+        "zitadel-bootstrap: project axon ({}), axon-web ({}), axon-app ({}), axon-cli ({}), member@axongw.dev ({}), login branding ({}); wrote {}",
         status(flags.project),
         status(flags.web),
         status(flags.app),
         status(flags.cli),
         status(flags.member),
+        status(flags.branding),
         output_path.display()
     );
     Ok(true)

@@ -1,5 +1,7 @@
-//! Authenticates to the development Zitadel with its machine key and creates the project, OIDC
-//! applications and member user the Axon clients sign in with, idempotently.
+//! Authenticates to the development Zitadel with its machine key, creates the project, OIDC
+//! applications and member user the Axon clients sign in with, and brands its login, idempotently.
+
+mod branding;
 
 use std::fmt;
 use std::fs;
@@ -18,6 +20,8 @@ use secrecy::{ExposeSecret as _, SecretString};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use time::OffsetDateTime;
+
+pub(crate) use branding::Branding;
 
 /// The machine key Zitadel's first-instance setup wrote, with the private key redacted in `Debug`.
 pub(crate) struct MachineKey {
@@ -170,6 +174,15 @@ fn endpoint(base: &Url, path: &str) -> Result<Url> {
         .context("cannot build a Zitadel API URL")
 }
 
+/// Whether a 400 answer only says, with `marker`, that an update changes nothing.
+async fn is_unchanged(response: Response, marker: &str) -> bool {
+    let text = read_text(response).await.unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|body| body["message"].as_str().map(str::to_owned))
+        .is_some_and(|message| message.contains(marker))
+}
+
 /// A Zitadel API client authenticated with the machine-user access token. `Debug` never prints the
 /// bearer token.
 pub(crate) struct ZitadelClient {
@@ -311,20 +324,14 @@ impl ZitadelClient {
                 let _: serde_json::Value = read_json(response)
                     .await
                     .context("Zitadel API response is not the JSON expected")?;
-            } else {
-                let message = read_text(response).await.unwrap_or_default();
-                let no_changes = status == StatusCode::BAD_REQUEST
-                    && serde_json::from_str::<serde_json::Value>(&message)
-                        .ok()
-                        .and_then(|body| body["message"].as_str().map(str::to_owned))
-                        .is_some_and(|text| text.contains("No changes"));
-                if !no_changes {
-                    bail!(
-                        "Zitadel API answered {} when updating app '{}'",
-                        status.as_u16(),
-                        spec.name
-                    );
-                }
+            } else if status != StatusCode::BAD_REQUEST
+                || !is_unchanged(response, "No changes").await
+            {
+                bail!(
+                    "Zitadel API answered {} when updating app '{}'",
+                    status.as_u16(),
+                    spec.name
+                );
             }
             return Ok((config.client_id, false));
         }
@@ -559,7 +566,7 @@ struct HumanEmail<'a> {
 /// Which resources the run created rather than found.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the five resources the bootstrap creates, reported one flag each"
+    reason = "the six resources the bootstrap creates, reported one flag each"
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CreatedFlags {
@@ -568,6 +575,7 @@ pub(crate) struct CreatedFlags {
     pub(crate) app: bool,
     pub(crate) cli: bool,
     pub(crate) member: bool,
+    pub(crate) branding: bool,
 }
 
 /// The ids and issuer `local.toml` needs. It holds no secrets.
@@ -647,6 +655,7 @@ pub(crate) async fn run_bootstrap(
     issuer: &Url,
     key: &MachineKey,
     now: OffsetDateTime,
+    branding: &Branding,
 ) -> Result<BootstrapResult> {
     let client = ZitadelClient::authenticate(http.clone(), issuer, key, now).await?;
     let (project_id, project) = client.find_or_create_project("axon").await?;
@@ -654,6 +663,7 @@ pub(crate) async fn run_bootstrap(
     let (app_client_id, app) = client.ensure_oidc_app(&project_id, &app_app_spec()).await?;
     let (cli_client_id, cli) = client.ensure_oidc_app(&project_id, &cli_app_spec()).await?;
     let member = client.ensure_member("member@axongw.dev").await?;
+    let branding = client.apply_branding(branding).await?;
     Ok(BootstrapResult {
         issuer: normalized_issuer(issuer),
         project_id,
@@ -666,6 +676,7 @@ pub(crate) async fn run_bootstrap(
             app,
             cli,
             member,
+            branding,
         },
     })
 }

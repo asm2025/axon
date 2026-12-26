@@ -13,6 +13,8 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
 use crate::local_toml::render_local_toml;
+use crate::tokens::schema::{load, resolve_color};
+use crate::tokens::test_support::repo_root;
 
 const ACCESS_TOKEN: &str = "test-access-token-7c3e91";
 
@@ -58,6 +60,10 @@ fn test_key() -> TestKey {
 
 fn test_client() -> HttpClient {
     HttpClient::new(&HttpOptions::new(RootSource::Empty, "axon-xtask-test")).unwrap()
+}
+
+fn test_branding() -> Branding {
+    Branding::load(&repo_root()).unwrap()
 }
 
 fn verify_token(token: &SecretString, pkcs1_der: &[u8], now: OffsetDateTime, audience: &str) {
@@ -150,6 +156,10 @@ struct FakeState {
     import_conflict: bool,
     update_response: Option<(u16, Value)>,
     requests: Vec<(String, Value)>,
+    label_policy: Option<Value>,
+    label_policy_status: Option<u16>,
+    uploads: Vec<(String, String, Vec<u8>)>,
+    calls: Vec<String>,
 }
 
 impl FakeState {
@@ -358,6 +368,50 @@ impl Respond for FakeZitadel {
                 state.created.push(format!("user:{email}"));
                 ResponseTemplate::new(200).set_body_json(json!({"userId": id}))
             }
+            ("PUT", ["management", "v1", "policies", "label"]) => {
+                state.calls.push("PUT policy".to_owned());
+                if let Some(status) = state.label_policy_status {
+                    return ResponseTemplate::new(status);
+                }
+                let body = body_of(request);
+                match &state.label_policy {
+                    None => ResponseTemplate::new(404).set_body_json(json!({"code": 5})),
+                    Some(policy) if *policy == body => {
+                        ResponseTemplate::new(400).set_body_json(json!({
+                            "code": 9,
+                            "message": "Private Label Policy has not been changed",
+                        }))
+                    }
+                    Some(_) => {
+                        state.label_policy = Some(body);
+                        ResponseTemplate::new(200).set_body_json(json!({"details": {}}))
+                    }
+                }
+            }
+            ("POST", ["management", "v1", "policies", "label"]) => {
+                state.calls.push("POST policy".to_owned());
+                state.label_policy = Some(body_of(request));
+                state.created.push("label_policy".to_owned());
+                ResponseTemplate::new(200).set_body_json(json!({"details": {}}))
+            }
+            ("POST", ["management", "v1", "policies", "label", "_activate"]) => {
+                state.calls.push("activate".to_owned());
+                ResponseTemplate::new(200).set_body_json(json!({"details": {}}))
+            }
+            ("POST", ["assets", "v1", "org", "policy", "label", asset @ ..]) => {
+                let asset = asset.join("/");
+                let content_type = request
+                    .headers
+                    .get("content-type")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default()
+                    .to_owned();
+                state.calls.push(format!("upload {asset}"));
+                state
+                    .uploads
+                    .push((asset, content_type, request.body.clone()));
+                ResponseTemplate::new(200)
+            }
             _ => ResponseTemplate::new(404).set_body_json(json!({"code": 5})),
         }
     }
@@ -476,7 +530,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
     let issuer = Url::parse(&server.uri()).unwrap();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
 
-    let first = run_bootstrap(&http, &issuer, &key.machine, now)
+    let first = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     assert_eq!(first.issuer, server.uri());
@@ -488,6 +542,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
             app: true,
             cli: true,
             member: true,
+            branding: true,
         }
     );
     assert_ne!(first.project_id, "");
@@ -496,7 +551,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
     assert_ne!(first.cli_client_id, "");
     {
         let state = state.lock().unwrap();
-        assert_eq!(state.created.len(), 5);
+        assert_eq!(state.created.len(), 6);
     }
 
     let first_toml = render_local_toml(None, &first).unwrap();
@@ -507,7 +562,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
     );
     assert!(edited.contains("admin_subject"));
 
-    let second = run_bootstrap(&http, &issuer, &key.machine, now)
+    let second = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     assert_eq!(second.issuer, first.issuer);
@@ -520,7 +575,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
         let state = state.lock().unwrap();
         assert_eq!(
             state.created.len(),
-            5,
+            6,
             "the second run must not create duplicates"
         );
         assert_eq!(state.updated.len(), 3);
@@ -683,7 +738,7 @@ async fn update_no_changes_is_idempotent() {
     let http = test_client();
     let issuer = Url::parse(&server.uri()).unwrap();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
-    let first = run_bootstrap(&http, &issuer, &key.machine, now)
+    let first = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     assert!(first.created_flags.web && first.created_flags.app && first.created_flags.cli);
@@ -691,7 +746,7 @@ async fn update_no_changes_is_idempotent() {
         400,
         json!({"code": 9, "message": "No changes (COMMAND-1m88i)"}),
     ));
-    let second = run_bootstrap(&http, &issuer, &key.machine, now)
+    let second = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     assert_eq!(second.created_flags, CreatedFlags::default());
@@ -707,12 +762,12 @@ async fn update_bad_request_without_no_changes_fails() {
     let http = test_client();
     let issuer = Url::parse(&server.uri()).unwrap();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
-    run_bootstrap(&http, &issuer, &key.machine, now)
+    run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     state.lock().unwrap().update_response =
         Some((400, json!({"code": 3, "message": "Invalid redirect URI"})));
-    let error = run_bootstrap(&http, &issuer, &key.machine, now)
+    let error = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap_err();
     let text = format!("{error:#}");
@@ -727,7 +782,7 @@ async fn member_create_conflict_is_idempotent() {
     let http = test_client();
     let issuer = Url::parse(&server.uri()).unwrap();
     let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
-    let run = run_bootstrap(&http, &issuer, &key.machine, now)
+    let run = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     assert!(run.created_flags.member);
@@ -736,8 +791,133 @@ async fn member_create_conflict_is_idempotent() {
         state.users.clear();
         state.import_conflict = true;
     }
-    let second = run_bootstrap(&http, &issuer, &key.machine, now)
+    let second = run_bootstrap(&http, &issuer, &key.machine, now, &test_branding())
         .await
         .unwrap();
     assert!(!second.created_flags.member);
+}
+
+#[test]
+fn branding_reads_colors_and_files_from_the_design_system() {
+    let root = repo_root();
+    let branding = Branding::load(&root).unwrap();
+    let tokens = load(&root).unwrap();
+    let color = |name: &str| resolve_color(&tokens, name).unwrap();
+    let (accent, ground, ink, danger) = (
+        color("accent"),
+        color("ground"),
+        color("ink"),
+        color("danger"),
+    );
+    assert_eq!(
+        serde_json::to_value(&branding.policy).unwrap(),
+        json!({
+            "primaryColor": accent.light,
+            "primaryColorDark": accent.dark,
+            "backgroundColor": ground.light,
+            "backgroundColorDark": ground.dark,
+            "fontColor": ink.light,
+            "fontColorDark": ink.dark,
+            "warnColor": danger.light,
+            "warnColorDark": danger.dark,
+            "themeMode": "THEME_MODE_AUTO",
+            "hideLoginNameSuffix": false,
+            "disableWatermark": false,
+        })
+    );
+}
+
+#[tokio::test]
+async fn bootstrap_brands_the_default_organization() {
+    let key = test_key();
+    let (state, server) = fake_server().await;
+    let issuer = Url::parse(&server.uri()).unwrap();
+    let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
+
+    let result = run_bootstrap(&test_client(), &issuer, &key.machine, now, &test_branding())
+        .await
+        .unwrap();
+
+    assert!(result.created_flags.branding);
+    let state = state.lock().unwrap();
+    assert_eq!(
+        state.calls,
+        [
+            "PUT policy",
+            "POST policy",
+            "upload logo",
+            "upload logo/dark",
+            "upload font",
+            "activate",
+        ]
+    );
+    let design_system = repo_root().join("docs/design/system");
+    let expected = [
+        ("logo", "assets/Logos/axon-lockup-on-light.svg"),
+        ("logo/dark", "assets/Logos/axon-lockup-on-dark.svg"),
+        ("font", "fonts/Onest-Variable.woff2"),
+    ];
+    assert_eq!(state.uploads.len(), expected.len());
+    for ((asset, content_type, body), (expected_asset, file)) in state.uploads.iter().zip(expected)
+    {
+        assert_eq!(asset, expected_asset);
+        assert!(
+            content_type.starts_with("multipart/form-data; boundary="),
+            "{content_type}"
+        );
+        let contains = |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
+        assert!(contains(b"name=\"file\""), "{asset} has no file field");
+        let bytes = fs::read(design_system.join(file)).unwrap();
+        assert!(contains(&bytes), "{asset} does not carry {file}");
+    }
+}
+
+#[tokio::test]
+async fn rerun_accepts_an_unchanged_label_policy() {
+    let key = test_key();
+    let (state, server) = fake_server().await;
+    let http = test_client();
+    let issuer = Url::parse(&server.uri()).unwrap();
+    let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
+    let branding = test_branding();
+    run_bootstrap(&http, &issuer, &key.machine, now, &branding)
+        .await
+        .unwrap();
+    state.lock().unwrap().calls.clear();
+
+    let second = run_bootstrap(&http, &issuer, &key.machine, now, &branding)
+        .await
+        .unwrap();
+
+    assert!(!second.created_flags.branding);
+    assert_eq!(
+        state.lock().unwrap().calls,
+        [
+            "PUT policy",
+            "upload logo",
+            "upload logo/dark",
+            "upload font",
+            "activate",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn refused_branding_fails_the_bootstrap() {
+    let key = test_key();
+    let (state, server) = fake_server().await;
+    state.lock().unwrap().label_policy_status = Some(403);
+    let issuer = Url::parse(&server.uri()).unwrap();
+    let now = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1_765_000_000);
+
+    let error = run_bootstrap(&test_client(), &issuer, &key.machine, now, &test_branding())
+        .await
+        .unwrap_err();
+
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("Zitadel refused the login branding"),
+        "{text}"
+    );
+    assert!(!text.contains(ACCESS_TOKEN), "{text}");
 }

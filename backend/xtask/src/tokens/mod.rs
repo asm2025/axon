@@ -3,7 +3,7 @@
 mod assets;
 mod css;
 mod dart;
-mod schema;
+pub(crate) mod schema;
 
 use std::fs;
 use std::path::Path;
