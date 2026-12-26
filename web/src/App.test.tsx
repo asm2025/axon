@@ -31,6 +31,16 @@ function errorResponseLike(error: string, state: unknown): Error {
   return Object.assign(new Error(error), { name: "ErrorResponse", error, state });
 }
 
+function stubRelativeFetch(): void {
+  const baseFetch = globalThis.fetch.bind(globalThis);
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    if (typeof input === "string" && input.startsWith("/")) {
+      return baseFetch(`${window.location.origin}${input}`, init);
+    }
+    return baseFetch(input, init);
+  });
+}
+
 function signedInUser(overrides: Partial<OidcUserLike> = {}): OidcUserLike {
   return {
     access_token: "token-1",
@@ -148,6 +158,8 @@ describe("App", () => {
     await screen.findByRole("heading", { name: "Sign in to axon" });
     const passwordInput = screen.getByLabelText("Local key");
     expect(passwordInput).toHaveAttribute("type", "password");
+    expect(passwordInput.parentElement?.querySelector("svg")).not.toBeNull();
+    expect(screen.getByText("sealed")).toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.type(passwordInput, BAD_API_KEY);
@@ -240,6 +252,13 @@ describe("App", () => {
     expect(within(sidebar).queryByRole("group", { name: "Admin" })).not.toBeInTheDocument();
     expect(within(sidebar).queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
     expect(container.textContent).not.toContain("Admin");
+    const themeGroup = within(sidebar).getByRole("group", { name: "Theme" });
+    expect(themeGroup).toHaveClass("flex-col");
+    expect(themeGroup).toHaveClass("min-[960px]:flex-row");
+    const user = userEvent.setup();
+    await user.hover(within(sidebar).getByRole("link", { name: "Home" }));
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveClass("min-[960px]:hidden");
 
     await act(async () => {
       await router.navigate("/admin/users");
@@ -308,6 +327,7 @@ describe("App", () => {
     expect(sheet.getByRole("button", { name: "Light" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Dark" })).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Close menu" }).querySelector("svg")).not.toBeNull();
   });
 
   it("bootstrap_error_screen_shows_problem_and_recovers_on_retry", async () => {
@@ -322,13 +342,7 @@ describe("App", () => {
         return HttpResponse.json(apiKeyAuthConfig());
       }),
     );
-    const baseFetch = globalThis.fetch.bind(globalThis);
-    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      if (typeof input === "string" && input.startsWith("/")) {
-        return baseFetch(`${window.location.origin}${input}`, init);
-      }
-      return baseFetch(input, init);
-    });
+    stubRelativeFetch();
 
     render(<App />);
     const retryButton = await screen.findByRole("button", { name: "Retry" });
@@ -340,5 +354,26 @@ describe("App", () => {
     await waitFor(() => expect(authConfigCalls).toBe(2));
     await screen.findByLabelText("Local key");
     expect(screen.getByRole("heading", { name: "Sign in to axon" })).toBeInTheDocument();
+  });
+
+  it("bootstrap_parse_error_keeps_the_config_detail", async () => {
+    server.use(
+      http.get("*/config.json", () =>
+        HttpResponse.json({ API_BASE_URL: "ftp://bad.example", ENV: "development" }),
+      ),
+    );
+    stubRelativeFetch();
+
+    render(<App />);
+    await screen.findByRole("button", { name: "Retry" });
+    expect(
+      screen.getByText("config.json API_BASE_URL must be an http or https URL."),
+    ).toBeInTheDocument();
+    const monoText = Array.from(document.querySelectorAll(".label-mono"))
+      .map((node) => node.textContent)
+      .join(" ");
+    expect(monoText).toContain("unknown");
+    expect(monoText).not.toContain("network_error");
+    expect(screen.queryByText(/axon could not be reached/)).not.toBeInTheDocument();
   });
 });

@@ -169,6 +169,33 @@ else
   ok "web /theme-init.js"
 fi
 
+css_path=$(printf '%s' "$web_index" | grep -Eo '/assets/[^"[:space:]]+\.css' | head -1 || true)
+if [ -z "$css_path" ]; then
+  fail "web self-hosted font" "no /assets/*.css reference in /"
+else
+  css_body=$(curl -sS "http://127.0.0.1:${WEB_PORT}${css_path}" 2>/dev/null || true)
+  font_path=$(printf '%s' "$css_body" | grep -Eo '/assets/[^"[:space:])]+\.woff2' | head -1 || true)
+  if [ -z "$font_path" ]; then
+    fail "web self-hosted font" "no /assets/*.woff2 reference in $css_path"
+  else
+    headers=$(curl -sS -D - -o /dev/null "http://127.0.0.1:${WEB_PORT}${font_path}" 2>/dev/null | tr -d '\r' || true)
+    code=$(printf '%s\n' "$headers" | head -1 | awk '{print $2}')
+    if [ "$code" != "200" ]; then
+      fail "web self-hosted font" "expected HTTP 200 for $font_path, got '${code:-000}'"
+    elif ! printf '%s\n' "$headers" | grep -iq '^cache-control: public, max-age=31536000, immutable$'; then
+      fail "web self-hosted font" "missing immutable Cache-Control for $font_path"
+    else
+      ok "web self-hosted font"
+    fi
+  fi
+fi
+
+if docker run --rm --entrypoint sh axon-web:smoke -c 'test ! -f /usr/share/nginx/html/config.json'; then
+  ok "web image strips development config.json"
+else
+  fail "web image strips development config.json" "/usr/share/nginx/html/config.json is baked into the image"
+fi
+
 if dc stop axon-api axon-worker >/dev/null 2>&1; then
   for svc in axon-api axon-worker; do
     cid=$(dc ps -a -q "$svc" | head -1 | tr -d '\r')

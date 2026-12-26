@@ -1,9 +1,15 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import { EnvChip } from "@/components/status/env-chip";
 import { StatusBadge } from "@/components/status/status-badge";
 import { ProblemAlert } from "@/components/feedback/problem-alert";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Toaster } from "@/components/ui/toaster";
+import { ThemeProvider } from "@/theme/theme";
 
 describe("EnvChip", () => {
   it("env_chip_marks_production_with_warning_glyph_only", () => {
@@ -52,5 +58,52 @@ describe("ProblemAlert", () => {
       .join(" ");
     expect(text).toContain("unauthenticated");
     expect(text).toContain("req-42");
+  });
+});
+
+describe("Toaster", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  it("toaster_follows_resolved_theme_and_token_variables", async () => {
+    const user = userEvent.setup();
+    render(
+      <ThemeProvider>
+        <ThemeSwitcher variant="labeled" />
+        <Toaster />
+      </ThemeProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Light" }));
+    act(() => {
+      toast("Saved");
+    });
+    await waitFor(() => expect(document.querySelector("[data-sonner-toaster]")).not.toBeNull());
+    const toaster = document.querySelector<HTMLElement>("[data-sonner-toaster]");
+    expect(toaster).toHaveAttribute("data-sonner-theme", "light");
+    expect(toaster?.style.getPropertyValue("--normal-bg")).toBe("var(--surface)");
+    expect(toaster?.style.getPropertyValue("--normal-text")).toBe("var(--ink)");
+    expect(toaster?.style.getPropertyValue("--normal-border")).toBe("var(--line)");
+  });
+});
+
+describe("Sheet", () => {
+  it("sheet_content_does_not_require_a_description", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    render(
+      <Sheet>
+        <SheetTrigger>Open</SheetTrigger>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>More</SheetTitle>
+          </SheetHeader>
+        </SheetContent>
+      </Sheet>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });

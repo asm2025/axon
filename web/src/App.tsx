@@ -2,13 +2,29 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RouterProvider, createBrowserRouter } from "react-router";
-import { isApiProblemError, toNetworkProblemError, type ApiProblemError } from "@/api/problem";
+import { ApiProblemError, isApiProblemError } from "@/api/problem";
 import { AuthProvider } from "@/auth/auth-provider";
 import { Toaster } from "@/components/ui/toaster";
 import { loadBootstrapConfig, type BootstrapConfig } from "@/config/runtime";
 import { BootstrapErrorPage } from "@/pages/bootstrap-error-page";
 import { createAppRoutes } from "@/router";
 import { ThemeProvider } from "@/theme/theme";
+
+function toBootstrapProblemError(caught: unknown): ApiProblemError {
+  if (isApiProblemError(caught)) {
+    return caught;
+  }
+  const detail = caught instanceof Error && caught.message.length > 0 ? caught.message : null;
+  return new ApiProblemError({
+    status: 0,
+    code: "unknown",
+    title: "axon could not start",
+    requestId: null,
+    detail,
+    teams: null,
+    retryAfterSeconds: null,
+  });
+}
 
 export function App(): React.JSX.Element {
   const { t } = useTranslation();
@@ -30,7 +46,7 @@ export function App(): React.JSX.Element {
         if (!active) {
           return;
         }
-        setError(isApiProblemError(caught) ? caught : toNetworkProblemError());
+        setError(toBootstrapProblemError(caught));
       });
     return () => {
       active = false;

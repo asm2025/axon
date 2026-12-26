@@ -33,6 +33,7 @@
     "api_key_label": "Local key",
     "api_key_placeholder": "Paste your local key",
     "api_key_help": "The key is kept in this tab only and is cleared when you sign out.",
+    "api_key_sealed": "sealed",
     "signing_out": "Signing out…",
     "callback_title": "Completing sign-in",
     "callback_body": "axon is confirming your session.",

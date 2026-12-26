@@ -59,7 +59,9 @@ function SidebarLink({ item, badge }: { item: NavItem; badge?: number }): React.
           )}
         </NavLink>
       </TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipContent side="right" className="min-[960px]:hidden">
+        {label}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -120,7 +122,7 @@ export function Sidebar({
 
       <div className="border-line flex flex-col gap-2 border-t p-2 min-[960px]:p-3">
         <div className="flex justify-center min-[960px]:justify-start">
-          <ThemeSwitcher variant="compact" />
+          <ThemeSwitcher variant="compact" className="flex-col min-[960px]:flex-row" />
         </div>
         <NavLink
           to="/profile"

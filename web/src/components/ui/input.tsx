@@ -4,15 +4,19 @@ import { cn } from "@/lib/utils";
 export interface InputProps extends ComponentProps<"input"> {
   mono?: boolean;
   invalid?: boolean;
+  leadingIcon?: ReactNode;
+  adornment?: ReactNode;
 }
 
 export function Input({
   className,
   mono = false,
   invalid = false,
+  leadingIcon,
+  adornment,
   ...props
 }: InputProps): React.JSX.Element {
-  return (
+  const input = (
     <input
       aria-invalid={invalid || undefined}
       data-invalid={invalid ? "" : undefined}
@@ -20,10 +24,32 @@ export function Input({
         "ax-touch border-line-strong bg-raised text-ink placeholder:text-ink-faint focus-visible:border-focus focus-visible:outline-focus disabled:text-ink-faint h-[34px] w-full rounded-[var(--radius-sm)] border px-3 text-[14px] leading-[22px] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed",
         mono && "label-mono",
         invalid && "border-danger",
+        leadingIcon && "pl-9",
+        adornment && "pr-16",
         className,
       )}
       {...props}
     />
+  );
+
+  if (!leadingIcon && !adornment) {
+    return input;
+  }
+
+  return (
+    <div className="relative flex items-center">
+      {leadingIcon ? (
+        <span className="text-ink-muted pointer-events-none absolute left-3 flex items-center">
+          {leadingIcon}
+        </span>
+      ) : null}
+      {input}
+      {adornment ? (
+        <span className="label-mono text-ink-faint pointer-events-none absolute right-3">
+          {adornment}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -34,6 +60,8 @@ export interface FieldProps extends Omit<ComponentProps<"input">, "id"> {
   error?: ReactNode;
   mono?: boolean;
   invalid?: boolean;
+  leadingIcon?: ReactNode;
+  adornment?: ReactNode;
 }
 
 export function Field({
@@ -43,6 +71,8 @@ export function Field({
   error,
   mono = false,
   invalid = false,
+  leadingIcon,
+  adornment,
   className,
   ...props
 }: FieldProps): React.JSX.Element {
@@ -59,6 +89,8 @@ export function Field({
         id={htmlFor}
         mono={mono}
         invalid={isInvalid}
+        leadingIcon={leadingIcon}
+        adornment={adornment}
         aria-describedby={describedBy}
         className={className}
         {...props}

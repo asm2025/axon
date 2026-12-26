@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate } from "react-router";
@@ -104,6 +105,8 @@ export function SignInPage(): React.JSX.Element {
               autoComplete="off"
               placeholder={t("auth.api_key_placeholder")}
               help={t("auth.api_key_help")}
+              leadingIcon={<Lock size={16} strokeWidth={1.5} aria-hidden="true" />}
+              adornment={t("auth.api_key_sealed")}
               invalid={keyProblem !== null}
               value={key}
               onChange={(event) => setKey(event.target.value)}

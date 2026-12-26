@@ -1,4 +1,4 @@
-import { LogOut, MoreHorizontal, UserRound } from "lucide-react";
+import { LogOut, MoreHorizontal, UserRound, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router";
 import type { components } from "@/api/schema";
@@ -137,7 +137,7 @@ export function MobileNav({
                   aria-label={t("shell.close_menu")}
                   className="ax-touch text-ink-muted hover:bg-raised hover:text-ink rounded-[var(--radius-sm)] px-2 py-1 text-[12px] leading-[18px]"
                 >
-                  ✕
+                  <X size={16} strokeWidth={1.5} aria-hidden="true" />
                 </button>
               </SheetClose>
             </SheetHeader>

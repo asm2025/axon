@@ -19,6 +19,7 @@ export function SheetContent({
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50" />
       <Dialog.Content
+        aria-describedby={undefined}
         className={cn(
           "border-line bg-surface text-ink fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-[var(--radius-lg)] border-t p-4 shadow-[var(--shadow-float)] focus:outline-none",
           className,
