@@ -1,9 +1,13 @@
 # syntax=docker/dockerfile:1
 
-# Contract 04 replaces this stage with the Node build and must keep the stage name `build`
-# and the `/dist/` output path.
-FROM scratch AS build
-COPY docker/web/placeholder/ /dist/
+FROM node:26.15.0-slim AS build
+ENV CI=true
+WORKDIR /src/web
+RUN npm install -g pnpm@12.30.1
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm run build && cp -r dist /dist && rm -f /dist/config.json
 
 FROM nginx:alpine
 COPY --from=build /dist/ /usr/share/nginx/html/

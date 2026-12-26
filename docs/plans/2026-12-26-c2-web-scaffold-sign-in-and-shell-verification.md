@@ -1,0 +1,55 @@
+# C2 verification (human checks)
+
+These are the live checks for the C2 exit. They need the development stack, the Zitadel console, the
+unpacked development vault and a real browser, so an agent cannot do them.
+
+## Native Vite dev server (`oidc` mode)
+
+- **Item:** with `./compose.sh up`, `cargo serve` in `backend/`, and `pnpm dev` in `web/`, open
+  `https://axon.local:44415` and sign in as `admin@axon.local` through Zitadel. Confirm that you land
+  in the shell, that reloading the page restores the session through the `prompt=none` redirect
+  without returning to `/sign-in`, that DevTools shows `localStorage` holds only `axon.theme` and
+  `sessionStorage` holds no access or refresh tokens, and that signing out completes through Zitadel.
+- **Why an agent cannot:** it needs the running dev stack, Zitadel sign-in credentials and manual
+  browser inspection of storage.
+- **Trigger:** C2 exit.
+
+## Refresh-token rotation (`oidc` mode)
+
+- **Item:** in the Zitadel console's default settings, note the OIDC access token lifetime and set it
+  to a few minutes, then sign in again as `admin@axon.local`. After the token expires, switch to
+  another tab and back so the pending count is fetched again. Confirm in DevTools that the API answers
+  `401`, that Zitadel's token endpoint receives one `POST` with `grant_type=refresh_token` returning a
+  different `refresh_token`, and that the request is retried successfully without returning to
+  `/sign-in`. Let the token expire a second time and repeat to prove the rotated token was kept. Then
+  restore the original lifetime.
+- **Why an agent cannot:** it needs the Zitadel console and a live rotated refresh-token flow
+  observed in a real browser.
+- **Trigger:** C2 exit (the `oidc-client-ts` risk check of contract 04).
+
+## Docker build (`oidc` mode)
+
+- **Item:** stop the Vite dev server and `cargo serve` first, because the app profile uses their
+  ports. With `./compose.sh build` and `./compose.sh up --app`, open `https://axon.local:44415`,
+  repeat Zitadel sign-in, reload and sign-out, and confirm zero CSP or console errors in DevTools and
+  that the self-hosted WOFF2 fonts load from `'self'`.
+- **Why an agent cannot:** it needs the built image served behind the development TLS front door with
+  a real browser and Zitadel.
+- **Trigger:** C2 exit.
+
+## `api_key` mode
+
+- **Item:** run the server with `AXON__AUTH__MODE=api_key`, confirm a mistyped key shows the wrong-key
+  message with `unauthenticated` and a request id, confirm the vault key from
+  `!ref/vault/development/axon.env` signs in and lands in the shell, confirm the key is stored in
+  `sessionStorage` only (not `localStorage`), survives a tab reload, and clears on sign-out.
+- **Why an agent cannot:** it needs the vault's real local key and manual browser storage inspection.
+- **Trigger:** C2 exit.
+
+## Responsive shell and theming
+
+- **Item:** in a browser, verify the desktop 248 px sidebar, the `<960 px` 64 px rail with tooltips,
+  and the `<600 px` bottom bar plus More sheet down to 360 px wide; then switch System, Light and Dark
+  and confirm there is zero theme flash on reload.
+- **Why an agent cannot:** it needs visual inspection at real viewport sizes and pointer types.
+- **Trigger:** C2 exit.

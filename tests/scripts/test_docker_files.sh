@@ -22,6 +22,33 @@ rust_version_matches() {
     "server.Dockerfile RUSTUP_TOOLCHAIN matches rust-toolchain.toml"
 }
 
+node_and_pnpm_versions_match() {
+  local nvmrc="$REPO/web/.nvmrc"
+  local package_json="$REPO/web/package.json"
+  local dockerfile="$REPO/docker/web.Dockerfile"
+  local node_ver pnpm_ver dockerfile_text
+
+  t_file "$nvmrc"
+  t_file "$package_json"
+  t_file "$dockerfile"
+  if [ ! -f "$nvmrc" ] || [ ! -f "$package_json" ] || [ ! -f "$dockerfile" ]; then
+    return
+  fi
+
+  node_ver=$(tr -d '\r\n' < "$nvmrc")
+  t_true "node version parsed from web/.nvmrc" test -n "$node_ver"
+  pnpm_ver=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' "$package_json" | head -1)
+  t_true "pnpm version parsed from web/package.json" test -n "$pnpm_ver"
+
+  dockerfile_text=$(tr -d '\r' < "$dockerfile")
+  t_match "^FROM node:${node_ver}-slim AS build$" "$dockerfile_text" \
+    "web.Dockerfile node build stage matches web/.nvmrc"
+  t_match "pnpm@${pnpm_ver}([[:space:]]|$)" "$dockerfile_text" \
+    "web.Dockerfile pnpm install matches web/package.json"
+  t_match "^COPY --from=build /dist/ /usr/share/nginx/html/$" "$dockerfile_text" \
+    "web.Dockerfile copies /dist/ into the nginx html root"
+}
+
 extract_compose_vars() {
   local file=$1 mode=$2
   case "$mode" in
@@ -143,6 +170,7 @@ web_listens_on_ipv4_only() {
 }
 
 t_case rust_version_matches rust_version_matches
+t_case node_and_pnpm_versions_match node_and_pnpm_versions_match
 t_case deployment_variables_agree deployment_variables_agree
 t_case smoke_ignores_ambient_project smoke_ignores_ambient_project
 t_case check_removes_its_temp_folders check_removes_its_temp_folders

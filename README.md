@@ -101,6 +101,15 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
 
    To confirm that it works, open `https://axon.local:44410/ready`, then browse the API at `https://axon.local:44410/docs`.
 
+8. **Run the web client** in development (after `./cert.sh setup` and `./js.sh install`):
+
+   ```bash
+   cd web
+   pnpm dev
+   ```
+
+   Open `https://axon.local:44415`.
+
 ### Development endpoints
 
 | Service    | Address                    | Notes                                                                    |
@@ -144,6 +153,7 @@ axon/
   deploy/       # Environment file templates for running the server without Compose
   docker/       # Base Compose file and environment overlays, images, nginx, Zitadel steps
   docs/         # Contracts, plans, specs, ADRs, deployment, security, design system
+  web/          # React web client: Vite, TypeScript, Tailwind CSS, shadcn/ui, and its API types
   scripts/lib/  # Shared Bash 3.2 and PowerShell 7 helpers for root operator scripts
   tests/scripts/# Cross-shell operator-script test suite and fake executables
   !ref/         # Committed encrypted vault.7z; git-ignored extracted vault/ and backups/
@@ -192,6 +202,11 @@ cargo sqlx prepare --workspace --check
 
 # Operator-script twin tests (Bash and PowerShell halves, from repo root in Git Bash / Bash)
 bash tests/scripts/run.sh
+
+# React web client (from the repository root; pnpm commands run in web/)
+./js.sh install
+./js.sh check
+./js.sh audit
 ```
 
 `axon-server` is tested in its own invocation so Cargo feature unification does not pull `axon-api`'s `testkit` feature into it. `cargo xtask openapi --check` needs Node and `./js.sh install`; pass `--rust-only` on a machine without Node (CI never passes it).

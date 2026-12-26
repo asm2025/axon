@@ -5,6 +5,7 @@ axon is a self-hosted AI gateway and agent-CLI manager: one server speaks the Op
 ## Layout
 
 - `backend/`: the Rust workspace, its SQLx offline cache, configuration, and the generated `openapi.json`.
+- `web/`: the React web client: Vite, strict TypeScript, Tailwind CSS, shadcn/ui, and its generated API types and design tokens.
 - `docs/`: the contracts, plans, design system and other documentation.
 - `assets/`: the logo SVGs copied from the design system.
 - `!ref/`: the vault; the extracted `!ref/vault/<env>/` folders are git-ignored and created by unpacking the vault.
@@ -15,7 +16,7 @@ The full target layout is in [01 Repository layout](docs/contracts/01.%20Vision%
 
 ## Stack
 
-Rust at the release pinned in `backend/rust-toolchain.toml` (edition 2024), tokio, axum, sqlx on PostgreSQL 18, utoipa. The web (React) and Flutter clients arrive with contract 04.
+Rust at the release pinned in `backend/rust-toolchain.toml` (edition 2024), tokio, axum, sqlx on PostgreSQL 18, utoipa. The web client is React, strict TypeScript, Vite, Tailwind CSS and shadcn/ui. The Flutter client still arrives with contract 04.
 
 ## Commands
 
@@ -38,6 +39,16 @@ cargo serve
 cargo cli <args>
 cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
+```
+
+Web client commands run from the repository root and in `web/`:
+
+```bash
+./js.sh install
+./js.sh check
+./js.sh audit
+# Scoped tests, from web/
+pnpm exec vitest run <path>
 ```
 
 Script tests and Docker checks run from the repository root, in Git Bash on Windows:

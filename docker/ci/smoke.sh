@@ -136,6 +136,39 @@ check_web_page "web /" "/" 200
 check_web_page "web /teams/x" "/teams/x" 200
 check_web_page "web /assets/missing.js" "/assets/missing.js" 404
 
+web_index=$(curl -sS "http://127.0.0.1:${WEB_PORT}/" 2>/dev/null || true)
+inline_scripts=$(printf '%s' "$web_index" | grep -Eo '<script[^>]*>' | grep -Ev 'src=' || true)
+if [ -z "$inline_scripts" ]; then
+  ok "web / has no inline scripts"
+else
+  fail "web / has no inline scripts" "found script tag without src: $inline_scripts"
+fi
+
+asset_path=$(printf '%s' "$web_index" | grep -Eo '/assets/[^"[:space:]]+\.(js|css)' | head -1 || true)
+if [ -z "$asset_path" ]; then
+  fail "web hashed asset" "no /assets/*.js or /assets/*.css reference in /"
+else
+  headers=$(curl -sS -D - -o /dev/null "http://127.0.0.1:${WEB_PORT}${asset_path}" 2>/dev/null | tr -d '\r' || true)
+  code=$(printf '%s\n' "$headers" | head -1 | awk '{print $2}')
+  if [ "$code" != "200" ]; then
+    fail "web hashed asset" "expected HTTP 200 for $asset_path, got '${code:-000}'"
+  elif ! printf '%s\n' "$headers" | grep -iq '^cache-control: public, max-age=31536000, immutable$'; then
+    fail "web hashed asset" "missing immutable Cache-Control for $asset_path"
+  else
+    ok "web hashed asset cache"
+  fi
+fi
+
+headers=$(curl -sS -D - -o /dev/null "http://127.0.0.1:${WEB_PORT}/theme-init.js" 2>/dev/null | tr -d '\r' || true)
+code=$(printf '%s\n' "$headers" | head -1 | awk '{print $2}')
+if [ "$code" != "200" ]; then
+  fail "web /theme-init.js" "expected HTTP 200, got '${code:-000}'"
+elif ! printf '%s\n' "$headers" | grep -iq '^cache-control: no-cache$'; then
+  fail "web /theme-init.js" "missing Cache-Control: no-cache"
+else
+  ok "web /theme-init.js"
+fi
+
 if dc stop axon-api axon-worker >/dev/null 2>&1; then
   for svc in axon-api axon-worker; do
     cid=$(dc ps -a -q "$svc" | head -1 | tr -d '\r')
