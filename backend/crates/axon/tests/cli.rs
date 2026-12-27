@@ -47,6 +47,33 @@ fn no_arguments_prints_help_and_exits_2() {
     assert!(text.contains("Usage: axon"), "{text}");
 }
 
+#[cfg(feature = "cli")]
+#[test]
+fn help_describes_the_client_commands() {
+    let out = axon().arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    for (name, about) in [
+        ("login", "Sign in to a server"),
+        (
+            "logout",
+            "Clear the stored session and revoke the refresh token where possible",
+        ),
+        ("whoami", "Show the signed-in user, role, status and teams"),
+        (
+            "status",
+            "Show the server URL, probes, auth mode and signed-in identity",
+        ),
+        ("tokens", "Manage gateway tokens"),
+    ] {
+        let line = text
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap();
+        assert!(line.ends_with(about), "{line}");
+    }
+}
+
 #[test]
 fn unknown_argument_exits_2() {
     for arg in ["--bogus", "frobnicate"] {

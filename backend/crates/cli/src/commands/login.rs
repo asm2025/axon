@@ -87,7 +87,7 @@ async fn login_api_key(
     is_keyring: bool,
 ) -> Result<ExitStatus, CliError> {
     let key = if args.api_key_stdin {
-        env.read_stdin().await?.trim().to_owned()
+        env.read_stdin().await?
     } else {
         if !env.stdin_is_tty {
             return Err(CliError::Usage(
@@ -95,17 +95,16 @@ async fn login_api_key(
                     .to_owned(),
             ));
         }
-        env.prompt_secret("API key: ").await?.trim().to_owned()
+        env.prompt_secret("API key: ").await?
     };
-    if key.is_empty() {
+    let key = SecretString::from(key.expose_secret().trim());
+    if key.expose_secret().is_empty() {
         return Err(CliError::Usage("the API key is empty".to_owned()));
     }
 
     let verify = Session::new(client.clone(), MemoryStore::default(), ClientKind::Cli)
         .with_clock(env.clock.clone());
-    verify
-        .sign_in_with_api_key(SecretString::from(key.clone()))
-        .await?;
+    verify.sign_in_with_api_key(key.clone()).await?;
     let me = match verify.me().await {
         Ok(me) => me,
         Err(ClientError::Api(api))
@@ -118,30 +117,18 @@ async fn login_api_key(
     };
 
     let session = session_for(client, store, env);
-    if let Err(error) = session
-        .sign_in_with_api_key(SecretString::from(key.clone()))
-        .await
-    {
+    if let Err(error) = session.sign_in_with_api_key(key.clone()).await {
         let stored_matches = matches!(
             session.store().load().await,
             Ok(Some(StoredSession::ApiKey { key: stored }))
-                if stored.expose_secret() == key
+                if stored.expose_secret() == key.expose_secret()
         );
         if stored_matches {
             let _ = session.sign_out().await;
         }
         return Err(error.into());
     }
-    if is_keyring && let Err(error) = remove_insecure_file(&env.paths, server).await {
-        let _ = session.sign_out().await;
-        return Err(error);
-    }
-    if let Err(error) =
-        update_config_if_needed(env, cli_config, args.server.as_deref(), server).await
-    {
-        let _ = session.sign_out().await;
-        return Err(error);
-    }
+    finish_sign_in(args, env, cli_config, server, &session, is_keyring).await?;
     let palette = env.palette_for_stdout(cli_config);
     env.write_stdout(&render_whoami(&me, &palette))?;
     Ok(ExitStatus::Ok)
@@ -211,36 +198,51 @@ async fn login_oidc(
         }
         return Err(error.into());
     }
-    if is_keyring && let Err(error) = remove_insecure_file(&env.paths, server).await {
-        let _ = session.sign_out().await;
-        return Err(error);
-    }
-    if let Err(error) =
-        update_config_if_needed(env, cli_config, args.server.as_deref(), server).await
-    {
-        let _ = session.sign_out().await;
-        return Err(error);
-    }
 
-    match session.me().await {
-        Ok(me) => {
-            let palette = env.palette_for_stdout(cli_config);
-            env.write_stdout(&render_whoami(&me, &palette))?;
-            Ok(ExitStatus::Ok)
-        }
-        Err(error) if keep_session_on_me_error(&error) => {
-            let palette = env.palette_for_stderr(cli_config);
-            env.write_stderr(&format!(
-                "{}\n",
-                palette.warning("▲ Warning: signed in, but the profile could not be read.")
-            ))?;
-            Ok(ExitStatus::Ok)
-        }
+    let me = match session.me().await {
+        Ok(me) => Some(me),
+        Err(error) if keep_session_on_me_error(&error) => None,
         Err(error) => {
             let _ = session.sign_out().await;
-            Err(error.into())
+            return Err(error.into());
         }
+    };
+    finish_sign_in(args, env, cli_config, server, &session, is_keyring).await?;
+    if let Some(me) = me {
+        let palette = env.palette_for_stdout(cli_config);
+        env.write_stdout(&render_whoami(&me, &palette))?;
+    } else {
+        let palette = env.palette_for_stderr(cli_config);
+        env.write_stderr(&format!(
+            "{}\n",
+            palette.warning("▲ Warning: signed in, but the profile could not be read.")
+        ))?;
     }
+    Ok(ExitStatus::Ok)
+}
+
+/// What a sign-in changes besides its own session: a keyring sign-in removes the insecure file, and
+/// `config.toml` may get a new default server. It runs only once the server has accepted the
+/// sign-in, so a refused one changes neither. When it fails, `session` is signed out again.
+async fn finish_sign_in(
+    args: &LoginArgs,
+    env: &CliEnv,
+    cli_config: &CliConfig,
+    server: &axon_client::Url,
+    session: &Session<CliStore>,
+    is_keyring: bool,
+) -> Result<(), CliError> {
+    let finished = async {
+        if is_keyring {
+            remove_insecure_file(&env.paths, server).await?;
+        }
+        update_config_if_needed(env, cli_config, args.server.as_deref(), server).await
+    }
+    .await;
+    if finished.is_err() {
+        let _ = session.sign_out().await;
+    }
+    finished
 }
 
 fn keep_session_on_me_error(error: &ClientError) -> bool {

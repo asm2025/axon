@@ -83,13 +83,13 @@ mod tests {
         CliCommand, LoginArgs, LogoutArgs, StatusArgs, TokensCommand, TokensCreateArgs,
         TokensRevokeArgs,
     };
-    use crate::config::{CliPaths, canonical_url_string, server_key};
+    use crate::config::{CliConfig, CliPaths, canonical_url_string, server_key};
     use crate::env::CliEnv;
     use crate::error::ExitStatus;
     use crate::execute;
     use crate::store::file::InsecureFileStore;
     use crate::store::keyring::{
-        BackendError, FakeKeyring, KeyringStore, NoKeyringBackend, SecretBackend,
+        BackendError, FakeKeyring, KeyringStore, NoKeyringBackend, SecretBackend, access_account,
     };
     use crate::store::lock::FileLock;
 
@@ -150,7 +150,9 @@ mod tests {
                 )),
                 prompt_secret: Arc::new(move |_prompt: &str| {
                     prompt_calls_env.fetch_add(1, Ordering::SeqCst);
-                    Ok(prompt_response_env.lock().unwrap().clone())
+                    Ok(SecretString::from(
+                        prompt_response_env.lock().unwrap().clone(),
+                    ))
                 }),
                 open_browser: Arc::new(move |url: &Url| {
                     browser_env.lock().unwrap().push(url.to_string());
@@ -747,6 +749,100 @@ mod tests {
         assert_eq!(status, ExitStatus::Failure);
         assert!(fake.entries().is_empty(), "{:?}", fake.entries());
         assert!(revoked_tokens(&server).await.contains("refresh-new"));
+    }
+
+    #[tokio::test]
+    async fn refused_login_keeps_the_default_server_and_the_file_session() {
+        let server =
+            oidc_provider_server(problem(403, "Account disabled", "account_disabled")).await;
+        let mut h = Harness::new(Arc::new(FakeKeyring::new()), &server.uri());
+        CliConfig::save_server(h.paths(), "https://old.example.com").unwrap();
+        seed_file_session(&h, &server.uri(), "old-file-refresh").await;
+        let command = CliCommand::Login(LoginArgs {
+            server: Some(server.uri()),
+            api_key_stdin: false,
+            no_browser: true,
+            insecure_file_store: false,
+        });
+
+        let status = execute(command, &mut h.env).await;
+
+        assert_eq!(status, ExitStatus::Failure);
+        let config = CliConfig::load(h.paths()).unwrap();
+        assert_eq!(config.server.as_deref(), Some("https://old.example.com"));
+        assert!(file_session_path(&h).exists());
+    }
+
+    #[tokio::test]
+    async fn login_with_an_unreadable_profile_still_replaces_the_file_and_the_server() {
+        let server =
+            oidc_provider_server(problem(503, "Service unavailable", "service_unavailable")).await;
+        let mut h = Harness::new(Arc::new(FakeKeyring::new()), &server.uri());
+        seed_file_session(&h, &server.uri(), "old-file-refresh").await;
+
+        let status = execute(login_command(), &mut h.env).await;
+
+        assert_eq!(status, ExitStatus::Ok);
+        let config = CliConfig::load(h.paths()).unwrap();
+        assert_eq!(config.server, Some(canonical_url_string(&h.server)));
+        assert!(!file_session_path(&h).exists());
+    }
+
+    #[tokio::test]
+    async fn failed_login_over_an_unusable_access_entry_leaves_nothing() {
+        for corrupt in [false, true] {
+            let server = oidc_provider_server(active_me()).await;
+            let fake = Arc::new(FakeKeyring::new());
+            let mut h = Harness::new(fake.clone(), &server.uri());
+            seed_keyring_session(&h, &fake, "https://other-issuer.example", "old-refresh").await;
+            if corrupt {
+                fake.set_raw(&access_account(&h.server), b"not json");
+            }
+            fake.fail_writes_for_suffix("#access", BackendError::TooLong);
+
+            let status = execute(login_command(), &mut h.env).await;
+
+            assert_eq!(status, ExitStatus::Failure);
+            let left: Vec<String> = fake.entries().into_keys().collect();
+            assert!(left.is_empty(), "corrupt {corrupt}: {left:?}");
+            assert!(revoked_tokens(&server).await.contains("refresh-new"));
+        }
+    }
+
+    #[tokio::test]
+    async fn logout_after_a_failed_one_still_revokes() {
+        let (server, idp) = logout_servers().await;
+        let fake = Arc::new(FakeKeyring::new());
+        let mut h = Harness::new(fake.clone(), &server.uri());
+        seed_keyring_session(&h, &fake, &idp.uri(), "keyring-refresh").await;
+        fake.fail_deletes_for_suffix("#access", BackendError::Locked);
+
+        assert_eq!(
+            execute(logout_command(), &mut h.env).await,
+            ExitStatus::Failure
+        );
+        assert!(revoked_tokens(&idp).await.is_empty());
+
+        fake.allow_deletes();
+        assert_eq!(execute(logout_command(), &mut h.env).await, ExitStatus::Ok);
+        assert!(fake.entries().is_empty());
+        assert!(revoked_tokens(&idp).await.contains("keyring-refresh"));
+    }
+
+    #[tokio::test]
+    async fn logout_removes_the_leftover_of_an_interrupted_first_save() {
+        let (server, _idp) = logout_servers().await;
+        let mut h = Harness::new(Arc::new(FakeKeyring::new()), &server.uri());
+        let path = file_session_path(&h);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let leftover = path.with_file_name(format!(".{name}.4242.0.17.tmp"));
+        std::fs::write(&leftover, b"secret").unwrap();
+
+        let status = execute(logout_command(), &mut h.env).await;
+
+        assert_eq!(status, ExitStatus::Ok);
+        assert!(!leftover.exists());
     }
 
     #[tokio::test]

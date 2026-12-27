@@ -119,7 +119,7 @@ impl CliConfig {
             None => ColorPreference::Auto,
             Some(output) => {
                 let table = output
-                    .as_table()
+                    .as_table_like()
                     .ok_or_else(|| invalid_config("output in config.toml must be a table"))?;
                 match table.get("color") {
                     None => ColorPreference::Auto,
@@ -345,6 +345,34 @@ pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> 
     ))
 }
 
+/// The temporary files an interrupted [`write_private_atomic`] of `path` left behind.
+pub(crate) fn private_temps(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(OsStr::to_str))
+    else {
+        return Ok(Vec::new());
+    };
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let prefix = format!(".{name}.");
+    let mut temps = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension() == Some(OsStr::new("tmp"))
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|found| found.starts_with(&prefix))
+        {
+            temps.push(path);
+        }
+    }
+    Ok(temps)
+}
+
 fn open_private_temp(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -486,6 +514,26 @@ mod tests {
         assert!(usage(&CliConfig::load(&paths).unwrap_err()));
 
         fs::write(paths.config_file(), "server = [").unwrap();
+        assert!(usage(&CliConfig::load(&paths).unwrap_err()));
+    }
+
+    #[test]
+    fn output_may_be_an_inline_table_or_a_dotted_key() {
+        let dir = tempdir().unwrap();
+        let paths = CliPaths::with_root(dir.path().to_path_buf());
+        for text in [
+            "output = { color = \"never\" }\n",
+            "output.color = \"never\"\n",
+        ] {
+            fs::write(paths.config_file(), text).unwrap();
+            assert_eq!(
+                CliConfig::load(&paths).unwrap().color,
+                ColorPreference::Never,
+                "{text}"
+            );
+        }
+
+        fs::write(paths.config_file(), "output = \"never\"\n").unwrap();
         assert!(usage(&CliConfig::load(&paths).unwrap_err()));
     }
 

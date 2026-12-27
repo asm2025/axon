@@ -317,7 +317,12 @@ impl TokenStore for KeyringStore {
                 })
                 .map_err(|_| store_error(StoreCause::Encode))?;
                 set_secret(self.backend.clone(), self.primary.clone(), primary).await?;
-                delete_secret(self.backend.clone(), self.access.clone()).await?;
+                let deleted = delete_secret(self.backend.clone(), self.access.clone()).await;
+                if deleted.is_err() {
+                    // A failed save must not leave the key behind.
+                    let _ = delete_secret(self.backend.clone(), self.primary.clone()).await;
+                }
+                deleted?;
             }
             StoredSession::Oidc {
                 issuer,
@@ -342,16 +347,23 @@ impl TokenStore for KeyringStore {
                 })
                 .map_err(|_| store_error(StoreCause::Encode))?;
                 set_secret(self.backend.clone(), self.primary.clone(), primary).await?;
-                set_secret(self.backend.clone(), self.access.clone(), access).await?;
+                let written = set_secret(self.backend.clone(), self.access.clone(), access).await;
+                if written.is_err() {
+                    // The entry still there belongs to the replaced session. Without it the new
+                    // refresh token stays readable, so the caller can revoke it or refresh.
+                    let _ = delete_secret(self.backend.clone(), self.access.clone()).await;
+                }
+                written?;
             }
         }
         Ok(())
     }
 
     async fn clear(&self) -> Result<(), StoreError> {
-        delete_secret(self.backend.clone(), self.primary.clone()).await?;
+        // The primary entry goes last: when a delete fails, the refresh token is still there for
+        // the next sign-out to revoke.
         delete_secret(self.backend.clone(), self.access.clone()).await?;
-        Ok(())
+        delete_secret(self.backend.clone(), self.primary.clone()).await
     }
 
     async fn lock(&self) -> Result<Self::Lock, StoreError> {
@@ -453,6 +465,13 @@ impl FakeKeyring {
             .fail_delete_suffix
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((suffix.to_owned(), error));
+    }
+
+    pub(crate) fn allow_deletes(&self) {
+        *self
+            .fail_delete_suffix
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub(crate) fn raw(&self, account: &str) -> Option<Vec<u8>> {
@@ -746,7 +765,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_order_puts_primary_first_and_clear_removes_primary_first() {
+    async fn write_order_puts_primary_first_and_clear_removes_it_last() {
         let (_dir, fake, store, _url) = fixture();
 
         store
@@ -760,7 +779,22 @@ mod tests {
         assert_eq!(fake.writes(), ["#primary", "#access"]);
 
         store.clear().await.unwrap();
-        assert_eq!(fake.deletes(), ["#primary", "#access"]);
+        assert_eq!(fake.deletes(), ["#access", "#primary"]);
+    }
+
+    #[tokio::test]
+    async fn failed_clear_keeps_the_refresh_token_for_a_retry() {
+        let (_dir, fake, store, _url) = fixture();
+        store
+            .save(&oidc("https://idp.example", "access", Some("refresh")))
+            .await
+            .unwrap();
+        fake.fail_deletes_for_suffix("#access", BackendError::Locked);
+
+        store.clear().await.unwrap_err();
+
+        let kept = store.load().await.unwrap().expect("the session is kept");
+        assert_eq!(expect_oidc(kept).3.as_deref(), Some("refresh"));
     }
 
     #[tokio::test]
@@ -867,17 +901,20 @@ mod tests {
 
     #[tokio::test]
     async fn access_entry_of_another_sign_in_is_never_used() {
-        let (_dir, fake, store, _url) = fixture();
+        let (_dir, fake, store, url) = fixture();
         store
             .save(&oidc("https://idp.example", "access-a", Some("refresh-a")))
             .await
             .unwrap();
 
+        let stale = fake.raw(&access_account(&url)).unwrap();
         fake.fail_write_on(2, BackendError::Other("the access write failed".to_owned()));
         store
             .save(&oidc("https://idp.example", "access-b", Some("refresh-b")))
             .await
             .unwrap_err();
+        // A crash between the writes leaves the earlier access entry in place.
+        fake.set_raw(&access_account(&url), &stale);
         let Some(StoredSession::Oidc {
             access_token,
             expires_at,
@@ -891,16 +928,19 @@ mod tests {
         assert_eq!(expires_at, Some(OffsetDateTime::UNIX_EPOCH));
         assert_eq!(refresh_token.unwrap().expose_secret(), "refresh-b");
 
-        let (_dir, fake, store, _url) = fixture();
+        let (_dir, fake, store, url) = fixture();
         store
             .save(&oidc("https://idp.example", "access-a", Some("refresh-a")))
             .await
             .unwrap();
+        let stale = fake.raw(&access_account(&url)).unwrap();
         fake.fail_write_on(2, BackendError::Other("the access write failed".to_owned()));
         store
             .save(&oidc("https://idp.example", "access-b", None))
             .await
             .unwrap_err();
+        // A crash between the writes leaves the earlier access entry in place.
+        fake.set_raw(&access_account(&url), &stale);
         assert!(store.load().await.unwrap().is_none());
     }
 

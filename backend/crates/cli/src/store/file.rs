@@ -1,6 +1,7 @@
 //! The owner-only file session store used by `axon login --insecure-file-store` and by every
 //! later command while that file exists.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -11,7 +12,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::config::write_private_atomic;
+use crate::config::{private_temps, write_private_atomic};
 use crate::store::lock::{FileLock, FileLockGuard};
 
 /// One server's session in an owner-only JSON file.
@@ -39,6 +40,28 @@ impl InsecureFileStore {
     pub fn exists(&self) -> bool {
         self.path.exists()
     }
+
+    /// Whether [`TokenStore::clear`] has anything to remove: the session file, or a temporary file
+    /// that an interrupted save left behind with a session in it.
+    #[must_use]
+    pub fn has_files(&self) -> bool {
+        self.exists() || private_temps(&self.path).is_ok_and(|temps| !temps.is_empty())
+    }
+}
+
+/// Removes the temporary files that interrupted saves of `path` left behind. The caller holds the
+/// store lock, so none of them belongs to a save in progress.
+fn remove_leftovers(path: &Path) -> io::Result<()> {
+    private_temps(path)?
+        .iter()
+        .try_for_each(|temp| remove_if_present(temp))
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 impl fmt::Debug for InsecureFileStore {
@@ -51,25 +74,26 @@ impl fmt::Debug for InsecureFileStore {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum FileSession {
+enum FileSession<'a> {
     ApiKey {
-        key: String,
+        key: Cow<'a, str>,
     },
     Oidc {
-        issuer: String,
-        access_token: String,
+        issuer: Cow<'a, str>,
+        access_token: Cow<'a, str>,
         #[serde(default)]
         expires_at: Option<i64>,
         #[serde(default)]
-        refresh_token: Option<String>,
+        refresh_token: Option<Cow<'a, str>>,
     },
 }
 
-impl FileSession {
-    fn from_stored(session: &StoredSession) -> Self {
+impl<'a> FileSession<'a> {
+    /// Borrows the secrets of `session`, so encoding makes no other copy of them.
+    fn from_stored(session: &'a StoredSession) -> Self {
         match session {
             StoredSession::ApiKey { key } => Self::ApiKey {
-                key: key.expose_secret().to_owned(),
+                key: Cow::Borrowed(key.expose_secret()),
             },
             StoredSession::Oidc {
                 issuer,
@@ -77,12 +101,12 @@ impl FileSession {
                 expires_at,
                 refresh_token,
             } => Self::Oidc {
-                issuer: issuer.clone(),
-                access_token: access_token.expose_secret().to_owned(),
+                issuer: Cow::Borrowed(issuer),
+                access_token: Cow::Borrowed(access_token.expose_secret()),
                 expires_at: expires_at.map(OffsetDateTime::unix_timestamp),
                 refresh_token: refresh_token
                     .as_ref()
-                    .map(|token| token.expose_secret().to_owned()),
+                    .map(|token| Cow::Borrowed(token.expose_secret())),
             },
         }
     }
@@ -90,7 +114,7 @@ impl FileSession {
     fn into_stored(self) -> Result<StoredSession, StoreError> {
         match self {
             Self::ApiKey { key } => Ok(StoredSession::ApiKey {
-                key: SecretString::from(key),
+                key: SecretString::from(key.into_owned()),
             }),
             Self::Oidc {
                 issuer,
@@ -108,10 +132,11 @@ impl FileSession {
                         ))
                     })?;
                 Ok(StoredSession::Oidc {
-                    issuer,
-                    access_token: SecretString::from(access_token),
+                    issuer: issuer.into_owned(),
+                    access_token: SecretString::from(access_token.into_owned()),
                     expires_at,
-                    refresh_token: refresh_token.map(SecretString::from),
+                    refresh_token: refresh_token
+                        .map(|token| SecretString::from(token.into_owned())),
                 })
             }
         }
@@ -151,18 +176,22 @@ impl TokenStore for InsecureFileStore {
         let bytes = serde_json::to_vec(&FileSession::from_stored(session))
             .map_err(|_| StoreError::new(io::Error::other("the session cannot be encoded")))?;
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || write_private_atomic(&path, &bytes))
-            .await
-            .map_err(|_| StoreError::new(io::Error::other("the session file task failed")))?
-            .map_err(StoreError::new)
+        tokio::task::spawn_blocking(move || {
+            // Best effort: losing a rotated token would be worse than keeping an old file.
+            let _ = remove_leftovers(&path);
+            write_private_atomic(&path, &bytes)
+        })
+        .await
+        .map_err(|_| StoreError::new(io::Error::other("the session file task failed")))?
+        .map_err(StoreError::new)
     }
 
     async fn clear(&self) -> Result<(), StoreError> {
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
+        tokio::task::spawn_blocking(move || {
+            // Neither removal keeps the other from being tried.
+            let leftovers = remove_leftovers(&path);
+            remove_if_present(&path).and(leftovers)
         })
         .await
         .map_err(|_| StoreError::new(io::Error::other("the session file task failed")))?
@@ -269,5 +298,28 @@ mod tests {
         store.clear().await.unwrap();
         assert!(!store.exists());
         assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn save_and_clear_remove_the_leftovers_of_an_interrupted_save() {
+        let dir = tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        let path = sessions.join("server.json");
+        let lock = FileLock::new(dir.path().join("locks").join("server.lock"));
+        let store = InsecureFileStore::new(path.clone(), lock);
+        std::fs::create_dir_all(&sessions).unwrap();
+        let leftover = sessions.join(".server.json.4242.0.17.tmp");
+        let other = sessions.join(".other.json.4242.0.17.tmp");
+        std::fs::write(&other, b"another server").unwrap();
+
+        std::fs::write(&leftover, b"secret").unwrap();
+        store.save(&oidc("access", "refresh")).await.unwrap();
+        assert!(!leftover.exists(), "save kept the leftover");
+
+        std::fs::write(&leftover, b"secret").unwrap();
+        store.clear().await.unwrap();
+        assert!(!leftover.exists(), "clear kept the leftover");
+        assert!(!path.exists());
+        assert!(other.exists(), "another server's file was removed");
     }
 }

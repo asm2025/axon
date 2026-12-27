@@ -17,6 +17,7 @@ use axon_cli::{CliEnv, execute};
 use axon_client::{AxonClient, ClientKind, MemoryStore, OidcClient, Session, Url};
 use axon_core::SystemClock;
 use axon_http::testkit::test_options;
+use secrecy::SecretString;
 use serde_json::json;
 use sqlx::PgPool;
 use tempfile::TempDir;
@@ -177,7 +178,7 @@ impl Runner {
         let stdout = Buffer::default();
         let stderr = Buffer::default();
         let prompt = options.prompt;
-        let prompt_secret = Arc::new(move |_prompt: &str| Ok(prompt.clone()));
+        let prompt_secret = Arc::new(move |_prompt: &str| Ok(SecretString::from(prompt.clone())));
         let browser = options
             .browser
             .unwrap_or_else(|| Arc::new(|_: &Url| Ok(())));

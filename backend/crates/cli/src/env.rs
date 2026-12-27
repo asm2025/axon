@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use axon_client::{HttpOptions, RootSource, Url};
 use axon_core::{Clock, SystemClock};
+use secrecy::SecretString;
 
 use crate::config::{CliConfig, CliPaths};
 use crate::error::CliError;
@@ -13,7 +14,7 @@ use crate::store::CliStore;
 use crate::store::keyring::{OsKeyringBackend, SecretBackend};
 
 /// Reads the hidden API-key prompt; called on a blocking thread.
-pub type PromptSecret = Arc<dyn Fn(&str) -> Result<String, CliError> + Send + Sync>;
+pub type PromptSecret = Arc<dyn Fn(&str) -> Result<SecretString, CliError> + Send + Sync>;
 
 /// Opens a URL in the system browser; called on a blocking thread.
 pub type OpenBrowser = Arc<dyn Fn(&Url) -> Result<(), String> + Send + Sync>;
@@ -75,7 +76,9 @@ impl CliEnv {
             error.write_all(prompt.as_bytes()).map_err(CliError::Io)?;
             error.flush().map_err(CliError::Io)?;
             drop(error);
-            rpassword::read_password().map_err(CliError::Io)
+            rpassword::read_password()
+                .map(SecretString::from)
+                .map_err(CliError::Io)
         });
         let open_browser: OpenBrowser = Arc::new(|url: &Url| {
             open::that_detached(url.as_str()).map_err(|error| error.to_string())
@@ -160,7 +163,7 @@ impl CliEnv {
     ///
     /// Returns the error of the prompt closure, or [`CliError::Other`] when the blocking task
     /// fails.
-    pub async fn prompt_secret(&self, prompt: &str) -> Result<String, CliError> {
+    pub async fn prompt_secret(&self, prompt: &str) -> Result<SecretString, CliError> {
         let prompt = prompt.to_owned();
         let secret = Arc::clone(&self.prompt_secret);
         tokio::task::spawn_blocking(move || secret(&prompt))
@@ -168,13 +171,14 @@ impl CliEnv {
             .map_err(|_| CliError::Other(anyhow::anyhow!("the secret prompt task failed")))?
     }
 
-    /// Reads standard input to a string on a blocking thread. Input can be read only once.
+    /// Reads a secret from standard input, to its end, on a blocking thread. Input can be read only
+    /// once.
     ///
     /// # Errors
     ///
     /// Returns [`CliError::Io`] when reading fails, and [`CliError::Other`] when input was
     /// already read or the blocking task fails.
-    pub async fn read_stdin(&mut self) -> Result<String, CliError> {
+    pub async fn read_stdin(&mut self) -> Result<SecretString, CliError> {
         let mut stdin = self
             .stdin
             .take()
@@ -182,7 +186,7 @@ impl CliEnv {
         tokio::task::spawn_blocking(move || {
             let mut text = String::new();
             stdin.read_to_string(&mut text).map_err(CliError::Io)?;
-            Ok(text)
+            Ok(SecretString::from(text))
         })
         .await
         .map_err(|_| CliError::Other(anyhow::anyhow!("the standard input task failed")))?

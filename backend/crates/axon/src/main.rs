@@ -5,8 +5,6 @@
 
 use std::process::ExitCode;
 
-#[cfg(feature = "cli")]
-use axon_cli::args::{LoginArgs, LogoutArgs, StatusArgs, TokensCommand, WhoamiArgs};
 use clap::{Parser, Subcommand};
 
 #[cfg(all(feature = "server", feature = "cli"))]
@@ -43,18 +41,8 @@ enum Command {
     #[cfg(feature = "server")]
     Healthcheck,
     #[cfg(feature = "cli")]
-    Login(LoginArgs),
-    #[cfg(feature = "cli")]
-    Logout(LogoutArgs),
-    #[cfg(feature = "cli")]
-    Whoami(WhoamiArgs),
-    #[cfg(feature = "cli")]
-    Status(StatusArgs),
-    #[cfg(feature = "cli")]
-    Tokens {
-        #[command(subcommand)]
-        command: TokensCommand,
-    },
+    #[command(flatten)]
+    Client(axon_cli::CliCommand),
     #[cfg(not(feature = "server"))]
     #[command(hide = true, disable_help_flag = true)]
     Serve(StubArgs),
@@ -105,15 +93,7 @@ fn main() -> ExitCode {
         #[cfg(feature = "server")]
         Command::Healthcheck => axon_server::healthcheck_main(),
         #[cfg(feature = "cli")]
-        Command::Login(args) => axon_cli::run_main(axon_cli::CliCommand::Login(args)),
-        #[cfg(feature = "cli")]
-        Command::Logout(args) => axon_cli::run_main(axon_cli::CliCommand::Logout(args)),
-        #[cfg(feature = "cli")]
-        Command::Whoami(args) => axon_cli::run_main(axon_cli::CliCommand::Whoami(args)),
-        #[cfg(feature = "cli")]
-        Command::Status(args) => axon_cli::run_main(axon_cli::CliCommand::Status(args)),
-        #[cfg(feature = "cli")]
-        Command::Tokens { command } => axon_cli::run_main(axon_cli::CliCommand::Tokens { command }),
+        Command::Client(command) => axon_cli::run_main(command),
         #[cfg(not(feature = "server"))]
         Command::Serve(_) => missing_feature("serve", "server"),
         #[cfg(not(feature = "server"))]

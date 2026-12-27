@@ -106,7 +106,7 @@ pub enum StorePurpose {
 /// The stores a logout starts with, kept separate so a keyring error never hides the file.
 #[derive(Debug)]
 pub struct LogoutStores {
-    /// The file store, when its session file exists.
+    /// The file store, when its session file or a leftover of an interrupted save exists.
     pub file: Option<OpenedStore>,
     /// The keyring store, `None` when the OS has no keyring, or the error opening it.
     pub keyring: Result<Option<CliStore>, CliError>,
@@ -183,17 +183,15 @@ pub async fn open_all_for_logout(
     let hash = server_key(server_url);
     let file_path = paths.insecure_session_file(&hash);
     let lock_path = paths.lock_file(&hash);
-    let file = if file_exists(file_path.clone()).await {
-        Some(OpenedStore {
-            store: CliStore::InsecureFile(InsecureFileStore::new(
-                file_path.clone(),
-                FileLock::new(lock_path.clone()),
-            )),
-            insecure_warning_path: Some(file_path),
-        })
-    } else {
-        None
-    };
+    let store = InsecureFileStore::new(file_path.clone(), FileLock::new(lock_path.clone()));
+    let probe = store.clone();
+    let has_files = tokio::task::spawn_blocking(move || probe.has_files())
+        .await
+        .unwrap_or(false);
+    let file = has_files.then_some(OpenedStore {
+        store: CliStore::InsecureFile(store),
+        insecure_warning_path: Some(file_path),
+    });
     let keyring = match open_keyring_for_logout(backend, server_url, &lock_path).await {
         Ok(store) => Ok(store.map(CliStore::Keyring)),
         Err(error) => Err(error),

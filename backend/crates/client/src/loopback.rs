@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use secrecy::SecretString;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use url::Url;
@@ -26,6 +26,9 @@ const MAX_REQUEST_BYTES: usize = 16 * 1024;
 
 /// How long a single connection may take to send its request.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The pause after a failed accept, so an error that persists does not spin until the timeout.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 const PAGE_OK: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign-in complete</title></head><body><p>You can close this window and return to the application.</p></body></html>";
 const PAGE_BAD_REQUEST: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Invalid request</title></head><body><p>This sign-in response is not valid.</p></body></html>";
@@ -149,33 +152,54 @@ impl LoopbackReceiver {
             expected_path,
             ..
         } = self;
-        let (tx, mut rx) = mpsc::channel::<Result<Matched, ClientError>>(8);
-        let accept_task = tokio::spawn(async move {
-            let mut tasks: JoinSet<()> = JoinSet::new();
-            loop {
-                if let Ok((stream, _)) = listener.accept().await {
-                    let tx = tx.clone();
-                    let expected_path = expected_path.clone();
-                    let expectation = expectation.clone();
-                    tasks.spawn(async move {
-                        handle_connection(stream, &expected_path, expectation, tx).await;
-                    });
-                    while let Some(joined) = tasks.try_join_next() {
-                        let _ = joined;
-                    }
-                } else {
-                    let _ = tx.send(Err(ClientError::from(LoopbackError::Io))).await;
-                    break;
-                }
-            }
-        });
-        let accepted = tokio::time::timeout(timeout, rx.recv()).await;
-        accept_task.abort();
-        match accepted {
-            Ok(Some(event)) => event,
-            Ok(None) => Err(LoopbackError::Io.into()),
-            Err(_) => Err(LoopbackError::Timeout.into()),
+        let listener = Arc::new(listener);
+        let accept = move || {
+            let listener = Arc::clone(&listener);
+            async move { listener.accept().await.map(|(stream, _)| stream) }
+        };
+        wait_for_match(accept, expected_path, expectation, timeout).await
+    }
+}
+
+/// Serves the connections `accept` yields, each in its own task, until one of them matches
+/// `expectation` or `timeout` elapses.
+async fn wait_for_match<A, F, S>(
+    mut accept: A,
+    expected_path: String,
+    expectation: Expectation,
+    timeout: Duration,
+) -> Result<Matched, ClientError>
+where
+    A: FnMut() -> F + Send + 'static,
+    F: Future<Output = std::io::Result<S>> + Send,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (tx, mut rx) = mpsc::channel::<Result<Matched, ClientError>>(8);
+    // A `JoinSet` rather than a bare spawn: dropping this future, when the caller cancels the
+    // sign-in, also stops the accept loop and closes the port.
+    let mut acceptor = JoinSet::new();
+    acceptor.spawn(async move {
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        loop {
+            // A peer that resets its connection before it is accepted fails that accept only.
+            let Ok(stream) = accept().await else {
+                tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                continue;
+            };
+            let tx = tx.clone();
+            let expected_path = expected_path.clone();
+            let expectation = expectation.clone();
+            tasks.spawn(async move {
+                handle_connection(stream, &expected_path, expectation, tx).await;
+            });
+            while tasks.try_join_next().is_some() {}
         }
+    });
+    let accepted = tokio::time::timeout(timeout, rx.recv()).await;
+    match accepted {
+        Ok(Some(event)) => event,
+        Ok(None) => Err(LoopbackError::Io.into()),
+        Err(_) => Err(LoopbackError::Timeout.into()),
     }
 }
 
@@ -197,8 +221,10 @@ enum ReadOutcome {
     Failed,
 }
 
-async fn handle_connection(
-    mut stream: TcpStream,
+/// Answers one connection. A matching callback is reported after its response was attempted, and
+/// also when the browser was gone by then: it does not send the redirect again.
+async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
     expected_path: &str,
     expectation: Expectation,
     tx: mpsc::Sender<Result<Matched, ClientError>>,
@@ -246,13 +272,12 @@ async fn handle_connection(
                 return;
             }
             if let Some(code) = params.get("error") {
-                if write_response(&mut stream, 200, PAGE_OK).await.is_ok() {
-                    let error = ClientError::OAuth(OAuthError {
-                        code: code.clone(),
-                        description: params.get("error_description").cloned(),
-                    });
-                    let _ = tx.send(Err(error)).await;
-                }
+                let _ = write_response(&mut stream, 200, PAGE_OK).await;
+                let error = ClientError::OAuth(OAuthError {
+                    code: code.clone(),
+                    description: params.get("error_description").cloned(),
+                });
+                let _ = tx.send(Err(error)).await;
                 return;
             }
             let Some(code) = params.get("code") else {
@@ -262,28 +287,26 @@ async fn handle_connection(
                     .await;
                 return;
             };
-            if write_response(&mut stream, 200, PAGE_OK).await.is_ok() {
-                let callback = AuthorizationCallback {
-                    code: SecretString::from(code.clone()),
-                    state: SecretString::from(returned_state.clone()),
-                };
-                let _ = tx.send(Ok(Matched::Authorization(callback))).await;
-            }
+            let _ = write_response(&mut stream, 200, PAGE_OK).await;
+            let callback = AuthorizationCallback {
+                code: SecretString::from(code.clone()),
+                state: SecretString::from(returned_state.clone()),
+            };
+            let _ = tx.send(Ok(Matched::Authorization(callback))).await;
         }
         Expectation::Logout => {
-            if write_response(&mut stream, 200, PAGE_OK).await.is_ok() {
-                let callback = LogoutCallback {
-                    state: params
-                        .get("state")
-                        .map(|state| SecretString::from(state.clone())),
-                };
-                let _ = tx.send(Ok(Matched::Logout(callback))).await;
-            }
+            let _ = write_response(&mut stream, 200, PAGE_OK).await;
+            let callback = LogoutCallback {
+                state: params
+                    .get("state")
+                    .map(|state| SecretString::from(state.clone())),
+            };
+            let _ = tx.send(Ok(Matched::Logout(callback))).await;
         }
     }
 }
 
-async fn read_request(stream: &mut TcpStream) -> ReadOutcome {
+async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> ReadOutcome {
     let mut buf = Vec::new();
     let mut chunk = [0_u8; 1024];
     let result = tokio::time::timeout(CONNECTION_TIMEOUT, async {
@@ -362,8 +385,8 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-async fn write_response(
-    stream: &mut TcpStream,
+async fn write_response<S: AsyncWrite + Unpin>(
+    stream: &mut S,
     status: u16,
     body: &'static str,
 ) -> std::io::Result<()> {
@@ -382,6 +405,7 @@ async fn write_response(
 mod tests {
     use std::collections::BTreeMap;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use axon_api::testkit::TestIssuer;
@@ -390,8 +414,12 @@ mod tests {
     use secrecy::{ExposeSecret, SecretString};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
+    use tokio::sync::mpsc;
 
-    use super::{AuthorizationCallback, LogoutCallback, LoopbackReceiver};
+    use super::{
+        AuthorizationCallback, Expectation, LogoutCallback, LoopbackReceiver, Matched,
+        handle_connection, wait_for_match,
+    };
     use crate::error::{ClientError, LoopbackError, OAuthError};
     use crate::oidc::PkcePending;
     use crate::oidc::test_support;
@@ -771,5 +799,116 @@ mod tests {
         let debug = format!("{logout:?}");
         assert!(debug.contains("LogoutCallback"), "{debug}");
         assert!(!debug.contains("logout-secret"), "{debug}");
+    }
+
+    /// Runs one request over a connection whose peer is gone before the response is written, and
+    /// returns what the receiver was told.
+    async fn report_when_the_response_cannot_be_written(
+        request: String,
+        expectation: Expectation,
+    ) -> Option<Result<Matched, ClientError>> {
+        let (closed, peer) = tokio::io::duplex(64);
+        drop(peer);
+        let stream = tokio::io::join(std::io::Cursor::new(request.into_bytes()), closed);
+        let (tx, mut rx) = mpsc::channel(8);
+        handle_connection(stream, "/auth/callback", expectation, tx).await;
+        rx.recv().await
+    }
+
+    #[tokio::test]
+    async fn callback_counts_when_the_browser_leaves_before_the_response() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let (_receiver, _redirect, pending, state, code) =
+            authorization_setup(&issuer, "/auth/callback").await;
+        let pending = Arc::new(pending);
+
+        let reported = report_when_the_response_cannot_be_written(
+            get_request(&format!("/auth/callback?code={code}&state={state}")),
+            Expectation::Authorization(Arc::clone(&pending)),
+        )
+        .await;
+        let Some(Ok(Matched::Authorization(callback))) = reported else {
+            panic!("the authorization code was dropped");
+        };
+        assert_eq!(callback.code.expose_secret(), code.as_str());
+
+        let reported = report_when_the_response_cannot_be_written(
+            get_request(&format!("/auth/callback?error=access_denied&state={state}")),
+            Expectation::Authorization(pending),
+        )
+        .await;
+        assert!(
+            matches!(reported, Some(Err(ClientError::OAuth(_)))),
+            "the authorization error was dropped"
+        );
+
+        let reported = report_when_the_response_cannot_be_written(
+            get_request("/auth/callback?state=abc"),
+            Expectation::Logout,
+        )
+        .await;
+        assert!(
+            matches!(reported, Some(Ok(Matched::Logout(_)))),
+            "the logout redirect was dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_accept_does_not_end_the_wait() {
+        let request = get_request("/auth/callback?state=abc");
+        let mut attempts = 0;
+        let accept = move || {
+            attempts += 1;
+            let attempt = attempts;
+            let request = request.clone();
+            async move {
+                match attempt {
+                    1 => Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted)),
+                    2 => Ok(tokio::io::join(
+                        std::io::Cursor::new(request.into_bytes()),
+                        tokio::io::sink(),
+                    )),
+                    _ => std::future::pending().await,
+                }
+            }
+        };
+
+        let matched = wait_for_match(
+            accept,
+            "/auth/callback".to_owned(),
+            Expectation::Logout,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        assert!(
+            matches!(matched, Ok(Matched::Logout(_))),
+            "{:?}",
+            matched.err()
+        );
+    }
+
+    #[tokio::test]
+    async fn canceled_wait_closes_the_port() {
+        let receiver = LoopbackReceiver::bind("/auth/logout").await.unwrap();
+        let address = address(receiver.redirect_uri());
+
+        let waited = tokio::time::timeout(
+            Duration::from_millis(50),
+            receiver.wait_logout(Duration::from_secs(60)),
+        )
+        .await;
+        assert!(waited.is_err(), "the wait ended by itself");
+
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while tokio::net::TcpListener::bind(address).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "the port stayed open after the wait was dropped"
+        );
     }
 }

@@ -288,7 +288,8 @@ impl<S: TokenStore> Session<S> {
         *self.cached.lock().await = None;
         gate.unsaved = None;
 
-        if load_failed {
+        // Without a readable store only a rotation held in memory can still be revoked.
+        if load_failed && signed_out.is_none() {
             return Ok(SignOutOutcome {
                 was_signed_in: true,
                 revocation: Revocation::Failed,
@@ -2967,6 +2968,39 @@ mod tests {
 
         assert_eq!(outcome.revocation, Revocation::Revoked);
         assert_eq!(issuer.revoked_tokens(), [rotated]);
+        assert!(store.inner.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_revokes_an_unsaved_rotation_when_the_load_fails() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        let spent = stored_oidc(&store.inner).await.refresh_token.unwrap();
+        clock.set(start_time() + time::Duration::seconds(PAST_EXPIRY_SECS));
+        store.fail_saves.store(true, Ordering::SeqCst);
+        session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        store.fail_loads.store(true, Ordering::SeqCst);
+
+        let outcome = session.sign_out().await.unwrap();
+
+        assert!(outcome.was_signed_in);
+        assert_eq!(outcome.revocation, Revocation::Revoked);
+        let revoked = issuer.revoked_tokens();
+        assert_eq!(revoked.len(), 1);
+        assert_ne!(revoked[0], spent, "the spent token was revoked");
         assert!(store.inner.load().await.unwrap().is_none());
     }
 
