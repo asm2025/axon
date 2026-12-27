@@ -101,6 +101,9 @@ jobs:
       - name: Run clippy
         shell: bash
         run: bash scripts/ci/clippy.sh
+      - name: Test axon-cli library
+        working-directory: backend
+        run: cargo test -p axon-cli --lib
 
   cli-macos:
     runs-on: macos-26
@@ -122,6 +125,9 @@ jobs:
       - name: Test axon-client library
         working-directory: backend
         run: cargo test -p axon-client --lib
+      - name: Test axon-cli library
+        working-directory: backend
+        run: cargo test -p axon-cli --lib
 
   contract:
     runs-on: ubuntu-26.04

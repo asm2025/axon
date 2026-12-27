@@ -121,6 +121,22 @@ To run the server and the web client as containers instead, stop the processes o
 ./compose.sh up --app
 ```
 
+### Use the CLI
+
+With the development stack running (step 4 above), run the CLI from `backend/`:
+
+```bash
+cargo cli login --server https://axongw.local:44410
+cargo cli whoami
+cargo cli tokens create ci > '../!tmp/ci-token.txt'
+cargo cli logout
+```
+
+- `login` runs the device flow against the server's identity provider, prints the verification URL and code, opens the browser, and saves the session in the OS keyring.
+- `whoami` shows the signed-in identity, role, status and teams.
+- `tokens create ci` creates a named gateway token and prints its secret once; keep the output where it is needed.
+- `logout` clears the stored session and revokes its refresh token at the identity provider.
+
 ### Development endpoints
 
 | Service    | Address                      | Notes                                                                    |
