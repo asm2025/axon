@@ -21,6 +21,21 @@ Zitadel session, so an agent cannot do them.
   The member remains pending. Approval, token and team changes, invite redemption, recovery and
   audit filters still need a live run.
 
+- **Partial (2026-12-27, smoke run).** The smoke run below covered approval, "Check status", the token
+  reveal, mask and revocation, team creation, the invite link and the admin joining through it.
+  `audit_log` holds the seven matching events, and `/admin/audit` listed events. The member is now
+  active. Still open: joined teams and inviter on the pending detail (they need a pending user who
+  joined through an invite), and the audit kind, time and user filters.
+
+- **Audit filters passed (2026-12-27, rebuilt development stack).** Chromium displayed four
+  `gateway_token_created` events. Selecting 1h and applying the member's user ID kept four matching
+  events. With only the user filter, 16 events matched. The API returned 200 for each selection,
+  the rows met the requested criteria and the rendered counts matched the responses.
+
+- **Pending detail still open (2026-12-27).** The live admin filters returned zero pending users
+  and two active users after cleanup. The mock test for joined teams and inviter names passed.
+  The live check needs a pending invite recipient.
+
 ## Signed-out invite link through Zitadel
 
 - **Item:** open a fresh invite link `/invite#<code>` in a signed-out browser, sign in through Zitadel,
@@ -35,6 +50,10 @@ Zitadel session, so an agent cannot do them.
   the made-up code with `invite_invalid`. A valid code, the redemption and the "Open in the app" link
   remain open.
 
+- **Passed (2026-12-27).** A signed-out Chromium context opened a fresh member-created invite
+  and signed in as admin. The URL retained the exact fragment and “Open in the app” contained
+  the same code in the development deep link. Joining opened the expected team.
+
 ## Ownerless team recovery and `sole_team_owner`
 
 - **Item:** attempt to delete a user who is the sole owner of a team and verify the team name and
@@ -43,6 +62,12 @@ Zitadel session, so an agent cannot do them.
 - **Why an agent cannot:** it needs real users, teams and an active Zitadel session on the development
   stack.
 - **Trigger:** the C3 exit.
+
+- **Passed (2026-12-27).** Deleting the seeded member returned HTTP 409 with `sole_team_owner`,
+  both test team names and recovery guidance. Disabling the member put both teams in the recovery
+  section. Removing the owner from one showed “No owner” and the admin deleted that team.
+  Making the admin owner of the other removed it from recovery. Re-enabled the member and
+  deleted the remaining test team. A fresh member login reached Home.
 
 ## `api_key` mode Profile
 
@@ -80,8 +105,19 @@ Zitadel session, so an agent cannot do them.
   has not run: it needs the current admin password in `AXON_E2E_ADMIN_PASSWORD`. It approves the
   member for good, creates and revokes a token, and creates and deletes a team.
 
+- **Resolved (2026-12-27).** The user ran it against the rebuilt development stack and it passed in
+  13.9 s. An earlier run failed because the member was given the admin's password. The helper now
+  names a refused password, waits until Zitadel's form is interactive, and keeps passwords out of
+  saved files (the HTML report, which stores every filled value, is off). The test limit is 120 s.
+
 - **Separate mock coverage (2026-12-27).** All 59 tests in six page suites passed. MSW reported
   an unhandled `GET /api/v1/teams/t-platform/invites` during the team creation test.
   **Resolved (2026-12-27):** that test and two others with the same gap, in `App.test.tsx` and
   `sidebar-layout.test.tsx`, now mock and await their requests. All 156 tests of the affected
   suites passed with no unhandled request.
+
+- **Retest (2026-12-27).** With the updated seed credentials and installed Chromium,
+  `pnpm run test:e2e` passed in 12.0 s against the rebuilt development stack. The member was
+  already active. The three affected mock suites passed all 53 tests without the MSW warning.
+  The admin user and audit suites passed another 23 tests. The full Vitest run passed all
+  192 tests across 22 files. All 15 development doctor checks passed.

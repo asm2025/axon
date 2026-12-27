@@ -19,3 +19,15 @@ Human checks for [C4: CLI shell](2026-12-26-c4-cli-shell.md). An agent cannot do
 - **Items 1–3.** Against development Zitadel v4.23.2, `cargo cli login --no-browser` printed a user code and the expected device URL. Chrome followed it to `/ui/login/device` and showed the User Code form. The run stopped before approval. With `AXON_SERVER` set to the development API, status reported healthy, ready, OIDC and signed out. `whoami` reported “not signed in”. Credential storage, authenticated identity, token operations and logout remain open.
 - **Item 4.** With a temporary local API in `api_key` mode, the Windows pseudo-terminal echoed no characters when given a dummy value. The server rejected the invalid key as expected. A visual check in a native console remains open.
 - **Item 5.** The pseudo-terminal emitted green and dim formatting with `NO_COLOR` unset and `COLORTERM=truecolor`. With `NO_COLOR=1` the status text retained the filled and hollow circles without color sequences. Visual checks in Windows Terminal and plain conhost remain open.
+
+## Items 1–3 passed on 2026-12-27
+
+1. Ran the debug CLI with `login --no-browser` and approved the displayed code as the seeded member
+   at `/ui/v2/login/device` on Zitadel v4.23.2. Login succeeded. Windows Credential Manager listed
+   two targets for the development server. The advertised `/device` route opened the older login form.
+2. Status showed the active member, healthy and ready. `whoami` returned the member identity.
+   Created a uniquely named CI token, checked that only the token and newline reached the temporary
+   file, then deleted the file. Both the CLI list and the web client's live `GET /api/v1/tokens`
+   showed the token. Revocation removed it from the list.
+3. Logout reported refresh-token revocation. `whoami` reported “not signed in” and the two targets
+   were gone. The native console checks in items 4 and 5 remain open.

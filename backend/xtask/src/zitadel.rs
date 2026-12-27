@@ -382,7 +382,7 @@ impl ZitadelClient {
                 email,
                 is_email_verified: true,
             },
-            password: "AxonDevMember1!",
+            password: "P@$$w0rd",
             password_change_required: false,
         };
         let response = self

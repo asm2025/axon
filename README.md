@@ -86,7 +86,7 @@ Check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (in PowerS
    | Role   | Email               | Initial password  | Notes                                                                                           |
    | ------ | ------------------- | ----------------- | ----------------------------------------------------------------------------------------------- |
    | Admin  | `admin@axongw.dev`  | `P@$$w0rd`        | Created with the Zitadel instance. Password change required on first sign-in.                   |
-   | Member | `member@axongw.dev` | `AxonDevMember1!` | Created by `cargo xtask zitadel-bootstrap`. Stays pending in axon until an admin approves them. |
+   | Member | `member@axongw.dev` | `P@$$w0rd`        | Created by `cargo xtask zitadel-bootstrap`. Stays pending in axon until an admin approves them. |
 
 6. **Verify the environment** with the read-only diagnostics script:
 

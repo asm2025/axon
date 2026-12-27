@@ -21,3 +21,7 @@
 
 - **Partial (2026-12-27).** The CLI received a code and Chrome reached the User Code form on
   v4.23.2. Device approval and the authenticated request to `/api/v1/me` remain open.
+
+- **Resolved (2026-12-27).** Approved the CLI device code in Chromium on the v4.23.2 Login V2
+  device page. The CLI signed in, and `whoami` returned the seeded member from `/api/v1/me`.
+  Logout revoked the refresh token. The fresh-instance password change remains open.

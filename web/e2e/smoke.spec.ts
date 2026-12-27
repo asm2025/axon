@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const REQUIRED_ENV = [
   "AXON_E2E_ADMIN_EMAIL",
@@ -6,6 +6,16 @@ const REQUIRED_ENV = [
   "AXON_E2E_MEMBER_EMAIL",
   "AXON_E2E_MEMBER_PASSWORD",
 ] as const;
+
+/** Fills a Zitadel field and submits it. A value typed before the form is interactive is lost. */
+async function fillAndSubmit(field: Locator, value: string, submit: Locator): Promise<void> {
+  await expect(async () => {
+    await field.clear();
+    await field.fill(value);
+    await expect(submit).toBeEnabled({ timeout: 1000 });
+  }).toPass({ timeout: 30000 });
+  await submit.click();
+}
 
 async function signInThroughZitadel(
   page: Page,
@@ -22,13 +32,22 @@ async function signInThroughZitadel(
   if (await signInButton.isVisible()) {
     await signInButton.click();
   }
-  await emailField.fill(email);
-  await page.getByRole("button", { name: /^(Next|Continue|Sign in)$/i }).click();
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /^(Sign in|Continue|Next)$/i }).click();
-  await page.getByRole("heading", { name: /^(Home|Waiting for approval)$/ }).waitFor({
-    timeout: 30000,
-  });
+  const submitButton = page.getByRole("button", { name: /^(Next|Continue|Sign in)$/i });
+  await fillAndSubmit(emailField, email, submitButton);
+  const passwordField = page.getByLabel("Password", { exact: true });
+  await fillAndSubmit(passwordField, password, submitButton);
+  try {
+    await page.getByRole("heading", { name: /^(Home|Waiting for approval)$/ }).waitFor({
+      timeout: 15000,
+    });
+  } catch (error) {
+    if (await passwordField.isVisible()) {
+      // The failure snapshot that Playwright saves would hold the typed password.
+      await passwordField.clear();
+      throw new Error(`Zitadel did not accept the password of ${email}.`, { cause: error });
+    }
+    throw error;
+  }
 }
 
 test("smoke flow against the development stack with Zitadel", async ({ browser, baseURL }) => {

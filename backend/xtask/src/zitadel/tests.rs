@@ -751,7 +751,7 @@ async fn bootstrap_creates_resources_and_is_idempotent_against_wiremock() {
                     "email": "member@axongw.dev",
                     "isEmailVerified": true
                 },
-                "password": "AxonDevMember1!",
+                "password": "P@$$w0rd",
                 "passwordChangeRequired": false
             })]
         );
