@@ -2769,7 +2769,7 @@ mod tests {
         assert_eq!(outcome.revocation, Revocation::Revoked);
         assert!(outcome.end_session.is_none());
         assert!(store.load().await.unwrap().is_none());
-        assert_eq!(issuer.revoked_tokens(), [refresh.clone()]);
+        assert_eq!(issuer.revoked_tokens(), vec![refresh.clone()]);
         let oidc = test_support::client_for(&issuer.issuer()).await;
         let error = oidc
             .refresh(&SecretString::from(refresh))

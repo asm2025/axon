@@ -595,7 +595,7 @@ mod tests {
         )
         .await;
         assert_eq!(revoked.status(), StatusCode::OK);
-        assert_eq!(issuer.revoked_tokens(), [refresh_token.clone()]);
+        assert_eq!(issuer.revoked_tokens(), vec![refresh_token.clone()]);
 
         let refused: Value = read_json(
             post_form(

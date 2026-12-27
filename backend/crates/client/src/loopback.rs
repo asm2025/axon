@@ -153,22 +153,19 @@ impl LoopbackReceiver {
         let accept_task = tokio::spawn(async move {
             let mut tasks: JoinSet<()> = JoinSet::new();
             loop {
-                match listener.accept().await {
-                    Ok((stream, _)) => {
-                        let tx = tx.clone();
-                        let expected_path = expected_path.clone();
-                        let expectation = expectation.clone();
-                        tasks.spawn(async move {
-                            handle_connection(stream, &expected_path, expectation, tx).await;
-                        });
-                        while let Some(joined) = tasks.try_join_next() {
-                            let _ = joined;
-                        }
+                if let Ok((stream, _)) = listener.accept().await {
+                    let tx = tx.clone();
+                    let expected_path = expected_path.clone();
+                    let expectation = expectation.clone();
+                    tasks.spawn(async move {
+                        handle_connection(stream, &expected_path, expectation, tx).await;
+                    });
+                    while let Some(joined) = tasks.try_join_next() {
+                        let _ = joined;
                     }
-                    Err(_) => {
-                        let _ = tx.send(Err(ClientError::from(LoopbackError::Io))).await;
-                        break;
-                    }
+                } else {
+                    let _ = tx.send(Err(ClientError::from(LoopbackError::Io))).await;
+                    break;
                 }
             }
         });
@@ -589,10 +586,10 @@ mod tests {
         let target = format!(
             "{}{}",
             location_url.path(),
-            location_url
-                .query()
-                .map(|query| format!("?{query}"))
-                .unwrap_or_default()
+            match location_url.query() {
+                Some(query) => format!("?{query}"),
+                None => String::new(),
+            }
         );
 
         let request = get_request(&target);
