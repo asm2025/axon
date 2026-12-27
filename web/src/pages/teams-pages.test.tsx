@@ -135,6 +135,7 @@ describe("Teams pages", () => {
       http.get(`${API_ORIGIN}/api/v1/teams/t-platform`, () =>
         HttpResponse.json(sampleTeamDetail({ team: platform, role: "owner", members: [] })),
       ),
+      http.get(`${API_ORIGIN}/api/v1/teams/t-platform/invites`, () => HttpResponse.json([])),
     );
     const { router } = renderApp({ userManager: makeManager(), initialEntries: ["/teams"] });
     await screen.findByRole("heading", { name: "Teams" });
@@ -150,6 +151,7 @@ describe("Teams pages", () => {
     await waitFor(() => expect(postBody).toEqual({ name: "Platform" }));
     await screen.findByRole("heading", { name: "Platform" });
     await waitFor(() => expect(router.state.location.pathname).toBe("/teams/t-platform"));
+    expect(await screen.findByText("No open invites.")).toBeInTheDocument();
     expect(meCalls).toBeGreaterThanOrEqual(2);
     expect(teamListCalls).toBeGreaterThanOrEqual(2);
     loading.stop();

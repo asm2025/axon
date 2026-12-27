@@ -30,6 +30,11 @@ Zitadel session, so an agent cannot do them.
   running development stack.
 - **Trigger:** the C3 exit.
 
+- **Partial (2026-12-27, rebuilt images).** In a signed-out Chromium session, `/invite#axi_fakecode`
+  went through a member sign-in at Zitadel and returned with its fragment intact. The page refused
+  the made-up code with `invite_invalid`. A valid code, the redemption and the "Open in the app" link
+  remain open.
+
 ## Ownerless team recovery and `sole_team_owner`
 
 - **Item:** attempt to delete a user who is the sole owner of a team and verify the team name and
@@ -67,5 +72,16 @@ Zitadel session, so an agent cannot do them.
   retrying. Playwright's default Chromium headless shell was absent. The separate checks used
   installed Chrome with certificate validation enabled.
 
+- **Unblocked except for the admin password (2026-12-27).** The `axon-web` container predated the C3
+  screens, so the development images were rebuilt and restarted. Zitadel v4.23.2 answers a signed-out
+  `prompt=none` request with its own login form instead of `login_required`, which skips axon's sign-in
+  screen. The smoke helper now accepts both paths, and contract 04 describes the behavior. Playwright's
+  Chromium is installed. The fixed helper signed the member in and reached `/pending`. The full flow
+  has not run: it needs the current admin password in `AXON_E2E_ADMIN_PASSWORD`. It approves the
+  member for good, creates and revokes a token, and creates and deletes a team.
+
 - **Separate mock coverage (2026-12-27).** All 59 tests in six page suites passed. MSW reported
   an unhandled `GET /api/v1/teams/t-platform/invites` during the team creation test.
+  **Resolved (2026-12-27):** that test and two others with the same gap, in `App.test.tsx` and
+  `sidebar-layout.test.tsx`, now mock and await their requests. All 156 tests of the affected
+  suites passed with no unhandled request.

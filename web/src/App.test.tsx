@@ -508,6 +508,7 @@ describe("App", () => {
     await screen.findByRole("heading", { name: "Tokens" });
     expect(router.state.location.pathname).toBe("/tokens");
     expect(router.state.location.search).toBe("?page=2");
+    expect(await screen.findByText("No gateway tokens yet.")).toBeInTheDocument();
   });
 
   it("rejected_stored_key_explains_why_the_session_ended", async () => {

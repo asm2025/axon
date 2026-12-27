@@ -11,7 +11,7 @@ import {
   SIDEBAR_PINNED_KEY,
   SIDEBAR_WIDTH_KEY,
 } from "@/components/shell/sidebar-layout";
-import { activeMemberMe, apiKeyBootstrap, meHandler } from "@/test/msw/handlers";
+import { activeMemberMe, apiKeyBootstrap, meHandler, teamsHandler } from "@/test/msw/handlers";
 import { server } from "@/test/msw/server";
 import { renderApp } from "@/test/render";
 
@@ -103,6 +103,7 @@ describe("sidebar pinning and resizing", () => {
   });
 
   it("choosing_a_page_closes_the_overlay", async () => {
+    server.use(teamsHandler([]));
     window.localStorage.setItem(SIDEBAR_PINNED_KEY, "false");
     wideWindow();
     const user = userEvent.setup();
@@ -111,6 +112,7 @@ describe("sidebar pinning and resizing", () => {
     const overlay = within(await screen.findByRole("dialog"));
     await user.click(overlay.getByRole("link", { name: "Teams" }));
     expect(await screen.findByRole("heading", { name: "Teams" })).toBeInTheDocument();
+    expect(await screen.findByText("No teams yet.")).toBeInTheDocument();
     await noOverlay();
   });
 

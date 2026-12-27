@@ -14,8 +14,15 @@ async function signInThroughZitadel(
   password: string,
 ): Promise<void> {
   await page.goto(appUrl);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByLabel("Email").fill(email);
+  // Without a session, Login V2 may answer axon's `prompt=none` redirect with its own login form
+  // instead of `login_required`, so axon's sign-in screen does not always show.
+  const signInButton = page.getByRole("button", { name: "Sign in", exact: true });
+  const emailField = page.getByLabel("Email");
+  await expect(signInButton.or(emailField)).toBeVisible({ timeout: 30000 });
+  if (await signInButton.isVisible()) {
+    await signInButton.click();
+  }
+  await emailField.fill(email);
   await page.getByRole("button", { name: /^(Next|Continue|Sign in)$/i }).click();
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: /^(Sign in|Continue|Next)$/i }).click();
