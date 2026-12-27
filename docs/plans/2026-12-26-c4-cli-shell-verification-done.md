@@ -1,4 +1,4 @@
-# C4: CLI Shell Verification
+# C4 CLI shell verification complete (2026-12-27)
 
 Human checks for [C4: CLI shell](2026-12-26-c4-cli-shell.md). An agent cannot do them because they need a person to sign in at Zitadel, look at a real console, or confirm entries in Windows Credential Manager. The trigger for every item is the C4 exit.
 
@@ -31,3 +31,18 @@ Human checks for [C4: CLI shell](2026-12-26-c4-cli-shell.md). An agent cannot do
    showed the token. Revocation removed it from the list.
 3. Logout reported refresh-token revocation. `whoami` reported “not signed in” and the two targets
    were gone. The native console checks in items 4 and 5 remain open.
+
+## Console retest on 2026-12-27 (163cf33)
+
+The debug CLI in a Windows pseudo-terminal showed green filled circles for both probes and a dim
+hollow circle for signed-out status. With `NO_COLOR=1`, the same glyphs appeared without formatting.
+A loopback test server advertised `api_key` mode and rejected dummy input with HTTP 401. The prompt
+echoed no input. Native console rendering and pasting still need visual confirmation.
+
+## Items 4 and 5 passed on 2026-12-27
+
+4. The user confirmed that the API key prompt hid typed and pasted dummy input in Windows
+   Terminal and plain conhost. The loopback test server returned HTTP 401 as expected.
+5. In both consoles, the user confirmed green health and readiness indicators in the first run
+   and uncolored output with `NO_COLOR=1`. The filled and hollow circles remained visible,
+   with no raw escape codes in the output.

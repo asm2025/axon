@@ -29,6 +29,9 @@
 
 ## Trust on this Windows machine
 
+The 2026-12-27 retest at `163cf33` found one matching root. The certificate, trust, hosts,
+identity and bootstrap doctor checks all passed. The shell was still unelevated.
+
 - **Item:** in an elevated terminal, run `./cert.ps1 trust` twice; `certutil -store Root "Axon Development CA"` shows exactly one `Axon Development CA` entry. Run `./cert.ps1 setup -Force`, then check the Root store again: it still holds exactly one entry, the newly generated CA (not the previous one).
 - **Why an agent cannot:** adding a certificate to the machine Root store requires an elevated Windows terminal.
 - **Trigger:** 03 I4 exit, on a Windows machine.

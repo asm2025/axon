@@ -102,7 +102,7 @@ Every screen gets its visual, responsive, and accessibility check in the task th
 | `web/src/router.tsx`, `web/src/components/shell/app-shell.tsx`, `web/src/i18n/locales/en-US.json` | Real C3 routes, shared `queryKeys.adminPendingCount`, all C3 `en-US` copy, removal of `section-placeholder-page.tsx` |
 | `web/src/test/msw/handlers.ts`, `web/src/App.test.tsx`, `web/src/**/*.test.ts(x)` | MSW fixtures/handlers and Vitest + Testing Library coverage for every screen and helper |
 | `web/package.json`, `web/pnpm-lock.yaml`, `web/playwright.config.ts`, `web/e2e/smoke.spec.ts`, `web/vitest.config.ts`, `web/tsconfig.node.json`, `web/eslint.config.js`, `web/.prettierignore` | Opt-in Playwright smoke test against live dev stack + Zitadel |
-| `README.md`, `docs/plans/2026-12-26-c3-web-screens-verification.md` | E2E smoke command docs and C3 live human verification checklist |
+| `README.md`, `docs/plans/2026-12-26-c3-web-screens-verification-done.md` | E2E smoke command docs and C3 live human verification checklist |
 
 ---
 
@@ -688,11 +688,11 @@ git commit -m "feat(web): implement Admin Audit screen and remove placeholders"
 
 **Files:**
 - Modify: `web/package.json`, `web/pnpm-lock.yaml`, `web/vitest.config.ts`, `web/tsconfig.node.json`, `web/eslint.config.js`, `web/.prettierignore`, `README.md`
-- Create: `web/playwright.config.ts`, `web/e2e/smoke.spec.ts`, `docs/plans/2026-12-26-c3-web-screens-verification.md`
+- Create: `web/playwright.config.ts`, `web/e2e/smoke.spec.ts`, `docs/plans/2026-12-26-c3-web-screens-verification-done.md`
 
 **Interfaces:**
 - Consumes: the complete C3 web app and dev stack URL (`AXON_E2E_BASE_URL`, default `https://axongw.local:44415`).
-- Produces: opt-in `pnpm run test:e2e` command (in `web/`), `docs/plans/2026-12-26-c3-web-screens-verification.md`.
+- Produces: opt-in `pnpm run test:e2e` command (in `web/`), `docs/plans/2026-12-26-c3-web-screens-verification-done.md`.
 
 - [ ] **Step 1: Add `@playwright/test` and wire config exclusions cleanly**
 
@@ -720,10 +720,10 @@ Each screen was checked in its own task; this pass catches what later tasks chan
 - Home, Profile (OIDC and `api_key`), Tokens (table + create reveal dialog), Teams (list + team detail owner/member + `/invite#<code>` + Pending "I have an invite"), Admin Users (list + ownerless teams with `can_delete: true/false` + user detail dialog), Admin Audit (filtered timeline).
 Apply the [Browser harness](#browser-harness) pass criteria and fix any defect found before proceeding.
 
-- [ ] **Step 4: Update `README.md` and write `docs/plans/2026-12-26-c3-web-screens-verification.md`**
+- [ ] **Step 4: Update `README.md` and write `docs/plans/2026-12-26-c3-web-screens-verification-done.md`**
 
 - `README.md`: add one concise line under `## Development checks` documenting the opt-in `pnpm run test:e2e` smoke test (with its `AXON_E2E_*` env vars and `pnpm exec playwright install chromium` prerequisite).
-- Create `docs/plans/2026-12-26-c3-web-screens-verification.md` with the live human checks for the C3 exit. Give each entry its item, why an agent cannot do it (it needs account passwords, the vault's local key, or a real Zitadel session) and its trigger (the C3 exit):
+- Create `docs/plans/2026-12-26-c3-web-screens-verification-done.md` with the live human checks for the C3 exit. Give each entry its item, why an agent cannot do it (it needs account passwords, the vault's local key, or a real Zitadel session) and its trigger (the C3 exit):
   1. **Member approval, tokens, teams, invites, and audit (`oidc` mode):** sign in as `member@axongw.dev` (landing on `/pending`, or after resetting the member row), approve them as `admin@axongw.dev` in `/admin/users` (checking joined teams & inviter on pending detail), confirm member enters the shell on `"Check status"`, creates and revokes a gateway token in `/tokens` (verifying one-time reveal and `axk_...••••` mask), creates a team and invite link in `/teams`, and `admin@axongw.dev` joins via `/invite#<code>`; confirm events appear in `/admin/audit` with kind/time/user filters.
   2. **Signed-out invite link through Zitadel:** open a fresh invite link `/invite#<code>` in a signed-out browser, sign in through Zitadel, confirm `#<code>` survives the redirect, confirm and redeem, and verify `"Open in the app"` carries `io.github.asm2025.axon.dev:/invite/<code>`.
   3. **Ownerless team recovery and `sole_team_owner`:** attempt to delete a user who is sole owner of a team (verify team name + recovery guidance), disable the user, settle the team in "Teams without an active owner" (Make owner / Remove as owner / Delete team), then delete or re-enable the user.
@@ -746,7 +746,7 @@ Expected: every command exits `0` (`./js.sh check` runs `typecheck`, `lint`, `fo
 - [ ] **Step 6: Commit**
 
 ```bash
-git add web/package.json web/pnpm-lock.yaml web/playwright.config.ts web/e2e/smoke.spec.ts web/vitest.config.ts web/tsconfig.node.json web/eslint.config.js web/.prettierignore README.md docs/plans/2026-12-26-c3-web-screens-verification.md
+git add web/package.json web/pnpm-lock.yaml web/playwright.config.ts web/e2e/smoke.spec.ts web/vitest.config.ts web/tsconfig.node.json web/eslint.config.js web/.prettierignore README.md docs/plans/2026-12-26-c3-web-screens-verification-done.md
 git commit -m "test(web): add opt-in Playwright smoke flow and C3 verification checklist"
 ```
 

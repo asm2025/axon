@@ -18,6 +18,8 @@
 
 **Retest (2026-12-26, b6e7706).** Both checked-out shell scripts now pass `bash -n` directly in Ubuntu WSL. Plain curl returned the expected issuer using the installed CA. UID 1000, missing Docker integration and missing Linux Chrome, NSS certutil and p11-kit still limit the remaining checks.
 
+**Retest (2026-12-27).** Ubuntu WSL curl returned the expected issuer over trusted TLS. The developer UID is 1000. Docker was unavailable, and NSS certutil, p11-kit trust and Google Chrome were absent.
+
 ## macOS trust
 
 - **Item:** `./cert.sh trust` on macOS (System keychain) adds the CA, and Chrome trusts `https://axongw.local:44400`.

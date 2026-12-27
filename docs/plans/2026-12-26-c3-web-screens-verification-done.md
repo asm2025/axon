@@ -1,4 +1,4 @@
-# C3 verification (human checks)
+# C3 verification complete (2026-12-27)
 
 The C3 component tests, the automated browser pass with mock data and the C3 exit gate are done. These
 checks need real account passwords, the vault's local key, a running development stack or a real
@@ -35,6 +35,12 @@ Zitadel session, so an agent cannot do them.
 - **Pending detail still open (2026-12-27).** The live admin filters returned zero pending users
   and two active users after cleanup. The mock test for joined teams and inviter names passed.
   The live check needs a pending invite recipient.
+
+- **Pending detail passed (2026-12-27).** In a signed-in admin browser on the development stack,
+  filtered Users to Pending and opened Details for “C3 pending 4520”. The dialog showed the joined
+  team “C3 sample 4520” and “Invited by Axon Member”. This display check used a temporary database
+  fixture with a redeemed invite. The separate signed-out test below covered actual redemption.
+  Removed the test records, verified zero remained and refreshed the empty Pending list.
 
 ## Signed-out invite link through Zitadel
 
