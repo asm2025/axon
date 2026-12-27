@@ -28,7 +28,9 @@ pub enum BackendError {
     #[error("the keyring is locked")]
     Locked,
     /// The entry is larger than the OS keyring allows.
-    #[error("the keyring entry is too long")]
+    #[error(
+        "the keyring entry is too long; use `axon login --insecure-file-store` to keep a token that large"
+    )]
     TooLong,
     /// Any other backend failure.
     #[error("{0}")]
@@ -149,7 +151,9 @@ impl fmt::Debug for KeyringStore {
 
 #[derive(Debug, thiserror::Error)]
 enum StoreCause {
-    #[error("the keyring entry is too long")]
+    #[error(
+        "the keyring entry is too long; use `axon login --insecure-file-store` to keep a token that large"
+    )]
     TooLong,
     #[error("the keyring is locked")]
     Locked,
@@ -157,16 +161,16 @@ enum StoreCause {
     NoStorage,
     #[error("the keyring backend failed: {0}")]
     Backend(String),
-    #[error("a keyring entry is not valid JSON: {0}")]
-    Decode(#[source] serde_json::Error),
+    #[error("a keyring entry is not valid JSON (line {line}, column {column})")]
+    Decode { line: usize, column: usize },
     #[error("a keyring entry has unknown version {0}")]
     Version(u64),
     #[error("a keyring entry has an unknown kind")]
     Kind,
     #[error("a keyring entry is incomplete")]
     Incomplete,
-    #[error("a keyring entry cannot be encoded: {0}")]
-    Encode(#[source] serde_json::Error),
+    #[error("a keyring entry cannot be encoded")]
+    Encode,
     #[error("the token hash cannot be computed")]
     Hash,
     #[error("a keyring entry holds an invalid expiry")]
@@ -240,8 +244,12 @@ impl TokenStore for KeyringStore {
         else {
             return Ok(None);
         };
-        let primary: PrimaryRaw = serde_json::from_slice(&primary_bytes)
-            .map_err(|error| store_error(StoreCause::Decode(error)))?;
+        let primary: PrimaryRaw = serde_json::from_slice(&primary_bytes).map_err(|error| {
+            store_error(StoreCause::Decode {
+                line: error.line(),
+                column: error.column(),
+            })
+        })?;
         if primary.v != 1 {
             return Err(store_error(StoreCause::Version(primary.v)));
         }
@@ -267,8 +275,12 @@ impl TokenStore for KeyringStore {
                 else {
                     return Ok(recovered(issuer, refresh_token));
                 };
-                let access: AccessRaw = serde_json::from_slice(&access_bytes)
-                    .map_err(|error| store_error(StoreCause::Decode(error)))?;
+                let access: AccessRaw = serde_json::from_slice(&access_bytes).map_err(|error| {
+                    store_error(StoreCause::Decode {
+                        line: error.line(),
+                        column: error.column(),
+                    })
+                })?;
                 if access.v != 1 {
                     return Err(store_error(StoreCause::Version(access.v)));
                 }
@@ -303,7 +315,7 @@ impl TokenStore for KeyringStore {
                     k: "api_key",
                     t: key.expose_secret(),
                 })
-                .map_err(|error| store_error(StoreCause::Encode(error)))?;
+                .map_err(|_| store_error(StoreCause::Encode))?;
                 set_secret(self.backend.clone(), self.primary.clone(), primary).await?;
                 delete_secret(self.backend.clone(), self.access.clone()).await?;
             }
@@ -321,14 +333,14 @@ impl TokenStore for KeyringStore {
                     t: refresh_token.as_ref().map(ExposeSecret::expose_secret),
                     a: &hash,
                 })
-                .map_err(|error| store_error(StoreCause::Encode(error)))?;
+                .map_err(|_| store_error(StoreCause::Encode))?;
                 let access = serde_json::to_vec(&AccessWrite {
                     v: 1,
                     i: issuer,
                     t: access_token.expose_secret(),
                     e: expires_at.map(OffsetDateTime::unix_timestamp),
                 })
-                .map_err(|error| store_error(StoreCause::Encode(error)))?;
+                .map_err(|_| store_error(StoreCause::Encode))?;
                 set_secret(self.backend.clone(), self.primary.clone(), primary).await?;
                 set_secret(self.backend.clone(), self.access.clone(), access).await?;
             }
@@ -407,6 +419,7 @@ pub(crate) struct FakeKeyring {
     write_count: std::sync::atomic::AtomicUsize,
     fail_at: std::sync::Mutex<Option<(usize, BackendError)>>,
     fail_suffix: std::sync::Mutex<Option<(String, BackendError)>>,
+    fail_delete_suffix: std::sync::Mutex<Option<(String, BackendError)>>,
     cap: Option<usize>,
 }
 
@@ -431,6 +444,13 @@ impl FakeKeyring {
     pub(crate) fn fail_writes_for_suffix(&self, suffix: &str, error: BackendError) {
         *self
             .fail_suffix
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((suffix.to_owned(), error));
+    }
+
+    pub(crate) fn fail_deletes_for_suffix(&self, suffix: &str, error: BackendError) {
+        *self
+            .fail_delete_suffix
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((suffix.to_owned(), error));
     }
@@ -497,6 +517,7 @@ impl Default for FakeKeyring {
             write_count: std::sync::atomic::AtomicUsize::new(0),
             fail_at: std::sync::Mutex::new(None),
             fail_suffix: std::sync::Mutex::new(None),
+            fail_delete_suffix: std::sync::Mutex::new(None),
             cap: None,
         }
     }
@@ -550,6 +571,15 @@ impl SecretBackend for FakeKeyring {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(account_suffix(account));
+        if let Some((suffix, error)) = self
+            .fail_delete_suffix
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            && account.ends_with(&suffix)
+        {
+            return Err(error);
+        }
         self.entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -982,6 +1012,10 @@ mod tests {
             .expect("a source")
             .to_string();
         assert!(source.contains("too long"), "{source}");
+        assert!(
+            source.contains("axon login --insecure-file-store"),
+            "{source}"
+        );
         for text in [error.to_string(), format!("{error:?}"), source] {
             assert!(!text.contains("secret-token-"), "{text}");
         }
@@ -1004,6 +1038,19 @@ mod tests {
         assert!(debug.contains("KeyringStore"), "{debug}");
 
         fake.set_raw(&primary_account(&url), b"secret-refresh-token is not json");
+        let error = store.load().await.unwrap_err();
+        let source = std::error::Error::source(&error)
+            .expect("a source")
+            .to_string();
+        for text in [error.to_string(), format!("{error:?}"), source] {
+            assert!(!text.contains("secret-refresh-token"), "{text}");
+            assert!(!text.contains("secret-access-token"), "{text}");
+        }
+
+        fake.set_raw(
+            &primary_account(&url),
+            br#"{"v":"secret-refresh-token","k":"api_key","t":"x"}"#,
+        );
         let error = store.load().await.unwrap_err();
         let source = std::error::Error::source(&error)
             .expect("a source")

@@ -34,7 +34,7 @@ mod session;
 mod store;
 mod url_rule;
 
-pub use axon_http::{HttpOptions, RootSource, StatusCode, Url};
+pub use axon_http::{HttpError, HttpOptions, RootSource, StatusCode, Url};
 pub use client::AxonClient;
 pub use error::{ApiError, ClientError, ClientKind, LoopbackError, OAuthError};
 #[cfg(any(test, feature = "loopback"))]

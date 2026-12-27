@@ -1,6 +1,6 @@
 //! `axon status`: the server URL, probes, auth mode and signed-in identity.
 
-use axon_client::{ClientError, StatusCode};
+use axon_client::{ClientError, HttpError, StatusCode};
 use axon_core::wire::{ErrorCode, Health};
 
 use crate::args::StatusArgs;
@@ -19,7 +19,7 @@ use crate::store::{OpenedStore, StorePurpose, open_store};
 /// session-store and identity failures are reported in the output and never change the exit
 /// status beyond the probes themselves.
 pub async fn run(args: StatusArgs, env: &mut CliEnv) -> Result<ExitStatus, CliError> {
-    let config = CliConfig::load(&env.paths)?;
+    let config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(args.server.as_deref(), env.axon_server.as_deref(), &config)?;
     let client = client_for(&server, env)?;
 
@@ -105,7 +105,9 @@ pub async fn run(args: StatusArgs, env: &mut CliEnv) -> Result<ExitStatus, CliEr
 fn probe_state(result: &Result<Health, ClientError>) -> ProbeState {
     match result {
         Ok(_) => ProbeState::Ok,
-        Err(ClientError::Http(_)) => ProbeState::Unreachable,
+        Err(ClientError::Http(
+            HttpError::Timeout { .. } | HttpError::Connect { .. } | HttpError::Request { .. },
+        )) => ProbeState::Unreachable,
         Err(_) => ProbeState::Unavailable,
     }
 }

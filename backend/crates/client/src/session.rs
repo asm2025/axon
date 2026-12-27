@@ -273,14 +273,14 @@ impl<S: TokenStore> Session<S> {
             Err(_) => (None, true),
         };
         let mut signed_out = loaded;
-        if let Some(unsaved) = gate.unsaved.take() {
+        if let Some(unsaved) = gate.unsaved.as_ref() {
             let still_spent = matches!(
                 &signed_out,
                 Some(StoredSession::Oidc { refresh_token: Some(stored), .. })
                     if stored.expose_secret() == unsaved.spent_refresh_token.expose_secret()
             );
             if still_spent || load_failed {
-                signed_out = Some(unsaved.rotated);
+                signed_out = Some(unsaved.rotated.clone());
             }
         }
 
@@ -2968,6 +2968,52 @@ mod tests {
         assert_eq!(outcome.revocation, Revocation::Revoked);
         assert_eq!(issuer.revoked_tokens(), [rotated]);
         assert!(store.inner.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sign_out_keeps_an_unsaved_rotation_when_clear_fails() {
+        let issuer = TestIssuer::start().await.unwrap();
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &issuer.issuer()).await;
+        mount_me_any_ok(&api).await;
+        let clock = ManualClock::new(start_time());
+        let store = FaultyStore::new();
+        let session = Session::new(client_for(&api.uri()), store.clone(), ClientKind::Cli)
+            .with_clock(Arc::new(clock.clone()));
+        session
+            .sign_in_with_tokens(live_tokens(&issuer, "old-access").await)
+            .await
+            .unwrap();
+        clock.set(start_time() + time::Duration::seconds(PAST_EXPIRY_SECS));
+        store.fail_saves.store(true, Ordering::SeqCst);
+        session
+            .call::<Me>(Call::get("api/v1/me"))
+            .await
+            .unwrap_err();
+        let rotated = {
+            let gate = session.gate.lock().await;
+            let unsaved = gate.unsaved.as_ref().expect("an unsaved rotation");
+            match &unsaved.rotated {
+                StoredSession::Oidc {
+                    refresh_token: Some(token),
+                    ..
+                } => token.expose_secret().to_owned(),
+                _ => panic!("the unsaved rotation holds no refresh token"),
+            }
+        };
+        store.fail_clears.store(true, Ordering::SeqCst);
+
+        let error = session.sign_out().await.unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)), "{error:?}");
+        assert!(
+            session.gate.lock().await.unsaved.is_some(),
+            "the unsaved rotation was lost when the clear failed"
+        );
+
+        store.fail_clears.store(false, Ordering::SeqCst);
+        let outcome = session.sign_out().await.unwrap();
+        assert_eq!(outcome.revocation, Revocation::Revoked);
+        assert_eq!(issuer.revoked_tokens(), [rotated]);
     }
 
     #[tokio::test]

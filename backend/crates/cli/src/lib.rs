@@ -35,7 +35,7 @@ pub async fn execute(command: CliCommand, env: &mut CliEnv) -> ExitStatus {
     match result {
         Ok(status) => status,
         Err(error) => {
-            let config = CliConfig::load(&env.paths).unwrap_or_default();
+            let config = CliConfig::load_async(&env.paths).await.unwrap_or_default();
             let palette = env.palette_for_stderr(&config);
             let text = render_error(&error, &palette);
             let _ = env.write_stderr(&text);

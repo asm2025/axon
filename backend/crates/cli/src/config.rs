@@ -159,6 +159,32 @@ impl CliConfig {
         set_server(&mut document, canonical_url);
         write_private_atomic(&path, document.to_string().as_bytes()).map_err(CliError::Io)
     }
+
+    /// Reads `config.toml` on a blocking thread.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`CliConfig::load`], and [`CliError::Other`] when the blocking task fails.
+    pub async fn load_async(paths: &CliPaths) -> Result<Self, CliError> {
+        let paths = paths.clone();
+        tokio::task::spawn_blocking(move || Self::load(&paths))
+            .await
+            .map_err(|_| CliError::Other(anyhow::anyhow!("the config read task failed")))?
+    }
+
+    /// Writes `canonical_url` to `config.toml` on a blocking thread.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`CliConfig::save_server`], and [`CliError::Other`] when the blocking task
+    /// fails.
+    pub async fn save_server_async(paths: &CliPaths, canonical_url: &str) -> Result<(), CliError> {
+        let paths = paths.clone();
+        let canonical_url = canonical_url.to_owned();
+        tokio::task::spawn_blocking(move || Self::save_server(&paths, &canonical_url))
+            .await
+            .map_err(|_| CliError::Other(anyhow::anyhow!("the config write task failed")))?
+    }
 }
 
 fn set_server(document: &mut DocumentMut, canonical_url: &str) {
@@ -461,6 +487,17 @@ mod tests {
 
         fs::write(paths.config_file(), "server = [").unwrap();
         assert!(usage(&CliConfig::load(&paths).unwrap_err()));
+    }
+
+    #[tokio::test]
+    async fn async_config_load_and_save_match_the_sync_forms() {
+        let dir = tempdir().unwrap();
+        let paths = CliPaths::with_root(dir.path().to_path_buf());
+        CliConfig::save_server_async(&paths, "https://axongw.local:44410")
+            .await
+            .unwrap();
+        let loaded = CliConfig::load_async(&paths).await.unwrap();
+        assert_eq!(loaded.server.as_deref(), Some("https://axongw.local:44410"));
     }
 
     #[test]

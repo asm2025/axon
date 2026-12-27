@@ -14,7 +14,7 @@ use crate::output::{render_whoami, render_whoami_json};
 /// Returns a usage error for an invalid server URL, [`CliError::NotSignedIn`] when no session is
 /// stored, and the errors of reading the store and fetching the identity.
 pub async fn run(args: WhoamiArgs, env: &mut CliEnv) -> Result<ExitStatus, CliError> {
-    let config = CliConfig::load(&env.paths)?;
+    let config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(args.server.as_deref(), env.axon_server.as_deref(), &config)?;
     let client = client_for(&server, env)?;
     let opened = open_for_use(env, &server, &config)

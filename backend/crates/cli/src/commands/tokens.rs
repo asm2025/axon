@@ -28,7 +28,7 @@ pub async fn run(command: TokensCommand, env: &mut CliEnv) -> Result<ExitStatus,
 }
 
 async fn list(args: TokensListArgs, env: &mut CliEnv) -> Result<ExitStatus, CliError> {
-    let config = CliConfig::load(&env.paths)?;
+    let config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(args.server.as_deref(), env.axon_server.as_deref(), &config)?;
     let client = client_for(&server, env)?;
     let opened = open_for_use(env, &server, &config)
@@ -64,7 +64,7 @@ async fn create(args: TokensCreateArgs, env: &mut CliEnv) -> Result<ExitStatus, 
             )
         }
     };
-    let config = CliConfig::load(&env.paths)?;
+    let config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(args.server.as_deref(), env.axon_server.as_deref(), &config)?;
     let client = client_for(&server, env)?;
     let opened = open_for_use(env, &server, &config)
@@ -93,7 +93,7 @@ async fn revoke(args: TokensRevokeArgs, env: &mut CliEnv) -> Result<ExitStatus, 
         .id
         .parse()
         .map_err(|_| CliError::Usage("the token id is not a valid UUID".to_owned()))?;
-    let config = CliConfig::load(&env.paths)?;
+    let config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(args.server.as_deref(), env.axon_server.as_deref(), &config)?;
     let client = client_for(&server, env)?;
     let opened = open_for_use(env, &server, &config)

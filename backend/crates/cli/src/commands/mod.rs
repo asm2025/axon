@@ -118,8 +118,7 @@ mod tests {
         stdout: Buffer,
         stderr: Buffer,
         prompt_calls: Arc<AtomicUsize>,
-        browser_urls: Arc<Mutex<Vec<String>>>,
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
         server: Url,
     }
 
@@ -130,11 +129,10 @@ mod tests {
             let stderr = Buffer::default();
             let prompt_response = Arc::new(Mutex::new(String::new()));
             let prompt_calls = Arc::new(AtomicUsize::new(0));
-            let browser_urls = Arc::new(Mutex::new(Vec::new()));
             let server_url = Url::parse(server).unwrap();
             let prompt_response_env = prompt_response.clone();
             let prompt_calls_env = prompt_calls.clone();
-            let browser_env = browser_urls.clone();
+            let browser_env = Arc::new(Mutex::new(Vec::new()));
             let env = CliEnv {
                 stdout: Box::new(stdout.clone()),
                 stderr: Box::new(stderr.clone()),
@@ -167,8 +165,7 @@ mod tests {
                 stdout,
                 stderr,
                 prompt_calls,
-                browser_urls,
-                dir,
+                _dir: dir,
                 server: server_url,
             }
         }
@@ -243,6 +240,19 @@ mod tests {
     }
 
     async fn oidc_provider_server(me: ResponseTemplate) -> MockServer {
+        oidc_provider_server_with_tokens(
+            me,
+            json!({
+                "access_token": "access-new",
+                "token_type": "Bearer",
+                "expires_in": 300,
+                "refresh_token": "refresh-new",
+            }),
+        )
+        .await
+    }
+
+    async fn oidc_provider_server_with_tokens(me: ResponseTemplate, tokens: Value) -> MockServer {
         let server = MockServer::start().await;
         let base = server.uri();
         Mock::given(method("GET"))
@@ -276,12 +286,7 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(path("/token"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "access_token": "access-new",
-                "token_type": "Bearer",
-                "expires_in": 300,
-                "refresh_token": "refresh-new",
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tokens))
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -818,6 +823,120 @@ mod tests {
             panic!("the session was not kept");
         };
         assert_eq!(refresh.expose_secret(), "refresh-new");
-        let _ = (&h.browser_urls, &h.dir);
+    }
+
+    #[tokio::test]
+    async fn login_keeps_the_session_on_an_unexpected_5xx_or_429() {
+        for status_code in [429_u16, 503_u16] {
+            let server = oidc_provider_server(
+                ResponseTemplate::new(status_code).set_body_raw("proxy page", "text/html"),
+            )
+            .await;
+            let fake = Arc::new(FakeKeyring::new());
+            let mut h = Harness::new(fake.clone(), &server.uri());
+
+            let status = execute(login_command(), &mut h.env).await;
+
+            assert_eq!(status, ExitStatus::Ok, "{status_code}: {}", h.stderr_text());
+            assert!(
+                h.stderr_text().contains('▲') && h.stderr_text().contains("profile"),
+                "{status_code}: {}",
+                h.stderr_text()
+            );
+            assert!(!fake.entries().is_empty(), "{status_code}");
+        }
+    }
+
+    #[tokio::test]
+    async fn login_undoes_partial_entries_without_a_refresh_token_and_for_api_key() {
+        let server = oidc_provider_server_with_tokens(
+            active_me(),
+            json!({
+                "access_token": "access-new",
+                "token_type": "Bearer",
+                "expires_in": 300,
+            }),
+        )
+        .await;
+        let fake = Arc::new(FakeKeyring::new());
+        fake.fail_writes_for_suffix("#access", BackendError::Other("access failed".to_owned()));
+        let mut h = Harness::new(fake.clone(), &server.uri());
+        let status = execute(login_command(), &mut h.env).await;
+        assert_eq!(status, ExitStatus::Failure);
+        assert!(fake.entries().is_empty(), "{:?}", fake.entries());
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/auth/config"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"mode": "api_key"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/me"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(me_body("local", "admin", "active")),
+            )
+            .mount(&server)
+            .await;
+        let fake = Arc::new(FakeKeyring::new());
+        fake.fail_deletes_for_suffix("#access", BackendError::Other("delete failed".to_owned()));
+        let mut h = Harness::new(fake.clone(), &server.uri()).with_stdin(LOCAL_KEY);
+        let command = CliCommand::Login(LoginArgs {
+            server: None,
+            api_key_stdin: true,
+            no_browser: true,
+            insecure_file_store: false,
+        });
+        let status = execute(command, &mut h.env).await;
+        assert_eq!(status, ExitStatus::Failure);
+        assert!(fake.entries().is_empty(), "{:?}", fake.entries());
+    }
+
+    #[tokio::test]
+    async fn login_rolls_back_when_insecure_file_removal_fails() {
+        let server = oidc_provider_server(active_me()).await;
+        let fake = Arc::new(FakeKeyring::new());
+        let mut h = Harness::new(fake.clone(), &server.uri());
+        let hash = server_key(&h.server);
+        std::fs::create_dir_all(h.paths().insecure_session_file(&hash)).unwrap();
+
+        let status = execute(login_command(), &mut h.env).await;
+
+        assert_eq!(status, ExitStatus::Failure);
+        assert!(fake.entries().is_empty(), "{:?}", fake.entries());
+        assert!(revoked_tokens(&server).await.contains("refresh-new"));
+    }
+
+    #[tokio::test]
+    async fn status_reports_bad_json_probe_as_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("not json", "application/json"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/ready"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "ok"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/auth/config"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"mode": "api_key"})))
+            .mount(&server)
+            .await;
+        let fake = Arc::new(FakeKeyring::new());
+        let mut h = Harness::new(fake, &server.uri());
+        let command = CliCommand::Status(StatusArgs {
+            server: None,
+            json: true,
+        });
+
+        let status = execute(command, &mut h.env).await;
+
+        assert_eq!(status, ExitStatus::Failure);
+        let value: Value = serde_json::from_str(&h.stdout_text()).unwrap();
+        assert_eq!(value["health"], "unavailable");
+        assert_eq!(value["ready"], "ok");
     }
 }

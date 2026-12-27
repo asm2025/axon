@@ -241,7 +241,9 @@ fn keyring_error_to_cli(error: BackendError) -> CliError {
     match error {
         BackendError::NoStorage => CliError::NoKeyring,
         BackendError::Locked => CliError::KeyringLocked,
-        BackendError::TooLong => CliError::Other(anyhow::anyhow!("the keyring entry is too long")),
+        BackendError::TooLong => CliError::Other(anyhow::anyhow!(
+            "the keyring entry is too long; use `axon login --insecure-file-store` to keep a token that large"
+        )),
         BackendError::Other(message) => {
             CliError::Other(anyhow::anyhow!("the keyring failed: {message}"))
         }
@@ -343,6 +345,33 @@ mod tests {
         assert!(opened.insecure_warning_path.is_none());
         assert!(matches!(opened.store, CliStore::Keyring(_)));
         assert!(working.entries().is_empty());
+    }
+
+    #[tokio::test]
+    async fn too_long_keyring_error_names_the_insecure_file_store() {
+        let dir = tempdir().unwrap();
+        let paths = CliPaths::with_root(dir.path().to_path_buf());
+        let server = server_url();
+        let backend: Arc<dyn SecretBackend> =
+            Arc::new(NoKeyringBackend::new(BackendError::TooLong));
+
+        let error = open_store(
+            &paths,
+            &server,
+            StorePurpose::Login {
+                insecure_file_store: false,
+            },
+            backend,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("axon login --insecure-file-store"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

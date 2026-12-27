@@ -17,7 +17,7 @@ use crate::store::{LogoutStores, open_all_for_logout};
 /// Returns a usage error for an invalid server URL, a store error after attempting both stores,
 /// and the errors of rendering the outcome.
 pub async fn run(args: LogoutArgs, env: &mut CliEnv) -> Result<ExitStatus, CliError> {
-    let config = CliConfig::load(&env.paths)?;
+    let config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(args.server.as_deref(), env.axon_server.as_deref(), &config)?;
     let client = client_for(&server, env)?;
     let stores = if let Some(store) = env.store_override.clone() {

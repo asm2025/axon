@@ -27,7 +27,7 @@ use crate::store::{CliStore, OpenedStore, StorePurpose, open_store};
 /// auth mode; [`CliError::ApiKeyRejected`] for a key the server refuses; and the errors of the
 /// store, the device flow and the server.
 pub async fn run(args: LoginArgs, env: &mut CliEnv) -> Result<ExitStatus, CliError> {
-    let cli_config = CliConfig::load(&env.paths)?;
+    let cli_config = CliConfig::load_async(&env.paths).await?;
     let server = resolve_server_url(
         args.server.as_deref(),
         env.axon_server.as_deref(),
@@ -118,13 +118,30 @@ async fn login_api_key(
     };
 
     let session = session_for(client, store, env);
-    session
-        .sign_in_with_api_key(SecretString::from(key))
-        .await?;
-    if is_keyring {
-        remove_insecure_file(&env.paths, server).await?;
+    if let Err(error) = session
+        .sign_in_with_api_key(SecretString::from(key.clone()))
+        .await
+    {
+        let stored_matches = matches!(
+            session.store().load().await,
+            Ok(Some(StoredSession::ApiKey { key: stored }))
+                if stored.expose_secret() == key
+        );
+        if stored_matches {
+            let _ = session.sign_out().await;
+        }
+        return Err(error.into());
     }
-    update_config_if_needed(env, cli_config, args.server.as_deref(), server)?;
+    if is_keyring && let Err(error) = remove_insecure_file(&env.paths, server).await {
+        let _ = session.sign_out().await;
+        return Err(error);
+    }
+    if let Err(error) =
+        update_config_if_needed(env, cli_config, args.server.as_deref(), server).await
+    {
+        let _ = session.sign_out().await;
+        return Err(error);
+    }
     let palette = env.palette_for_stdout(cli_config);
     env.write_stdout(&render_whoami(&me, &palette))?;
     Ok(ExitStatus::Ok)
@@ -189,13 +206,21 @@ async fn login_oidc(
             } else {
                 let _ = oidc.revoke(refresh).await;
             }
+        } else if matches!(session.store().load().await, Ok(None)) {
+            let _ = session.sign_out().await;
         }
         return Err(error.into());
     }
-    if is_keyring {
-        remove_insecure_file(&env.paths, server).await?;
+    if is_keyring && let Err(error) = remove_insecure_file(&env.paths, server).await {
+        let _ = session.sign_out().await;
+        return Err(error);
     }
-    update_config_if_needed(env, cli_config, args.server.as_deref(), server)?;
+    if let Err(error) =
+        update_config_if_needed(env, cli_config, args.server.as_deref(), server).await
+    {
+        let _ = session.sign_out().await;
+        return Err(error);
+    }
 
     match session.me().await {
         Ok(me) => {
@@ -224,19 +249,22 @@ fn keep_session_on_me_error(error: &ClientError) -> bool {
         ClientError::Api(api) => {
             api.status == StatusCode::TOO_MANY_REQUESTS || api.status.is_server_error()
         }
+        ClientError::UnexpectedStatus { status } => {
+            *status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+        }
         ClientError::RefreshFailed(inner) => keep_session_on_me_error(inner.as_ref()),
         _ => false,
     }
 }
 
-fn update_config_if_needed(
+async fn update_config_if_needed(
     env: &CliEnv,
     cli_config: &CliConfig,
     server_flag: Option<&str>,
     server: &axon_client::Url,
 ) -> Result<(), CliError> {
     if server_flag.is_some() || cli_config.server.is_none() {
-        CliConfig::save_server(&env.paths, &canonical_url_string(server))?;
+        CliConfig::save_server_async(&env.paths, &canonical_url_string(server)).await?;
     }
     Ok(())
 }

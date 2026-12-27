@@ -137,7 +137,11 @@ impl TokenStore for InsecureFileStore {
         let session: FileSession = serde_json::from_slice(&bytes).map_err(|error| {
             StoreError::new(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("the session file is not valid JSON: {error}"),
+                format!(
+                    "the session file is not valid JSON (line {}, column {})",
+                    error.line(),
+                    error.column()
+                ),
             ))
         })?;
         session.into_stored().map(Some)
@@ -186,6 +190,28 @@ mod tests {
             access_token: SecretString::from(access),
             expires_at: Some(OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1_700_000_000)),
             refresh_token: Some(SecretString::from(refresh)),
+        }
+    }
+
+    #[tokio::test]
+    async fn corrupt_session_file_error_hides_the_secret_value() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("sessions").join("server.json");
+        let lock = FileLock::new(dir.path().join("locks").join("server.lock"));
+        let store = InsecureFileStore::new(path.clone(), lock);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            br#"{"kind":"oidc","issuer":"https://idp.example","access_token":"access","expires_at":"secret-file-token"}"#,
+        )
+        .unwrap();
+
+        let error = store.load().await.unwrap_err();
+        let source = std::error::Error::source(&error)
+            .expect("a source")
+            .to_string();
+        for text in [error.to_string(), format!("{error:?}"), source] {
+            assert!(!text.contains("secret-file-token"), "{text}");
         }
     }
 
