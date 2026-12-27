@@ -18,3 +18,6 @@
 - **Why an agent cannot:** a person approves the code.
 - **Trigger:** the C4 exit. Item 1 of the C4 verification list (`cargo cli login`) settles this entry
   when it runs on `v4.23.2`.
+
+- **Partial (2026-12-27).** The CLI received a code and Chrome reached the User Code form on
+  v4.23.2. Device approval and the authenticated request to `/api/v1/me` remain open.

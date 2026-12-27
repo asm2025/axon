@@ -13,3 +13,9 @@ Human checks for [C4: CLI shell](2026-12-26-c4-cli-shell.md). An agent cannot do
 4. **Hidden prompt.** With `auth.mode = "api_key"`, run `cargo cli login` in a real console and confirm that no key is shown while it is typed or pasted. Why an agent cannot do it: it needs a person at a console and the local key. Trigger: the C4 exit.
 
 5. **Colors.** Run `cargo cli status` in Windows Terminal and in a plain `conhost` window, and confirm that the accent and glyphs appear with no raw escape codes, and that `NO_COLOR=1` removes color. Why an agent cannot do it: it needs a person to look at the real console. Trigger: the C4 exit.
+
+## Partial run on 2026-12-27 (f5d11f5)
+
+- **Items 1–3.** Against development Zitadel v4.23.2, `cargo cli login --no-browser` printed a user code and the expected device URL. Chrome followed it to `/ui/login/device` and showed the User Code form. The run stopped before approval. With `AXON_SERVER` set to the development API, status reported healthy, ready, OIDC and signed out. `whoami` reported “not signed in”. Credential storage, authenticated identity, token operations and logout remain open.
+- **Item 4.** With a temporary local API in `api_key` mode, the Windows pseudo-terminal echoed no characters when given a dummy value. The server rejected the invalid key as expected. A visual check in a native console remains open.
+- **Item 5.** The pseudo-terminal emitted green and dim formatting with `NO_COLOR` unset and `COLORTERM=truecolor`. With `NO_COLOR=1` the status text retained the filled and hollow circles without color sequences. Visual checks in Windows Terminal and plain conhost remain open.

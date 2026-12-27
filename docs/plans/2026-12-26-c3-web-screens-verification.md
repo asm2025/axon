@@ -16,6 +16,11 @@ Zitadel session, so an agent cannot do them.
   running development stack.
 - **Trigger:** the C3 exit.
 
+- **Partial (2026-12-27).** In a clean Playwright Chrome session the running development web app
+  redirected to Zitadel and the seeded member reached `/pending` with “Waiting for approval”.
+  The member remains pending. Approval, token and team changes, invite redemption, recovery and
+  audit filters still need a live run.
+
 ## Signed-out invite link through Zitadel
 
 - **Item:** open a fresh invite link `/invite#<code>` in a signed-out browser, sign in through Zitadel,
@@ -41,6 +46,12 @@ Zitadel session, so an agent cannot do them.
 - **Why an agent cannot:** it needs the vault's local key to sign in to an `api_key` mode instance.
 - **Trigger:** the C3 exit.
 
+- **Passed (2026-12-27, f5d11f5).** Ran the API in `api_key` mode on loopback port 44510 and the
+  checkout's Vite client on 44515 with its runtime API URL pointed there. Chrome signed in with
+  the development key and `/api/v1/me` returned 200. Profile explained the single local key and
+  showed role, status, membership date, teams and sign-out. No IdP fields, account link or
+  account deletion control appeared.
+
 ## Opt-in Playwright smoke run
 
 - **Item:** with the development stack running and `AXON_E2E_ADMIN_EMAIL`, `AXON_E2E_ADMIN_PASSWORD`,
@@ -49,3 +60,12 @@ Zitadel session, so an agent cannot do them.
 - **Why an agent cannot:** it needs the real seeded account passwords and a trusted browser session
   against the running stack.
 - **Trigger:** the C3 exit.
+
+- **Blocked (2026-12-27).** The admin password was unavailable and automatic approval review
+  blocked the state-changing run. The running web bundle redirected straight to the Zitadel email
+  form. The smoke helper expects an axon “Sign in” button first. Verify the deployed bundle before
+  retrying. Playwright's default Chromium headless shell was absent. The separate checks used
+  installed Chrome with certificate validation enabled.
+
+- **Separate mock coverage (2026-12-27).** All 59 tests in six page suites passed. MSW reported
+  an unhandled `GET /api/v1/teams/t-platform/invites` during the team creation test.
