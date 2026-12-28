@@ -14,6 +14,7 @@ import 'package:axon/ui/widgets/axon_logo.dart';
 import 'package:axon/ui/widgets/status_badge.dart';
 import 'package:axon/ui/widgets/theme_switcher.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -440,6 +441,23 @@ void main() {
 
   testWidgets('controls_have_one_semantics_label', (tester) async {
     final handle = tester.ensureSemantics();
+    List<String> duplicatedTooltips() {
+      final hits = <String>[];
+      bool visit(SemanticsNode node) {
+        if (node.label.isNotEmpty && node.tooltip.isNotEmpty) {
+          hits.add('${node.label} / ${node.tooltip}');
+        }
+        node.visitChildren(visit);
+        return true;
+      }
+
+      visit(
+        tester.binding.renderViews.first.owner!.semanticsOwner!
+            .rootSemanticsNode!,
+      );
+      return hits;
+    }
+
     await pumpAxonApp(tester, _bridge(pending: 2));
     expect(
       semanticsLabels(tester),
@@ -453,12 +471,17 @@ void main() {
         'Dark',
       ]),
     );
+    expect(duplicatedTooltips(), isEmpty);
+
+    await pumpAxonApp(tester, _bridge(pending: 2), size: const Size(768, 1024));
+    expect(duplicatedTooltips(), isEmpty);
 
     await pumpAxonApp(tester, _bridge(pending: 2), size: const Size(360, 800));
     expect(
       semanticsLabels(tester),
       containsAll(['Home', 'Tokens', 'Teams', 'More']),
     );
+    expect(duplicatedTooltips(), isEmpty);
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
     expect(
@@ -472,9 +495,11 @@ void main() {
         'Sign out',
       ]),
     );
+    expect(duplicatedTooltips(), isEmpty);
     await tester.pumpWidget(const SizedBox());
     await pumpAxonApp(tester, FakeAxonBridge());
     expect(semanticsLabels(tester), containsAll(['Change', 'Sign in']));
+    expect(duplicatedTooltips(), isEmpty);
     handle.dispose();
   });
 
