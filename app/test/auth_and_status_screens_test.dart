@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:axon/auth/auth_controller.dart';
+import 'package:axon/auth/auth_state.dart';
+import 'package:axon/auth/pending_invite.dart';
 import 'package:axon/bridge/api/types.dart';
 import 'package:axon/bridge/error.dart';
 import 'package:axon/main.dart';
@@ -678,5 +681,48 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('sign_out_ends_the_session_generation_and_clears_the_pending_invite', (
+    tester,
+  ) async {
+    final bridge = FakeAxonBridge()
+      ..signedIn = true
+      ..meValue = fakeMe();
+    await pumpAxonApp(tester, bridge);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AxonApp)),
+    );
+    final controller = container.read(authControllerProvider.notifier);
+    final gen = controller.sessionGeneration;
+    container.read(pendingInviteProvider).set('axi_held');
+    expect(container.read(pendingInviteProvider).isHeld, isTrue);
+    await controller.signOut();
+    await tester.pumpAndSettle();
+    expect(controller.isCurrentSession(gen), isFalse);
+    expect(container.read(pendingInviteProvider).isHeld, isFalse);
+  });
+
+  testWidgets('changing_server_reports_a_dropped_invite', (tester) async {
+    final bridge = FakeAxonBridge();
+    await pumpAxonApp(tester, bridge);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AxonApp)),
+    );
+    final controller = container.read(authControllerProvider.notifier);
+    container.read(pendingInviteProvider).set('axi_held');
+    await controller.changeServer('https://axongw.local:44410');
+    await tester.pumpAndSettle();
+    expect(container.read(pendingInviteProvider).isHeld, isTrue);
+    final sameState = container.read(authControllerProvider);
+    expect(sameState, isA<AuthUnauthenticated>());
+    expect((sameState as AuthUnauthenticated).inviteDropped, isFalse);
+
+    await controller.changeServer('https://other.example');
+    await tester.pumpAndSettle();
+    expect(container.read(pendingInviteProvider).isHeld, isFalse);
+    final changedState = container.read(authControllerProvider);
+    expect(changedState, isA<AuthUnauthenticated>());
+    expect((changedState as AuthUnauthenticated).inviteDropped, isTrue);
   });
 }

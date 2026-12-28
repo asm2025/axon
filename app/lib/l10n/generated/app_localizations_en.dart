@@ -1081,6 +1081,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get statusDisabled => 'disabled';
 
   @override
+  String get statusUnknown => 'unknown';
+
+  @override
+  String get roleUnknown => 'unknown';
+
+  @override
   String get commonRetry => 'Retry';
 
   @override
@@ -1120,6 +1126,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get commonLoading => 'Loading…';
+
+  @override
+  String get authInviteDropped =>
+      'The invite was not kept when the server changed. Open the invite link again.';
 
   @override
   String get authServerUrl => 'Server';

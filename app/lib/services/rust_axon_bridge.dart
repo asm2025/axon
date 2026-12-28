@@ -187,4 +187,96 @@ class RustAxonBridge implements AxonBridge {
     page: page == null ? null : BigInt.from(page),
     pageSize: pageSize == null ? null : BigInt.from(pageSize),
   );
+
+  @override
+  Future<void> deleteMe(String confirmDisplayName) =>
+      _active.deleteMe(confirmDisplayName: confirmDisplayName);
+
+  @override
+  Future<List<BridgeToken>> tokens() => _active.tokens();
+
+  @override
+  Future<BridgeCreatedToken> createToken({
+    required String name,
+    String? expiresAt,
+  }) => _active.createToken(name: name, expiresAt: expiresAt);
+
+  @override
+  Future<void> revokeToken(String id) => _active.revokeToken(id: id);
+
+  @override
+  Future<List<BridgeTeamMembership>> teams() => _active.teams();
+
+  @override
+  Future<BridgeTeam> createTeam(String name) => _active.createTeam(name: name);
+
+  @override
+  Future<BridgeTeamDetail> team(String id) => _active.team(id: id);
+
+  @override
+  Future<BridgeTeam> renameTeam(String id, String name) =>
+      _active.renameTeam(id: id, name: name);
+
+  @override
+  Future<void> deleteTeam(String id, String confirmName) =>
+      _active.deleteTeam(id: id, confirmName: confirmName);
+
+  @override
+  Future<List<BridgeInvite>> invites(String id) => _active.invites(id: id);
+
+  @override
+  Future<BridgeCreatedInvite> createInvite(String id, {String? email}) =>
+      _active.createInvite(id: id, email: email);
+
+  @override
+  Future<void> revokeInvite(String id, String inviteId) =>
+      _active.revokeInvite(id: id, inviteId: inviteId);
+
+  @override
+  Future<BridgeInvitePreview> inspectInvite(String code) =>
+      _active.inspectInvite(code: code);
+
+  @override
+  Future<BridgeTeamMembership> redeemInvite(String code) =>
+      _active.redeemInvite(code: code);
+
+  @override
+  Future<void> setMemberRole(String id, String userId, TeamRole role) =>
+      _active.setMemberRole(id: id, userId: userId, role: role);
+
+  @override
+  Future<void> removeMember(String id, String userId) =>
+      _active.removeMember(id: id, userId: userId);
+
+  @override
+  Future<BridgeUserDetail> user(String id) => _active.user(id: id);
+
+  @override
+  Future<BridgeUser> updateUser(
+    String id, {
+    UserRole? role,
+    UserStatus? status,
+  }) => _active.updateUser(id: id, role: role, status: status);
+
+  @override
+  Future<void> deleteUser(String id) => _active.deleteUser(id: id);
+
+  @override
+  Future<BridgeOwnerlessTeamPage> ownerlessTeams({int? page, int? pageSize}) =>
+      _active.ownerlessTeams(
+        page: page == null ? null : BigInt.from(page),
+        pageSize: pageSize == null ? null : BigInt.from(pageSize),
+      );
+
+  @override
+  Future<void> makeTeamOwner(String id, String userId) =>
+      _active.makeTeamOwner(id: id, userId: userId);
+
+  @override
+  Future<void> removeTeamOwner(String id, String userId) =>
+      _active.removeTeamOwner(id: id, userId: userId);
+
+  @override
+  Future<void> deleteOwnerlessTeam(String id, String confirmName) =>
+      _active.deleteOwnerlessTeam(id: id, confirmName: confirmName);
 }

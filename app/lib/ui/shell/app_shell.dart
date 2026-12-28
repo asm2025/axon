@@ -136,10 +136,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               location: widget.location,
               onSignOut: () => controller.signOut(),
               onNavigate: navigate,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(AxonSpacing.space4),
-                child: content,
-              ),
+              child: content,
             );
           }
           if (width < 960) {
@@ -338,25 +335,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               ],
             ),
           ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AxonSpacing.space6,
-                AxonSpacing.space5,
-                AxonSpacing.space6,
-                AxonSpacing.space6,
-              ),
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: AxonLayout.contentMax,
-                  ),
-                  child: SizedBox(width: double.infinity, child: content),
-                ),
-              ),
-            ),
-          ),
+          Expanded(child: content),
         ],
       ),
     );

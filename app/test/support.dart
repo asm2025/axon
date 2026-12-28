@@ -1,5 +1,6 @@
 import 'package:axon/config/app_config.dart';
 import 'package:axon/main.dart';
+import 'package:axon/providers/session_fetch.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
 import 'package:axon/ui/widgets/focus_ring.dart';
@@ -33,6 +34,7 @@ Future<void> pumpAxonApp(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ProviderScope(
+      retry: noProviderRetry,
       overrides: [
         bridgeProvider.overrideWithValue(bridge),
         appConfigProvider.overrideWithValue(

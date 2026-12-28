@@ -9,10 +9,21 @@ import '../bridge/error.dart';
 import '../services/axon_bridge.dart';
 import '../services/preferences.dart';
 import 'auth_state.dart';
+import 'pending_invite.dart';
 
 final authControllerProvider = NotifierProvider<AuthController, AuthState>(
   AuthController.new,
 );
+
+/// The signed-in user's id, or `null` while signed out or pending. Providers watch it instead of
+/// the auth state itself so `refreshMe()` does not refetch them for the same user.
+final sessionUserIdProvider = Provider<String?>((ref) {
+  return ref.watch(
+    authControllerProvider.select(
+      (state) => state is AuthAuthenticated ? state.me.user.id : null,
+    ),
+  );
+});
 
 class AuthController extends Notifier<AuthState> {
   String _serverUrl = '';
@@ -34,6 +45,18 @@ class AuthController extends Notifier<AuthState> {
   bool get isMobilePlatform =>
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// The current session's generation; changes whenever a session ends.
+  int get sessionGeneration => _sessionGeneration;
+
+  /// Whether [generation] is still the active session. A call made in an older session must drop
+  /// its answer instead of showing it or passing it to [handleError].
+  bool isCurrentSession(int generation) => generation == _sessionGeneration;
+
+  void _enterDisabled({ApiError? error}) {
+    ref.read(pendingInviteProvider).clear();
+    state = AuthDisabled(error: error);
+  }
 
   @override
   AuthState build() {
@@ -96,7 +119,7 @@ class AuthController extends Notifier<AuthState> {
       _lastMe = me;
       switch (me.user.status) {
         case UserStatus.disabled:
-          state = const AuthDisabled();
+          _enterDisabled();
         case UserStatus.pending:
           state = AuthPending(me);
         default:
@@ -106,7 +129,7 @@ class AuthController extends Notifier<AuthState> {
     } catch (error) {
       final api = _asApiError(error);
       if (api.code == ErrorCode.accountDisabled) {
-        state = AuthDisabled(error: api);
+        _enterDisabled(error: api);
       } else if (api.code == ErrorCode.accountPending) {
         final me = _lastMe;
         state = me != null ? AuthPending(me) : AuthPending();
@@ -274,6 +297,7 @@ class AuthController extends Notifier<AuthState> {
     final bridge = ref.read(bridgeProvider);
     final config = ref.read(appConfigProvider);
     _sessionGeneration++;
+    ref.read(pendingInviteProvider).clear();
     state = const AuthSigningOut();
     BridgeSignOutResult result;
     try {
@@ -359,6 +383,9 @@ class AuthController extends Notifier<AuthState> {
       return _asApiError(error);
     }
     _sessionGeneration++;
+    final changed = canonical != _serverUrl;
+    final dropped = changed && ref.read(pendingInviteProvider).isHeld;
+    if (changed) ref.read(pendingInviteProvider).clear();
     final config = ref.read(appConfigProvider);
     try {
       await ref
@@ -368,7 +395,7 @@ class AuthController extends Notifier<AuthState> {
       _authConfig = discovered;
       await bridge.openSession(config, canonical);
       _lastMe = null;
-      state = const AuthUnauthenticated();
+      state = AuthUnauthenticated(inviteDropped: dropped);
       return null;
     } catch (error) {
       final api = _asApiError(error);
@@ -387,7 +414,7 @@ class AuthController extends Notifier<AuthState> {
       _lastMe = me;
       switch (me.user.status) {
         case UserStatus.disabled:
-          state = const AuthDisabled();
+          _enterDisabled();
           return (stillPending: false, error: null);
         case UserStatus.pending:
           state = AuthPending(me);
@@ -417,7 +444,7 @@ class AuthController extends Notifier<AuthState> {
       return null;
     }
     if (api.code == ErrorCode.accountDisabled) {
-      state = AuthDisabled(error: api);
+      _enterDisabled(error: api);
       return null;
     }
     if (api.code == ErrorCode.accountPending) {

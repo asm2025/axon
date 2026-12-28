@@ -2,12 +2,19 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:axon/bridge/api/types.dart';
 import 'package:axon/config/app_config.dart';
+import 'package:axon/l10n/generated/app_localizations.dart';
 import 'package:axon/main.dart';
+import 'package:axon/providers/session_fetch.dart';
+import 'package:axon/services/axon_bridge.dart';
+import 'package:axon/services/preferences.dart';
 import 'package:axon/ui/screens/placeholders.dart';
 import 'package:axon/ui/screens/sign_in_screen.dart';
+import 'package:axon/ui/shell/app_shell.dart';
 import 'package:axon/ui/shell/rail.dart';
+import 'package:axon/ui/shell/shell_page.dart';
 import 'package:axon/ui/shell/sidebar.dart';
 import 'package:axon/ui/shell/sidebar_controller.dart';
+import 'package:axon/ui/theme/axon_theme.dart';
 import 'package:axon/ui/theme/theme_controller.dart';
 import 'package:axon/ui/theme/tokens.g.dart';
 import 'package:axon/ui/widgets/axon_logo.dart';
@@ -529,5 +536,94 @@ void main() {
       'handle',
       for (var i = 0; i < 3; i++) 'theme',
     ]);
+  });
+
+  testWidgets('shell_pages_scroll_and_change_height_without_overflow', (
+    tester,
+  ) async {
+    for (final width in [360.0, 768.0, 1280.0]) {
+      final bridge = _bridge();
+      final router = GoRouter(
+        initialLocation: '/tall',
+        routes: [
+          ShellRoute(
+            builder: (context, state, child) =>
+                AppShell(location: state.uri.path, child: child),
+            routes: [
+              GoRoute(
+                path: '/tall',
+                builder: (context, state) => const ShellPage(
+                  child: SizedBox(
+                    key: ValueKey('tall'),
+                    height: 3000,
+                    width: double.infinity,
+                  ),
+                ),
+              ),
+              GoRoute(
+                path: '/short',
+                builder: (context, state) => const ShellPage(
+                  child: SizedBox(
+                    key: ValueKey('short'),
+                    height: 200,
+                    width: double.infinity,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(
+        ProviderScope(
+          retry: noProviderRetry,
+          overrides: [
+            bridgeProvider.overrideWithValue(bridge),
+            appConfigProvider.overrideWithValue(
+              const AppConfig(
+                env: AppEnv.development,
+                defaultApiBaseUrl: 'https://axongw.local:44410',
+              ),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: buildAxonTheme(Brightness.light),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tall')), findsOneWidget);
+
+      final scrollable = find
+          .ancestor(
+            of: find.byKey(const ValueKey('tall')),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      router.go('/short');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('short')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      router.go('/tall');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tall')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 }

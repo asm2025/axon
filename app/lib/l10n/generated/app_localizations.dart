@@ -2069,6 +2069,18 @@ abstract class AppLocalizations {
   /// **'disabled'**
   String get statusDisabled;
 
+  /// No description provided for @statusUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'unknown'**
+  String get statusUnknown;
+
+  /// No description provided for @roleUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'unknown'**
+  String get roleUnknown;
+
   /// No description provided for @commonRetry.
   ///
   /// In en, this message translates to:
@@ -2146,6 +2158,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Loading…'**
   String get commonLoading;
+
+  /// No description provided for @authInviteDropped.
+  ///
+  /// In en, this message translates to:
+  /// **'The invite was not kept when the server changed. Open the invite link again.'**
+  String get authInviteDropped;
 
   /// No description provided for @authServerUrl.
   ///

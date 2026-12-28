@@ -15,9 +15,14 @@ final class AuthBootstrapError extends AuthState {
 }
 
 final class AuthUnauthenticated extends AuthState {
-  const AuthUnauthenticated({this.error, this.sessionEnded = false});
+  const AuthUnauthenticated({
+    this.error,
+    this.sessionEnded = false,
+    this.inviteDropped = false,
+  });
   final ApiError? error;
   final bool sessionEnded;
+  final bool inviteDropped;
 }
 
 final class AuthSigningIn extends AuthState {

@@ -12,6 +12,7 @@ import '../ui/screens/pending_screen.dart';
 import '../ui/screens/placeholders.dart';
 import '../ui/screens/sign_in_screen.dart';
 import '../ui/shell/app_shell.dart';
+import '../ui/shell/shell_page.dart';
 
 class _AuthRefresh extends ChangeNotifier {
   void notify() => notifyListeners();
@@ -85,23 +86,28 @@ final routerProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(
             path: '/',
-            builder: (context, state) => const HomePlaceholder(),
+            builder: (context, state) =>
+                const ShellPage(child: HomePlaceholder()),
           ),
           GoRoute(
             path: '/profile',
-            builder: (context, state) => const ProfilePlaceholder(),
+            builder: (context, state) =>
+                const ShellPage(child: ProfilePlaceholder()),
           ),
           GoRoute(
             path: '/tokens',
-            builder: (context, state) => const TokensPlaceholder(),
+            builder: (context, state) =>
+                const ShellPage(child: TokensPlaceholder()),
           ),
           GoRoute(
             path: '/teams',
-            builder: (context, state) => const TeamsPlaceholder(),
+            builder: (context, state) =>
+                const ShellPage(child: TeamsPlaceholder()),
           ),
           GoRoute(
             path: '/admin/users',
-            builder: (context, state) => const UsersPlaceholder(),
+            builder: (context, state) =>
+                const ShellPage(child: UsersPlaceholder()),
           ),
         ],
       ),

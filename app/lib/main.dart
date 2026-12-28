@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'config/app_config.dart';
 import 'l10n/generated/app_localizations.dart';
+import 'providers/session_fetch.dart';
 import 'router/app_router.dart';
 import 'services/axon_bridge.dart';
 import 'services/rust_axon_bridge.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   await setWindowTitle(config.windowTitle);
   runApp(
     ProviderScope(
+      retry: noProviderRetry,
       overrides: [bridgeProvider.overrideWithValue(bridge)],
       child: const AxonApp(),
     ),

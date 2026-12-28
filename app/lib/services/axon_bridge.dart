@@ -60,6 +60,29 @@ abstract class AxonBridge {
     int? page,
     int? pageSize,
   });
+  Future<void> deleteMe(String confirmDisplayName);
+  Future<List<BridgeToken>> tokens();
+  Future<BridgeCreatedToken> createToken({required String name, String? expiresAt});
+  Future<void> revokeToken(String id);
+  Future<List<BridgeTeamMembership>> teams();
+  Future<BridgeTeam> createTeam(String name);
+  Future<BridgeTeamDetail> team(String id);
+  Future<BridgeTeam> renameTeam(String id, String name);
+  Future<void> deleteTeam(String id, String confirmName);
+  Future<List<BridgeInvite>> invites(String id);
+  Future<BridgeCreatedInvite> createInvite(String id, {String? email});
+  Future<void> revokeInvite(String id, String inviteId);
+  Future<BridgeInvitePreview> inspectInvite(String code);
+  Future<BridgeTeamMembership> redeemInvite(String code);
+  Future<void> setMemberRole(String id, String userId, TeamRole role);
+  Future<void> removeMember(String id, String userId);
+  Future<BridgeUserDetail> user(String id);
+  Future<BridgeUser> updateUser(String id, {UserRole? role, UserStatus? status});
+  Future<void> deleteUser(String id);
+  Future<BridgeOwnerlessTeamPage> ownerlessTeams({int? page, int? pageSize});
+  Future<void> makeTeamOwner(String id, String userId);
+  Future<void> removeTeamOwner(String id, String userId);
+  Future<void> deleteOwnerlessTeam(String id, String confirmName);
 }
 
 final bridgeProvider = Provider<AxonBridge>(
