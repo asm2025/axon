@@ -1,3 +1,5 @@
+import 'package:axon/auth/auth_controller.dart';
+import 'package:axon/auth/auth_state.dart';
 import 'package:axon/bridge/api/types.dart';
 import 'package:axon/config/app_config.dart';
 import 'package:axon/main.dart';
@@ -10,6 +12,31 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+
+/// A freshly booted Android emulator can take most of a minute to draw the first screens.
+const _screenTimeout = Duration(seconds: 90);
+
+/// Pumps until [finder] matches. Fails at once on a bootstrap error, and names the authentication
+/// state when [_screenTimeout] elapses.
+Future<void> _pumpUntilFound(
+  WidgetTester tester,
+  FinderBase<Element> finder,
+) async {
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(AxonApp)),
+  );
+  final elapsed = Stopwatch()..start();
+  while (finder.evaluate().isEmpty) {
+    final state = container.read(authControllerProvider);
+    if (state is AuthBootstrapError) {
+      fail('bootstrap failed: ${state.error.kind.name}: ${state.error.title}');
+    }
+    if (elapsed.elapsed > _screenTimeout) {
+      fail('no expected screen after $_screenTimeout in ${state.runtimeType}');
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+}
 
 /// Opt-in smoke flow against the development stack. Run with:
 /// `flutter test integration_test/smoke_test.dart -d windows --dart-define-from-file=config/development.json`
@@ -32,17 +59,11 @@ void main() {
         child: const AxonApp(),
       ),
     );
-    for (var i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 500));
-      if (find.byType(SignInScreen).evaluate().isNotEmpty ||
-          find.byType(AppShell).evaluate().isNotEmpty) {
-        break;
-      }
-    }
-    expect(
-      find.byType(SignInScreen).evaluate().isNotEmpty ||
-          find.byType(AppShell).evaluate().isNotEmpty,
-      isTrue,
+    await _pumpUntilFound(
+      tester,
+      find.byWidgetPredicate(
+        (widget) => widget is SignInScreen || widget is AppShell,
+      ),
     );
     if (find.byType(SignInScreen).evaluate().isNotEmpty) {
       expect(find.text(config.defaultApiBaseUrl), findsOneWidget);
@@ -54,10 +75,7 @@ void main() {
         (await bridge.authConfig()).mode == AuthMode.apiKey) {
       await tester.enterText(find.byType(TextField), apiKey);
       await tester.tap(find.text('Sign in'));
-      for (var i = 0; i < 20 && find.byType(AppShell).evaluate().isEmpty; i++) {
-        await tester.pump(const Duration(milliseconds: 500));
-      }
-      expect(find.byType(AppShell), findsOneWidget);
+      await _pumpUntilFound(tester, find.byType(AppShell));
     }
   });
 }

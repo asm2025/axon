@@ -19,6 +19,13 @@
 
 - **Retest (2026-12-27, f5d11f5).** All 15 development doctor checks passed. Chrome, Invoke-RestMethod and Schannel curl with `--ssl-revoke-best-effort` returned the expected issuer. The local issuer, admin email, audience and three clients passed inspection, with no scopes override. LocalMachine Root held one matching CA. A fresh Chrome session signed the member into axon. This existing installation still leaves first setup, password change and elevated trust replacement open.
 
+- **Retest (2026-12-28, 1de6068).** All 16 development doctor checks passed. Invoke-RestMethod
+  and Schannel curl with `--ssl-revoke-best-effort` returned the expected issuer without a CA
+  override. The local issuer and admin email matched, doctor confirmed the audience and client IDs,
+  and there was no scopes override. LocalMachine Root contained one matching CA. This existing,
+  unelevated installation leaves fresh setup, first password change and elevated trust replacement
+  open. Browser sign-in was not repeated.
+
 ## Unblocked F6 and F7 live checks (triggers: 03 I4 done)
 
 - **Item:** run the checks recorded in [2026-12-13-f6-api-server-and-worker-verification-done.md](2026-12-13-f6-api-server-and-worker-verification-done.md) ("The API and the worker against the dev stack": `axon serve` accepting a Zitadel access token on `https://axongw.local:44410/api/v1/me`, `/docs` OAuth2 sign-in with `axon-web`, and the worker `/health` and `/ready` on 44411) and [2026-12-20-f7-client-verification-done.md](2026-12-20-f7-client-verification-done.md) (device flow with `axon-cli`, JWT `aud` holding the project id, `/api/v1/me` accepting it, and refresh token rotation). For F7, the `aud` holds the project id with the default scopes; `local.toml` sets no `auth.oidc.scopes` key, so the parenthetical "(Zitadel's aud scope in `auth.oidc.scopes`)" in that file is superseded by I4 Step 0.
