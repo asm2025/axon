@@ -116,7 +116,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/pending',
-        builder: (context, state) => const PendingScreen(),
+        builder: (context, state) =>
+            PendingScreen(joinedTeam: state.uri.queryParameters['joined']),
       ),
       GoRoute(
         path: '/disabled',

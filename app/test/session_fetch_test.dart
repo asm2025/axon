@@ -96,10 +96,7 @@ void main() {
     bridge.meValue = fakeMe(id: 'user-2');
     await controller.signInWithApiKey('local-key');
     await _settle();
-    expect(
-      container.read(authControllerProvider),
-      isA<AuthAuthenticated>(),
-    );
+    expect(container.read(authControllerProvider), isA<AuthAuthenticated>());
     expect(await container.read(counter.future), 3);
     expect(bridge.calls.where((c) => c == 'tokens').length, 2);
   });
@@ -162,9 +159,6 @@ void main() {
     expect(state2, isA<AsyncError<int>>());
     expect((state2 as AsyncError<int>).error, isA<ApiError>());
     expect(bridge.calls.where((c) => c == 'tokens').length, 1);
-    expect(
-      container.read(authControllerProvider),
-      isA<AuthAuthenticated>(),
-    );
+    expect(container.read(authControllerProvider), isA<AuthAuthenticated>());
   });
 }

@@ -683,25 +683,26 @@ void main() {
     );
   });
 
-  testWidgets('sign_out_ends_the_session_generation_and_clears_the_pending_invite', (
-    tester,
-  ) async {
-    final bridge = FakeAxonBridge()
-      ..signedIn = true
-      ..meValue = fakeMe();
-    await pumpAxonApp(tester, bridge);
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(AxonApp)),
-    );
-    final controller = container.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    container.read(pendingInviteProvider).set('axi_held');
-    expect(container.read(pendingInviteProvider).isHeld, isTrue);
-    await controller.signOut();
-    await tester.pumpAndSettle();
-    expect(controller.isCurrentSession(gen), isFalse);
-    expect(container.read(pendingInviteProvider).isHeld, isFalse);
-  });
+  testWidgets(
+    'sign_out_ends_the_session_generation_and_clears_the_pending_invite',
+    (tester) async {
+      final bridge = FakeAxonBridge()
+        ..signedIn = true
+        ..meValue = fakeMe();
+      await pumpAxonApp(tester, bridge);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AxonApp)),
+      );
+      final controller = container.read(authControllerProvider.notifier);
+      final gen = controller.sessionGeneration;
+      container.read(pendingInviteProvider).set('axi_held');
+      expect(container.read(pendingInviteProvider).isHeld, isTrue);
+      await controller.signOut();
+      await tester.pumpAndSettle();
+      expect(controller.isCurrentSession(gen), isFalse);
+      expect(container.read(pendingInviteProvider).isHeld, isFalse);
+    },
+  );
 
   testWidgets('changing_server_reports_a_dropped_invite', (tester) async {
     final bridge = FakeAxonBridge();

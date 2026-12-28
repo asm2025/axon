@@ -38,3 +38,9 @@ Future<T> sessionFetch<T>(
     throw api;
   }
 }
+
+extension FirstLoad<T> on AsyncValue<T> {
+  /// Whether there is nothing to show yet. While data of the same session is refetched the screen
+  /// keeps it; `hasValue` would also keep the data of the previous user.
+  bool get isFirstLoad => isLoading && asData == null;
+}

@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../auth/auth_controller.dart';
@@ -14,7 +15,11 @@ import '../widgets/redeem_invite_dialog.dart';
 import 'status_layout.dart';
 
 class PendingScreen extends ConsumerStatefulWidget {
-  const PendingScreen({super.key});
+  const PendingScreen({super.key, this.joinedTeam});
+
+  /// The team the user joined on the invite screen just before this one opened.
+  final String? joinedTeam;
+
   @override
   ConsumerState<PendingScreen> createState() => _PendingScreenState();
 }
@@ -24,6 +29,21 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
   bool _stillPending = false;
   ApiError? _problem;
   String? _joinedTeam;
+
+  @override
+  void initState() {
+    super.initState();
+    final joined = widget.joinedTeam;
+    if (joined == null || joined.isEmpty) return;
+    _joinedTeam = joined;
+    unawaited(_refreshAfterJoin());
+  }
+
+  Future<void> _refreshAfterJoin() async {
+    final result = await ref.read(authControllerProvider.notifier).refreshMe();
+    if (!mounted || result.error == null) return;
+    setState(() => _problem = result.error);
+  }
 
   Future<void> _check() async {
     setState(() {
@@ -47,9 +67,7 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
       _joinedTeam = joined.team.name;
       _problem = null;
     });
-    final result = await ref.read(authControllerProvider.notifier).refreshMe();
-    if (!mounted) return;
-    if (result.error != null) setState(() => _problem = result.error);
+    await _refreshAfterJoin();
   }
 
   @override
@@ -58,10 +76,7 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
     final tokens = context.axonTokens;
     final state = ref.watch(authControllerProvider);
     final me = state is AuthPending ? state.me : null;
-    final routeJoined = GoRouterState.of(context).uri.queryParameters['joined'];
-    final joinedTeam =
-        _joinedTeam ??
-        (routeJoined != null && routeJoined.isNotEmpty ? routeJoined : null);
+    final joinedTeam = _joinedTeam;
     return StatusLayout(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

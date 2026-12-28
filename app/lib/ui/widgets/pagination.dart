@@ -45,9 +45,8 @@ class AxonPagination extends StatelessWidget {
       children: [
         Text(
           l10n.commonShowingRange('$start', '$end', '$total'),
-          style: tabularNumbers(
-            AxonTypography.metric,
-          ).copyWith(color: tokens.inkMuted),
+          style: tabularNumbers(AxonTypography.metric)
+              .copyWith(color: tokens.inkMuted),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,

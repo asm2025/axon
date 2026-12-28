@@ -35,13 +35,16 @@ void main() {
     expect(isValidName('bad\u0085name'), isFalse);
   });
 
-  test('build_invite_link_formats_web_url_with_fragment_or_falls_back_to_code', () {
-    expect(
-      buildInviteLink('https://axongw.local:44415/', 'axi_abc'),
-      'https://axongw.local:44415/invite#axi_abc',
-    );
-    expect(buildInviteLink(null, 'axi_abc'), 'axi_abc');
-  });
+  test(
+    'build_invite_link_formats_web_url_with_fragment_or_falls_back_to_code',
+    () {
+      expect(
+        buildInviteLink('https://axongw.local:44415/', 'axi_abc'),
+        'https://axongw.local:44415/invite#axi_abc',
+      );
+      expect(buildInviteLink(null, 'axi_abc'), 'axi_abc');
+    },
+  );
 
   test('extract_invite_code_parses_raw_web_and_app_deep_links', () {
     for (final raw in [
@@ -66,10 +69,7 @@ void main() {
       ),
       'axi_123',
     );
-    expect(
-      extractDeepLinkInviteCode(Uri.parse('/invite/axi_123')),
-      'axi_123',
-    );
+    expect(extractDeepLinkInviteCode(Uri.parse('/invite/axi_123')), 'axi_123');
     expect(
       extractDeepLinkInviteCode(
         Uri.parse('io.github.asm2025.axon.qa:/invite/axi_123'),

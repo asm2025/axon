@@ -163,14 +163,13 @@ void main() {
       (i) => _user('u$i', name: i == 0 ? 'Bob Zero' : 'User $i'),
     );
     final bridge = _adminBridge()
-      ..usersHandler = ({search, status, page, pageSize}) async =>
-          _pagedUsers(
-            all,
-            search: search,
-            status: status,
-            page: page,
-            pageSize: pageSize,
-          );
+      ..usersHandler = ({search, status, page, pageSize}) async => _pagedUsers(
+        all,
+        search: search,
+        status: status,
+        page: page,
+        pageSize: pageSize,
+      );
     await pumpAxonApp(tester, bridge);
     await _openUsers(tester);
     expect(find.byType(UsersScreen), findsOneWidget);
@@ -199,19 +198,16 @@ void main() {
     expect(find.text('User 1'), findsNothing);
   });
 
-  testWidgets('changing_filter_resets_pagination_to_page_one', (
-    tester,
-  ) async {
+  testWidgets('changing_filter_resets_pagination_to_page_one', (tester) async {
     final all = List.generate(45, (i) => _user('u$i', name: 'User $i'));
     final bridge = _adminBridge()
-      ..usersHandler = ({search, status, page, pageSize}) async =>
-          _pagedUsers(
-            all,
-            search: search,
-            status: status,
-            page: page,
-            pageSize: pageSize,
-          );
+      ..usersHandler = ({search, status, page, pageSize}) async => _pagedUsers(
+        all,
+        search: search,
+        status: status,
+        page: page,
+        pageSize: pageSize,
+      );
     await pumpAxonApp(tester, bridge);
     await _openUsers(tester);
     await _tap(tester, find.text('Next'));
@@ -329,7 +325,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.calls, contains('updateUser:u-sole::disabled'));
       expect(
-        bridge.calls.where((c) => c.startsWith('ownerlessTeams:' )).length,
+        bridge.calls.where((c) => c.startsWith('ownerlessTeams:')).length,
         greaterThanOrEqualTo(2),
       );
       expect(find.text('Orphan team'), findsOneWidget);
@@ -337,74 +333,79 @@ void main() {
     },
   );
 
-  testWidgets('user_detail_resolves_inviter_handles_404_tombstone_and_hides_audit_link', (
-    tester,
-  ) async {
-    final target = _user('target-1', name: 'Target User', status: UserStatus.pending);
-    final bridge = _adminBridge()
-      ..usersHandler = ({search, status, page, pageSize}) async {
-        if (pageSize == 1) {
+  testWidgets(
+    'user_detail_resolves_inviter_handles_404_tombstone_and_hides_audit_link',
+    (tester) async {
+      final target = _user(
+        'target-1',
+        name: 'Target User',
+        status: UserStatus.pending,
+      );
+      final bridge = _adminBridge()
+        ..usersHandler = ({search, status, page, pageSize}) async {
+          if (pageSize == 1) {
+            return BridgeUserPage(
+              items: const [],
+              total: BigInt.zero,
+              page: BigInt.one,
+              pageSize: BigInt.one,
+            );
+          }
           return BridgeUserPage(
-            items: const [],
-            total: BigInt.zero,
+            items: [target],
+            total: BigInt.one,
             page: BigInt.one,
-            pageSize: BigInt.one,
+            pageSize: BigInt.from(20),
           );
-        }
-        return BridgeUserPage(
-          items: [target],
-          total: BigInt.one,
-          page: BigInt.one,
-          pageSize: BigInt.from(20),
-        );
-      };
-    bridge.userDetails['target-1'] = BridgeUserDetail(
-      user: target,
-      teams: [
-        BridgeTeamMembership(
-          team: _team('t1', 'Team One'),
-          role: TeamRole.member,
-          invitedBy: 'inv-known',
-        ),
-        BridgeTeamMembership(
-          team: _team('t2', 'Team Two'),
-          role: TeamRole.member,
-          invitedBy: 'inv-missing',
-        ),
-        BridgeTeamMembership(
-          team: _team('t3', 'Team Three'),
-          role: TeamRole.member,
-          invitedBy: 'inv-broken',
-        ),
-      ],
-    );
-    bridge.userDetails['inv-known'] = BridgeUserDetail(
-      user: _user('inv-known', name: 'Inviter Known'),
-      teams: const [],
-    );
-    bridge.userErrors['inv-missing'] = const ApiError(
-      kind: ApiErrorKind.problem,
-      code: ErrorCode.notFound,
-      title: 'Not found',
-      status: 404,
-    );
-    bridge.userErrors['inv-broken'] = const ApiError(
-      kind: ApiErrorKind.problem,
-      code: ErrorCode.serviceUnavailable,
-      title: 'Service unavailable',
-      status: 500,
-    );
-    await pumpAxonApp(tester, bridge);
-    await _openUsers(tester);
-    await tester.tap(find.byKey(const ValueKey('details-user-target-1')));
-    await tester.pumpAndSettle();
-    expect(_topDialog(), findsOneWidget);
-    expect(find.text('Inviter Known'), findsOneWidget);
-    expect(find.text('Unknown or removed user'), findsOneWidget);
-    expect(find.text('Name could not be loaded'), findsOneWidget);
-    expect(find.text('View audit log'), findsNothing);
-    expect(find.text('target-1'), findsOneWidget);
-  });
+        };
+      bridge.userDetails['target-1'] = BridgeUserDetail(
+        user: target,
+        teams: [
+          BridgeTeamMembership(
+            team: _team('t1', 'Team One'),
+            role: TeamRole.member,
+            invitedBy: 'inv-known',
+          ),
+          BridgeTeamMembership(
+            team: _team('t2', 'Team Two'),
+            role: TeamRole.member,
+            invitedBy: 'inv-missing',
+          ),
+          BridgeTeamMembership(
+            team: _team('t3', 'Team Three'),
+            role: TeamRole.member,
+            invitedBy: 'inv-broken',
+          ),
+        ],
+      );
+      bridge.userDetails['inv-known'] = BridgeUserDetail(
+        user: _user('inv-known', name: 'Inviter Known'),
+        teams: const [],
+      );
+      bridge.userErrors['inv-missing'] = const ApiError(
+        kind: ApiErrorKind.problem,
+        code: ErrorCode.notFound,
+        title: 'Not found',
+        status: 404,
+      );
+      bridge.userErrors['inv-broken'] = const ApiError(
+        kind: ApiErrorKind.problem,
+        code: ErrorCode.serviceUnavailable,
+        title: 'Service unavailable',
+        status: 500,
+      );
+      await pumpAxonApp(tester, bridge);
+      await _openUsers(tester);
+      await tester.tap(find.byKey(const ValueKey('details-user-target-1')));
+      await tester.pumpAndSettle();
+      expect(_topDialog(), findsOneWidget);
+      expect(find.text('Inviter Known'), findsOneWidget);
+      expect(find.text('Unknown or removed user'), findsOneWidget);
+      expect(find.text('Name could not be loaded'), findsOneWidget);
+      expect(find.text('View audit log'), findsNothing);
+      expect(find.text('target-1'), findsOneWidget);
+    },
+  );
 
   testWidgets('sole_team_owner_delete_names_teams_and_explains_recovery_path', (
     tester,
@@ -467,10 +468,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(
-        of: _topDialog(),
-        matching: find.text('Blocking Team'),
-      ),
+      find.descendant(of: _topDialog(), matching: find.text('Blocking Team')),
       findsOneWidget,
     );
     expect(
@@ -482,11 +480,7 @@ void main() {
   testWidgets('admin_demoting_self_refreshes_me_and_leaves_admin_users', (
     tester,
   ) async {
-    final self = _user(
-      'self-1',
-      name: 'Alice Admin',
-      role: UserRole.admin,
-    );
+    final self = _user('self-1', name: 'Alice Admin', role: UserRole.admin);
     final bridge = _adminBridge()
       ..usersHandler = ({search, status, page, pageSize}) async {
         if (pageSize == 1) {
@@ -543,11 +537,7 @@ void main() {
   });
 
   testWidgets('admin_disabling_self_lands_on_disabled_screen', (tester) async {
-    final self = _user(
-      'self-1',
-      name: 'Alice Admin',
-      role: UserRole.admin,
-    );
+    final self = _user('self-1', name: 'Alice Admin', role: UserRole.admin);
     final bridge = _adminBridge()
       ..usersHandler = ({search, status, page, pageSize}) async {
         if (pageSize == 1) {
@@ -660,10 +650,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('ownerless-delete-ot-2')),
-        findsNothing,
-      );
+      expect(find.byKey(const ValueKey('ownerless-delete-ot-2')), findsNothing);
       expect(find.widgetWithText(AxonButton, 'Delete team'), findsOneWidget);
 
       final meBefore = _count(bridge, 'me');
@@ -840,10 +827,7 @@ void main() {
     );
     await tester.pump();
     expect(
-      find.descendant(
-        of: _topDialog(),
-        matching: find.text('Approving…'),
-      ),
+      find.descendant(of: _topDialog(), matching: find.text('Approving…')),
       findsOneWidget,
     );
     await tester.tap(

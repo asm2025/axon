@@ -150,6 +150,7 @@ class FakeAxonBridge implements AxonBridge {
 
   Map<String, BridgeTeamDetail> teamDetails = {};
   Map<String, Object?> teamDetailErrors = {};
+  Completer<void>? teamGate;
   Object? renameTeamError;
   Object? deleteTeamError;
   Object? setMemberRoleError;
@@ -186,11 +187,7 @@ class FakeAxonBridge implements AxonBridge {
   Map<String, Object?> userErrors = {};
   Object? updateUserError;
   Completer<void>? updateUserGate;
-  Future<BridgeUser> Function(
-    String id, {
-    UserRole? role,
-    UserStatus? status,
-  })?
+  Future<BridgeUser> Function(String id, {UserRole? role, UserStatus? status})?
   updateUserHandler;
   Object? deleteUserError;
   Completer<void>? deleteUserGate;
@@ -485,6 +482,7 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<BridgeTeamDetail> team(String id) async {
     calls.add('team:$id');
+    await teamGate?.future;
     final error = teamDetailErrors[id];
     if (error != null) throw error;
     final detail = teamDetails[id];
@@ -522,11 +520,7 @@ class FakeAxonBridge implements AxonBridge {
       ];
       return updated;
     }
-    return BridgeTeam(
-      id: id,
-      name: name,
-      createdAt: '2026-01-01T00:00:00Z',
-    );
+    return BridgeTeam(id: id, name: name, createdAt: '2026-01-01T00:00:00Z');
   }
 
   @override

@@ -35,9 +35,7 @@ String _path(WidgetTester tester) =>
     _router(tester).routerDelegate.currentConfiguration.uri.path;
 
 Future<void> _pushRoute(WidgetTester tester, String location) async {
-  await TestDefaultBinaryMessengerBinding
-      .instance
-      .defaultBinaryMessenger
+  await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .handlePlatformMessage(
         SystemChannels.navigation.name,
         SystemChannels.navigation.codec.encodeMethodCall(
@@ -70,68 +68,69 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useMemoryPreferences);
 
-  testWidgets('signed_out_new_user_deep_link_through_sign_in_and_pending_to_shell', (
-    tester,
-  ) async {
-    const welcomeTeam = BridgeTeam(
-      id: 'team-welcome',
-      name: 'Welcome team',
-      createdAt: '2026-01-01T00:00:00Z',
-    );
-    final bridge = FakeAxonBridge()
-      ..signedIn = false
-      ..meValue = fakeMe(
+  testWidgets(
+    'signed_out_new_user_deep_link_through_sign_in_and_pending_to_shell',
+    (tester) async {
+      const welcomeTeam = BridgeTeam(
+        id: 'team-welcome',
+        name: 'Welcome team',
+        createdAt: '2026-01-01T00:00:00Z',
+      );
+      final bridge = FakeAxonBridge()
+        ..signedIn = false
+        ..meValue = fakeMe(
+          id: 'user-new',
+          displayName: 'New User',
+          role: UserRole.member,
+          status: UserStatus.pending,
+          teams: const [],
+        )
+        ..invitePreviews['axi_welcome'] = const BridgeInvitePreview(
+          teamId: 'team-welcome',
+          teamName: 'Welcome team',
+          expiresAt: '2099-01-01T00:00:00Z',
+        )
+        ..redeemValues['axi_welcome'] = const BridgeTeamMembership(
+          team: welcomeTeam,
+          role: TeamRole.member,
+        );
+      _setInitialRoute(tester, '$_scheme:/invite/axi_welcome');
+      await pumpAxonApp(tester, bridge);
+      expect(find.byType(SignInScreen), findsOneWidget);
+      expect(find.byType(InviteScreen), findsNothing);
+
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InviteScreen), findsOneWidget);
+      expect(find.text('Welcome team'), findsOneWidget);
+      expect(bridge.calls, contains('inspectInvite:axi_welcome'));
+      expect(find.text('Open in the app'), findsNothing);
+
+      await tester.tap(find.widgetWithText(AxonButton, 'Join team'));
+      await tester.pumpAndSettle();
+      expect(bridge.calls, contains('redeemInvite:axi_welcome'));
+      expect(find.byType(PendingScreen), findsOneWidget);
+      expect(find.text('You joined Welcome team.'), findsOneWidget);
+      final all = await SharedPreferencesAsync().getAll();
+      expect(
+        all.values.where((v) => v.toString().contains('axi_welcome')),
+        isEmpty,
+      );
+
+      bridge.meValue = fakeMe(
         id: 'user-new',
         displayName: 'New User',
         role: UserRole.member,
-        status: UserStatus.pending,
-        teams: const [],
-      )
-      ..invitePreviews['axi_welcome'] = const BridgeInvitePreview(
-        teamId: 'team-welcome',
-        teamName: 'Welcome team',
-        expiresAt: '2099-01-01T00:00:00Z',
-      )
-      ..redeemValues['axi_welcome'] = const BridgeTeamMembership(
-        team: welcomeTeam,
-        role: TeamRole.member,
+        status: UserStatus.active,
+        teams: const [
+          BridgeTeamMembership(team: welcomeTeam, role: TeamRole.member),
+        ],
       );
-    _setInitialRoute(tester, '$_scheme:/invite/axi_welcome');
-    await pumpAxonApp(tester, bridge);
-    expect(find.byType(SignInScreen), findsOneWidget);
-    expect(find.byType(InviteScreen), findsNothing);
-
-    await tester.tap(find.text('Sign in'));
-    await tester.pumpAndSettle();
-    expect(find.byType(InviteScreen), findsOneWidget);
-    expect(find.text('Welcome team'), findsOneWidget);
-    expect(bridge.calls, contains('inspectInvite:axi_welcome'));
-    expect(find.text('Open in the app'), findsNothing);
-
-    await tester.tap(find.widgetWithText(AxonButton, 'Join team'));
-    await tester.pumpAndSettle();
-    expect(bridge.calls, contains('redeemInvite:axi_welcome'));
-    expect(find.byType(PendingScreen), findsOneWidget);
-    expect(find.text('You joined Welcome team.'), findsOneWidget);
-    final all = await SharedPreferencesAsync().getAll();
-    expect(
-      all.values.where((v) => v.toString().contains('axi_welcome')),
-      isEmpty,
-    );
-
-    bridge.meValue = fakeMe(
-      id: 'user-new',
-      displayName: 'New User',
-      role: UserRole.member,
-      status: UserStatus.active,
-      teams: const [
-        BridgeTeamMembership(team: welcomeTeam, role: TeamRole.member),
-      ],
-    );
-    await tester.tap(find.widgetWithText(AxonButton, 'Check status'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AppShell), findsOneWidget);
-  });
+      await tester.tap(find.widgetWithText(AxonButton, 'Check status'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppShell), findsOneWidget);
+    },
+  );
 
   testWidgets('warm_start_deep_link_opens_invite_screen_while_authenticated', (
     tester,
@@ -226,10 +225,7 @@ void main() {
           BridgeTeamMembership(team: betaTeam, role: TeamRole.member),
         ],
       );
-      return const BridgeTeamMembership(
-        team: betaTeam,
-        role: TeamRole.member,
-      );
+      return const BridgeTeamMembership(team: betaTeam, role: TeamRole.member);
     };
     await pumpAxonApp(tester, bridge);
     expect(find.byType(PendingScreen), findsOneWidget);
@@ -286,100 +282,92 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(InviteScreen), findsOneWidget);
     expect(find.text('Once team'), findsOneWidget);
-    expect(
-      bridge.calls.where((c) => c == 'inspectInvite:axi_once').length,
-      1,
-    );
+    expect(bridge.calls.where((c) => c == 'inspectInvite:axi_once').length, 1);
 
     final container = ProviderScope.containerOf(
       tester.element(find.byType(AxonApp)),
     );
-    await container.read(themeControllerProvider.notifier).setMode(
-      ThemeMode.light,
-    );
+    await container
+        .read(themeControllerProvider.notifier)
+        .setMode(ThemeMode.light);
     await tester.pumpAndSettle();
-    await container.read(themeControllerProvider.notifier).setMode(
-      ThemeMode.dark,
-    );
+    await container
+        .read(themeControllerProvider.notifier)
+        .setMode(ThemeMode.dark);
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpAndSettle();
-    expect(
-      bridge.calls.where((c) => c == 'inspectInvite:axi_once').length,
-      1,
-    );
+    expect(bridge.calls.where((c) => c == 'inspectInvite:axi_once').length, 1);
   });
 
-  testWidgets('invite_invalid_error_shows_problem_alert_with_retry_and_cancel', (
-    tester,
-  ) async {
-    const invalid = ApiError(
-      kind: ApiErrorKind.problem,
-      code: ErrorCode.inviteInvalid,
-      title: 'Invalid invite',
-      status: 400,
-    );
-    final bridge = FakeAxonBridge()
-      ..signedIn = true
-      ..meValue = fakeMe(
-        id: 'user-1',
-        displayName: 'Alice Admin',
-        role: UserRole.member,
-      )
-      ..inspectInviteError = invalid;
-    await pumpAxonApp(tester, bridge);
-    _router(tester).go('/invite/axi_bad');
-    await tester.pumpAndSettle();
-    expect(find.byType(InviteScreen), findsOneWidget);
-    expect(
-      find.text('This invite is not valid or has been revoked.'),
-      findsOneWidget,
-    );
-    expect(find.text('Retry'), findsOneWidget);
-    expect(find.text('Cancel'), findsOneWidget);
+  testWidgets(
+    'invite_invalid_error_shows_problem_alert_with_retry_and_cancel',
+    (tester) async {
+      const invalid = ApiError(
+        kind: ApiErrorKind.problem,
+        code: ErrorCode.inviteInvalid,
+        title: 'Invalid invite',
+        status: 400,
+      );
+      final bridge = FakeAxonBridge()
+        ..signedIn = true
+        ..meValue = fakeMe(
+          id: 'user-1',
+          displayName: 'Alice Admin',
+          role: UserRole.member,
+        )
+        ..inspectInviteError = invalid;
+      await pumpAxonApp(tester, bridge);
+      _router(tester).go('/invite/axi_bad');
+      await tester.pumpAndSettle();
+      expect(find.byType(InviteScreen), findsOneWidget);
+      expect(
+        find.text('This invite is not valid or has been revoked.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
 
-    bridge.inspectInviteError = null;
-    bridge.invitePreviews['axi_bad'] = const BridgeInvitePreview(
-      teamId: 'team-bad',
-      teamName: 'Bad team',
-      expiresAt: '2099-01-01T00:00:00Z',
-    );
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
-    expect(find.text('Bad team'), findsOneWidget);
-    expect(
-      bridge.calls.where((c) => c == 'inspectInvite:axi_bad').length,
-      2,
-    );
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(_path(tester), '/');
+      bridge.inspectInviteError = null;
+      bridge.invitePreviews['axi_bad'] = const BridgeInvitePreview(
+        teamId: 'team-bad',
+        teamName: 'Bad team',
+        expiresAt: '2099-01-01T00:00:00Z',
+      );
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bad team'), findsOneWidget);
+      expect(bridge.calls.where((c) => c == 'inspectInvite:axi_bad').length, 2);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(_path(tester), '/');
 
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-    final pendingBridge = FakeAxonBridge()
-      ..signedIn = true
-      ..meValue = fakeMe(
-        id: 'user-p',
-        displayName: 'Pending User',
-        role: UserRole.member,
-        status: UserStatus.pending,
-      )
-      ..inspectInviteError = invalid;
-    await pumpAxonApp(tester, pendingBridge);
-    _router(tester).go('/invite/axi_bad');
-    await tester.pumpAndSettle();
-    expect(
-      find.text('This invite is not valid or has been revoked.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(_path(tester), '/pending');
-  });
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      final pendingBridge = FakeAxonBridge()
+        ..signedIn = true
+        ..meValue = fakeMe(
+          id: 'user-p',
+          displayName: 'Pending User',
+          role: UserRole.member,
+          status: UserStatus.pending,
+        )
+        ..inspectInviteError = invalid;
+      await pumpAxonApp(tester, pendingBridge);
+      _router(tester).go('/invite/axi_bad');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This invite is not valid or has been revoked.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(_path(tester), '/pending');
+    },
+  );
 
   testWidgets('changing_server_clears_pending_invite_code', (tester) async {
     final bridge = FakeAxonBridge()
@@ -410,10 +398,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AppShell), findsOneWidget);
     expect(_path(tester), '/');
-    expect(
-      bridge.calls.where((c) => c.startsWith('inspectInvite')),
-      isEmpty,
-    );
+    expect(bridge.calls.where((c) => c.startsWith('inspectInvite')), isEmpty);
     final all = await SharedPreferencesAsync().getAll();
     expect(
       all.values.where((v) => v.toString().contains('axi_server_a')),
@@ -471,7 +456,7 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('pending_invite_join_surfaces_refresh_error_and_allows_retry', (
+  testWidgets('pending_invite_join_opens_pending_when_the_refresh_fails', (
     tester,
   ) async {
     const team = BridgeTeam(
@@ -479,49 +464,59 @@ void main() {
       name: 'Refresh team',
       createdAt: '2026-01-01T00:00:00Z',
     );
+    BridgeMe me(List<BridgeTeamMembership> teams) => fakeMe(
+      id: 'user-p',
+      displayName: 'Pending User',
+      role: UserRole.member,
+      status: UserStatus.pending,
+      teams: teams,
+    );
+    const joined = BridgeTeamMembership(team: team, role: TeamRole.member);
     final bridge = FakeAxonBridge()
       ..signedIn = true
-      ..meValue = fakeMe(
-        id: 'user-p',
-        displayName: 'Pending User',
-        role: UserRole.member,
-        status: UserStatus.pending,
-      )
-      ..invitePreviews['axi_refresh'] = const BridgeInvitePreview(
-        teamId: 'team-refresh',
-        teamName: 'Refresh team',
-        expiresAt: '2099-01-01T00:00:00Z',
-      );
-    var failRefresh = true;
+      ..meValue = me(const []);
+    // An invite works once, as on the server.
+    var redeemed = false;
     bridge.redeemInviteHandler = (code) async {
-      if (failRefresh) {
-        failRefresh = false;
-        bridge.meError = const ApiError(
+      if (redeemed) {
+        throw const ApiError(
           kind: ApiErrorKind.problem,
-          code: ErrorCode.serviceUnavailable,
-          title: 'Service unavailable',
-          status: 503,
+          code: ErrorCode.inviteInvalid,
+          title: 'Invalid invite',
+          status: 400,
         );
       }
-      return const BridgeTeamMembership(team: team, role: TeamRole.member);
+      redeemed = true;
+      bridge.meError = const ApiError(
+        kind: ApiErrorKind.problem,
+        code: ErrorCode.serviceUnavailable,
+        title: 'Service unavailable',
+        status: 503,
+      );
+      return joined;
     };
     await pumpAxonApp(tester, bridge);
     _router(tester).go('/invite/axi_refresh');
     await tester.pumpAndSettle();
-    expect(find.byType(InviteScreen), findsOneWidget);
     await tester.tap(find.widgetWithText(AxonButton, 'Join team'));
     await tester.pumpAndSettle();
-    expect(
-      find.text('The service is temporarily unavailable. Try again in a moment.'),
-      findsOneWidget,
-    );
-    expect(_path(tester), '/invite/axi_refresh');
-    expect(find.byType(PendingScreen), findsNothing);
-
-    bridge.meError = null;
-    await tester.tap(find.widgetWithText(AxonButton, 'Join team'));
-    await tester.pumpAndSettle();
-    expect(find.byType(PendingScreen), findsOneWidget);
+    const unavailable =
+        'The service is temporarily unavailable. Try again in a moment.';
     expect(_path(tester), '/pending');
+    expect(find.byType(InviteScreen), findsNothing);
+    expect(find.text('You joined Refresh team.'), findsOneWidget);
+    expect(find.text(unavailable), findsOneWidget);
+
+    bridge
+      ..meError = null
+      ..meValue = me(const [joined]);
+    await tester.tap(find.widgetWithText(AxonButton, 'Check status'));
+    await tester.pumpAndSettle();
+    expect(find.text(unavailable), findsNothing);
+    expect(find.text('Refresh team'), findsOneWidget);
+    expect(
+      bridge.calls.where((c) => c == 'redeemInvite:axi_refresh').length,
+      1,
+    );
   });
 }

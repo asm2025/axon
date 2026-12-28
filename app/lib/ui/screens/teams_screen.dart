@@ -9,6 +9,7 @@ import '../../auth/auth_controller.dart';
 import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
+import '../../providers/session_fetch.dart';
 import '../../providers/teams_provider.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
@@ -18,16 +19,11 @@ import '../widgets/axon_button.dart';
 import '../widgets/axon_dialog.dart';
 import '../widgets/axon_input.dart';
 import '../widgets/axon_link.dart';
+import '../widgets/eyebrow.dart';
 import '../widgets/page_header.dart';
 import '../widgets/problem_alert.dart';
 import '../widgets/redeem_invite_dialog.dart';
 import '../widgets/section_panel.dart';
-
-Text _eyebrow(BuildContext context, String text, {TextAlign? align}) => Text(
-  text.toUpperCase(),
-  textAlign: align,
-  style: AxonTypography.eyebrow.copyWith(color: context.axonTokens.inkMuted),
-);
 
 void _openTeam(BuildContext context, WidgetRef ref, String teamId) {
   context.go('/teams/$teamId');
@@ -61,7 +57,7 @@ class TeamsScreen extends ConsumerWidget {
     final phone = MediaQuery.sizeOf(context).width < 600;
 
     Widget body;
-    if (async.isLoading) {
+    if (async.isFirstLoad) {
       body = Text(
         l10n.teamsLoading,
         style: AxonTypography.body.copyWith(color: tokens.inkMuted),
@@ -154,16 +150,15 @@ class _TeamsTable extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.teamsColumnsTeam),
+                          child: AxonEyebrow(l10n.teamsColumnsTeam),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(context, l10n.teamsColumnsRole),
+                          child: AxonEyebrow(l10n.teamsColumnsRole),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.teamsColumnsCreated,
                             align: TextAlign.right,
                           ),

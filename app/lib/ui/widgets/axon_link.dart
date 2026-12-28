@@ -43,9 +43,7 @@ class AxonLink extends StatelessWidget {
 
     final iconWidget = icon == null
         ? null
-        : ExcludeSemantics(
-            child: Icon(icon, size: 16, color: tokens.inkMuted),
-          );
+        : Icon(icon, size: 16, color: tokens.inkMuted);
     final content = expand
         ? Row(
             mainAxisSize: MainAxisSize.max,
@@ -60,7 +58,10 @@ class AxonLink extends StatelessWidget {
         : Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AxonSpacing.space1,
-            children: [Text(label, style: textStyle), ?iconWidget],
+            children: [
+              Text(label, style: textStyle),
+              ?iconWidget,
+            ],
           );
 
     return Semantics(
@@ -102,7 +103,7 @@ class AxonLink extends StatelessWidget {
                             vertical: AxonSpacing.space2,
                           )
                         : EdgeInsets.zero,
-                    child: content,
+                    child: ExcludeSemantics(child: content),
                   ),
                 ),
               ),

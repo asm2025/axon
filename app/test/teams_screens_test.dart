@@ -344,6 +344,9 @@ void main() {
     expect(find.text(link), findsOneWidget);
 
     await tester.tap(_dialogButton('Done'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(find.byType(TextField), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(AxonDialog), findsNothing);
     expect(find.textContaining('axi_secret'), findsNothing);
@@ -668,5 +671,66 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DisabledScreen), findsOneWidget);
     expect(_path(tester), '/disabled');
+  });
+
+  testWidgets('team_detail_keeps_content_and_scroll_while_refetching', (
+    tester,
+  ) async {
+    final bridge = _bridge()
+      ..teamDetails[_teamId] = _detail(
+        members: [
+          _member('self-1', name: 'Alice Admin', role: TeamRole.owner),
+          for (var i = 0; i < 30; i++) _member('m$i', name: 'Member $i'),
+        ],
+      )
+      ..invitesValue[_teamId] = [];
+    await pumpAxonApp(tester, bridge);
+    await _openTeam(tester, _teamId);
+    final makeOwner = find.byKey(const ValueKey('make-owner-m25'));
+    await tester.ensureVisible(makeOwner);
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(
+          find
+              .ancestor(
+                of: find.byType(TeamDetailScreen),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    final offset = position.pixels;
+    expect(offset, greaterThan(0));
+
+    final gate = bridge.teamGate = Completer<void>();
+    await tester.tap(makeOwner);
+    await tester.pumpAndSettle();
+    expect(_count(bridge, 'team:$_teamId'), 2);
+    expect(find.text('Member 25'), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(position.pixels, offset);
+    expect(find.byKey(const ValueKey('make-member-m25')), findsOneWidget);
+  });
+
+  testWidgets('self_demotion_does_not_load_the_owner_only_invites', (
+    tester,
+  ) async {
+    final bridge = _bridge()
+      ..teamDetails[_teamId] = _detail()
+      ..invitesValue[_teamId] = [];
+    await pumpAxonApp(tester, bridge);
+    await _openTeam(tester, _teamId);
+    expect(_count(bridge, 'invites:$_teamId'), 1);
+    final demote = find.byKey(const ValueKey('make-member-self-1'));
+    await tester.ensureVisible(demote);
+    await tester.pumpAndSettle();
+    await tester.tap(demote);
+    await tester.pumpAndSettle();
+    await tester.tap(_dialogButton('Make member'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rename'), findsNothing);
+    expect(_count(bridge, 'invites:$_teamId'), 1);
   });
 }

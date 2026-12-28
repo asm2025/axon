@@ -11,6 +11,7 @@ import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
 import '../../providers/admin_users_provider.dart';
+import '../../providers/session_fetch.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
 import '../theme/axon_theme.dart';
@@ -18,18 +19,13 @@ import '../theme/tokens.g.dart';
 import '../widgets/axon_button.dart';
 import '../widgets/axon_input.dart';
 import '../widgets/ownerless_teams_section.dart';
+import '../widgets/eyebrow.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pagination.dart';
 import '../widgets/problem_alert.dart';
 import '../widgets/section_panel.dart';
 import '../widgets/user_detail_dialog.dart';
 import '../widgets/user_status_badge.dart';
-
-Text _eyebrow(BuildContext context, String text, {TextAlign? align}) => Text(
-  text.toUpperCase(),
-  textAlign: align,
-  style: AxonTypography.eyebrow.copyWith(color: context.axonTokens.inkMuted),
-);
 
 class UsersScreen extends ConsumerStatefulWidget {
   const UsersScreen({super.key});
@@ -102,7 +98,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     final phone = MediaQuery.sizeOf(context).width < 600;
 
     Widget body;
-    if (async.isLoading) {
+    if (async.isFirstLoad) {
       body = Text(
         l10n.adminUsersLoading,
         style: AxonTypography.body.copyWith(color: tokens.inkMuted),
@@ -203,7 +199,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
         ],
         const SizedBox(height: AxonSpacing.space4),
         body,
-        if (!async.isLoading && !async.hasError && async.hasValue) ...[
+        if (async.asData != null) ...[
           const SizedBox(height: AxonSpacing.space3),
           AxonPagination(
             page: _page,
@@ -255,31 +251,26 @@ class _UsersTable extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.adminUsersColumnsUser),
+                          child: AxonEyebrow(l10n.adminUsersColumnsUser),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(context, l10n.adminUsersColumnsRole),
+                          child: AxonEyebrow(l10n.adminUsersColumnsRole),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
-                            l10n.adminUsersColumnsStatus,
-                          ),
+                          child: AxonEyebrow(l10n.adminUsersColumnsStatus),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.adminUsersColumnsLastSeen,
                             align: TextAlign.right,
                           ),
                         ),
                         SizedBox(
                           width: 260,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.adminUsersColumnsActions,
                             align: TextAlign.right,
                           ),

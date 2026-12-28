@@ -62,10 +62,7 @@ void main() {
       find.descendant(of: home, matching: find.text('active')),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: home, matching: find.text('●')),
-      findsOneWidget,
-    );
+    expect(find.descendant(of: home, matching: find.text('●')), findsOneWidget);
     expect(
       find.descendant(of: home, matching: find.text('oidc')),
       findsOneWidget,
@@ -94,11 +91,12 @@ void main() {
   testWidgets('home_in_api_key_mode_shows_local_key_and_api_key_mode', (
     tester,
   ) async {
-    final bridge = FakeAxonBridge(
-      authConfigValue: const BridgeAuthConfig(mode: AuthMode.apiKey),
-    )
-      ..signedIn = true
-      ..meValue = fakeMe();
+    final bridge =
+        FakeAxonBridge(
+            authConfigValue: const BridgeAuthConfig(mode: AuthMode.apiKey),
+          )
+          ..signedIn = true
+          ..meValue = fakeMe();
     await pumpAxonApp(tester, bridge);
     final home = find.byType(HomeScreen);
     expect(
@@ -163,11 +161,12 @@ void main() {
   testWidgets('profile_api_key_mode_hides_idp_fields_and_account_deletion', (
     tester,
   ) async {
-    final bridge = FakeAxonBridge(
-      authConfigValue: const BridgeAuthConfig(mode: AuthMode.apiKey),
-    )
-      ..signedIn = true
-      ..meValue = fakeMe(accountUrl: 'https://idp.example/account');
+    final bridge =
+        FakeAxonBridge(
+            authConfigValue: const BridgeAuthConfig(mode: AuthMode.apiKey),
+          )
+          ..signedIn = true
+          ..meValue = fakeMe(accountUrl: 'https://idp.example/account');
     await pumpAxonApp(tester, bridge);
     await _goProfile(tester);
     expect(
@@ -181,17 +180,13 @@ void main() {
     expect(find.text('Manage account at identity provider'), findsNothing);
   });
 
-  testWidgets('delete_account_signs_out_cleanly_after_success', (
-    tester,
-  ) async {
+  testWidgets('delete_account_signs_out_cleanly_after_success', (tester) async {
     final bridge = FakeAxonBridge()
       ..signedIn = true
       ..meValue = fakeMe(displayName: 'Alice Admin');
     await pumpAxonApp(tester, bridge);
     await _goProfile(tester);
-    await tester.tap(
-      find.widgetWithText(AxonButton, 'Delete my axon account'),
-    );
+    await tester.tap(find.widgetWithText(AxonButton, 'Delete my axon account'));
     await tester.pumpAndSettle();
     expect(find.byType(AxonDialog), findsOneWidget);
     await tester.enterText(
@@ -332,7 +327,10 @@ void main() {
     await tester.tap(find.text('Manage account at identity provider'));
     await tester.pumpAndSettle();
     expect(find.byType(ProblemAlert), findsOneWidget);
-    expect(find.text('Sign-in could not be started. Try again.'), findsOneWidget);
+    expect(
+      find.text('Sign-in could not be started. Try again.'),
+      findsOneWidget,
+    );
 
     bridge.openExternalUrlError = null;
     await tester.tap(find.text('Manage account at identity provider'));

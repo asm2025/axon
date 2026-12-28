@@ -8,6 +8,7 @@ import 'package:axon/services/preferences.dart';
 import 'package:axon/ui/theme/axon_theme.dart';
 import 'package:axon/ui/widgets/axon_button.dart';
 import 'package:axon/ui/widgets/axon_dialog.dart';
+import 'package:axon/ui/widgets/axon_link.dart';
 import 'package:axon/ui/widgets/confirm_dialog.dart';
 import 'package:axon/ui/widgets/copy_button.dart';
 import 'package:axon/ui/widgets/page_header.dart';
@@ -95,77 +96,77 @@ void main() {
     expect(find.text('unknown'), findsOneWidget);
   });
 
-  testWidgets('confirm_dialog_requires_exact_text_match_when_confirm_value_is_set', (
-    tester,
-  ) async {
-    var calls = 0;
-    final completer = Completer<ApiError?>();
-    await _pump(
-      tester,
-      Builder(
-        builder: (context) => AxonButton(
-          label: 'Open',
-          onPressed: () => showAxonDialog<bool>(
-            context: context,
-            builder: (dialogContext) => AxonConfirmDialog(
-              title: 'Delete team',
-              description: 'Type the team name to confirm.',
-              confirmLabel: 'Delete',
-              pendingLabel: 'Deleting…',
-              confirmValue: 'core-team',
-              confirmInputLabel: 'Team name',
-              errorExtraBuilder: (error) => const Text('extra guidance'),
-              onConfirm: () async {
-                calls++;
-                return completer.future;
-              },
+  testWidgets(
+    'confirm_dialog_requires_exact_text_match_when_confirm_value_is_set',
+    (tester) async {
+      var calls = 0;
+      final completer = Completer<ApiError?>();
+      await _pump(
+        tester,
+        Builder(
+          builder: (context) => AxonButton(
+            label: 'Open',
+            onPressed: () => showAxonDialog<bool>(
+              context: context,
+              builder: (dialogContext) => AxonConfirmDialog(
+                title: 'Delete team',
+                description: 'Type the team name to confirm.',
+                confirmLabel: 'Delete',
+                pendingLabel: 'Deleting…',
+                confirmValue: 'core-team',
+                confirmInputLabel: 'Team name',
+                errorExtraBuilder: (error) => const Text('extra guidance'),
+                onConfirm: () async {
+                  calls++;
+                  return completer.future;
+                },
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-    expect(find.text('Delete team'), findsOneWidget);
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete team'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'Core-team');
-    await tester.pump();
-    await tester.tap(find.text('Delete'));
-    await tester.pump();
-    expect(calls, 0);
+      await tester.enterText(find.byType(TextField), 'Core-team');
+      await tester.pump();
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      expect(calls, 0);
 
-    await tester.enterText(find.byType(TextField), 'core-team');
-    await tester.pump();
-    await tester.tap(find.text('Delete'));
-    await tester.pump();
-    expect(calls, 1);
-    expect(find.text('Deleting…'), findsOneWidget);
-    expect(find.text('Delete'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'core-team');
+      await tester.pump();
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      expect(calls, 1);
+      expect(find.text('Deleting…'), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
 
-    completer.complete(
-      const ApiError(
-        kind: ApiErrorKind.problem,
-        code: ErrorCode.serviceUnavailable,
-        title: 'Service unavailable',
-        status: 503,
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.text('The service is temporarily unavailable. Try again in a moment.'),
-      findsOneWidget,
-    );
-    expect(find.text('extra guidance'), findsOneWidget);
-    expect(find.text('Delete team'), findsOneWidget);
-  });
+      completer.complete(
+        const ApiError(
+          kind: ApiErrorKind.problem,
+          code: ErrorCode.serviceUnavailable,
+          title: 'Service unavailable',
+          status: 503,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'The service is temporarily unavailable. Try again in a moment.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('extra guidance'), findsOneWidget);
+      expect(find.text('Delete team'), findsOneWidget);
+    },
+  );
 
   testWidgets('non_dismissible_dialog_ignores_barrier_tap_and_escape', (
     tester,
   ) async {
-    Future<void> open(
-      BuildContext context, {
-      required bool dismissible,
-    }) {
+    Future<void> open(BuildContext context, {required bool dismissible}) {
       return showAxonDialog<void>(
         context: context,
         dismissible: dismissible,
@@ -223,6 +224,21 @@ void main() {
     expect(find.text('closable body'), findsNothing);
   });
 
+  testWidgets('link_has_one_semantics_label_and_a_tap_action', (tester) async {
+    final handle = tester.ensureSemantics();
+    for (final expand in [false, true]) {
+      var taps = 0;
+      await _pump(
+        tester,
+        AxonLink(label: 'Core team', expand: expand, onTap: () => taps++),
+      );
+      expect(semanticsLabels(tester), ['Core team']);
+      tester.semantics.tap(find.semantics.byLabel('Core team'));
+      expect(taps, 1);
+    }
+    handle.dispose();
+  });
+
   testWidgets('copy_button_handles_clipboard_failure_without_crashing', (
     tester,
   ) async {
@@ -230,8 +246,7 @@ void main() {
       tester,
       AxonCopyButton(
         value: 'axk_secret',
-        writeClipboard: (_) async =>
-            throw PlatformException(code: 'denied'),
+        writeClipboard: (_) async => throw PlatformException(code: 'denied'),
       ),
     );
     await tester.tap(find.text('Copy'));
@@ -324,7 +339,10 @@ void main() {
                   child: AxonKeyValueList(
                     rows: [
                       (label: 'Name', value: Text('Alice')),
-                      (label: 'Status', value: UserStatusBadge(status: UserStatus.active)),
+                      (
+                        label: 'Status',
+                        value: UserStatusBadge(status: UserStatus.active),
+                      ),
                     ],
                   ),
                 ),

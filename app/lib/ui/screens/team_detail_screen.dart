@@ -10,6 +10,7 @@ import '../../auth/auth_state.dart';
 import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
+import '../../providers/session_fetch.dart';
 import '../../providers/teams_provider.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
@@ -20,19 +21,14 @@ import '../widgets/axon_button.dart';
 import '../widgets/axon_dialog.dart';
 import '../widgets/axon_input.dart';
 import '../widgets/axon_link.dart';
-import '../widgets/confirm_dialog.dart';
 import '../widgets/copy_button.dart';
+import '../widgets/eyebrow.dart';
 import '../widgets/page_header.dart';
 import '../widgets/problem_alert.dart';
 import '../widgets/section_panel.dart';
+import '../widgets/session_actions.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/user_status_badge.dart';
-
-Text _eyebrow(BuildContext context, String text, {TextAlign? align}) => Text(
-  text.toUpperCase(),
-  textAlign: align,
-  style: AxonTypography.eyebrow.copyWith(color: context.axonTokens.inkMuted),
-);
 
 Widget _buildMemberActions(
   BuildContext context, {
@@ -98,7 +94,8 @@ class TeamDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<TeamDetailScreen> createState() => _TeamDetailScreenState();
 }
 
-class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
+class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
+    with SessionActions {
   String? _makeOwnerPendingId;
   ApiError? _makeOwnerProblem;
 
@@ -111,66 +108,12 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
     unawaited(ref.read(authControllerProvider.notifier).refreshMe());
   }
 
-  Future<({ApiError? error, bool ok})> _guarded(
-    Future<void> Function() call,
-  ) async {
-    final controller = ref.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    try {
-      await call();
-      if (!mounted || !controller.isCurrentSession(gen)) {
-        return (error: null, ok: false);
-      }
-      return (error: null, ok: true);
-    } catch (error) {
-      if (!mounted || !controller.isCurrentSession(gen)) {
-        return (error: null, ok: false);
-      }
-      return (error: controller.handleError(error), ok: false);
-    }
-  }
-
-  Future<bool> _confirm({
-    required String title,
-    required String description,
-    required String confirmLabel,
-    required String pendingLabel,
-    String? confirmValue,
-    String? confirmInputLabel,
-    required Future<({ApiError? error, bool ok})> Function() run,
-  }) async {
-    final controller = ref.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    ({ApiError? error, bool ok})? outcome;
-    final result = await showAxonDialog<bool>(
-      context: context,
-      builder: (_) => AxonConfirmDialog(
-        title: title,
-        description: description,
-        confirmLabel: confirmLabel,
-        pendingLabel: pendingLabel,
-        confirmValue: confirmValue,
-        confirmInputLabel: confirmInputLabel,
-        confirmInputPlaceholder: confirmValue,
-        onConfirm: () async {
-          final value = await run();
-          outcome = value;
-          return value.error;
-        },
-      ),
-    );
-    return result == true &&
-        (outcome?.ok ?? false) &&
-        mounted &&
-        controller.isCurrentSession(gen);
-  }
-
   Future<void> _makeOwner(BridgeTeamMember member) async {
     setState(() {
       _makeOwnerPendingId = member.userId;
       _makeOwnerProblem = null;
     });
-    final result = await _guarded(
+    final result = await guarded(
       () => ref
           .read(bridgeProvider)
           .setMemberRole(widget.teamId, member.userId, TeamRole.owner),
@@ -189,36 +132,35 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
 
   Future<void> _demote(BridgeTeamMember member, String teamName) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.teamsMakeMemberTitle,
       description: l10n.teamsDemoteDescription(member.displayName, teamName),
       confirmLabel: l10n.teamsMakeMember,
       pendingLabel: l10n.commonSaving,
-      run: () => _guarded(
-        () => ref
-            .read(bridgeProvider)
-            .setMemberRole(widget.teamId, member.userId, TeamRole.member),
-      ),
+      call: () => ref
+          .read(bridgeProvider)
+          .setMemberRole(widget.teamId, member.userId, TeamRole.member),
     );
     if (!done || !mounted) return;
-    final self = member.userId == _selfId;
     ref.invalidate(teamDetailProvider(widget.teamId));
-    ref.invalidate(teamInvitesProvider(widget.teamId));
-    if (self) ref.invalidate(teamsProvider);
+    if (member.userId == _selfId) {
+      // Only owners may load the invites.
+      ref.invalidate(teamsProvider);
+    } else {
+      ref.invalidate(teamInvitesProvider(widget.teamId));
+    }
     _refreshMe();
   }
 
   Future<void> _removeMember(BridgeTeamMember member, String teamName) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.teamsRemoveTitle,
       description: l10n.teamsRemoveDescription(member.displayName, teamName),
       confirmLabel: l10n.teamsRemove,
       pendingLabel: l10n.teamsRemoving,
-      run: () => _guarded(
-        () =>
-            ref.read(bridgeProvider).removeMember(widget.teamId, member.userId),
-      ),
+      call: () =>
+          ref.read(bridgeProvider).removeMember(widget.teamId, member.userId),
     );
     if (!done || !mounted) return;
     ref.invalidate(teamDetailProvider(widget.teamId));
@@ -230,14 +172,12 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
     final selfId = _selfId;
     if (selfId == null) return;
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.teamsLeaveTitle,
       description: l10n.teamsLeaveDescription(teamName),
       confirmLabel: l10n.teamsLeave,
       pendingLabel: l10n.teamsLeaving,
-      run: () => _guarded(
-        () => ref.read(bridgeProvider).removeMember(widget.teamId, selfId),
-      ),
+      call: () => ref.read(bridgeProvider).removeMember(widget.teamId, selfId),
     );
     if (!done || !mounted) return;
     ref.invalidate(teamsProvider);
@@ -248,14 +188,13 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
   Future<void> _revokeInvite(BridgeInvite invite) async {
     final l10n = context.l10n;
     final who = invite.email ?? l10n.teamsAnyoneWithLink;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.teamsRevokeInviteTitle,
       description: l10n.teamsRevokeInviteDescription(who),
       confirmLabel: l10n.teamsRevoke,
       pendingLabel: l10n.teamsRevoking,
-      run: () => _guarded(
-        () => ref.read(bridgeProvider).revokeInvite(widget.teamId, invite.id),
-      ),
+      call: () =>
+          ref.read(bridgeProvider).revokeInvite(widget.teamId, invite.id),
     );
     if (!done || !mounted) return;
     ref.invalidate(teamInvitesProvider(widget.teamId));
@@ -263,16 +202,14 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
 
   Future<void> _deleteTeam(String teamName) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.teamsDeleteTitle,
       description: l10n.teamsDeleteDescription(teamName),
       confirmLabel: l10n.teamsDeleteTeam,
       pendingLabel: l10n.teamsDeleting,
       confirmValue: teamName,
       confirmInputLabel: l10n.teamsTeamName,
-      run: () => _guarded(
-        () => ref.read(bridgeProvider).deleteTeam(widget.teamId, teamName),
-      ),
+      call: () => ref.read(bridgeProvider).deleteTeam(widget.teamId, teamName),
     );
     if (!done || !mounted) return;
     ref.invalidate(teamsProvider);
@@ -309,7 +246,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
   ) {
     final l10n = context.l10n;
     final tokens = context.axonTokens;
-    if (async.isLoading) {
+    if (async.isFirstLoad) {
       return Text(
         l10n.teamsInvitesLoading,
         style: AxonTypography.body.copyWith(color: tokens.inkMuted),
@@ -360,7 +297,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
       onTap: () => context.go('/teams'),
     );
 
-    if (async.isLoading) {
+    if (async.isFirstLoad) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -427,7 +364,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
           ],
         ),
         const SizedBox(height: AxonSpacing.space6),
-        _eyebrow(context, l10n.teamsMembersTitle),
+        AxonEyebrow(l10n.teamsMembersTitle),
         const SizedBox(height: AxonSpacing.space2),
         if (_makeOwnerProblem != null) ...[
           ProblemAlert.fromApi(l10n, _makeOwnerProblem!),
@@ -455,11 +392,11 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
           ),
         if (isOwner) ...[
           const SizedBox(height: AxonSpacing.space6),
-          _eyebrow(context, l10n.teamsOpenInvitesTitle),
+          AxonEyebrow(l10n.teamsOpenInvitesTitle),
           const SizedBox(height: AxonSpacing.space2),
           _invitesBody(context, invitesAsync!, phone),
           const SizedBox(height: AxonSpacing.space6),
-          _eyebrow(context, l10n.teamsDangerTitle),
+          AxonEyebrow(l10n.teamsDangerTitle),
           const SizedBox(height: AxonSpacing.space2),
           Text(
             l10n.teamsDeleteBody,
@@ -521,24 +458,23 @@ class _MembersTable extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.teamsColumnsName),
+                          child: AxonEyebrow(l10n.teamsColumnsName),
                         ),
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.teamsColumnsEmail),
+                          child: AxonEyebrow(l10n.teamsColumnsEmail),
                         ),
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.teamsColumnsStatus),
+                          child: AxonEyebrow(l10n.teamsColumnsStatus),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(context, l10n.teamsColumnsRole),
+                          child: AxonEyebrow(l10n.teamsColumnsRole),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.teamsColumnsJoined,
                             align: TextAlign.right,
                           ),
@@ -546,8 +482,7 @@ class _MembersTable extends StatelessWidget {
                         if (isOwner)
                           SizedBox(
                             width: 220,
-                            child: _eyebrow(
-                              context,
+                            child: AxonEyebrow(
                               l10n.teamsColumnsActions,
                               align: TextAlign.right,
                             ),
@@ -774,28 +709,25 @@ class _InvitesTable extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.teamsColumnsEmail),
+                          child: AxonEyebrow(l10n.teamsColumnsEmail),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.teamsColumnsExpires,
                             align: TextAlign.right,
                           ),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.teamsColumnsCreated,
                             align: TextAlign.right,
                           ),
                         ),
                         SizedBox(
                           width: 160,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.teamsColumnsActions,
                             align: TextAlign.right,
                           ),
@@ -922,9 +854,7 @@ class _InvitesList extends StatelessWidget {
                   const SizedBox(height: AxonSpacing.space1),
                   Row(
                     children: [
-                      Expanded(
-                        child: _eyebrow(context, l10n.teamsColumnsExpires),
-                      ),
+                      Expanded(child: AxonEyebrow(l10n.teamsColumnsExpires)),
                       Flexible(
                         child: Text(
                           formatDateTime(invites[i].expiresAt),
@@ -937,9 +867,7 @@ class _InvitesList extends StatelessWidget {
                   const SizedBox(height: AxonSpacing.space1),
                   Row(
                     children: [
-                      Expanded(
-                        child: _eyebrow(context, l10n.teamsColumnsCreated),
-                      ),
+                      Expanded(child: AxonEyebrow(l10n.teamsColumnsCreated)),
                       Flexible(
                         child: Text(
                           formatDateTime(invites[i].createdAt),
@@ -1122,10 +1050,8 @@ class _InviteMemberDialogState extends ConsumerState<_InviteMemberDialog> {
   }
 
   void _closeReveal() {
-    setState(() {
-      _createdCode = null;
-      _reveal = false;
-    });
+    // Without a rebuild: the form must not show again while the dialog closes.
+    _createdCode = null;
     Navigator.of(context).pop();
   }
 
@@ -1133,9 +1059,9 @@ class _InviteMemberDialogState extends ConsumerState<_InviteMemberDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = context.axonTokens;
-    final code = _createdCode;
-    if (_reveal && code != null) {
-      final link = buildInviteLink(widget.webUrl, code);
+    if (_reveal) {
+      final code = _createdCode;
+      final link = code == null ? '' : buildInviteLink(widget.webUrl, code);
       return AxonDialog(
         title: l10n.teamsInviteCreatedTitle,
         description: l10n.teamsInviteWarning,

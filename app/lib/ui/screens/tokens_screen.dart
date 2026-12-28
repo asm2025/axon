@@ -8,6 +8,7 @@ import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../l10n/l10n.dart';
+import '../../providers/session_fetch.dart';
 import '../../providers/tokens_provider.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
@@ -19,6 +20,7 @@ import '../widgets/axon_input.dart';
 import '../widgets/axon_notice.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/copy_button.dart';
+import '../widgets/eyebrow.dart';
 import '../widgets/page_header.dart';
 import '../widgets/problem_alert.dart';
 import '../widgets/section_panel.dart';
@@ -42,12 +44,6 @@ bool _isExpired(BridgeToken token, DateTime loadedAt) {
   if (parsed == null) return false;
   return !parsed.toUtc().isAfter(loadedAt.toUtc());
 }
-
-Text _eyebrow(BuildContext context, String text, {TextAlign? align}) => Text(
-  text.toUpperCase(),
-  textAlign: align,
-  style: AxonTypography.eyebrow.copyWith(color: context.axonTokens.inkMuted),
-);
 
 class TokensScreen extends ConsumerWidget {
   const TokensScreen({super.key});
@@ -107,7 +103,7 @@ class TokensScreen extends ConsumerWidget {
     final phone = MediaQuery.sizeOf(context).width < 600;
 
     Widget body;
-    if (async.isLoading) {
+    if (async.isFirstLoad) {
       body = Text(
         l10n.tokensLoading,
         style: AxonTypography.body.copyWith(color: tokens.inkMuted),
@@ -210,32 +206,29 @@ class _TokenTable extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.tokensColumnsName),
+                          child: AxonEyebrow(l10n.tokensColumnsName),
                         ),
                         Expanded(
                           flex: 3,
-                          child: _eyebrow(context, l10n.tokensColumnsToken),
+                          child: AxonEyebrow(l10n.tokensColumnsToken),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.tokensColumnsExpires,
                             align: TextAlign.right,
                           ),
                         ),
                         Expanded(
                           flex: 2,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.tokensColumnsLastUsed,
                             align: TextAlign.right,
                           ),
                         ),
                         SizedBox(
                           width: 112,
-                          child: _eyebrow(
-                            context,
+                          child: AxonEyebrow(
                             l10n.tokensColumnsActions,
                             align: TextAlign.right,
                           ),
@@ -428,7 +421,7 @@ class _TokenListItem extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: _eyebrow(context, label)),
+          Expanded(child: AxonEyebrow(label)),
           const SizedBox(width: AxonSpacing.space2),
           Flexible(
             child: Text(value, textAlign: TextAlign.right, style: metricStyle),
@@ -615,10 +608,8 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
   }
 
   void _closeReveal() {
-    setState(() {
-      _createdSecret = null;
-      _reveal = false;
-    });
+    // Without a rebuild: the form must not show again while the dialog closes.
+    _createdSecret = null;
     Navigator.of(context).pop();
   }
 
@@ -626,8 +617,8 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = context.axonTokens;
-    final secret = _createdSecret;
-    if (_reveal && secret != null) {
+    if (_reveal) {
+      final secret = _createdSecret ?? '';
       return AxonDialog(
         title: l10n.tokensRevealTitle,
         description: l10n.tokensRevealWarning,

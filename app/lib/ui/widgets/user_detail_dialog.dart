@@ -9,15 +9,16 @@ import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
 import '../../providers/admin_users_provider.dart';
+import '../../providers/session_fetch.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 import 'axon_button.dart';
 import 'axon_dialog.dart';
-import 'confirm_dialog.dart';
 import 'problem_alert.dart';
 import 'section_panel.dart';
+import 'session_actions.dart';
 import 'user_status_badge.dart';
 
 Future<void> showUserDetailDialog(
@@ -40,7 +41,8 @@ class UserDetailDialog extends ConsumerStatefulWidget {
   ConsumerState<UserDetailDialog> createState() => _UserDetailDialogState();
 }
 
-class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
+class _UserDetailDialogState extends ConsumerState<UserDetailDialog>
+    with SessionActions {
   final Set<String> _requestedInviterIds = {};
   final Map<String, String> _inviterNames = {};
   String? _actionPending;
@@ -49,57 +51,6 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
   String? get _selfId {
     final state = ref.read(authControllerProvider);
     return state is AuthAuthenticated ? state.me.user.id : null;
-  }
-
-  Future<({ApiError? error, bool ok})> _guarded(
-    Future<void> Function() call,
-  ) async {
-    final controller = ref.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    try {
-      await call();
-      if (!mounted || !controller.isCurrentSession(gen)) {
-        return (error: null, ok: false);
-      }
-      return (error: null, ok: true);
-    } catch (error) {
-      if (!mounted || !controller.isCurrentSession(gen)) {
-        return (error: null, ok: false);
-      }
-      return (error: controller.handleError(error), ok: false);
-    }
-  }
-
-  Future<bool> _confirm({
-    required String title,
-    required String description,
-    required String confirmLabel,
-    required String pendingLabel,
-    required Future<({ApiError? error, bool ok})> Function() run,
-    Widget Function(ApiError error)? errorExtraBuilder,
-  }) async {
-    final controller = ref.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    ({ApiError? error, bool ok})? outcome;
-    final result = await showAxonDialog<bool>(
-      context: context,
-      builder: (_) => AxonConfirmDialog(
-        title: title,
-        description: description,
-        confirmLabel: confirmLabel,
-        pendingLabel: pendingLabel,
-        onConfirm: () async {
-          final value = await run();
-          outcome = value;
-          return value.error;
-        },
-        errorExtraBuilder: errorExtraBuilder,
-      ),
-    );
-    return result == true &&
-        (outcome?.ok ?? false) &&
-        mounted &&
-        controller.isCurrentSession(gen);
   }
 
   Future<void> _afterUserChange(String userId, {required bool deleted}) async {
@@ -151,7 +102,7 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
       _actionPending = pendingKey;
       _actionError = null;
     });
-    final result = await _guarded(
+    final result = await guarded(
       () => ref.read(bridgeProvider).updateUser(user.id, status: status),
     );
     if (!mounted) return;
@@ -164,16 +115,14 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
 
   Future<void> _confirmDisable(BridgeUser user) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.adminUsersDisableTitle,
       description: l10n.adminUsersDisableDescription(user.displayName),
       confirmLabel: l10n.adminUsersDisable,
       pendingLabel: l10n.adminUsersDisabling,
-      run: () => _guarded(
-        () => ref
-            .read(bridgeProvider)
-            .updateUser(user.id, status: UserStatus.disabled),
-      ),
+      call: () => ref
+          .read(bridgeProvider)
+          .updateUser(user.id, status: UserStatus.disabled),
     );
     if (done && mounted) await _afterUserChange(user.id, deleted: false);
   }
@@ -181,7 +130,7 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
   Future<void> _changeRole(BridgeUser user, UserRole role) async {
     final l10n = context.l10n;
     final toMember = role == UserRole.member;
-    final done = await _confirm(
+    final done = await confirmed(
       title: toMember
           ? l10n.adminUsersMakeMemberTitle
           : l10n.adminUsersMakeAdminTitle,
@@ -192,9 +141,7 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
           ? l10n.adminUsersMakeMember
           : l10n.adminUsersMakeAdmin,
       pendingLabel: l10n.commonSaving,
-      run: () => _guarded(
-        () => ref.read(bridgeProvider).updateUser(user.id, role: role),
-      ),
+      call: () => ref.read(bridgeProvider).updateUser(user.id, role: role),
     );
     if (done && mounted) await _afterUserChange(user.id, deleted: false);
   }
@@ -204,12 +151,12 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
     List<BridgeTeamMembership> teams,
   ) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.adminUsersDeleteUserTitle,
       description: l10n.adminUsersDeleteUserDescription(user.displayName),
       confirmLabel: l10n.adminUsersDeleteUser,
       pendingLabel: l10n.adminUsersDeleting,
-      run: () => _guarded(() => ref.read(bridgeProvider).deleteUser(user.id)),
+      call: () => ref.read(bridgeProvider).deleteUser(user.id),
       errorExtraBuilder: (error) => _soleTeamOwnerExtra(error, teams),
     );
     if (done && mounted) await _afterUserChange(user.id, deleted: true);
@@ -273,7 +220,7 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
     final auth = ref.watch(authControllerProvider);
     final selfId = auth is AuthAuthenticated ? auth.me.user.id : '';
 
-    if (async.isLoading) {
+    if (async.isFirstLoad) {
       return AxonDialog(
         title: l10n.adminUsersDetailTitle,
         maxWidth: 560,

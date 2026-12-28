@@ -104,9 +104,7 @@ void main() {
     expect(find.text('axk_secret'), findsNothing);
   });
 
-  testWidgets('tokens_error_shows_problem_alert_and_retries', (
-    tester,
-  ) async {
+  testWidgets('tokens_error_shows_problem_alert_and_retries', (tester) async {
     final bridge = _bridge()
       ..tokensValue = [_token()]
       ..tokensError = const ApiError(
@@ -192,9 +190,7 @@ void main() {
     },
   );
 
-  testWidgets('tokens_create_validates_name_and_custom_expiry', (
-    tester,
-  ) async {
+  testWidgets('tokens_create_validates_name_and_custom_expiry', (tester) async {
     final bridge = _bridge();
     await pumpAxonApp(tester, bridge);
     await _goTokens(tester);
@@ -219,7 +215,9 @@ void main() {
       find.descendant(of: dialog, matching: find.byType(TextField)),
       'ci-runner',
     );
-    await tester.tap(find.descendant(of: dialog, matching: find.text('Custom')));
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.text('Custom')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Choose date and time'));
     await tester.pumpAndSettle();
@@ -276,7 +274,9 @@ void main() {
       find.descendant(of: dialog, matching: find.byType(TextField)),
       'ci-runner',
     );
-    await tester.tap(find.descendant(of: dialog, matching: find.text('30 days')));
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.text('30 days')),
+    );
     await tester.pump();
     final before = DateTime.now().toUtc();
     await tester.tap(_dialogButton('Create token'));
@@ -289,7 +289,10 @@ void main() {
     final expiresAt = DateTime.tryParse(iso);
     expect(expiresAt, isNotNull);
     expect(expiresAt!.toUtc().isAfter(before), isTrue);
-    expect(expiresAt.toUtc().isBefore(before.add(const Duration(days: 31))), isTrue);
+    expect(
+      expiresAt.toUtc().isBefore(before.add(const Duration(days: 31))),
+      isTrue,
+    );
 
     expect(find.text('Shown once'), findsOneWidget);
     expect(find.textContaining(secret), findsOneWidget);
@@ -302,13 +305,19 @@ void main() {
     expect(find.textContaining(secret), findsOneWidget);
 
     await tester.tap(_dialogButton('Done'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(find.byType(TextField), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(AxonDialog), findsNothing);
     expect(find.textContaining(secret), findsNothing);
 
     final all = await SharedPreferencesAsync().getAll();
     expect(all.values.where((v) => v.toString().contains(secret)), isEmpty);
-    expect(all.values.where((v) => v.toString().contains('axk_reveal')), isEmpty);
+    expect(
+      all.values.where((v) => v.toString().contains('axk_reveal')),
+      isEmpty,
+    );
   });
 
   testWidgets('tokens_create_surfaces_token_limit_reached_error', (

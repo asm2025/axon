@@ -62,7 +62,10 @@ abstract class AxonBridge {
   });
   Future<void> deleteMe(String confirmDisplayName);
   Future<List<BridgeToken>> tokens();
-  Future<BridgeCreatedToken> createToken({required String name, String? expiresAt});
+  Future<BridgeCreatedToken> createToken({
+    required String name,
+    String? expiresAt,
+  });
   Future<void> revokeToken(String id);
   Future<List<BridgeTeamMembership>> teams();
   Future<BridgeTeam> createTeam(String name);
@@ -77,7 +80,11 @@ abstract class AxonBridge {
   Future<void> setMemberRole(String id, String userId, TeamRole role);
   Future<void> removeMember(String id, String userId);
   Future<BridgeUserDetail> user(String id);
-  Future<BridgeUser> updateUser(String id, {UserRole? role, UserStatus? status});
+  Future<BridgeUser> updateUser(
+    String id, {
+    UserRole? role,
+    UserStatus? status,
+  });
   Future<void> deleteUser(String id);
   Future<BridgeOwnerlessTeamPage> ownerlessTeams({int? page, int? pageSize});
   Future<void> makeTeamOwner(String id, String userId);

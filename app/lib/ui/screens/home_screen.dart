@@ -81,9 +81,8 @@ class HomeScreen extends ConsumerWidget {
                 label: l10n.homeTeams,
                 value: AxonLink(
                   label: '${me.teams.length}',
-                  style: tabularNumbers(
-                    AxonTypography.metric,
-                  ).copyWith(color: tokens.ink),
+                  style: tabularNumbers(AxonTypography.metric)
+                      .copyWith(color: tokens.ink),
                   icon: LucideIcons.chevronRight,
                   underline: false,
                   onTap: () => context.go('/teams'),
@@ -102,7 +101,10 @@ class HomeScreen extends ConsumerWidget {
           decoration: BoxDecoration(
             border: Border(
               top: BorderSide(color: tokens.line, width: AxonLayout.hairline),
-              bottom: BorderSide(color: tokens.line, width: AxonLayout.hairline),
+              bottom: BorderSide(
+                color: tokens.line,
+                width: AxonLayout.hairline,
+              ),
             ),
           ),
           child: Column(

@@ -8,16 +8,16 @@ import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
 import '../../providers/admin_users_provider.dart';
+import '../../providers/session_fetch.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 import 'axon_button.dart';
-import 'axon_dialog.dart';
-import 'confirm_dialog.dart';
 import 'pagination.dart';
 import 'problem_alert.dart';
 import 'section_panel.dart';
+import 'session_actions.dart';
 import 'status_badge.dart';
 
 class OwnerlessTeamsSection extends ConsumerStatefulWidget {
@@ -28,64 +28,11 @@ class OwnerlessTeamsSection extends ConsumerStatefulWidget {
       _OwnerlessTeamsSectionState();
 }
 
-class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
+class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection>
+    with SessionActions {
   int _page = 1;
   String? _makeOwnerPending;
   ApiError? _pageProblem;
-
-  Future<({ApiError? error, bool ok})> _guarded(
-    Future<void> Function() call,
-  ) async {
-    final controller = ref.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    try {
-      await call();
-      if (!mounted || !controller.isCurrentSession(gen)) {
-        return (error: null, ok: false);
-      }
-      return (error: null, ok: true);
-    } catch (error) {
-      if (!mounted || !controller.isCurrentSession(gen)) {
-        return (error: null, ok: false);
-      }
-      return (error: controller.handleError(error), ok: false);
-    }
-  }
-
-  Future<bool> _confirm({
-    required String title,
-    required String description,
-    required String confirmLabel,
-    required String pendingLabel,
-    String? confirmValue,
-    String? confirmInputLabel,
-    required Future<({ApiError? error, bool ok})> Function() run,
-  }) async {
-    final controller = ref.read(authControllerProvider.notifier);
-    final gen = controller.sessionGeneration;
-    ({ApiError? error, bool ok})? outcome;
-    final result = await showAxonDialog<bool>(
-      context: context,
-      builder: (_) => AxonConfirmDialog(
-        title: title,
-        description: description,
-        confirmLabel: confirmLabel,
-        pendingLabel: pendingLabel,
-        confirmValue: confirmValue,
-        confirmInputLabel: confirmInputLabel,
-        confirmInputPlaceholder: confirmValue,
-        onConfirm: () async {
-          final value = await run();
-          outcome = value;
-          return value.error;
-        },
-      ),
-    );
-    return result == true &&
-        (outcome?.ok ?? false) &&
-        mounted &&
-        controller.isCurrentSession(gen);
-  }
 
   void _afterChange() {
     invalidateAdminUsers(ref, includeDetails: false);
@@ -101,7 +48,7 @@ class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
       _makeOwnerPending = key;
       _pageProblem = null;
     });
-    final result = await _guarded(
+    final result = await guarded(
       () => ref.read(bridgeProvider).makeTeamOwner(team.team.id, member.userId),
     );
     if (!mounted) return;
@@ -117,7 +64,7 @@ class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
     BridgeOwnerlessTeamMember member,
   ) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.adminUsersRemoveOwnerTitle,
       description: l10n.adminUsersRemoveOwnerDescription(
         member.displayName,
@@ -125,29 +72,24 @@ class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
       ),
       confirmLabel: l10n.adminUsersRemoveOwner,
       pendingLabel: l10n.commonSaving,
-      run: () => _guarded(
-        () => ref
-            .read(bridgeProvider)
-            .removeTeamOwner(team.team.id, member.userId),
-      ),
+      call: () =>
+          ref.read(bridgeProvider).removeTeamOwner(team.team.id, member.userId),
     );
     if (done && mounted) _afterChange();
   }
 
   Future<void> _deleteTeam(BridgeOwnerlessTeam team) async {
     final l10n = context.l10n;
-    final done = await _confirm(
+    final done = await confirmed(
       title: l10n.adminUsersDeleteTeamTitle,
       description: l10n.adminUsersDeleteTeamDescription(team.team.name),
       confirmLabel: l10n.adminUsersDeleteTeam,
       pendingLabel: l10n.adminUsersDeleting,
       confirmValue: team.team.name,
       confirmInputLabel: l10n.adminUsersTeamName,
-      run: () => _guarded(
-        () => ref
-            .read(bridgeProvider)
-            .deleteOwnerlessTeam(team.team.id, team.team.name),
-      ),
+      call: () => ref
+          .read(bridgeProvider)
+          .deleteOwnerlessTeam(team.team.id, team.team.name),
     );
     if (done && mounted) _afterChange();
   }
@@ -332,7 +274,7 @@ class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
     final l10n = context.l10n;
     final tokens = context.axonTokens;
     final async = ref.watch(adminOwnerlessTeamsProvider(_page));
-    if (async.isLoading) return const SizedBox.shrink();
+    if (async.isFirstLoad) return const SizedBox.shrink();
     if (async.hasError) {
       final error = async.error;
       return Padding(
