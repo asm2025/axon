@@ -17,6 +17,7 @@ class AxonButton extends StatelessWidget {
     this.loadingLabel,
     this.icon,
     this.expand = false,
+    this.selected,
   });
 
   final String label;
@@ -26,6 +27,7 @@ class AxonButton extends StatelessWidget {
   final String? loadingLabel;
   final Widget? icon;
   final bool expand;
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +72,7 @@ class AxonButton extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: enabled,
+      selected: selected,
       label: label,
       child: AxonFocusRing(
         child: Shortcuts(

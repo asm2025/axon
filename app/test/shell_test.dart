@@ -10,6 +10,7 @@ import 'package:axon/services/preferences.dart';
 import 'package:axon/ui/screens/home_screen.dart';
 import 'package:axon/ui/screens/placeholders.dart';
 import 'package:axon/ui/screens/profile_screen.dart';
+import 'package:axon/ui/screens/tokens_screen.dart';
 import 'package:axon/ui/screens/sign_in_screen.dart';
 import 'package:axon/ui/shell/app_shell.dart';
 import 'package:axon/ui/shell/rail.dart';
@@ -235,11 +236,11 @@ void main() {
 
       await tester.tap(find.text('Tokens'));
       await tester.pumpAndSettle();
-      expect(find.byType(TokensPlaceholder), findsOneWidget);
+      expect(find.byType(TokensScreen), findsOneWidget);
       expect(selectedLabel('Tokens'), isTrue);
       expect(selectedLabel('Home'), isFalse);
 
-      final context = tester.element(find.byType(TokensPlaceholder));
+      final context = tester.element(find.byType(TokensScreen));
       GoRouter.of(context).go('/');
       await tester.pumpAndSettle();
       final tokensFocus = tester.widget<Focus>(
@@ -249,7 +250,7 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(find.byType(TokensPlaceholder), findsOneWidget);
+      expect(find.byType(TokensScreen), findsOneWidget);
       handle.dispose();
     },
   );
