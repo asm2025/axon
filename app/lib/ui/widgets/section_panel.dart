@@ -65,7 +65,7 @@ class AxonKeyValueList extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Flexible(
+                Expanded(
                   flex: 2,
                   child: Padding(
                     padding: const EdgeInsets.only(right: AxonSpacing.space3),
@@ -77,7 +77,7 @@ class AxonKeyValueList extends StatelessWidget {
                     ),
                   ),
                 ),
-                Flexible(
+                Expanded(
                   flex: 3,
                   child: Align(
                     alignment: Alignment.topRight,

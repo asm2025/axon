@@ -232,7 +232,7 @@ class _TokenTable extends StatelessWidget {
                           ),
                         ),
                         SizedBox(
-                          width: 120,
+                          width: 112,
                           child: _eyebrow(
                             context,
                             l10n.tokensColumnsActions,
@@ -295,7 +295,7 @@ class _TokenRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            flex: 2,
+            flex: 3,
             child: Text(
               maskedTokenPrefix(token.prefix),
               style: AxonTypography.labelMono.copyWith(color: colors.inkMuted),
@@ -346,7 +346,7 @@ class _TokenRow extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 120,
+            width: 112,
             child: Align(
               alignment: Alignment.centerRight,
               child: AxonButton(
