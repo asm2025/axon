@@ -8,9 +8,9 @@ import 'package:axon/providers/session_fetch.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
 import 'package:axon/ui/screens/home_screen.dart';
-import 'package:axon/ui/screens/placeholders.dart';
 import 'package:axon/ui/screens/profile_screen.dart';
 import 'package:axon/ui/screens/tokens_screen.dart';
+import 'package:axon/ui/screens/users_screen.dart';
 import 'package:axon/ui/screens/sign_in_screen.dart';
 import 'package:axon/ui/shell/app_shell.dart';
 import 'package:axon/ui/shell/rail.dart';
@@ -214,7 +214,7 @@ void main() {
     GoRouter.of(context).go('/admin/users');
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.byType(UsersPlaceholder), findsNothing);
+    expect(find.byType(UsersScreen), findsNothing);
   });
 
   testWidgets(
