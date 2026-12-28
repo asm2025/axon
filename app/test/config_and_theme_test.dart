@@ -15,9 +15,18 @@ void main() {
   setUp(useMemoryPreferences);
 
   test('app_config_derives_flavor_schemes_window_titles_and_env_pref_keys', () {
-    const development = AppConfig(env: AppEnv.development, defaultApiBaseUrl: 'https://axongw.local:44410');
-    const qa = AppConfig(env: AppEnv.qa, defaultApiBaseUrl: 'https://api.qa.axon.example');
-    const production = AppConfig(env: AppEnv.production, defaultApiBaseUrl: 'https://api.axon.example');
+    const development = AppConfig(
+      env: AppEnv.development,
+      defaultApiBaseUrl: 'https://axongw.local:44410',
+    );
+    const qa = AppConfig(
+      env: AppEnv.qa,
+      defaultApiBaseUrl: 'https://api.qa.axon.example',
+    );
+    const production = AppConfig(
+      env: AppEnv.production,
+      defaultApiBaseUrl: 'https://api.axon.example',
+    );
     expect(development.urlScheme, 'io.github.asm2025.axon.dev');
     expect(qa.urlScheme, 'io.github.asm2025.axon.qa');
     expect(production.urlScheme, 'io.github.asm2025.axon');
@@ -34,22 +43,39 @@ void main() {
   });
 
   test('theme_controller_defaults_to_system_and_persists_per_env', () async {
-    const development = AppConfig(env: AppEnv.development, defaultApiBaseUrl: 'https://axongw.local:44410');
-    const qa = AppConfig(env: AppEnv.qa, defaultApiBaseUrl: 'https://api.qa.axon.example');
-    final devContainer = ProviderContainer(overrides: [appConfigProvider.overrideWithValue(development)]);
+    const development = AppConfig(
+      env: AppEnv.development,
+      defaultApiBaseUrl: 'https://axongw.local:44410',
+    );
+    const qa = AppConfig(
+      env: AppEnv.qa,
+      defaultApiBaseUrl: 'https://api.qa.axon.example',
+    );
+    final devContainer = ProviderContainer(
+      overrides: [appConfigProvider.overrideWithValue(development)],
+    );
     addTearDown(devContainer.dispose);
     expect(devContainer.read(themeControllerProvider), ThemeMode.system);
-    await devContainer.read(themeControllerProvider.notifier).setMode(ThemeMode.dark);
+    await devContainer
+        .read(themeControllerProvider.notifier)
+        .setMode(ThemeMode.dark);
     await Future<void>.delayed(Duration.zero);
-    expect(await SharedPreferencesAsync().getString(development.prefKey('theme')), 'dark');
+    expect(
+      await SharedPreferencesAsync().getString(development.prefKey('theme')),
+      'dark',
+    );
 
-    final qaContainer = ProviderContainer(overrides: [appConfigProvider.overrideWithValue(qa)]);
+    final qaContainer = ProviderContainer(
+      overrides: [appConfigProvider.overrideWithValue(qa)],
+    );
     addTearDown(qaContainer.dispose);
     expect(qaContainer.read(themeControllerProvider), ThemeMode.system);
     await Future<void>.delayed(Duration.zero);
     expect(qaContainer.read(themeControllerProvider), ThemeMode.system);
 
-    final restoredContainer = ProviderContainer(overrides: [appConfigProvider.overrideWithValue(development)]);
+    final restoredContainer = ProviderContainer(
+      overrides: [appConfigProvider.overrideWithValue(development)],
+    );
     addTearDown(restoredContainer.dispose);
     restoredContainer.read(themeControllerProvider);
     await Future<void>.delayed(Duration.zero);

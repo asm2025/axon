@@ -12,7 +12,8 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'fakes/fake_axon_bridge.dart';
 
 void useMemoryPreferences() {
-  SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+  SharedPreferencesAsyncPlatform.instance =
+      InMemorySharedPreferencesAsync.empty();
 }
 
 Future<void> pumpAxonApp(

@@ -19,26 +19,30 @@ BridgeMe fakeMe({
   UserRole role = UserRole.admin,
   UserStatus status = UserStatus.active,
   List<BridgeTeamMembership> teams = const [],
-}) =>
-    BridgeMe(
-      user: BridgeUser(
-        id: '0190e8a0-0000-7000-8000-000000000001',
-        displayName: displayName,
-        emailVerified: true,
-        role: role,
-        status: status,
-        createdAt: '2026-01-01T00:00:00Z',
-      ),
-      teams: teams,
-    );
+}) => BridgeMe(
+  user: BridgeUser(
+    id: '0190e8a0-0000-7000-8000-000000000001',
+    displayName: displayName,
+    emailVerified: true,
+    role: role,
+    status: status,
+    createdAt: '2026-01-01T00:00:00Z',
+  ),
+  teams: teams,
+);
 
 BridgeTeamMembership fakeTeam(String id, String name) => BridgeTeamMembership(
-      team: BridgeTeam(id: id, name: name, createdAt: '2026-01-01T00:00:00Z'),
-      role: TeamRole.member,
-    );
+  team: BridgeTeam(id: id, name: name, createdAt: '2026-01-01T00:00:00Z'),
+  role: TeamRole.member,
+);
 
 class FakeAxonBridge implements AxonBridge {
-  FakeAxonBridge({this.authConfigValue = const BridgeAuthConfig(mode: AuthMode.oidc, oidc: fakeOidcConfig)});
+  FakeAxonBridge({
+    this.authConfigValue = const BridgeAuthConfig(
+      mode: AuthMode.oidc,
+      oidc: fakeOidcConfig,
+    ),
+  });
 
   BridgeAuthConfig authConfigValue;
   bool signedIn = false;
@@ -60,9 +64,15 @@ class FakeAxonBridge implements AxonBridge {
   Object? completeMobileError;
   Object? waitLogoutError;
   Object? completeMobileLogoutError;
-  String mobileCallback = 'io.github.asm2025.axon.dev:/auth/callback?code=test&state=test';
+  String mobileCallback =
+      'io.github.asm2025.axon.dev:/auth/callback?code=test&state=test';
   String logoutCallback = 'io.github.asm2025.axon.dev:/auth/logout?state=test';
-  BridgeUserPage usersPage = BridgeUserPage(items: const [], total: BigInt.zero, page: BigInt.one, pageSize: BigInt.one);
+  BridgeUserPage usersPage = BridgeUserPage(
+    items: const [],
+    total: BigInt.zero,
+    page: BigInt.one,
+    pageSize: BigInt.one,
+  );
   Object? usersError;
   Object? discoverError;
   Object? validateError;
@@ -76,7 +86,9 @@ class FakeAxonBridge implements AxonBridge {
   Future<String> validateServerUrl(String raw) async {
     calls.add('validate:$raw');
     if (validateError != null) throw validateError!;
-    if (raw.toLowerCase().startsWith('http://') && !raw.contains('127.0.0.1') && !raw.contains('localhost')) {
+    if (raw.toLowerCase().startsWith('http://') &&
+        !raw.contains('127.0.0.1') &&
+        !raw.contains('localhost')) {
       throw const ApiError(kind: ApiErrorKind.invalidUrl, title: 'invalid');
     }
     return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
@@ -152,7 +164,10 @@ class FakeAxonBridge implements AxonBridge {
   Future<void> cancelDesktopPkce(String pendingId) async {
     calls.add('cancelDesktopPkce:$pendingId');
     if (desktopWaitCompleter != null && !desktopWaitCompleter!.isCompleted) {
-      waitDesktopError = const ApiError(kind: ApiErrorKind.canceled, title: 'canceled');
+      waitDesktopError = const ApiError(
+        kind: ApiErrorKind.canceled,
+        title: 'canceled',
+      );
       desktopWaitCompleter!.complete();
     }
   }
@@ -162,7 +177,9 @@ class FakeAxonBridge implements AxonBridge {
     calls.add('startMobilePkce:$redirectUri');
     return BridgePkceStart(
       pendingId: 'mobile-pending',
-      authorizationUrl: Uri.parse('https://idp.example/authorize?redirect_uri=$redirectUri').toString(),
+      authorizationUrl: Uri.parse(
+        'https://idp.example/authorize?redirect_uri=$redirectUri',
+      ).toString(),
     );
   }
 
@@ -182,7 +199,9 @@ class FakeAxonBridge implements AxonBridge {
   Future<String> openMobileAuth(String url, String callbackUri) async {
     calls.add('openMobileAuth:$url:$callbackUri');
     if (waitMobileError != null) throw waitMobileError!;
-    return callbackUri.contains('/auth/logout') ? logoutCallback : mobileCallback;
+    return callbackUri.contains('/auth/logout')
+        ? logoutCallback
+        : mobileCallback;
   }
 
   @override
@@ -196,7 +215,9 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<void> waitDesktopLogout(String pendingId) async {
     calls.add('waitDesktopLogout:$pendingId');
-    if (failLogoutWait) throw const ApiError(kind: ApiErrorKind.canceled, title: 'canceled');
+    if (failLogoutWait) {
+      throw const ApiError(kind: ApiErrorKind.canceled, title: 'canceled');
+    }
     if (waitLogoutError != null) throw waitLogoutError!;
   }
 
@@ -206,7 +227,10 @@ class FakeAxonBridge implements AxonBridge {
   }
 
   @override
-  Future<void> completeMobileLogout(String pendingId, String callbackUrl) async {
+  Future<void> completeMobileLogout(
+    String pendingId,
+    String callbackUrl,
+  ) async {
     calls.add('completeMobileLogout:$pendingId:$callbackUrl');
     if (completeMobileLogoutError != null) throw completeMobileLogoutError!;
   }

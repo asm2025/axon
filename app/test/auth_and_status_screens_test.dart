@@ -14,45 +14,84 @@ import 'fakes/fake_axon_bridge.dart';
 import 'support.dart';
 
 const _apiKeyConfig = BridgeAuthConfig(mode: AuthMode.apiKey);
-const _disabled = ApiError(kind: ApiErrorKind.problem, code: ErrorCode.accountDisabled, title: 'Account disabled', status: 403);
-const _pending = ApiError(kind: ApiErrorKind.problem, code: ErrorCode.accountPending, title: 'Pending', status: 403);
-const _unauthenticatedProblem = ApiError(kind: ApiErrorKind.problem, code: ErrorCode.unauthenticated, title: 'Authentication required', status: 401);
-const _storage = ApiError(kind: ApiErrorKind.storage, title: 'the secure storage failed');
+const _disabled = ApiError(
+  kind: ApiErrorKind.problem,
+  code: ErrorCode.accountDisabled,
+  title: 'Account disabled',
+  status: 403,
+);
+const _pending = ApiError(
+  kind: ApiErrorKind.problem,
+  code: ErrorCode.accountPending,
+  title: 'Pending',
+  status: 403,
+);
+const _unauthenticatedProblem = ApiError(
+  kind: ApiErrorKind.problem,
+  code: ErrorCode.unauthenticated,
+  title: 'Authentication required',
+  status: 401,
+);
+const _storage = ApiError(
+  kind: ApiErrorKind.storage,
+  title: 'the secure storage failed',
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useMemoryPreferences);
 
-  testWidgets('boot_with_no_session_redirects_to_sign_in_showing_server_url_and_oidc_button', (tester) async {
-    final bridge = FakeAxonBridge();
-    await pumpAxonApp(tester, bridge);
-    expect(find.text('https://axongw.local:44410'), findsOneWidget);
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(find.byType(SignInScreen), findsOneWidget);
-  });
+  testWidgets(
+    'boot_with_no_session_redirects_to_sign_in_showing_server_url_and_oidc_button',
+    (tester) async {
+      final bridge = FakeAxonBridge();
+      await pumpAxonApp(tester, bridge);
+      expect(find.text('https://axongw.local:44410'), findsOneWidget);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.byType(SignInScreen), findsOneWidget);
+    },
+  );
 
-  testWidgets('oidc_desktop_sign_in_opens_browser_waits_loopback_and_enters_shell', (tester) async {
-    final bridge = FakeAxonBridge()..meValue = fakeMe();
-    await pumpAxonApp(tester, bridge);
-    await tester.tap(find.text('Sign in'));
-    await tester.pumpAndSettle();
-    expect(bridge.calls, contains('startDesktopPkce'));
-    expect(bridge.calls, contains('waitDesktopPkce:desktop-pending'));
-    expect(bridge.calls.where((c) => c.startsWith('openExternalUrl:')).length, 1);
-    expect(find.byType(AppShell), findsOneWidget);
-  });
+  testWidgets(
+    'oidc_desktop_sign_in_opens_browser_waits_loopback_and_enters_shell',
+    (tester) async {
+      final bridge = FakeAxonBridge()..meValue = fakeMe();
+      await pumpAxonApp(tester, bridge);
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(bridge.calls, contains('startDesktopPkce'));
+      expect(bridge.calls, contains('waitDesktopPkce:desktop-pending'));
+      expect(
+        bridge.calls.where((c) => c.startsWith('openExternalUrl:')).length,
+        1,
+      );
+      expect(find.byType(AppShell), findsOneWidget);
+    },
+  );
 
-  testWidgets('oidc_mobile_sign_in_uses_flavor_scheme_and_exchanges_code', (tester) async {
+  testWidgets('oidc_mobile_sign_in_uses_flavor_scheme_and_exchanges_code', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge()..meValue = fakeMe();
     await pumpAxonApp(tester, bridge, platform: TargetPlatform.android);
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
-    expect(bridge.calls, contains('startMobilePkce:io.github.asm2025.axon.dev:/auth/callback'));
-    expect(bridge.calls.any((c) => c.startsWith('completeMobilePkce:mobile-pending:')), isTrue);
+    expect(
+      bridge.calls,
+      contains('startMobilePkce:io.github.asm2025.axon.dev:/auth/callback'),
+    );
+    expect(
+      bridge.calls.any(
+        (c) => c.startsWith('completeMobilePkce:mobile-pending:'),
+      ),
+      isTrue,
+    );
     expect(find.byType(AppShell), findsOneWidget);
   });
 
-  testWidgets('canceled_oidc_sign_in_returns_to_sign_in_cleanly', (tester) async {
+  testWidgets('canceled_oidc_sign_in_returns_to_sign_in_cleanly', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge()..blockDesktopWait = true;
     await pumpAxonApp(tester, bridge);
     await tester.tap(find.text('Sign in'));
@@ -70,8 +109,11 @@ void main() {
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
-  testWidgets('api_key_mode_shows_local_key_field_and_signs_in', (tester) async {
-    final bridge = FakeAxonBridge(authConfigValue: _apiKeyConfig)..meValue = fakeMe();
+  testWidgets('api_key_mode_shows_local_key_field_and_signs_in', (
+    tester,
+  ) async {
+    final bridge = FakeAxonBridge(authConfigValue: _apiKeyConfig)
+      ..meValue = fakeMe();
     await pumpAxonApp(tester, bridge);
     expect(find.text('Local key'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'local-secret');
@@ -82,36 +124,56 @@ void main() {
   });
 
   testWidgets('api_key_wrong_key_shows_wrong_key_message', (tester) async {
-    final bridge = FakeAxonBridge(authConfigValue: _apiKeyConfig)..signInApiKeyError = _unauthenticatedProblem;
+    final bridge = FakeAxonBridge(authConfigValue: _apiKeyConfig)
+      ..signInApiKeyError = _unauthenticatedProblem;
     await pumpAxonApp(tester, bridge);
     await tester.enterText(find.byType(TextField), 'wrong');
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
-    expect(find.text('That key is not valid. Check the key and try again.'), findsOneWidget);
+    expect(
+      find.text('That key is not valid. Check the key and try again.'),
+      findsOneWidget,
+    );
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
-  testWidgets('change_server_rejects_insecure_or_unreachable_url_without_clearing_session', (tester) async {
-    final bridge = FakeAxonBridge();
-    await pumpAxonApp(tester, bridge);
-    await tester.tap(find.text('Change'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(AxonTextField), 'http://example.com');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(find.text('Enter a valid https URL (http is allowed only for a loopback host).'), findsOneWidget);
-    expect(bridge.calls, isNot(contains('signOut:')));
-    expect(find.text('https://axongw.local:44410'), findsOneWidget);
+  testWidgets(
+    'change_server_rejects_insecure_or_unreachable_url_without_clearing_session',
+    (tester) async {
+      final bridge = FakeAxonBridge();
+      await pumpAxonApp(tester, bridge);
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(AxonTextField), 'http://example.com');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Enter a valid https URL (http is allowed only for a loopback host).',
+        ),
+        findsOneWidget,
+      );
+      expect(bridge.calls, isNot(contains('signOut:')));
+      expect(find.text('https://axongw.local:44410'), findsOneWidget);
 
-    await tester.enterText(find.byType(AxonTextField), 'https://unreachable.example');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(find.text('axon could not be reached at that address.'), findsOneWidget);
-    expect(bridge.calls, isNot(contains('signOut:')));
-    expect(find.text('https://axongw.local:44410'), findsOneWidget);
-  });
+      await tester.enterText(
+        find.byType(AxonTextField),
+        'https://unreachable.example',
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('axon could not be reached at that address.'),
+        findsOneWidget,
+      );
+      expect(bridge.calls, isNot(contains('signOut:')));
+      expect(find.text('https://axongw.local:44410'), findsOneWidget);
+    },
+  );
 
-  testWidgets('change_server_clears_session_and_saves_only_after_discovery', (tester) async {
+  testWidgets('change_server_clears_session_and_saves_only_after_discovery', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge();
     await pumpAxonApp(tester, bridge);
     await tester.tap(find.text('Change'));
@@ -119,24 +181,46 @@ void main() {
     await tester.enterText(find.byType(AxonTextField), 'https://new.example');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final order = bridge.calls.where((c) => !c.startsWith('me') && c != 'isSignedIn' && c != 'authConfig').toList();
-    expect(order, containsAllInOrder(['validate:https://new.example', 'discover:https://new.example', 'signOut:', 'openSession:development:https://new.example']));
-    expect(await SharedPreferencesAsync().getString('axon.development.server_url'), 'https://new.example');
+    final order = bridge.calls
+        .where(
+          (c) => !c.startsWith('me') && c != 'isSignedIn' && c != 'authConfig',
+        )
+        .toList();
+    expect(
+      order,
+      containsAllInOrder([
+        'validate:https://new.example',
+        'discover:https://new.example',
+        'signOut:',
+        'openSession:development:https://new.example',
+      ]),
+    );
+    expect(
+      await SharedPreferencesAsync().getString('axon.development.server_url'),
+      'https://new.example',
+    );
     expect(find.text('https://new.example'), findsOneWidget);
   });
 
-  testWidgets('pending_user_routes_to_pending_screen_lists_teams_and_refreshes_into_shell', (tester) async {
-    final bridge = FakeAxonBridge()
-      ..signedIn = true
-      ..meValue = fakeMe(role: UserRole.member, status: UserStatus.pending, teams: [fakeTeam('t1', 'Alpha team')]);
-    await pumpAxonApp(tester, bridge);
-    expect(find.text('Waiting for approval'), findsOneWidget);
-    expect(find.text('Alpha team'), findsOneWidget);
-    bridge.meValue = fakeMe(role: UserRole.member, status: UserStatus.active);
-    await tester.tap(find.text('Check status'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AppShell), findsOneWidget);
-  });
+  testWidgets(
+    'pending_user_routes_to_pending_screen_lists_teams_and_refreshes_into_shell',
+    (tester) async {
+      final bridge = FakeAxonBridge()
+        ..signedIn = true
+        ..meValue = fakeMe(
+          role: UserRole.member,
+          status: UserStatus.pending,
+          teams: [fakeTeam('t1', 'Alpha team')],
+        );
+      await pumpAxonApp(tester, bridge);
+      expect(find.text('Waiting for approval'), findsOneWidget);
+      expect(find.text('Alpha team'), findsOneWidget);
+      bridge.meValue = fakeMe(role: UserRole.member, status: UserStatus.active);
+      await tester.tap(find.text('Check status'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppShell), findsOneWidget);
+    },
+  );
 
   testWidgets('disabled_account_403_routes_to_disabled_screen', (tester) async {
     final bridge = FakeAxonBridge()
@@ -147,10 +231,17 @@ void main() {
     expect(find.text('Sign out'), findsOneWidget);
   });
 
-  testWidgets('transient_503_shows_retryable_error_without_signing_out', (tester) async {
+  testWidgets('transient_503_shows_retryable_error_without_signing_out', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge()
       ..signedIn = true
-      ..meError = const ApiError(kind: ApiErrorKind.problem, code: ErrorCode.serviceUnavailable, title: 'Service unavailable', status: 503);
+      ..meError = const ApiError(
+        kind: ApiErrorKind.problem,
+        code: ErrorCode.serviceUnavailable,
+        title: 'Service unavailable',
+        status: 503,
+      );
     await pumpAxonApp(tester, bridge);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Change server URL'), findsOneWidget);
@@ -165,13 +256,21 @@ void main() {
   testWidgets('boot_with_refused_refresh_routes_to_sign_in', (tester) async {
     final bridge = FakeAxonBridge()
       ..signedIn = true
-      ..meError = const ApiError(kind: ApiErrorKind.notSignedIn, title: 'not signed in');
+      ..meError = const ApiError(
+        kind: ApiErrorKind.notSignedIn,
+        title: 'not signed in',
+      );
     await pumpAxonApp(tester, bridge);
     expect(find.byType(SignInScreen), findsOneWidget);
-    expect(find.text('Your session is not valid. Sign in again.'), findsOneWidget);
+    expect(
+      find.text('Your session is not valid. Sign in again.'),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('session_that_ends_in_the_shell_routes_to_sign_in', (tester) async {
+  testWidgets('session_that_ends_in_the_shell_routes_to_sign_in', (
+    tester,
+  ) async {
     for (final error in [
       const ApiError(kind: ApiErrorKind.notSignedIn, title: 'not signed in'),
       _unauthenticatedProblem,
@@ -182,13 +281,18 @@ void main() {
         ..usersError = error;
       await pumpAxonApp(tester, bridge);
       expect(find.byType(SignInScreen), findsOneWidget);
-      expect(find.text('Your session is not valid. Sign in again.'), findsOneWidget);
+      expect(
+        find.text('Your session is not valid. Sign in again.'),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
     }
   });
 
-  testWidgets('account_disabled_during_use_routes_to_disabled_screen', (tester) async {
+  testWidgets('account_disabled_during_use_routes_to_disabled_screen', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge()
       ..signedIn = true
       ..meValue = fakeMe()
@@ -197,7 +301,9 @@ void main() {
     expect(find.text('Account disabled'), findsOneWidget);
   });
 
-  testWidgets('account_pending_during_use_routes_to_pending_screen', (tester) async {
+  testWidgets('account_pending_during_use_routes_to_pending_screen', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge()
       ..signedIn = true
       ..meValue = fakeMe()
@@ -206,7 +312,9 @@ void main() {
     expect(find.text('Waiting for approval'), findsOneWidget);
   });
 
-  testWidgets('sign_out_clears_local_session_even_if_browser_logout_canceled', (tester) async {
+  testWidgets('sign_out_clears_local_session_even_if_browser_logout_canceled', (
+    tester,
+  ) async {
     final bridge = FakeAxonBridge()
       ..signedIn = true
       ..meValue = fakeMe()
@@ -227,22 +335,29 @@ void main() {
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
-  testWidgets('storage_error_shows_retryable_error_and_does_not_look_signed_out', (tester) async {
-    final bridge = FakeAxonBridge()
-      ..signedIn = true
-      ..meError = _storage;
-    await pumpAxonApp(tester, bridge);
-    expect(find.text('Retry'), findsOneWidget);
-    expect(find.text('Change server URL'), findsOneWidget);
-    expect(find.byType(SignInScreen), findsNothing);
-    expect(bridge.calls.where((c) => c.startsWith('signOut')), isEmpty);
-  });
+  testWidgets(
+    'storage_error_shows_retryable_error_and_does_not_look_signed_out',
+    (tester) async {
+      final bridge = FakeAxonBridge()
+        ..signedIn = true
+        ..meError = _storage;
+      await pumpAxonApp(tester, bridge);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Change server URL'), findsOneWidget);
+      expect(find.byType(SignInScreen), findsNothing);
+      expect(bridge.calls.where((c) => c.startsWith('signOut')), isEmpty);
+    },
+  );
 
-  testWidgets('status_screens_meet_accessibility_guidelines_in_both_themes', (tester) async {
+  testWidgets('status_screens_meet_accessibility_guidelines_in_both_themes', (
+    tester,
+  ) async {
     final handle = tester.ensureSemantics();
     Future<void> check(FakeAxonBridge bridge, Size size) async {
       await pumpAxonApp(tester, bridge, size: size);
-      final container = ProviderScope.containerOf(tester.element(find.byType(AxonApp)));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AxonApp)),
+      );
       for (final mode in [ThemeMode.light, ThemeMode.dark]) {
         await container.read(themeControllerProvider.notifier).setMode(mode);
         await tester.pumpAndSettle();
@@ -258,11 +373,25 @@ void main() {
     await check(
       FakeAxonBridge()
         ..signedIn = true
-        ..meValue = fakeMe(role: UserRole.member, status: UserStatus.pending, teams: [fakeTeam('t1', 'Alpha')]),
+        ..meValue = fakeMe(
+          role: UserRole.member,
+          status: UserStatus.pending,
+          teams: [fakeTeam('t1', 'Alpha')],
+        ),
       const Size(360, 800),
     );
-    await check(FakeAxonBridge()..signedIn = true..meError = _disabled, const Size(1280, 800));
-    await check(FakeAxonBridge()..signedIn = true..meError = _storage, const Size(360, 800));
+    await check(
+      FakeAxonBridge()
+        ..signedIn = true
+        ..meError = _disabled,
+      const Size(1280, 800),
+    );
+    await check(
+      FakeAxonBridge()
+        ..signedIn = true
+        ..meError = _storage,
+      const Size(360, 800),
+    );
     handle.dispose();
   });
 }

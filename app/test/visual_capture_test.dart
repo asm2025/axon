@@ -39,7 +39,9 @@ Future<void> _loadFonts() async {
     'assets/fonts/JetBrainsMono-Medium.ttf',
     'assets/fonts/JetBrainsMono-SemiBold.ttf',
   ]);
-  await load('packages/lucide_icons_flutter/Lucide', ['packages/lucide_icons_flutter/assets/lucide.ttf']);
+  await load('packages/lucide_icons_flutter/Lucide', [
+    'packages/lucide_icons_flutter/assets/lucide.ttf',
+  ]);
 }
 
 void main() {
@@ -74,7 +76,10 @@ void main() {
         ),
       'error': FakeAxonBridge()
         ..signedIn = true
-        ..meError = const ApiError(kind: ApiErrorKind.storage, title: 'storage'),
+        ..meError = const ApiError(
+          kind: ApiErrorKind.storage,
+          title: 'storage',
+        ),
       'shell': FakeAxonBridge()
         ..signedIn = true
         ..meValue = fakeMe()

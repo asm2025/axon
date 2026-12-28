@@ -29,30 +29,50 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('preferences_use_one_file_per_env', () {
-    const development = AppConfig(env: AppEnv.development, defaultApiBaseUrl: 'https://axongw.local:44410');
-    const qa = AppConfig(env: AppEnv.qa, defaultApiBaseUrl: 'https://api.qa.axon.example');
+    const development = AppConfig(
+      env: AppEnv.development,
+      defaultApiBaseUrl: 'https://axongw.local:44410',
+    );
+    const qa = AppConfig(
+      env: AppEnv.qa,
+      defaultApiBaseUrl: 'https://api.qa.axon.example',
+    );
     final devWin = preferencesOptionsFor(development, TargetPlatform.windows);
     final qaWin = preferencesOptionsFor(qa, TargetPlatform.windows);
     expect(devWin, isA<SharedPreferencesWindowsOptions>());
     expect(qaWin, isA<SharedPreferencesWindowsOptions>());
-    expect((devWin as SharedPreferencesWindowsOptions).fileName, 'preferences.development');
-    expect((qaWin as SharedPreferencesWindowsOptions).fileName, 'preferences.qa');
+    expect(
+      (devWin as SharedPreferencesWindowsOptions).fileName,
+      'preferences.development',
+    );
+    expect(
+      (qaWin as SharedPreferencesWindowsOptions).fileName,
+      'preferences.qa',
+    );
     final devLinux = preferencesOptionsFor(development, TargetPlatform.linux);
     final qaLinux = preferencesOptionsFor(qa, TargetPlatform.linux);
     expect(devLinux, isA<SharedPreferencesLinuxOptions>());
-    expect((devLinux as SharedPreferencesLinuxOptions).fileName, 'preferences.development');
-    expect((qaLinux as SharedPreferencesLinuxOptions).fileName, 'preferences.qa');
+    expect(
+      (devLinux as SharedPreferencesLinuxOptions).fileName,
+      'preferences.development',
+    );
+    expect(
+      (qaLinux as SharedPreferencesLinuxOptions).fileName,
+      'preferences.qa',
+    );
   });
 
   test('window_title_calls_the_channel_on_desktop_only', () async {
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(windowTitleChannel, (call) async {
-      calls.add(call);
-      return null;
-    });
-    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(windowTitleChannel, null));
+          calls.add(call);
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(windowTitleChannel, null),
+    );
 
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     await setWindowTitle('axon (dev)');
@@ -71,7 +91,9 @@ void main() {
     final callbacks = createStorageCallbacks(_ThrowingStorage());
     await expectLater(
       callbacks.getSecret('key'),
-      throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'read_denied')),
+      throwsA(
+        isA<PlatformException>().having((e) => e.code, 'code', 'read_denied'),
+      ),
     );
     await expectLater(
       callbacks.setSecret('key', 'value'),
