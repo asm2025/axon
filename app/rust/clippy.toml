@@ -1,0 +1,28 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+# Constructors that only certain places may call (02, `axon-core`; 01 for the `reqwest` clients), and
+# the `reqwest` methods that skip what `axon-http` does to a request and its errors: each
+# allowed call site carries a scoped `#[expect(clippy::disallowed_methods, reason = "…")]`, and
+# `crates/core/tests/constructor_guard.rs` limits where that expect may appear. `Actor::new` is named
+# by its module path: clippy does not resolve `axon_core::Actor::new` through the crate-root
+# re-export. A path clippy cannot resolve is only a warning, so the guard also checks the `axon_core`
+# entries against the sources.
+disallowed-methods = [
+    { path = "axon_core::identity::Actor::new", reason = "only axon-auth builds an Actor, from a verified Principal (F5)" },
+    { path = "axon_core::OwnerScope::team", reason = "only crates/api/src/auth/scope.rs (F6, the TeamScope extractor) and the services build a team scope, after checking membership and team role" },
+    { path = "reqwest::Client::new", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::Client::builder", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::get", reason = "build HTTP clients through axon-http (01)" },
+    { path = "reqwest::Client::execute", reason = "send through axon_http::HttpClient::send (redaction, request id)" },
+    { path = "reqwest::RequestBuilder::send", reason = "send through axon_http::HttpClient::send (redaction, request id)" },
+    { path = "reqwest::Response::text", reason = "read through axon_http::read_text, which redacts the URL of its error" },
+    { path = "reqwest::Response::text_with_charset", reason = "read through axon_http::read_text, which redacts the URL of its error" },
+    { path = "reqwest::Response::json", reason = "read through axon_http::read_json, which redacts the URL and never quotes the body" },
+    { path = "reqwest::Response::bytes", reason = "read through axon_http::read_bytes, which redacts the URL of its error" },
+    { path = "reqwest::Response::chunk", reason = "read through axon_http::read_bytes, which redacts the URL of its error" },
+    { path = "reqwest::Response::error_for_status", reason = "use axon_http::error_for_status, which redacts the URL of its error" },
+    { path = "reqwest::Response::error_for_status_ref", reason = "use axon_http::error_for_status, which redacts the URL of its error" },
+]

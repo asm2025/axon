@@ -1,0 +1,71 @@
+[graph]
+all-features = true
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "`zvariant`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+    { id = "RUSTSEC-2026-0371", reason = "`zbus_names`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+    { id = "RUSTSEC-2026-0372", reason = "`zvariant_derive`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+]
+
+[licenses]
+# ISC: `aws-lc-rs`, `rustls-webpki`, `untrusted`. BSD-3-Clause: `subtle`, `encoding_rs`.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC", "BSD-3-Clause"]
+confidence-threshold = 0.93
+exceptions = [
+    # A permissive data license, for the root certificates `rustls-platform-verifier` uses on wasm.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # A permissive license: the hasher of the `hashbrown` 0.16 that `sqlx` needs.
+    { allow = ["Zlib"], crate = "foldhash" },
+    # A permissive license: the compression backend of `flate2`, which `zip` (the build script of
+    # `utoipa-swagger-ui`, which unpacks the Swagger UI bundle) uses.
+    { allow = ["Zlib"], crate = "zlib-rs" },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+# `Cargo.lock` also holds `windows-registry` and `windows-sys` on the versions the rest of the tree
+# uses (`cargo update -p <crate> --precise <version>`), so they need no skip.
+skip = [
+    { crate = "block-buffer@0.10", reason = "`flutter_rust_bridge_macros` 2.13 uses `md-5` 0.10; the rest of the tree is on 0.12" },
+    { crate = "crypto-common@0.1", reason = "`digest` 0.10.7, which `md-5` 0.10 of `flutter_rust_bridge_macros` 2.13 needs; the rest of the tree is on 0.2" },
+    { crate = "digest@0.10", reason = "`md-5` 0.10 of `flutter_rust_bridge_macros` 2.13 needs it; the rest of the tree is on 0.11" },
+    { crate = "windows-sys@0.52", reason = "`rustls-platform-verifier` 0.7.1 and `tempfile` 3.27 need it; the rest of the tree is on 0.61" },
+    { crate = "base64@0.22", reason = "`sqlx` 0.9 and `wiremock` 0.6 (test kit only) need it; the rest of the tree is on 0.23" },
+    { crate = "getrandom@0.3", reason = "`rand` 0.9 of `governor` 0.10 (through `tower_governor`) needs it; the rest of the tree is on 0.4" },
+    { crate = "hashbrown@0.14", reason = "`dashmap` 6, the keyed state store of `governor` 0.10, needs it" },
+    { crate = "hashbrown@0.16", reason = "`sqlx` 0.9 and its `hashlink` 0.11 need it; the rest of the tree is on 0.17" },
+    { crate = "r-efi@5", reason = "`getrandom` 0.3 needs it on UEFI targets; the rest of the tree is on 7" },
+    { crate = "rand@0.9", reason = "the jitter of `governor` 0.10 (through `tower_governor`) needs it; the rest of the tree is on 0.10" },
+    { crate = "rand_chacha@0.9", reason = "`rand` 0.9 needs it; the rest of the tree is on 0.10" },
+    { crate = "rand_core@0.6", reason = "`emixcrypto` 0.7 depends on it (unused without its `rsa` feature); the rest of the tree is on 0.10" },
+    { crate = "rand_core@0.9", reason = "`rand` 0.9 and `rand_chacha` 0.9 need it; the rest of the tree is on 0.10" },
+    { crate = "syn@2", reason = "the macros of `jni` (the Android side of `rustls-platform-verifier`) need it" },
+    { crate = "thiserror-impl@1", reason = "the derive of `thiserror` 1" },
+    { crate = "thiserror@1", reason = "`forwarded-header-value` 0.1, which `tower_governor` 0.8 needs for its own key extractors, needs it; the rest of the tree is on 2" },
+    { crate = "tower-http@0.6", reason = "`reqwest` 0.13 needs it; `axon-api` is on 0.7" },
+    { crate = "untrusted@0.7", reason = "`jsonwebtoken` 12 keeps the default features of `aws-lc-rs`, whose ring-compatible APIs need it; `rustls-webpki` is on 0.9" },
+    { crate = "toml_edit@0.25", reason = "`proc-macro-crate` 3, which the `zbus` macros use at build time, needs it; the rest of the tree is on 0.22" },
+    { crate = "toml_datetime@1", reason = "`toml_edit` 0.25, which `proc-macro-crate` 3 needs at build time, needs it; the rest of the tree is on 0.6" },
+    { crate = "winnow@1", reason = "`toml_edit` 0.25, which `proc-macro-crate` 3 needs at build time, needs it; the rest of the tree is on 0.7" },
+]
+
+# One TLS provider, `aws-lc-rs`: it offers post-quantum key exchange, which `rustls` no longer expects
+# of `ring`. A second provider would be built for nothing and make the process default ambiguous.
+[[bans.deny]]
+crate = "ring"
+
+# `blocking` starts a runtime of its own and `cookies` stores what a server sets; neither is ever on
+# (01). The guard test keeps them out of the manifests; this covers what the whole graph resolves.
+[[bans.features]]
+crate = "reqwest"
+deny = ["blocking", "cookies"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
