@@ -43,6 +43,9 @@ Checked on 2026-12-27 at `f7298d0`, on Windows (`stage` branch), and rechecked a
 - **`flutter_web_auth_2` on desktop:** 6.1 depends on `flutter_web_auth_2_desktop_webview`, which links WebKitGTK on Linux and WebView2 on Windows. Desktop sign-in uses the loopback receiver, so the app needs neither. The plugin's README documents a stub package that replaces it; tag `6.1.0` is commit `803e2a5fd6e9cea3f8e73f8b85be7d96dbded588`.
 - **Desktop window title:** the Windows and Linux Flutter engines ignore `MaterialApp.title`, so the runner must set the title.
 - **Web parity reference:** `web/src/i18n/locales/en-US.json`, `web/src/components/shell/{app-shell,sidebar,sidebar-frame,mobile-nav,status-layout}.tsx`, and `web/src/pages/{sign-in,pending,disabled,bootstrap-error}-page.tsx` define the copy (except text that is true only in a browser, such as `api_key_help`), breakpoints (`600 px`, `960 px`), sidebar pin/resize (`200`–`480 px`, default `248 px`), and brand SVG geometry (`AxonMark`, `AxonLockup`).
+- **Task 0 phase-start results (2026-12-28):**
+  - Zitadel `axon-app` with `dev_mode: false` accepted `http://127.0.0.1:<random>/auth/callback` for two random ports and `io.github.asm2025.axon.dev:/auth/callback` (each answered `302` to the login page, no `invalid_request`). After reverting and bootstrapping again, the same three requests still passed.
+  - End session without `id_token_hint`: Zitadel accepted `client_id`, `post_logout_redirect_uri` and `state` for both registered post-logout URIs (`302` to `/ui/v2/login/logout` with `post_logout_redirect` preserving `state`); Keycloak `26.8.4` accepted both registered URIs without `id_token_hint` (`302` to the post-logout URI carrying `state`; no confirmation page appeared without a live browser session). No fallback is needed: the session keeps no ID token.
 
 ## Decisions made by this plan
 
