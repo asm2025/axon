@@ -299,6 +299,10 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      # The bridge has its own lockfile, and later cargo commands would silently update a stale one.
+      - name: Check bridge lockfile
+        working-directory: app/rust
+        run: cargo metadata --locked --format-version 1 > /dev/null
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/rust
@@ -314,11 +318,13 @@ jobs:
           java-version: "17"
       - name: Install Flutter packages
         working-directory: app
-        run: flutter pub get --suppress-analytics
+        run: flutter pub get --enforce-lockfile --suppress-analytics
       - name: Check generated localizations
         working-directory: app
         run: |
           flutter gen-l10n --suppress-analytics
+          # Makes the diff report generated files that were never committed.
+          git add --intent-to-add -- lib/l10n/generated
           git diff --exit-code -- lib/l10n/generated
       - name: Check Dart formatting
         working-directory: app
