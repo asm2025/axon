@@ -513,9 +513,6 @@
   "authServerPlaceholder": "https://axon.example",
   "authServerInvalid": "Enter a valid https URL (http is allowed only for a loopback host).",
   "authServerUnreachable": "axon could not be reached at that address.",
-  "authServerChanged": "Server changed. Sign in again.",
-  "statusScreensSessionEnded": "Your session ended. Sign in again.",
-  "statusScreensSignInCanceled": "Sign-in was canceled.",
-  "statusScreensProfileErrorBody": "Your account could not be loaded. Try again.",
+  "authUnsupportedMode": "This server uses a sign-in method that this version of the app does not support. Update the app, or change the server.",
   "authChangeServerUrl": "Change server URL"
 }

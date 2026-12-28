@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:axon/bridge/api/types.dart';
@@ -11,6 +13,7 @@ import 'package:axon/ui/theme/tokens.g.dart';
 import 'package:axon/ui/widgets/axon_button.dart';
 import 'package:axon/ui/widgets/axon_input.dart';
 import 'package:axon/ui/widgets/axon_logo.dart';
+import 'package:axon/ui/widgets/focus_ring.dart';
 import 'package:axon/ui/widgets/problem_alert.dart';
 import 'package:axon/ui/widgets/status_badge.dart';
 import 'package:axon/ui/widgets/theme_switcher.dart';
@@ -104,7 +107,7 @@ void main() {
         ),
       );
       expect(find.text(l10n.errorsAccountDisabled), findsOneWidget);
-      expect(find.textContaining('accountDisabled'), findsOneWidget);
+      expect(find.textContaining('account_disabled'), findsOneWidget);
       expect(find.textContaining('req-123'), findsOneWidget);
       final mono = tester.widget<Text>(find.textContaining('req-123'));
       expect(mono.style?.fontFamily, AxonFonts.mono);
@@ -156,6 +159,22 @@ void main() {
       expect(find.text('Signing in…'), findsOneWidget);
     },
   );
+
+  test('error_code_wire_names_match_the_api', () {
+    final spec = jsonDecode(
+      File('../backend/openapi.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final schemas =
+        (spec['components'] as Map<String, dynamic>)['schemas']
+            as Map<String, dynamic>;
+    final wire = (schemas['ErrorCode'] as Map<String, dynamic>)['enum'] as List;
+    expect(
+      ErrorCode.values
+          .where((code) => code != ErrorCode.unknown)
+          .map(errorCodeWireName),
+      unorderedEquals(wire),
+    );
+  });
 
   test('text_and_focus_ring_tokens_meet_wcag_aa_in_both_themes', () {
     for (final tokens in [AxonThemeTokens.light, AxonThemeTokens.dark]) {
@@ -234,13 +253,21 @@ void main() {
       );
       final animated = tester.widget<AnimatedContainer>(containerFinder);
       expect(animated.duration, Duration.zero);
-      final decoration = animated.foregroundDecoration as BoxDecoration?;
-      expect(decoration, isNotNull);
-      final border = decoration!.border as Border;
-      expect(border.top.width, 2);
+      final ring = tester.widget<CustomPaint>(visibleFocusRings());
+      final painter = ring.foregroundPainter! as AxonFocusRingPainter;
+      expect(painter.color, AxonThemeTokens.light.focus);
+      final size = tester.getSize(visibleFocusRings());
       expect(
-        border.top.color,
-        buildAxonTheme(Brightness.light).extension<AxonThemeTokens>()!.focus,
+        (Canvas canvas) => painter.paint(canvas, size),
+        paints..rrect(
+          rrect: RRect.fromRectAndRadius(
+            (Offset.zero & size).inflate(3),
+            const Radius.circular(AxonRadius.sm + 3),
+          ),
+          color: AxonThemeTokens.light.focus,
+          strokeWidth: 2,
+          style: PaintingStyle.stroke,
+        ),
       );
     },
   );

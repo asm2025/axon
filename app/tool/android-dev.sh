@@ -117,8 +117,12 @@ fi
 hash=$(openssl x509 -subject_hash_old -noout -in "$(native_path "$ca")" | tr -d '\r\n')
 [ -n "$hash" ] || fail "cannot compute the dev CA hash"
 adb_s push "$(native_path "$ca")" /data/local/tmp/axon-dev-ca.crt >/dev/null
-adb_s shell "mkdir -p /data/misc/user/0/cacerts-added && cp /data/local/tmp/axon-dev-ca.crt /data/misc/user/0/cacerts-added/$hash.0 && chown system:system /data/misc/user/0/cacerts-added/$hash.0 && chmod 644 /data/misc/user/0/cacerts-added/$hash.0 && restorecon /data/misc/user/0/cacerts-added/$hash.0 2>/dev/null || true; rm -f /data/local/tmp/axon-dev-ca.crt" >/dev/null
-adb_s shell "test -f /data/misc/user/0/cacerts-added/$hash.0" >/dev/null 2>&1 || fail "could not install the dev CA in the user trust store"
+target="/data/misc/user/0/cacerts-added/$hash.0"
+if ! adb_s shell "mkdir -p /data/misc/user/0/cacerts-added && cp /data/local/tmp/axon-dev-ca.crt $target && chown system:system $target && chmod 644 $target && (restorecon $target 2>/dev/null || true)" >/dev/null ||
+  ! adb_s shell "test -f $target" >/dev/null 2>&1; then
+  fail "could not install the dev CA in the user trust store"
+fi
+adb_s shell "rm -f /data/local/tmp/axon-dev-ca.crt" >/dev/null
 
 resolved=""
 i=0
@@ -138,4 +142,4 @@ esac
 printf 'prepared %s: 10.0.2.2 axongw.local, dev CA installed as %s.0 in the user trust store\n' "$serial" "$hash"
 printf 'hosts line: '
 adb_s shell "grep 'axongw.local' /system/etc/hosts" | tr -d '\r'
-printf 'CA file: /data/misc/user/0/cacerts-added/%s.0\n' "$hash"
+printf 'CA file: %s\n' "$target"

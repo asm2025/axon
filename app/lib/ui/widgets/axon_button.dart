@@ -3,10 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
+import 'focus_ring.dart';
 
 enum AxonButtonVariant { primary, secondary, ghost, danger }
 
-class AxonButton extends StatefulWidget {
+class AxonButton extends StatelessWidget {
   const AxonButton({
     super.key,
     required this.label,
@@ -27,19 +28,12 @@ class AxonButton extends StatefulWidget {
   final bool expand;
 
   @override
-  State<AxonButton> createState() => _AxonButtonState();
-}
-
-class _AxonButtonState extends State<AxonButton> {
-  bool _focused = false;
-
-  @override
   Widget build(BuildContext context) {
     final tokens = context.axonTokens;
     final touch = isTouchLayout(context);
-    final height = touch ? 44.0 : (widget.small ? 28.0 : 34.0);
-    final enabled = widget.onPressed != null;
-    final (background, foreground, border) = switch (widget.variant) {
+    final height = touch ? 44.0 : (small ? 28.0 : 34.0);
+    final enabled = onPressed != null;
+    final (background, foreground, border) = switch (variant) {
       AxonButtonVariant.primary => (
         tokens.accent,
         tokens.onAccent,
@@ -60,94 +54,88 @@ class _AxonButtonState extends State<AxonButton> {
     final effectiveBackground = enabled ? background : Colors.transparent;
     final effectiveForeground = enabled ? foreground : tokens.inkFaint;
     final effectiveBorder = enabled ? border : tokens.line;
-    final label = widget.loadingLabel ?? widget.label;
+    final label = loadingLabel ?? this.label;
     final borderRadius = BorderRadius.circular(AxonRadius.sm);
     final reduced = MediaQuery.disableAnimationsOf(context);
 
     void activate() {
-      if (enabled) widget.onPressed?.call();
+      if (enabled) onPressed?.call();
     }
 
     return Semantics(
       button: true,
       enabled: enabled,
       label: label,
-      child: Shortcuts(
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-        },
-        child: Actions(
-          actions: <Type, Action<Intent>>{
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (_) {
-                activate();
-                return null;
-              },
-            ),
+      child: AxonFocusRing(
+        child: Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
           },
-          child: FocusableActionDetector(
-            enabled: enabled,
-            onShowFocusHighlight: (value) => setState(() => _focused = value),
-            child: MouseRegion(
-              cursor: enabled
-                  ? SystemMouseCursors.click
-                  : SystemMouseCursors.basic,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: activate,
-                child: SizedBox(
-                  width: widget.expand ? double.infinity : null,
-                  child: AnimatedContainer(
-                    duration: reduced
-                        ? Duration.zero
-                        : const Duration(milliseconds: 120),
-                    curve: Curves.easeOut,
-                    height: height,
-                    foregroundDecoration: _focused
-                        ? BoxDecoration(
-                            borderRadius: borderRadius,
-                            border: Border.all(
-                              color: tokens.focus,
-                              width: AxonLayout.focusWidth,
-                            ),
-                          )
-                        : null,
-                    decoration: BoxDecoration(
-                      color: effectiveBackground,
-                      borderRadius: borderRadius,
-                      border: Border.all(
-                        color: effectiveBorder,
-                        width: AxonLayout.hairline,
-                      ),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AxonSpacing.space3,
-                    ),
-                    child: Row(
-                      mainAxisSize: widget.expand
-                          ? MainAxisSize.max
-                          : MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (widget.icon != null) ...[
-                          IconTheme(
-                            data: IconThemeData(
-                              color: effectiveForeground,
-                              size: 16,
-                            ),
-                            child: widget.icon!,
-                          ),
-                          const SizedBox(width: AxonSpacing.space2),
-                        ],
-                        Text(
-                          label,
-                          style: AxonTypography.bodyStrong.copyWith(
-                            color: effectiveForeground,
-                          ),
-                          overflow: TextOverflow.ellipsis,
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  activate();
+                  return null;
+                },
+              ),
+            },
+            child: FocusableActionDetector(
+              enabled: enabled,
+              child: MouseRegion(
+                cursor: enabled
+                    ? SystemMouseCursors.click
+                    : SystemMouseCursors.basic,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: activate,
+                  child: SizedBox(
+                    width: expand ? double.infinity : null,
+                    child: AnimatedContainer(
+                      duration: reduced
+                          ? Duration.zero
+                          : const Duration(milliseconds: 120),
+                      curve: Curves.easeOut,
+                      height: height,
+                      decoration: BoxDecoration(
+                        color: effectiveBackground,
+                        borderRadius: borderRadius,
+                        border: Border.all(
+                          color: effectiveBorder,
+                          width: AxonLayout.hairline,
                         ),
-                      ],
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AxonSpacing.space3,
+                      ),
+                      child: ExcludeSemantics(
+                        child: Row(
+                          mainAxisSize: expand
+                              ? MainAxisSize.max
+                              : MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (icon != null) ...[
+                              IconTheme(
+                                data: IconThemeData(
+                                  color: effectiveForeground,
+                                  size: 16,
+                                ),
+                                child: icon!,
+                              ),
+                              const SizedBox(width: AxonSpacing.space2),
+                            ],
+                            Text(
+                              label,
+                              style: AxonTypography.bodyStrong.copyWith(
+                                color: effectiveForeground,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

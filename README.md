@@ -147,7 +147,7 @@ cd backend && cargo xtask bridge        # or: cargo xtask bridge --check
   ```
 
   The Android build needs the Android SDK (platform 36+, an NDK, CMake and Ninja), OpenJDK 17 or newer, and the Rust targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` (plus `i686-linux-android` when Cargokit builds all ABIs). The development flavor trusts the dev CA in the user store only; qa and production carry no dev trust.
-- **iOS simulator:** scaffolded, unverified until a Mac is available. Install `docker/shared/nginx/certs/axon-dev-ca.crt` as a configuration profile in the simulator and trust it under Settings → General → About → Certificate Trust Settings. macOS and iOS checks stay in the phase's `-verification-deferred.md`.
+- **iOS simulator:** run with the `development` scheme on a Mac with Xcode. Install `docker/shared/nginx/certs/axon-dev-ca.crt` as a configuration profile in the simulator and trust it under Settings → General → About → Certificate Trust Settings.
 
 ### Use the CLI
 

@@ -14,6 +14,7 @@ import '../../l10n/l10n.dart';
 import '../../services/axon_bridge.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
+import '../widgets/axon_icon_button.dart';
 import '../widgets/theme_switcher.dart';
 import 'mobile_nav.dart';
 import 'rail.dart';
@@ -31,6 +32,8 @@ final pendingUsersCountProvider = FutureProvider<int>((ref) async {
         .users(status: UserStatus.pending, pageSize: 1);
     return page.total.toInt();
   } catch (error) {
+    // The session the call was made for may be gone.
+    if (!ref.mounted) return 0;
     ref.read(authControllerProvider.notifier).handleError(error);
     return 0;
   }
@@ -111,6 +114,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     final controller = ref.read(authControllerProvider.notifier);
     final sidebarController = ref.read(sidebarLayoutProvider.notifier);
     final l10n = context.l10n;
+    final content = FocusTraversalGroup(
+      policy: _ContentTraversalPolicy(),
+      child: widget.child,
+    );
 
     void navigate(String path) {
       if (_overlayOpen) _closeOverlay();
@@ -131,7 +138,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               onNavigate: navigate,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(AxonSpacing.space4),
-                child: widget.child,
+                child: content,
               ),
             );
           }
@@ -154,6 +161,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     navigate,
                     l10n,
                     showOpen: false,
+                    content: content,
                   ),
                 ),
               ],
@@ -197,6 +205,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                       navigate,
                       l10n,
                       showOpen: !pinned,
+                      content: content,
                     ),
                   ),
                 ),
@@ -302,59 +311,75 @@ class _AppShellState extends ConsumerState<AppShell> {
     ValueChanged<String> navigate,
     AppLocalizations l10n, {
     required bool showOpen,
+    required Widget content,
   }) {
-    final tokens = context.axonTokens;
-    return Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            showOpen ? AxonSpacing.space4 : AxonSpacing.space6,
-            AxonSpacing.space4,
-            AxonSpacing.space6,
-            0,
-          ),
-          child: Row(
-            children: [
-              if (showOpen)
-                Tooltip(
-                  message: l10n.shellOpenSidebar,
-                  child: IconButton(
-                    key: const ValueKey('open-sidebar'),
-                    constraints: const BoxConstraints(
-                      minWidth: 40,
-                      minHeight: 40,
-                    ),
-                    onPressed: () => _openOverlay(fromEdge: false),
-                    icon: const Icon(LucideIcons.panelLeft, size: 16),
-                    color: tokens.inkMuted,
-                    tooltip: l10n.shellOpenSidebar,
-                  ),
-                ),
-              const Spacer(),
-              const ThemeSwitcher(),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
+    return FocusTraversalGroup(
+      child: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              showOpen ? AxonSpacing.space4 : AxonSpacing.space6,
+              AxonSpacing.space4,
               AxonSpacing.space6,
-              AxonSpacing.space5,
-              AxonSpacing.space6,
-              AxonSpacing.space6,
+              0,
             ),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AxonLayout.contentMax,
+            child: Row(
+              children: [
+                if (showOpen)
+                  AxonIconButton(
+                    key: const ValueKey('open-sidebar'),
+                    size: 40,
+                    icon: LucideIcons.panelLeft,
+                    tooltip: l10n.shellOpenSidebar,
+                    onPressed: () => _openOverlay(fromEdge: false),
+                  ),
+                const Spacer(),
+                const ThemeSwitcher(),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AxonSpacing.space6,
+                AxonSpacing.space5,
+                AxonSpacing.space6,
+                AxonSpacing.space6,
+              ),
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AxonLayout.contentMax,
+                  ),
+                  child: SizedBox(width: double.infinity, child: content),
                 ),
-                child: SizedBox(width: double.infinity, child: widget.child),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
+}
+
+/// Moves Tab on to the shell when the screen has nothing to focus.
+///
+/// A screen's route takes the focus when it opens. Flutter leaves a route only from its first or
+/// last focusable control, so on a screen without one Tab would never reach the navigation.
+class _ContentTraversalPolicy extends ReadingOrderTraversalPolicy {
+  FocusScopeNode? _shellScope(FocusNode node) {
+    final scope = node.nearestScope;
+    return scope == null || scope.traversalDescendants.isNotEmpty
+        ? null
+        : scope.enclosingScope;
+  }
+
+  @override
+  bool next(FocusNode currentNode) =>
+      _shellScope(currentNode)?.nextFocus() ?? super.next(currentNode);
+
+  @override
+  bool previous(FocusNode currentNode) =>
+      _shellScope(currentNode)?.previousFocus() ?? super.previous(currentNode);
 }

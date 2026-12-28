@@ -7,7 +7,9 @@ import '../../l10n/l10n.dart';
 import '../../services/preferences.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
+import '../widgets/axon_icon_button.dart';
 import '../widgets/axon_logo.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/theme_switcher.dart';
 import 'nav_items.dart';
@@ -136,54 +138,44 @@ class MobileNav extends ConsumerWidget {
         }
 
         return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AxonSpacing.space4,
-              AxonSpacing.space4,
-              AxonSpacing.space4,
-              AxonSpacing.space4,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        l10n.shellMore,
-                        style: AxonTypography.heading2.copyWith(
-                          color: tokens.ink,
-                        ),
+          // The padding is inside the scroll view, whose clip would cut the focus rings.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AxonSpacing.space4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      l10n.shellMore,
+                      style: AxonTypography.heading2.copyWith(
+                        color: tokens.ink,
                       ),
-                      const Spacer(),
-                      Tooltip(
-                        message: l10n.shellCloseMenu,
-                        child: IconButton(
-                          constraints: const BoxConstraints(
-                            minWidth: 44,
-                            minHeight: 44,
+                    ),
+                    const Spacer(),
+                    AxonIconButton(
+                      size: 44,
+                      iconSize: 20,
+                      icon: LucideIcons.x,
+                      tooltip: l10n.shellCloseMenu,
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ],
+                ),
+                if (isAdmin) ...[
+                  const SizedBox(height: AxonSpacing.space3),
+                  Semantics(
+                    container: true,
+                    label: l10n.shellAdminNavigation,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AxonSpacing.space3,
                           ),
-                          onPressed: () => Navigator.of(sheetContext).pop(),
-                          icon: const Icon(LucideIcons.x, size: 20),
-                          color: tokens.inkMuted,
-                          tooltip: l10n.shellCloseMenu,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (isAdmin) ...[
-                    const SizedBox(height: AxonSpacing.space3),
-                    Semantics(
-                      container: true,
-                      label: l10n.shellAdminNavigation,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AxonSpacing.space3,
-                            ),
+                          child: ExcludeSemantics(
                             child: Text(
                               l10n.shellAdminNavigation.toUpperCase(),
                               style: AxonTypography.eyebrow.copyWith(
@@ -191,42 +183,41 @@ class MobileNav extends ConsumerWidget {
                               ),
                             ),
                           ),
-                          for (final item in adminNav)
-                            _SheetRow(
-                              label: item.label(l10n),
-                              icon: item.icon,
-                              badge:
-                                  item.to == '/admin/users' && pendingCount > 0
-                                  ? pendingCount
-                                  : null,
-                              onTap: () => closeAndGo(item.to),
-                            ),
-                        ],
-                      ),
+                        ),
+                        for (final item in adminNav)
+                          _SheetRow(
+                            label: item.label(l10n),
+                            icon: item.icon,
+                            badge: item.to == '/admin/users' && pendingCount > 0
+                                ? pendingCount
+                                : null,
+                            onTap: () => closeAndGo(item.to),
+                          ),
+                      ],
                     ),
-                  ],
-                  const SizedBox(height: AxonSpacing.space3),
-                  Divider(color: tokens.line, height: 1),
-                  _SheetRow(
-                    label: l10n.shellProfile,
-                    icon: LucideIcons.user,
-                    onTap: () => closeAndGo('/profile'),
-                  ),
-                  Divider(color: tokens.line, height: 1),
-                  const SizedBox(height: AxonSpacing.space3),
-                  const ThemeSwitcher(variant: ThemeSwitcherVariant.labeled),
-                  const SizedBox(height: AxonSpacing.space3),
-                  Divider(color: tokens.line, height: 1),
-                  _SheetRow(
-                    label: l10n.authSignOut,
-                    icon: LucideIcons.logOut,
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      onSignOut();
-                    },
                   ),
                 ],
-              ),
+                const SizedBox(height: AxonSpacing.space3),
+                Divider(color: tokens.line, height: 1),
+                _SheetRow(
+                  label: l10n.shellProfile,
+                  icon: LucideIcons.user,
+                  onTap: () => closeAndGo('/profile'),
+                ),
+                Divider(color: tokens.line, height: 1),
+                const SizedBox(height: AxonSpacing.space3),
+                const ThemeSwitcher(variant: ThemeSwitcherVariant.labeled),
+                const SizedBox(height: AxonSpacing.space3),
+                Divider(color: tokens.line, height: 1),
+                _SheetRow(
+                  label: l10n.authSignOut,
+                  icon: LucideIcons.logOut,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    onSignOut();
+                  },
+                ),
+              ],
             ),
           ),
         );
@@ -251,33 +242,38 @@ class _BottomTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.axonTokens;
     return Semantics(
+      container: true,
       button: true,
       selected: selected,
       label: label,
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 64,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 20,
-                  color: selected ? tokens.accent : tokens.inkMuted,
+        child: AxonFocusRing.inset(
+          child: InkWell(
+            onTap: onTap,
+            child: ExcludeSemantics(
+              child: SizedBox(
+                height: 64,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 20,
+                      color: selected ? tokens.accent : tokens.inkMuted,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      label,
+                      style: const TextStyle(fontSize: 11, height: 16 / 11)
+                          .copyWith(
+                            color: selected ? tokens.ink : tokens.inkMuted,
+                            fontFamily: AxonFonts.sans,
+                          ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  style: const TextStyle(fontSize: 11, height: 16 / 11)
-                      .copyWith(
-                        color: selected ? tokens.ink : tokens.inkMuted,
-                        fontFamily: AxonFonts.sans,
-                      ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -306,35 +302,40 @@ class _SheetRow extends StatelessWidget {
         ? label
         : l10n.shellUsersPending(label, '$badge');
     return Semantics(
+      container: true,
       button: true,
       label: semantic,
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AxonSpacing.space3,
-              vertical: AxonSpacing.space2,
-            ),
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: tokens.inkMuted),
-                const SizedBox(width: AxonSpacing.space3),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: AxonTypography.body.copyWith(color: tokens.ink),
-                  ),
+        child: AxonFocusRing.inset(
+          child: InkWell(
+            onTap: onTap,
+            child: ExcludeSemantics(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AxonSpacing.space3,
+                  vertical: AxonSpacing.space2,
                 ),
-                if (badge != null)
-                  Text(
-                    '$badge',
-                    style: tabularNumbers(AxonTypography.labelMono)
-                        .copyWith(color: tokens.ink),
-                  ),
-              ],
+                child: Row(
+                  children: [
+                    Icon(icon, size: 20, color: tokens.inkMuted),
+                    const SizedBox(width: AxonSpacing.space3),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: AxonTypography.body.copyWith(color: tokens.ink),
+                      ),
+                    ),
+                    if (badge != null)
+                      Text(
+                        '$badge',
+                        style: tabularNumbers(AxonTypography.labelMono)
+                            .copyWith(color: tokens.ink),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

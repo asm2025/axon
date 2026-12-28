@@ -59,6 +59,13 @@ class FakeAxonBridge implements AxonBridge {
   String? waitDesktopTimeout;
   bool blockDesktopWait = false;
   Completer<void>? desktopWaitCompleter;
+
+  /// The browser callback already arrived, so a cancel changes nothing, as in the Rust bridge.
+  bool desktopCallbackArrived = false;
+  Completer<void>? apiKeyGate;
+  Completer<void>? completeMobileGate;
+  Completer<void>? signOutGate;
+  Completer<void>? usersGate;
   bool blockStartDesktop = false;
   Completer<void>? startDesktopCompleter;
   bool blockMobileAuth = false;
@@ -139,6 +146,7 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<void> signInWithApiKey(String key) async {
     calls.add('signInWithApiKey');
+    await apiKeyGate?.future;
     if (signInApiKeyError != null) throw signInApiKeyError!;
     signedIn = true;
   }
@@ -173,6 +181,7 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<void> cancelDesktopPkce(String pendingId) async {
     calls.add('cancelDesktopPkce:$pendingId');
+    if (desktopCallbackArrived) return;
     if (desktopWaitCompleter != null && !desktopWaitCompleter!.isCompleted) {
       waitDesktopError = const ApiError(
         kind: ApiErrorKind.canceled,
@@ -201,6 +210,7 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<void> completeMobilePkce(String pendingId, String callbackUrl) async {
     calls.add('completeMobilePkce:$pendingId:$callbackUrl');
+    await completeMobileGate?.future;
     if (completeMobileError != null) throw completeMobileError!;
     signedIn = true;
   }
@@ -227,6 +237,7 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<BridgeSignOutResult> signOut({String? logoutRedirectUri}) async {
     calls.add('signOut:${logoutRedirectUri ?? ''}');
+    await signOutGate?.future;
     if (signOutError != null) throw signOutError!;
     signedIn = false;
     return signOutResult;
@@ -279,6 +290,7 @@ class FakeAxonBridge implements AxonBridge {
     int? pageSize,
   }) async {
     calls.add('users:${status?.name ?? ''}:${pageSize ?? ''}');
+    await usersGate?.future;
     if (usersError != null) throw usersError!;
     return usersPage;
   }

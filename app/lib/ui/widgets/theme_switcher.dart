@@ -6,6 +6,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../theme/axon_theme.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.g.dart';
+import 'focus_ring.dart';
 
 enum ThemeSwitcherVariant { compact, labeled }
 
@@ -32,8 +33,11 @@ class ThemeSwitcher extends ConsumerWidget {
           borderRadius: BorderRadius.circular(AxonRadius.sm),
           border: Border.all(color: tokens.line, width: AxonLayout.hairline),
         ),
+        padding: const EdgeInsets.all(2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          // Room for a segment's focus ring, which a selected neighbor would paint over.
+          spacing: 1 + AxonLayout.focusWidth,
           children: [
             for (final (themeMode, label, icon) in options)
               _ThemeSegment(
@@ -94,25 +98,29 @@ class _ThemeSegment extends StatelessWidget {
         message: label,
         child: Material(
           color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(AxonRadius.xs),
-            child: Container(
-              constraints: BoxConstraints(minWidth: 44, minHeight: minHeight),
-              padding: EdgeInsets.symmetric(
-                horizontal: labeled ? AxonSpacing.space2 : AxonSpacing.space2,
-                vertical: AxonSpacing.space1,
-              ),
-              decoration: BoxDecoration(
-                color: selected ? tokens.raised : Colors.transparent,
-                borderRadius: BorderRadius.circular(AxonRadius.xs),
-                border: Border.all(
-                  color: selected ? tokens.lineStrong : Colors.transparent,
-                  width: AxonLayout.hairline,
+          child: AxonFocusRing(
+            radius: AxonRadius.xs,
+            offset: 1,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(AxonRadius.xs),
+              child: Container(
+                constraints: BoxConstraints(minWidth: 44, minHeight: minHeight),
+                padding: EdgeInsets.symmetric(
+                  horizontal: labeled ? AxonSpacing.space2 : AxonSpacing.space2,
+                  vertical: AxonSpacing.space1,
                 ),
+                decoration: BoxDecoration(
+                  color: selected ? tokens.raised : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AxonRadius.xs),
+                  border: Border.all(
+                    color: selected ? tokens.lineStrong : Colors.transparent,
+                    width: AxonLayout.hairline,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: ExcludeSemantics(child: content),
               ),
-              alignment: Alignment.center,
-              child: content,
             ),
           ),
         ),

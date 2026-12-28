@@ -2189,29 +2189,11 @@ abstract class AppLocalizations {
   /// **'axon could not be reached at that address.'**
   String get authServerUnreachable;
 
-  /// No description provided for @authServerChanged.
+  /// No description provided for @authUnsupportedMode.
   ///
   /// In en, this message translates to:
-  /// **'Server changed. Sign in again.'**
-  String get authServerChanged;
-
-  /// No description provided for @statusScreensSessionEnded.
-  ///
-  /// In en, this message translates to:
-  /// **'Your session ended. Sign in again.'**
-  String get statusScreensSessionEnded;
-
-  /// No description provided for @statusScreensSignInCanceled.
-  ///
-  /// In en, this message translates to:
-  /// **'Sign-in was canceled.'**
-  String get statusScreensSignInCanceled;
-
-  /// No description provided for @statusScreensProfileErrorBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Your account could not be loaded. Try again.'**
-  String get statusScreensProfileErrorBody;
+  /// **'This server uses a sign-in method that this version of the app does not support. Update the app, or change the server.'**
+  String get authUnsupportedMode;
 
   /// No description provided for @authChangeServerUrl.
   ///

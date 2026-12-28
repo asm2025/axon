@@ -1146,17 +1146,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'axon could not be reached at that address.';
 
   @override
-  String get authServerChanged => 'Server changed. Sign in again.';
-
-  @override
-  String get statusScreensSessionEnded => 'Your session ended. Sign in again.';
-
-  @override
-  String get statusScreensSignInCanceled => 'Sign-in was canceled.';
-
-  @override
-  String get statusScreensProfileErrorBody =>
-      'Your account could not be loaded. Try again.';
+  String get authUnsupportedMode =>
+      'This server uses a sign-in method that this version of the app does not support. Update the app, or change the server.';
 
   @override
   String get authChangeServerUrl => 'Change server URL';

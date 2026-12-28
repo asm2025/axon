@@ -56,7 +56,8 @@ ThemeData buildAxonTheme(Brightness brightness) {
     canvasColor: tokens.ground,
     colorScheme: scheme,
     dividerColor: tokens.line,
-    focusColor: tokens.focus,
+    // `AxonFocusRing` shows focus; a fill would hide the control's own colors.
+    focusColor: Colors.transparent,
     splashColor: Colors.transparent,
     highlightColor: Colors.transparent,
     hoverColor: tokens.raised,

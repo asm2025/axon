@@ -93,7 +93,7 @@ fn run_with(
 ) -> Result<bool> {
     if !options.check {
         let app = root.join("app");
-        codegen(&app)?;
+        regenerate(&app, codegen)?;
         normalize_generated(&app)?;
         return Ok(true);
     }
@@ -125,6 +125,36 @@ fn run_with(
     codegen(&app)?;
     normalize_generated(&app)?;
     compare_generated(root, &app)
+}
+
+/// Generates into an empty `lib/bridge`, because the codegen keeps the files of removed modules.
+/// Puts the previous files back when it fails.
+fn regenerate(app: &Path, codegen: &dyn Fn(&Path) -> Result<()>) -> Result<()> {
+    let output = app.join("lib/bridge");
+    let mut paths = Vec::new();
+    collect_files(&output, &mut paths)?;
+    let mut previous = Vec::new();
+    for path in paths {
+        let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        previous.push((path, bytes));
+    }
+    if output.exists() {
+        fs::remove_dir_all(&output)
+            .with_context(|| format!("cannot empty {}", output.display()))?;
+    }
+    fs::create_dir_all(&output).with_context(|| format!("cannot create {}", output.display()))?;
+    let result = codegen(app);
+    if result.is_err() {
+        for (path, bytes) in previous {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("cannot create {}", parent.display()))?;
+            }
+            fs::write(&path, bytes)
+                .with_context(|| format!("cannot restore {}", path.display()))?;
+        }
+    }
+    result
 }
 
 fn normalize_generated(app: &Path) -> Result<()> {
@@ -558,6 +588,25 @@ mod tests {
             "two\n"
         );
         assert!(!mirror.join("backend/deleted.txt").exists());
+    }
+
+    #[test]
+    fn write_removes_stale_files_and_restores_them_when_codegen_fails() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        seed_inputs(root);
+        seed_committed_outputs(root);
+        let stale = root.join("app/lib/bridge/api/stale.dart");
+        write(&stale, "stale\n");
+        let options = BridgeOptions::default();
+
+        assert!(run_with(root, &options, &|_| anyhow::bail!("codegen failed")).is_err());
+        assert_eq!(fs::read_to_string(&stale).unwrap(), "stale\n");
+        assert!(root.join("app/lib/bridge/api.dart").is_file());
+
+        assert!(run_with(root, &options, &fake_codegen).unwrap());
+        assert!(!stale.exists());
+        assert!(run_with(root, &BridgeOptions { check: true }, &fake_codegen).unwrap());
     }
 
     #[test]

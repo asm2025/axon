@@ -8,7 +8,9 @@ import '../../l10n/l10n.dart';
 import '../../services/preferences.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
+import '../widgets/axon_icon_button.dart';
 import '../widgets/axon_logo.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/status_badge.dart';
 import 'nav_items.dart';
 
@@ -125,137 +127,126 @@ class SidebarContent extends ConsumerWidget {
     final tokens = context.axonTokens;
     final env = ref.watch(appConfigProvider).env.name;
     final isAdmin = me.user.role == UserRole.admin;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: rail ? AxonSpacing.space2 : AxonSpacing.space4,
-            vertical: AxonSpacing.space3,
-          ),
-          child: Column(
-            crossAxisAlignment: rail
-                ? CrossAxisAlignment.center
-                : CrossAxisAlignment.start,
-            children: [
-              if (rail)
-                const AxonMark(size: 36)
-              else
-                Row(
-                  children: [
-                    const AxonLockup(height: 36),
-                    const Spacer(),
-                    if (onTogglePin != null)
-                      Tooltip(
-                        message: pinned
-                            ? l10n.shellUnpinSidebar
-                            : l10n.shellPinSidebar,
-                        child: IconButton(
+    return FocusTraversalGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: rail ? AxonSpacing.space2 : AxonSpacing.space4,
+              vertical: AxonSpacing.space3,
+            ),
+            child: Column(
+              crossAxisAlignment: rail
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                if (rail)
+                  const AxonMark(size: 36)
+                else
+                  Row(
+                    children: [
+                      const AxonLockup(height: 36),
+                      const Spacer(),
+                      if (onTogglePin != null)
+                        AxonIconButton(
                           key: const ValueKey('sidebar-pin'),
-                          constraints: BoxConstraints.tightFor(
-                            width: isTouchLayout(context) ? 44 : 32,
-                            height: isTouchLayout(context) ? 44 : 32,
-                          ),
-                          padding: EdgeInsets.zero,
-                          style: IconButton.styleFrom(
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            minimumSize: Size.square(
-                              isTouchLayout(context) ? 44 : 32,
-                            ),
-                          ),
-                          iconSize: 16,
-                          onPressed: onTogglePin,
-                          icon: Icon(
-                            pinned ? LucideIcons.pinOff : LucideIcons.pin,
-                          ),
+                          icon: pinned ? LucideIcons.pinOff : LucideIcons.pin,
                           tooltip: pinned
                               ? l10n.shellUnpinSidebar
                               : l10n.shellPinSidebar,
-                          color: tokens.inkMuted,
-                        ),
-                      ),
-                  ],
-                ),
-              const SizedBox(height: AxonSpacing.space2),
-              if (rail) AxonEnvMark(env: env) else AxonEnvChip(env: env),
-            ],
-          ),
-        ),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: AxonSpacing.space2),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Semantics(
-                  container: true,
-                  label: l10n.shellPrimaryNavigation,
-                  child: Column(
-                    children: [
-                      for (final item in primaryNav)
-                        _SidebarLink(
-                          item: item,
-                          active: _isActive(location, item.to),
-                          rail: rail,
-                          onTap: () => onNavigate(item.to),
+                          onPressed: onTogglePin,
                         ),
                     ],
                   ),
-                ),
-                if (isAdmin) ...[
-                  const SizedBox(height: AxonSpacing.space4),
+                const SizedBox(height: AxonSpacing.space2),
+                if (rail) AxonEnvMark(env: env) else AxonEnvChip(env: env),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              // The vertical part keeps the first and last focus rings inside the clip.
+              padding: const EdgeInsets.symmetric(
+                horizontal: AxonSpacing.space2,
+                vertical: AxonLayout.focusWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   Semantics(
                     container: true,
-                    label: l10n.shellAdminNavigation,
+                    label: l10n.shellPrimaryNavigation,
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (!rail)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AxonSpacing.space3,
-                              vertical: AxonSpacing.space1,
-                            ),
-                            child: Text(
-                              l10n.shellAdminNavigation.toUpperCase(),
-                              style: AxonTypography.eyebrow.copyWith(
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                          ),
-                        for (final item in adminNav)
+                        for (final item in primaryNav)
                           _SidebarLink(
                             item: item,
                             active: _isActive(location, item.to),
                             rail: rail,
-                            badge: item.to == '/admin/users' && pendingCount > 0
-                                ? pendingCount
-                                : null,
                             onTap: () => onNavigate(item.to),
                           ),
                       ],
                     ),
                   ),
+                  if (isAdmin) ...[
+                    const SizedBox(height: AxonSpacing.space4),
+                    Semantics(
+                      container: true,
+                      label: l10n.shellAdminNavigation,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (!rail)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AxonSpacing.space3,
+                                vertical: AxonSpacing.space1,
+                              ),
+                              child: ExcludeSemantics(
+                                child: Text(
+                                  l10n.shellAdminNavigation.toUpperCase(),
+                                  style: AxonTypography.eyebrow.copyWith(
+                                    color: tokens.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          for (final item in adminNav)
+                            _SidebarLink(
+                              item: item,
+                              active: _isActive(location, item.to),
+                              rail: rail,
+                              badge:
+                                  item.to == '/admin/users' && pendingCount > 0
+                                  ? pendingCount
+                                  : null,
+                              onTap: () => onNavigate(item.to),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
-        Container(
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: tokens.line)),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: tokens.line)),
+            ),
+            padding: EdgeInsets.all(
+              rail ? AxonSpacing.space1 : AxonSpacing.space2,
+            ),
+            child: _UserCard(
+              me: me,
+              rail: rail,
+              onSignOut: onSignOut,
+              onNavigate: onNavigate,
+            ),
           ),
-          padding: EdgeInsets.all(
-            rail ? AxonSpacing.space1 : AxonSpacing.space2,
-          ),
-          child: _UserCard(
-            me: me,
-            rail: rail,
-            onSignOut: onSignOut,
-            onNavigate: onNavigate,
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -346,29 +337,32 @@ class _SidebarLinkState extends State<_SidebarLink> {
       child: Tooltip(
         message: semantic,
         child: Semantics(
+          container: true,
           button: true,
           selected: active,
           label: semantic,
-          child: Focus(
-            key: ValueKey('nav-${item.to}'),
-            focusNode: _focusNode,
-            onKeyEvent: (node, event) {
-              if (event is KeyDownEvent &&
-                  (event.logicalKey == LogicalKeyboardKey.enter ||
-                      event.logicalKey == LogicalKeyboardKey.space)) {
-                widget.onTap();
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: Material(
-              color: active ? tokens.accentSoft : Colors.transparent,
-              borderRadius: BorderRadius.circular(AxonRadius.sm),
-              child: InkWell(
-                canRequestFocus: false,
+          child: AxonFocusRing(
+            child: Focus(
+              key: ValueKey('nav-${item.to}'),
+              focusNode: _focusNode,
+              onKeyEvent: (node, event) {
+                if (event is KeyDownEvent &&
+                    (event.logicalKey == LogicalKeyboardKey.enter ||
+                        event.logicalKey == LogicalKeyboardKey.space)) {
+                  widget.onTap();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: Material(
+                color: active ? tokens.accentSoft : Colors.transparent,
                 borderRadius: BorderRadius.circular(AxonRadius.sm),
-                onTap: widget.onTap,
-                child: row,
+                child: InkWell(
+                  canRequestFocus: false,
+                  borderRadius: BorderRadius.circular(AxonRadius.sm),
+                  onTap: widget.onTap,
+                  child: ExcludeSemantics(child: row),
+                ),
               ),
             ),
           ),
@@ -427,96 +421,117 @@ class _UserCard extends StatelessWidget {
       builder: (cardContext) => Semantics(
         button: true,
         label: label,
-        child: InkWell(
-          key: const ValueKey('user-card'),
-          borderRadius: BorderRadius.circular(AxonRadius.sm),
-          onTap: () async {
-            final box = cardContext.findRenderObject() as RenderBox?;
-            final overlay =
-                Overlay.of(cardContext).context.findRenderObject()
-                    as RenderBox?;
-            final offset = box == null || overlay == null
-                ? Offset.zero
-                : box.localToGlobal(Offset.zero, ancestor: overlay);
-            final size = box?.size ?? Size.zero;
-            final position = RelativeRect.fromLTRB(
-              offset.dx,
-              offset.dy - 96,
-              overlay == null ? 0 : overlay.size.width - offset.dx - size.width,
-              overlay == null ? 0 : overlay.size.height - offset.dy + 96,
-            );
-            final selected = await showMenu<String>(
-              context: cardContext,
-              position: position,
-              color: tokens.surface,
-              items: [
-                PopupMenuItem<String>(
-                  value: 'profile',
-                  child: Text(
-                    l10n.shellProfile,
-                    style: AxonTypography.body.copyWith(color: tokens.ink),
+        child: AxonFocusRing(
+          child: InkWell(
+            key: const ValueKey('user-card'),
+            borderRadius: BorderRadius.circular(AxonRadius.sm),
+            onTap: () async {
+              final box = cardContext.findRenderObject() as RenderBox?;
+              final overlay =
+                  Overlay.of(cardContext).context.findRenderObject()
+                      as RenderBox?;
+              final offset = box == null || overlay == null
+                  ? Offset.zero
+                  : box.localToGlobal(Offset.zero, ancestor: overlay);
+              final size = box?.size ?? Size.zero;
+              final position = RelativeRect.fromLTRB(
+                offset.dx,
+                offset.dy - 96,
+                overlay == null
+                    ? 0
+                    : overlay.size.width - offset.dx - size.width,
+                overlay == null ? 0 : overlay.size.height - offset.dy + 96,
+              );
+              final selected = await showMenu<String>(
+                context: cardContext,
+                position: position,
+                color: tokens.surface,
+                items: [
+                  _AccountMenuItem(
+                    value: 'profile',
+                    child: Text(
+                      l10n.shellProfile,
+                      style: AxonTypography.body.copyWith(color: tokens.ink),
+                    ),
                   ),
-                ),
-                const PopupMenuDivider(),
-                PopupMenuItem<String>(
-                  value: 'sign_out',
-                  child: Text(
-                    l10n.authSignOut,
-                    style: AxonTypography.body.copyWith(color: tokens.ink),
-                  ),
-                ),
-              ],
-            );
-            if (selected == 'profile') onNavigate('/profile');
-            if (selected == 'sign_out') onSignOut();
-          },
-          child: Container(
-            padding: EdgeInsets.all(
-              rail ? AxonSpacing.space1 : AxonSpacing.space2,
-            ),
-            decoration: BoxDecoration(
-              color: tokens.surface,
-              borderRadius: BorderRadius.circular(AxonRadius.sm),
-              border: Border.all(
-                color: tokens.line,
-                width: AxonLayout.hairline,
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: rail
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.start,
-              children: [
-                avatar,
-                if (!rail) ...[
-                  const SizedBox(width: AxonSpacing.space2),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          me.user.displayName,
-                          style: AxonTypography.bodyStrong.copyWith(
-                            color: tokens.ink,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          role,
-                          style: AxonTypography.caption.copyWith(
-                            color: tokens.inkMuted,
-                          ),
-                        ),
-                      ],
+                  const PopupMenuDivider(),
+                  _AccountMenuItem(
+                    value: 'sign_out',
+                    child: Text(
+                      l10n.authSignOut,
+                      style: AxonTypography.body.copyWith(color: tokens.ink),
                     ),
                   ),
                 ],
-              ],
+              );
+              if (selected == 'profile') onNavigate('/profile');
+              if (selected == 'sign_out') onSignOut();
+            },
+            child: ExcludeSemantics(
+              child: Container(
+                padding: EdgeInsets.all(
+                  rail ? AxonSpacing.space1 : AxonSpacing.space2,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(AxonRadius.sm),
+                  border: Border.all(
+                    color: tokens.line,
+                    width: AxonLayout.hairline,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: rail
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: [
+                    avatar,
+                    if (!rail) ...[
+                      const SizedBox(width: AxonSpacing.space2),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              me.user.displayName,
+                              style: AxonTypography.bodyStrong.copyWith(
+                                color: tokens.ink,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              role,
+                              style: AxonTypography.caption.copyWith(
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+class _AccountMenuItem extends PopupMenuItem<String> {
+  const _AccountMenuItem({required super.value, required super.child});
+
+  @override
+  PopupMenuItemState<String, _AccountMenuItem> createState() =>
+      _AccountMenuItemState();
+}
+
+class _AccountMenuItemState
+    extends PopupMenuItemState<String, _AccountMenuItem> {
+  @override
+  Widget build(BuildContext context) =>
+      AxonFocusRing.inset(child: super.build(context));
 }

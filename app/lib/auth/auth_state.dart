@@ -21,8 +21,11 @@ final class AuthUnauthenticated extends AuthState {
 }
 
 final class AuthSigningIn extends AuthState {
-  const AuthSigningIn({this.desktop = false});
-  final bool desktop;
+  const AuthSigningIn({this.canCancel = false});
+
+  /// Whether the browser part is still open. Once the credentials are with the bridge, a cancel
+  /// could not stop them from being saved.
+  final bool canCancel;
 }
 
 final class AuthLoadingProfile extends AuthState {
@@ -45,7 +48,10 @@ final class AuthDisabled extends AuthState {
 }
 
 final class AuthSigningOut extends AuthState {
-  const AuthSigningOut();
+  const AuthSigningOut({this.canCancel = false});
+
+  /// Whether only the identity provider's page is left; the local session is already cleared.
+  final bool canCancel;
 }
 
 final class AuthSignOutError extends AuthState {

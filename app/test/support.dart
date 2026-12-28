@@ -2,8 +2,10 @@ import 'package:axon/config/app_config.dart';
 import 'package:axon/main.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
+import 'package:axon/ui/widgets/focus_ring.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart' show Size;
+import 'package:flutter/semantics.dart';
+import 'package:material_ui/material_ui.dart' show CustomPaint, Size;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -42,4 +44,25 @@ Future<void> pumpAxonApp(
   );
   await tester.pump();
   await tester.pumpAndSettle();
+}
+
+/// The focus rings that are painted now.
+Finder visibleFocusRings() => find.byWidgetPredicate(
+  (widget) =>
+      widget is CustomPaint && widget.foregroundPainter is AxonFocusRingPainter,
+);
+
+/// Every semantics label on the screen, with the lines of a merged label joined by `|`.
+List<String> semanticsLabels(WidgetTester tester) {
+  final labels = <String>[];
+  bool visit(SemanticsNode node) {
+    if (node.label.isNotEmpty) labels.add(node.label.replaceAll('\n', '|'));
+    node.visitChildren(visit);
+    return true;
+  }
+
+  visit(
+    tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!,
+  );
+  return labels;
 }

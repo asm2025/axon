@@ -18,11 +18,15 @@ class AuthController extends Notifier<AuthState> {
   String _serverUrl = '';
   BridgeAuthConfig? _authConfig;
   String? _pendingDesktopId;
+  bool _waitingForDesktop = false;
   String? _pendingMobileId;
   String? _pendingLogoutId;
   bool _pendingLogoutMobile = false;
   int _signInAttempt = 0;
   int _logoutAttempt = 0;
+
+  /// Changes whenever a session ends, so a late answer to a call of an older session is dropped.
+  int _sessionGeneration = 0;
   BridgeMe? _lastMe;
 
   String get serverUrl => _serverUrl;
@@ -154,7 +158,7 @@ class AuthController extends Notifier<AuthState> {
     final bridge = ref.read(bridgeProvider);
     final config = ref.read(appConfigProvider);
     final attempt = ++_signInAttempt;
-    state = AuthSigningIn(desktop: !isMobilePlatform);
+    state = const AuthSigningIn(canCancel: true);
     String? desktopPending;
     String? mobilePending;
     try {
@@ -174,6 +178,7 @@ class AuthController extends Notifier<AuthState> {
           await _cancelMobile(start.pendingId);
           return;
         }
+        state = const AuthSigningIn();
         await bridge.completeMobilePkce(start.pendingId, callback);
         mobilePending = null;
         if (_pendingMobileId == start.pendingId) _pendingMobileId = null;
@@ -191,11 +196,16 @@ class AuthController extends Notifier<AuthState> {
           if (_pendingDesktopId == start.pendingId) _pendingDesktopId = null;
           return;
         }
-        await bridge.waitDesktopPkce(start.pendingId);
+        _waitingForDesktop = true;
+        try {
+          await bridge.waitDesktopPkce(start.pendingId);
+        } finally {
+          _waitingForDesktop = false;
+        }
         if (_pendingDesktopId == start.pendingId) _pendingDesktopId = null;
         desktopPending = null;
       }
-      if (attempt != _signInAttempt) return;
+      state = const AuthSigningIn();
       await _loadProfile();
     } catch (error) {
       if (desktopPending != null) {
@@ -242,22 +252,28 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> cancelSignIn() async {
-    _signInAttempt++;
+    final current = state;
+    if (current is! AuthSigningIn || !current.canCancel) return;
     final desktop = _pendingDesktopId;
+    if (_waitingForDesktop && desktop != null) {
+      // The wait reports the outcome: canceled, or signed in when the callback came first.
+      state = const AuthSigningIn();
+      await _cancelDesktop(desktop);
+      return;
+    }
+    _signInAttempt++;
+    state = const AuthUnauthenticated();
     final mobile = _pendingMobileId;
     _pendingDesktopId = null;
     _pendingMobileId = null;
     if (desktop != null) await _cancelDesktop(desktop);
     if (mobile != null) await _cancelMobile(mobile);
-    if (state is AuthSigningIn) {
-      state = const AuthUnauthenticated();
-    }
   }
 
   Future<void> signOut() async {
     final bridge = ref.read(bridgeProvider);
     final config = ref.read(appConfigProvider);
-    final attempt = ++_logoutAttempt;
+    _sessionGeneration++;
     state = const AuthSigningOut();
     BridgeSignOutResult result;
     try {
@@ -265,20 +281,17 @@ class AuthController extends Notifier<AuthState> {
         logoutRedirectUri: isMobilePlatform ? config.logoutUri : null,
       );
     } catch (error) {
-      if (attempt != _logoutAttempt) return;
       state = AuthSignOutError(_asApiError(error));
       return;
     }
     _lastMe = null;
-    if (attempt != _logoutAttempt) {
-      await _cancelUnusedLogout(result);
-      return;
-    }
     final endUrl = result.endSessionUrl;
     final pending = result.logoutPendingId;
     if (endUrl != null && pending != null) {
+      final attempt = ++_logoutAttempt;
       _pendingLogoutId = pending;
       _pendingLogoutMobile = isMobilePlatform;
+      state = const AuthSigningOut(canCancel: true);
       try {
         if (isMobilePlatform) {
           final callback = await bridge.openMobileAuth(
@@ -304,36 +317,25 @@ class AuthController extends Notifier<AuthState> {
           _pendingLogoutMobile = false;
         }
       }
+      if (attempt != _logoutAttempt) return;
     }
-    if (attempt != _logoutAttempt) return;
     state = const AuthUnauthenticated();
   }
 
-  Future<void> _cancelUnusedLogout(BridgeSignOutResult result) async {
-    final pending = result.logoutPendingId;
-    if (pending == null) return;
-    if (isMobilePlatform) {
-      await _cancelMobileLogout(pending);
-    } else {
-      await _cancelDesktopLogout(pending);
-    }
-  }
-
   Future<void> cancelSignOut() async {
+    final current = state;
+    if (current is! AuthSigningOut || !current.canCancel) return;
     _logoutAttempt++;
+    state = const AuthUnauthenticated();
     final pending = _pendingLogoutId;
     final mobile = _pendingLogoutMobile;
     _pendingLogoutId = null;
     _pendingLogoutMobile = false;
-    if (pending != null) {
-      if (mobile) {
-        await _cancelMobileLogout(pending);
-      } else {
-        await _cancelDesktopLogout(pending);
-      }
-    }
-    if (state is AuthSigningOut) {
-      state = const AuthUnauthenticated();
+    if (pending == null) return;
+    if (mobile) {
+      await _cancelMobileLogout(pending);
+    } else {
+      await _cancelDesktopLogout(pending);
     }
   }
 
@@ -356,6 +358,7 @@ class AuthController extends Notifier<AuthState> {
     } catch (error) {
       return _asApiError(error);
     }
+    _sessionGeneration++;
     final config = ref.read(appConfigProvider);
     try {
       await ref
@@ -375,8 +378,12 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<({bool stillPending, ApiError? error})> refreshMe() async {
+    final generation = _sessionGeneration;
     try {
       final me = await ref.read(bridgeProvider).me();
+      if (generation != _sessionGeneration) {
+        return (stillPending: false, error: null);
+      }
       _lastMe = me;
       switch (me.user.status) {
         case UserStatus.disabled:
@@ -390,17 +397,22 @@ class AuthController extends Notifier<AuthState> {
           return (stillPending: false, error: null);
       }
     } catch (error) {
+      if (generation != _sessionGeneration) {
+        return (stillPending: false, error: null);
+      }
       return (stillPending: false, error: handleError(error));
     }
   }
 
   /// The one entry point for bridge errors of calls made while signed in. Returns the error when
-  /// the screen that made the call should show it.
+  /// the screen that made the call should show it. A caller whose session may have ended since must
+  /// drop the error instead.
   ApiError? handleError(Object error) {
     final api = _asApiError(error);
     if (api.kind == ApiErrorKind.notSignedIn ||
         api.code == ErrorCode.unauthenticated) {
       _lastMe = null;
+      _sessionGeneration++;
       state = const AuthUnauthenticated(sessionEnded: true);
       return null;
     }

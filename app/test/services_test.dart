@@ -1,3 +1,4 @@
+import 'package:axon/bridge/api/types.dart';
 import 'package:axon/config/app_config.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
@@ -118,5 +119,13 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('local_sign_out_without_an_open_session_has_nothing_to_clear', () async {
+    final result = await RustAxonBridge().signOutLocal();
+    expect(result.wasSignedIn, isFalse);
+    expect(result.revocation, BridgeRevocation.notApplicable);
+    expect(result.endSessionUrl, isNull);
+    expect(result.logoutPendingId, isNull);
   });
 }

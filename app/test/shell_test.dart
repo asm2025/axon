@@ -295,4 +295,136 @@ void main() {
     );
     handle.dispose();
   });
+
+  /// Tabs [count] times and checks that each focused control shows one ring around itself.
+  Future<Set<FocusNode>> tabThrough(WidgetTester tester, int count) async {
+    final visited = <FocusNode>{};
+    for (var i = 0; i < count; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final node = FocusManager.instance.primaryFocus!;
+      if (node is FocusScopeNode) continue;
+      visited.add(node);
+      final onHandle =
+          node.context!.findAncestorWidgetOfExactType<SidebarResizeHandle>() !=
+          null;
+      if (onHandle) {
+        expect(visibleFocusRings(), findsNothing);
+        continue;
+      }
+      expect(visibleFocusRings(), findsOneWidget, reason: '$node');
+      final ring = tester.getRect(visibleFocusRings());
+      expect(ring.inflate(1).contains(node.rect.center), isTrue);
+    }
+    return visited;
+  }
+
+  testWidgets('keyboard_focus_shows_a_ring_on_every_shell_control', (
+    tester,
+  ) async {
+    await pumpAxonApp(tester, _bridge());
+    // Four links, the user card, the pin button, the resize handle and three theme buttons.
+    expect(await tabThrough(tester, 24), hasLength(10));
+
+    await pumpAxonApp(tester, _bridge(), size: const Size(768, 1024));
+    // Four links, the user card and three theme buttons.
+    expect(await tabThrough(tester, 20), hasLength(8));
+
+    await pumpAxonApp(tester, _bridge(), size: const Size(360, 800));
+    expect(await tabThrough(tester, 10), hasLength(4));
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    // Close, Users, Profile, three theme buttons and Sign out.
+    expect(await tabThrough(tester, 16), hasLength(7));
+  });
+
+  testWidgets('keyboard_focus_shows_a_ring_in_the_account_menu', (
+    tester,
+  ) async {
+    await pumpAxonApp(tester, _bridge());
+    await tester.tap(find.byKey(const ValueKey('user-card')));
+    await tester.pumpAndSettle();
+    expect(await tabThrough(tester, 4), hasLength(2));
+  });
+
+  testWidgets('touch_focus_shows_no_ring', (tester) async {
+    await pumpAxonApp(tester, _bridge(), platform: TargetPlatform.android);
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTouch;
+    addTearDown(
+      () => FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.automatic,
+    );
+    tester
+        .widget<Focus>(find.byKey(const ValueKey('nav-/tokens')))
+        .focusNode!
+        .requestFocus();
+    await tester.pumpAndSettle();
+    expect(visibleFocusRings(), findsNothing);
+  });
+
+  testWidgets('controls_have_one_semantics_label', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pumpAxonApp(tester, _bridge(pending: 2));
+    expect(
+      semanticsLabels(tester),
+      containsAll([
+        'Tokens',
+        'Teams',
+        'Users, 2 pending',
+        'Alice Admin, account menu',
+        'System',
+        'Light',
+        'Dark',
+      ]),
+    );
+
+    await pumpAxonApp(tester, _bridge(pending: 2), size: const Size(360, 800));
+    expect(
+      semanticsLabels(tester),
+      containsAll(['Home', 'Tokens', 'Teams', 'More']),
+    );
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(
+      semanticsLabels(tester),
+      containsAll([
+        'Users, 2 pending',
+        'Profile',
+        'System',
+        'Light',
+        'Dark',
+        'Sign out',
+      ]),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await pumpAxonApp(tester, FakeAxonBridge());
+    expect(semanticsLabels(tester), containsAll(['Change', 'Sign in']));
+    handle.dispose();
+  });
+
+  testWidgets('tab_visits_the_whole_sidebar_before_the_workspace', (
+    tester,
+  ) async {
+    await pumpAxonApp(tester, _bridge());
+    final parts = <String>[];
+    for (var i = 0; i < 10; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final context = FocusManager.instance.primaryFocus!.context!;
+      if (context.findAncestorWidgetOfExactType<SidebarContent>() != null) {
+        parts.add('sidebar');
+      } else if (context.findAncestorWidgetOfExactType<ThemeSwitcher>() !=
+          null) {
+        parts.add('theme');
+      } else {
+        parts.add('handle');
+      }
+    }
+    expect(parts, [
+      for (var i = 0; i < 6; i++) 'sidebar',
+      'handle',
+      for (var i = 0; i < 3; i++) 'theme',
+    ]);
+  });
 }

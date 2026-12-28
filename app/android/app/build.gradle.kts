@@ -13,7 +13,7 @@ if (!cargoLock.isFile) {
 }
 val cargoLockText = cargoLock.readText()
 val verifierAndroidLocked = Regex(
-    "(?m)^name = \"rustls-platform-verifier-android\"\\nversion = \"([^\"]+)\"$"
+    "(?m)^name = \"rustls-platform-verifier-android\"\\r?\\nversion = \"([^\"]+)\"$"
 ).find(cargoLockText)?.groupValues?.get(1)
 if (verifierAndroidLocked != expectedVerifierAndroid) {
     throw GradleException(

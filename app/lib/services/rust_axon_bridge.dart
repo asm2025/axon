@@ -144,7 +144,17 @@ class RustAxonBridge implements AxonBridge {
       _active.signOut(logoutRedirectUri: logoutRedirectUri);
 
   @override
-  Future<BridgeSignOutResult> signOutLocal() => _active.signOutLocal();
+  Future<BridgeSignOutResult> signOutLocal() async {
+    // A server URL that never opened a session, such as a corrupt saved one, has nothing to clear.
+    final session = _session;
+    if (session == null) {
+      return const BridgeSignOutResult(
+        wasSignedIn: false,
+        revocation: BridgeRevocation.notApplicable,
+      );
+    }
+    return session.signOutLocal();
+  }
 
   @override
   Future<void> waitDesktopLogout(String pendingId) =>

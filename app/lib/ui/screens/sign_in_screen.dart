@@ -100,9 +100,11 @@ class _ChangeServerDialogState extends ConsumerState<_ChangeServerDialog> {
                   }
                   setState(() {
                     _saving = false;
-                    _errorText = failure.kind == ApiErrorKind.invalidUrl
-                        ? l10n.authServerInvalid
-                        : l10n.authServerUnreachable;
+                    _errorText = switch (failure.kind) {
+                      ApiErrorKind.invalidUrl || ApiErrorKind.storage =>
+                        apiErrorKindText(l10n, failure.kind),
+                      _ => l10n.authServerUnreachable,
+                    };
                   });
                 },
         ),
@@ -140,6 +142,11 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
     if (state is AuthSigningIn || state is AuthSigningOut) {
       final signingOut = state is AuthSigningOut;
+      final canCancel = switch (state) {
+        AuthSigningIn(:final canCancel) ||
+        AuthSigningOut(:final canCancel) => canCancel,
+        _ => false,
+      };
       return StatusLayout(
         logo: false,
         child: Column(
@@ -150,14 +157,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
               signingOut ? l10n.authSigningOut : l10n.authSigningIn,
               style: AxonTypography.body.copyWith(color: tokens.inkMuted),
             ),
-            const SizedBox(height: AxonSpacing.space4),
-            AxonButton(
-              label: l10n.commonCancel,
-              variant: AxonButtonVariant.secondary,
-              onPressed: () => signingOut
-                  ? controller.cancelSignOut()
-                  : controller.cancelSignIn(),
-            ),
+            if (canCancel) ...[
+              const SizedBox(height: AxonSpacing.space4),
+              AxonButton(
+                label: l10n.commonCancel,
+                variant: AxonButtonVariant.secondary,
+                onPressed: () => signingOut
+                    ? controller.cancelSignOut()
+                    : controller.cancelSignIn(),
+              ),
+            ],
           ],
         ),
       );
@@ -194,9 +203,10 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ],
           ),
           const SizedBox(height: AxonSpacing.space5),
-          if (state is AuthUnauthenticated && state.sessionEnded)
-            ProblemAlert(l10n: l10n, code: ErrorCode.unauthenticated)
-          else if (state is AuthUnauthenticated && state.error != null) ...[
+          if (state is AuthUnauthenticated && state.sessionEnded) ...[
+            ProblemAlert(l10n: l10n, code: ErrorCode.unauthenticated),
+            const SizedBox(height: AxonSpacing.space4),
+          ] else if (state is AuthUnauthenticated && state.error != null) ...[
             ProblemAlert.fromApi(l10n, state.error!),
             const SizedBox(height: AxonSpacing.space4),
           ],
@@ -262,7 +272,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                 ],
               ),
             ),
-          ],
+          ] else
+            Text(
+              l10n.authUnsupportedMode,
+              textAlign: TextAlign.center,
+              style: AxonTypography.body.copyWith(color: tokens.inkMuted),
+            ),
         ],
       ),
     );

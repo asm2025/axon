@@ -6,6 +6,12 @@ import '../../l10n/generated/app_localizations.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 
+/// The `code` of a problem document as the API and the web client spell it.
+String errorCodeWireName(ErrorCode code) => code.name.replaceAllMapped(
+  RegExp('[A-Z]'),
+  (match) => '_${match[0]!.toLowerCase()}',
+);
+
 String errorCodeText(
   AppLocalizations l10n,
   ErrorCode? code, {
@@ -95,8 +101,13 @@ class ProblemAlert extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.axonTokens;
-    final body = title ?? errorCodeText(l10n, code, wrongApiKey: wrongApiKey);
-    final meta = [?code?.name, ?requestId].join(' · ');
+    final body =
+        title ?? errorCodeText(l10n, this.code, wrongApiKey: wrongApiKey);
+    final code = this.code;
+    final meta = [
+      if (code != null) errorCodeWireName(code),
+      ?requestId,
+    ].join(' · ');
     return Semantics(
       liveRegion: true,
       child: Container(
