@@ -31,6 +31,7 @@ mod error;
 mod loopback;
 pub mod oidc;
 mod session;
+pub mod storage;
 mod store;
 mod url_rule;
 

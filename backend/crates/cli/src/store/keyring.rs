@@ -1,16 +1,13 @@
 //! The two-entry keyring session store, the OS keyring backend, and the keyring probe.
 
+use std::error::Error as StdError;
 use std::fmt;
 use std::sync::Arc;
 
+use axon_client::storage::{EntryError, FileLock, FileLockGuard, TwoEntryBackend, TwoEntryStore};
 use axon_client::{StoreError, StoredSession, TokenStore, Url};
-use emixcrypto::{HashAlgorithm as _, Sha256Hash};
-use secrecy::{ExposeSecret, SecretString};
-use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
 
 use crate::config::canonical_url_string;
-use crate::store::lock::{FileLock, FileLockGuard};
 
 /// The keyring service every axon entry lives under.
 const SERVICE: &str = "axon";
@@ -124,10 +121,7 @@ pub fn probe(backend: &dyn SecretBackend, server_url: &Url) -> Result<(), Backen
 /// One server's two-entry session in the OS keyring, serialized by a file lock.
 #[derive(Clone)]
 pub struct KeyringStore {
-    backend: Arc<dyn SecretBackend>,
-    primary: String,
-    access: String,
-    lock: FileLock,
+    store: TwoEntryStore<KeyringBackend, FileLock>,
 }
 
 impl KeyringStore {
@@ -135,10 +129,11 @@ impl KeyringStore {
     #[must_use]
     pub fn new(backend: Arc<dyn SecretBackend>, server_url: &Url, lock: FileLock) -> Self {
         Self {
-            backend,
-            primary: primary_account(server_url),
-            access: access_account(server_url),
-            lock,
+            store: TwoEntryStore::new(
+                KeyringBackend { backend },
+                &canonical_url_string(server_url),
+                lock,
+            ),
         }
     }
 }
@@ -149,7 +144,9 @@ impl fmt::Debug for KeyringStore {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+/// The keyring adapter's error type. It stays a CLI error so the deepest source keeps the CLI's
+/// exact keyring messages.
+#[derive(Clone, Debug, thiserror::Error)]
 enum StoreCause {
     #[error(
         "the keyring entry is too long; use `axon login --insecure-file-store` to keep a token that large"
@@ -190,237 +187,88 @@ impl From<BackendError> for StoreCause {
     }
 }
 
-#[derive(Serialize)]
-struct ApiKeyPrimary<'a> {
-    v: u8,
-    k: &'static str,
-    t: &'a str,
+impl From<EntryError> for StoreCause {
+    fn from(error: EntryError) -> Self {
+        match error {
+            EntryError::Decode { line, column } => Self::Decode { line, column },
+            EntryError::Version(version) => Self::Version(version),
+            EntryError::Kind => Self::Kind,
+            EntryError::Incomplete => Self::Incomplete,
+            EntryError::Encode => Self::Encode,
+            EntryError::Hash => Self::Hash,
+            EntryError::Expiry => Self::Expiry,
+        }
+    }
 }
 
-#[derive(Serialize)]
-struct OidcPrimary<'a> {
-    v: u8,
-    k: &'static str,
-    i: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    t: Option<&'a str>,
-    a: &'a str,
+#[derive(Clone)]
+struct KeyringBackend {
+    backend: Arc<dyn SecretBackend>,
 }
 
-#[derive(Serialize)]
-struct AccessWrite<'a> {
-    v: u8,
-    i: &'a str,
-    t: &'a str,
-    e: Option<i64>,
-}
+impl TwoEntryBackend for KeyringBackend {
+    type Error = StoreCause;
 
-#[derive(Deserialize)]
-struct PrimaryRaw {
-    v: u64,
-    k: String,
-    #[serde(default)]
-    i: Option<String>,
-    #[serde(default)]
-    t: Option<String>,
-    #[serde(default)]
-    a: Option<String>,
-}
+    async fn get_secret(&self, key: &str) -> Result<Option<Vec<u8>>, Self::Error> {
+        let backend = Arc::clone(&self.backend);
+        let account = key.to_owned();
+        tokio::task::spawn_blocking(move || backend.get_secret(&account))
+            .await
+            .map_err(|_| StoreCause::Task)?
+            .map_err(StoreCause::from)
+    }
 
-#[derive(Deserialize)]
-struct AccessRaw {
-    v: u64,
-    i: String,
-    t: String,
-    #[serde(default)]
-    e: Option<i64>,
+    async fn set_secret(&self, key: &str, value: &[u8]) -> Result<(), Self::Error> {
+        let backend = Arc::clone(&self.backend);
+        let account = key.to_owned();
+        let secret = value.to_vec();
+        tokio::task::spawn_blocking(move || backend.set_secret(&account, &secret))
+            .await
+            .map_err(|_| StoreCause::Task)?
+            .map_err(StoreCause::from)
+    }
+
+    async fn delete_secret(&self, key: &str) -> Result<(), Self::Error> {
+        let backend = Arc::clone(&self.backend);
+        let account = key.to_owned();
+        tokio::task::spawn_blocking(move || backend.delete_secret(&account))
+            .await
+            .map_err(|_| StoreCause::Task)?
+            .map_err(StoreCause::from)
+    }
 }
 
 impl TokenStore for KeyringStore {
     type Lock = FileLockGuard;
 
     async fn load(&self) -> Result<Option<StoredSession>, StoreError> {
-        let Some(primary_bytes) = get_secret(self.backend.clone(), self.primary.clone()).await?
-        else {
-            return Ok(None);
-        };
-        let primary: PrimaryRaw = serde_json::from_slice(&primary_bytes).map_err(|error| {
-            store_error(StoreCause::Decode {
-                line: error.line(),
-                column: error.column(),
-            })
-        })?;
-        if primary.v != 1 {
-            return Err(store_error(StoreCause::Version(primary.v)));
-        }
-        match primary.k.as_str() {
-            "api_key" => {
-                let key = primary
-                    .t
-                    .ok_or_else(|| store_error(StoreCause::Incomplete))?;
-                Ok(Some(StoredSession::ApiKey {
-                    key: SecretString::from(key),
-                }))
-            }
-            "oidc" => {
-                let issuer = primary
-                    .i
-                    .ok_or_else(|| store_error(StoreCause::Incomplete))?;
-                let expected_hash = primary
-                    .a
-                    .ok_or_else(|| store_error(StoreCause::Incomplete))?;
-                let refresh_token = primary.t.map(SecretString::from);
-                let Some(access_bytes) =
-                    get_secret(self.backend.clone(), self.access.clone()).await?
-                else {
-                    return Ok(recovered(issuer, refresh_token));
-                };
-                let access: AccessRaw = serde_json::from_slice(&access_bytes).map_err(|error| {
-                    store_error(StoreCause::Decode {
-                        line: error.line(),
-                        column: error.column(),
-                    })
-                })?;
-                if access.v != 1 {
-                    return Err(store_error(StoreCause::Version(access.v)));
-                }
-                if normalize_issuer(&access.i) != normalize_issuer(&issuer) {
-                    return Ok(None);
-                }
-                let actual_hash = sha256_hex(&access.t)?;
-                if actual_hash != expected_hash {
-                    return Ok(recovered(issuer, refresh_token));
-                }
-                let expires_at = access
-                    .e
-                    .map(OffsetDateTime::from_unix_timestamp)
-                    .transpose()
-                    .map_err(|_| store_error(StoreCause::Expiry))?;
-                Ok(Some(StoredSession::Oidc {
-                    issuer,
-                    access_token: SecretString::from(access.t),
-                    expires_at,
-                    refresh_token,
-                }))
-            }
-            _ => Err(store_error(StoreCause::Kind)),
-        }
+        self.store.load().await.map_err(map_store_error)
     }
 
     async fn save(&self, session: &StoredSession) -> Result<(), StoreError> {
-        match session {
-            StoredSession::ApiKey { key } => {
-                let primary = serde_json::to_vec(&ApiKeyPrimary {
-                    v: 1,
-                    k: "api_key",
-                    t: key.expose_secret(),
-                })
-                .map_err(|_| store_error(StoreCause::Encode))?;
-                set_secret(self.backend.clone(), self.primary.clone(), primary).await?;
-                let deleted = delete_secret(self.backend.clone(), self.access.clone()).await;
-                if deleted.is_err() {
-                    // A failed save must not leave the key behind.
-                    let _ = delete_secret(self.backend.clone(), self.primary.clone()).await;
-                }
-                deleted?;
-            }
-            StoredSession::Oidc {
-                issuer,
-                access_token,
-                expires_at,
-                refresh_token,
-            } => {
-                let hash = sha256_hex(access_token.expose_secret())?;
-                let primary = serde_json::to_vec(&OidcPrimary {
-                    v: 1,
-                    k: "oidc",
-                    i: issuer,
-                    t: refresh_token.as_ref().map(ExposeSecret::expose_secret),
-                    a: &hash,
-                })
-                .map_err(|_| store_error(StoreCause::Encode))?;
-                let access = serde_json::to_vec(&AccessWrite {
-                    v: 1,
-                    i: issuer,
-                    t: access_token.expose_secret(),
-                    e: expires_at.map(OffsetDateTime::unix_timestamp),
-                })
-                .map_err(|_| store_error(StoreCause::Encode))?;
-                set_secret(self.backend.clone(), self.primary.clone(), primary).await?;
-                let written = set_secret(self.backend.clone(), self.access.clone(), access).await;
-                if written.is_err() {
-                    // The entry still there belongs to the replaced session. Without it the new
-                    // refresh token stays readable, so the caller can revoke it or refresh.
-                    let _ = delete_secret(self.backend.clone(), self.access.clone()).await;
-                }
-                written?;
-            }
-        }
-        Ok(())
+        self.store.save(session).await.map_err(map_store_error)
     }
 
     async fn clear(&self) -> Result<(), StoreError> {
-        // The primary entry goes last: when a delete fails, the refresh token is still there for
-        // the next sign-out to revoke.
-        delete_secret(self.backend.clone(), self.access.clone()).await?;
-        delete_secret(self.backend.clone(), self.primary.clone()).await
+        self.store.clear().await.map_err(map_store_error)
     }
 
     async fn lock(&self) -> Result<Self::Lock, StoreError> {
-        self.lock.lock().await
+        self.store.lock().await
     }
 }
 
-fn store_error(cause: StoreCause) -> StoreError {
-    StoreError::new(cause)
-}
-
-fn normalize_issuer(issuer: &str) -> &str {
-    issuer.strip_suffix('/').unwrap_or(issuer)
-}
-
-fn sha256_hex(text: &str) -> Result<String, StoreError> {
-    Sha256Hash::new()
-        .compute_hash_string(text)
-        .map_err(|_| store_error(StoreCause::Hash))
-}
-
-fn recovered(issuer: String, refresh_token: Option<SecretString>) -> Option<StoredSession> {
-    let refresh_token = refresh_token?;
-    Some(StoredSession::Oidc {
-        issuer,
-        access_token: SecretString::from(""),
-        expires_at: Some(OffsetDateTime::UNIX_EPOCH),
-        refresh_token: Some(refresh_token),
-    })
-}
-
-async fn get_secret(
-    backend: Arc<dyn SecretBackend>,
-    account: String,
-) -> Result<Option<Vec<u8>>, StoreError> {
-    tokio::task::spawn_blocking(move || backend.get_secret(&account))
-        .await
-        .map_err(|_| store_error(StoreCause::Task))?
-        .map_err(|error| store_error(error.into()))
-}
-
-async fn set_secret(
-    backend: Arc<dyn SecretBackend>,
-    account: String,
-    secret: Vec<u8>,
-) -> Result<(), StoreError> {
-    tokio::task::spawn_blocking(move || backend.set_secret(&account, &secret))
-        .await
-        .map_err(|_| store_error(StoreCause::Task))?
-        .map_err(|error| store_error(error.into()))
-}
-
-async fn delete_secret(backend: Arc<dyn SecretBackend>, account: String) -> Result<(), StoreError> {
-    tokio::task::spawn_blocking(move || backend.delete_secret(&account))
-        .await
-        .map_err(|_| store_error(StoreCause::Task))?
-        .map_err(|error| store_error(error.into()))
+fn map_store_error(error: StoreError) -> StoreError {
+    let Some(source) = error.source() else {
+        return error;
+    };
+    if let Some(entry) = source.downcast_ref::<EntryError>() {
+        return StoreError::new(StoreCause::from(entry.clone()));
+    }
+    if let Some(cause) = source.downcast_ref::<StoreCause>() {
+        return StoreError::new(cause.clone());
+    }
+    error
 }
 
 #[cfg(test)]
@@ -645,7 +493,10 @@ impl SecretBackend for NoKeyringBackend {
 mod tests {
     use std::sync::Arc;
 
-    use axon_client::{AxonClient, ClientKind, Session, StoredSession, TokenStore, Url};
+    use axon_client::storage::EntryError;
+    use axon_client::{
+        AxonClient, ClientKind, Session, StoreError, StoredSession, TokenStore, Url,
+    };
     use axon_http::testkit::test_options;
     use secrecy::{ExposeSecret, SecretString};
     use serde_json::{Value, json};
@@ -655,7 +506,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        BackendError, FakeKeyring, KeyringStore, access_account, map_keyring_error, primary_account,
+        BackendError, FakeKeyring, KeyringStore, StoreCause, access_account, map_keyring_error,
+        map_store_error, primary_account,
     };
     use crate::store::lock::FileLock;
 
@@ -959,6 +811,62 @@ mod tests {
         assert!(!format!("{error:?}").contains("secret-token"));
         store.clear().await.unwrap();
         assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[test]
+    fn every_store_cause_keeps_its_message() {
+        fn deepest_text(error: &StoreError) -> String {
+            let mut current = std::error::Error::source(error);
+            let mut text = error.to_string();
+            while let Some(source) = current {
+                text = source.to_string();
+                current = source.source();
+            }
+            text
+        }
+
+        let backend_cases = [
+            (BackendError::NoStorage, "no keyring storage is available"),
+            (BackendError::Locked, "the keyring is locked"),
+            (
+                BackendError::TooLong,
+                "the keyring entry is too long; use `axon login --insecure-file-store` to keep a token that large",
+            ),
+            (
+                BackendError::Other("boom".to_owned()),
+                "the keyring backend failed: boom",
+            ),
+        ];
+        for (backend, expected) in backend_cases {
+            let error = map_store_error(StoreError::new(StoreCause::from(backend)));
+            assert_eq!(deepest_text(&error), expected);
+        }
+
+        let entry_cases = [
+            (
+                EntryError::Decode { line: 3, column: 9 },
+                "a keyring entry is not valid JSON (line 3, column 9)",
+            ),
+            (
+                EntryError::Version(7),
+                "a keyring entry has unknown version 7",
+            ),
+            (EntryError::Kind, "a keyring entry has an unknown kind"),
+            (EntryError::Incomplete, "a keyring entry is incomplete"),
+            (EntryError::Encode, "a keyring entry cannot be encoded"),
+            (EntryError::Hash, "the token hash cannot be computed"),
+            (
+                EntryError::Expiry,
+                "a keyring entry holds an invalid expiry",
+            ),
+        ];
+        for (entry, expected) in entry_cases {
+            let error = map_store_error(StoreError::new(entry));
+            assert_eq!(deepest_text(&error), expected);
+        }
+
+        let task = map_store_error(StoreError::new(StoreCause::Task));
+        assert_eq!(deepest_text(&task), "a keyring operation task failed");
     }
 
     #[test]

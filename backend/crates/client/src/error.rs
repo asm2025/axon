@@ -242,6 +242,23 @@ impl ClientError {
             _ => None,
         }
     }
+
+    /// A network failure, a 429 or a 5xx, also inside [`RefreshFailed`]: the session may still be
+    /// good.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Http(_) => true,
+            Self::Api(api) => {
+                api.status == StatusCode::TOO_MANY_REQUESTS || api.status.is_server_error()
+            }
+            Self::UnexpectedStatus { status } => {
+                *status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+            }
+            Self::RefreshFailed(inner) => inner.is_transient(),
+            _ => false,
+        }
+    }
 }
 
 /// The error for a response with a non-2xx status: a problem document when the media type and the

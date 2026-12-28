@@ -2,10 +2,7 @@
 
 use std::io::Write as _;
 
-use axon_client::{
-    ClientError, ClientKind, MemoryStore, OidcClient, Session, StatusCode, StoredSession,
-    TokenStore,
-};
+use axon_client::{ClientError, ClientKind, OidcClient, Session, StatusCode, TokenStore};
 use axon_core::wire::{AuthConfig, AuthMode, ErrorCode};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -102,10 +99,8 @@ async fn login_api_key(
         return Err(CliError::Usage("the API key is empty".to_owned()));
     }
 
-    let verify = Session::new(client.clone(), MemoryStore::default(), ClientKind::Cli)
-        .with_clock(env.clock.clone());
-    verify.sign_in_with_api_key(key.clone()).await?;
-    let me = match verify.me().await {
+    let session = session_for(client, store, env);
+    let me = match session.sign_in_with_checked_api_key(key.clone()).await {
         Ok(me) => me,
         Err(ClientError::Api(api))
             if api.status == StatusCode::UNAUTHORIZED
@@ -115,19 +110,6 @@ async fn login_api_key(
         }
         Err(error) => return Err(error.into()),
     };
-
-    let session = session_for(client, store, env);
-    if let Err(error) = session.sign_in_with_api_key(key.clone()).await {
-        let stored_matches = matches!(
-            session.store().load().await,
-            Ok(Some(StoredSession::ApiKey { key: stored }))
-                if stored.expose_secret() == key.expose_secret()
-        );
-        if stored_matches {
-            let _ = session.sign_out().await;
-        }
-        return Err(error.into());
-    }
     finish_sign_in(args, env, cli_config, server, &session, is_keyring).await?;
     let palette = env.palette_for_stdout(cli_config);
     env.write_stdout(&render_whoami(&me, &palette))?;
@@ -177,31 +159,12 @@ async fn login_oidc(
         .await?
     };
 
-    let new_refresh = tokens.refresh_token.clone();
     let session = session_for(client, store, env);
-    if let Err(error) = session.sign_in_with_tokens(tokens).await {
-        if let Some(refresh) = &new_refresh {
-            let holds_new = matches!(
-                session.store().load().await,
-                Ok(Some(StoredSession::Oidc {
-                    refresh_token: Some(stored),
-                    ..
-                })) if stored.expose_secret() == refresh.expose_secret()
-            );
-            if holds_new {
-                let _ = session.sign_out().await;
-            } else {
-                let _ = oidc.revoke(refresh).await;
-            }
-        } else if matches!(session.store().load().await, Ok(None)) {
-            let _ = session.sign_out().await;
-        }
-        return Err(error.into());
-    }
+    session.sign_in_with_tokens_or_revoke(&oidc, tokens).await?;
 
     let me = match session.me().await {
         Ok(me) => Some(me),
-        Err(error) if keep_session_on_me_error(&error) => None,
+        Err(error) if error.is_transient() => None,
         Err(error) => {
             let _ = session.sign_out().await;
             return Err(error.into());
@@ -243,20 +206,6 @@ async fn finish_sign_in(
         let _ = session.sign_out().await;
     }
     finished
-}
-
-fn keep_session_on_me_error(error: &ClientError) -> bool {
-    match error {
-        ClientError::Http(_) => true,
-        ClientError::Api(api) => {
-            api.status == StatusCode::TOO_MANY_REQUESTS || api.status.is_server_error()
-        }
-        ClientError::UnexpectedStatus { status } => {
-            *status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
-        }
-        ClientError::RefreshFailed(inner) => keep_session_on_me_error(inner.as_ref()),
-        _ => false,
-    }
 }
 
 async fn update_config_if_needed(

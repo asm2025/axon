@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
-use axon_core::wire::{AuthMode, ErrorCode, OidcConfig};
+use axon_core::wire::{AuthMode, ErrorCode, Me, OidcConfig};
 use axon_core::{Clock, SystemClock};
 use axon_http::{Response, StatusCode, Url};
 use secrecy::{ExposeSecret, SecretString};
@@ -16,7 +16,7 @@ use tracing::debug;
 use crate::client::{AxonClient, Call, decode};
 use crate::error::{ClientError, ClientKind, OAuthError};
 use crate::oidc::{EndSession, OidcClient, Revocation, TokenSet};
-use crate::store::{StoredSession, TokenStore};
+use crate::store::{MemoryStore, StoredSession, TokenStore};
 
 /// How close to its expiry an access token is refreshed before a request is sent. For an access
 /// token this session obtained itself with a lifetime under twice this skew, half its lifetime is
@@ -230,6 +230,68 @@ impl<S: TokenStore> Session<S> {
     pub async fn sign_in_with_api_key(&self, key: SecretString) -> Result<(), ClientError> {
         self.replace_session(Some(StoredSession::ApiKey { key }))
             .await
+    }
+
+    /// Checks `key` with `GET /api/v1/me` on a scratch session that shares this one's client, kind
+    /// and clock, then saves it. A refused key changes nothing. When the save fails and the store
+    /// holds the new key, the key is removed again.
+    ///
+    /// # Errors
+    ///
+    /// Returns the server's error when it refuses the key, or the store error.
+    pub async fn sign_in_with_checked_api_key(&self, key: SecretString) -> Result<Me, ClientError> {
+        let scratch =
+            Session::<MemoryStore>::new(self.client.clone(), MemoryStore::default(), self.kind)
+                .with_clock(Arc::clone(&self.clock));
+        scratch.sign_in_with_api_key(key.clone()).await?;
+        let me = scratch.me().await?;
+        if let Err(error) = self.sign_in_with_api_key(key.clone()).await {
+            let stored_matches = matches!(
+                self.store.load().await,
+                Ok(Some(StoredSession::ApiKey { key: stored }))
+                    if stored.expose_secret() == key.expose_secret()
+            );
+            if stored_matches {
+                let _ = self.sign_out().await;
+            }
+            return Err(error);
+        }
+        Ok(me)
+    }
+
+    /// Saves `tokens`. When the save fails, the new refresh token is revoked: by signing out when
+    /// the store holds it, otherwise directly at `oidc`. When `tokens` has no refresh token and the
+    /// store then loads as empty, it signs out too, which removes a half-written entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error of the failed save.
+    pub async fn sign_in_with_tokens_or_revoke(
+        &self,
+        oidc: &OidcClient,
+        tokens: TokenSet,
+    ) -> Result<(), ClientError> {
+        let new_refresh = tokens.refresh_token.clone();
+        if let Err(error) = self.sign_in_with_tokens(tokens).await {
+            if let Some(refresh) = &new_refresh {
+                let holds_new = matches!(
+                    self.store.load().await,
+                    Ok(Some(StoredSession::Oidc {
+                        refresh_token: Some(stored),
+                        ..
+                    })) if stored.expose_secret() == refresh.expose_secret()
+                );
+                if holds_new {
+                    let _ = self.sign_out().await;
+                } else {
+                    let _ = oidc.revoke(refresh).await;
+                }
+            } else if matches!(self.store.load().await, Ok(None)) {
+                let _ = self.sign_out().await;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Clears the stored session and the cached one, then revokes the refresh token best effort at
@@ -997,11 +1059,7 @@ mod tests {
         AxonClient::new(Url::parse(base).unwrap(), &test_options()).unwrap()
     }
 
-    fn session_for(
-        api: &MockServer,
-        store: MemoryStore,
-        clock: &ManualClock,
-    ) -> Session<MemoryStore> {
+    fn session_for<S: TokenStore>(api: &MockServer, store: S, clock: &ManualClock) -> Session<S> {
         Session::new(client_for(&api.uri()), store, ClientKind::Cli)
             .with_clock(Arc::new(clock.clone()))
     }
@@ -3265,5 +3323,299 @@ mod tests {
             handle.await.unwrap().unwrap();
         }
         assert_eq!(token_requests(&idp).await.len(), 1);
+    }
+
+    #[derive(Clone)]
+    struct WriteThenFailStore {
+        inner: MemoryStore,
+    }
+
+    impl TokenStore for WriteThenFailStore {
+        type Lock = <MemoryStore as TokenStore>::Lock;
+
+        async fn load(&self) -> Result<Option<StoredSession>, StoreError> {
+            self.inner.load().await
+        }
+
+        async fn save(&self, session: &StoredSession) -> Result<(), StoreError> {
+            self.inner.save(session).await?;
+            Err(StoreError::new(std::io::Error::other(
+                "the test store fails after writing",
+            )))
+        }
+
+        async fn clear(&self) -> Result<(), StoreError> {
+            self.inner.clear().await
+        }
+
+        async fn lock(&self) -> Result<Self::Lock, StoreError> {
+            self.inner.lock().await
+        }
+    }
+
+    #[derive(Clone)]
+    struct RecordingStore {
+        inner: MemoryStore,
+        clears: Arc<std::sync::atomic::AtomicUsize>,
+        fail_saves: bool,
+    }
+
+    impl RecordingStore {
+        fn new() -> Self {
+            Self {
+                inner: MemoryStore::default(),
+                clears: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                fail_saves: true,
+            }
+        }
+
+        fn clear_count(&self) -> usize {
+            self.clears.load(Ordering::SeqCst)
+        }
+    }
+
+    impl TokenStore for RecordingStore {
+        type Lock = <MemoryStore as TokenStore>::Lock;
+
+        async fn load(&self) -> Result<Option<StoredSession>, StoreError> {
+            self.inner.load().await
+        }
+
+        async fn save(&self, session: &StoredSession) -> Result<(), StoreError> {
+            if self.fail_saves {
+                return Err(StoreError::new(std::io::Error::other(
+                    "the test store refuses saves",
+                )));
+            }
+            self.inner.save(session).await
+        }
+
+        async fn clear(&self) -> Result<(), StoreError> {
+            self.clears.fetch_add(1, Ordering::SeqCst);
+            self.inner.clear().await
+        }
+
+        async fn lock(&self) -> Result<Self::Lock, StoreError> {
+            self.inner.lock().await
+        }
+    }
+
+    async fn idp_with_revocation(idp: &MockServer) {
+        let base = idp.uri();
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "issuer": base,
+                "token_endpoint": format!("{base}/token"),
+                "revocation_endpoint": format!("{base}/revoke"),
+                "authorization_endpoint": format!("{base}/authorize"),
+            })))
+            .mount(idp)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/revoke"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(idp)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn checked_api_key_is_not_saved_when_the_server_refuses_it() {
+        let api = MockServer::start().await;
+        mount_me_unauthorized_for(&api, "bad-key").await;
+        let clock = ManualClock::new(start_time());
+        let store = MemoryStore::default();
+        let session = session_for(&api, store.clone(), &clock);
+        let error = session
+            .sign_in_with_checked_api_key(SecretString::from("bad-key"))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ClientError::Api(ref api) if api.code() == ErrorCode::Unauthenticated
+        ));
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn checked_api_key_is_removed_when_the_save_fails_after_writing_it() {
+        let api = MockServer::start().await;
+        mount_me_for(&api, "good-key").await;
+        let clock = ManualClock::new(start_time());
+        let store = WriteThenFailStore {
+            inner: MemoryStore::default(),
+        };
+        let session = session_for(&api, store.clone(), &clock);
+        let error = session
+            .sign_in_with_checked_api_key(SecretString::from("good-key"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)));
+        assert!(store.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_token_save_revokes_the_new_refresh_token() {
+        let idp = MockServer::start().await;
+        idp_with_revocation(&idp).await;
+        let oidc = test_support::client_for(&idp.uri()).await;
+        let api = MockServer::start().await;
+        mount_oidc_config(&api, &idp.uri()).await;
+        let clock = ManualClock::new(start_time());
+
+        let failing = FaultyStore::new();
+        failing.fail_saves.store(true, Ordering::SeqCst);
+        let session = session_for(&api, failing, &clock);
+        let error = session
+            .sign_in_with_tokens_or_revoke(
+                &oidc,
+                tokens(
+                    &idp.uri(),
+                    "access-new",
+                    Some("rt-new"),
+                    Some(Duration::from_secs(300)),
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)));
+        let revocations = requests(&idp, wiremock::http::Method::POST, "/revoke").await;
+        assert_eq!(revocations.len(), 1);
+        assert_eq!(
+            form(&revocations[0]).get("token").map(String::as_str),
+            Some("rt-new")
+        );
+
+        let idp2 = MockServer::start().await;
+        idp_with_revocation(&idp2).await;
+        let oidc2 = test_support::client_for(&idp2.uri()).await;
+        let api2 = MockServer::start().await;
+        mount_oidc_config(&api2, &idp2.uri()).await;
+        let holding = WriteThenFailStore {
+            inner: MemoryStore::default(),
+        };
+        let session2 = session_for(&api2, holding.clone(), &clock);
+        let error = session2
+            .sign_in_with_tokens_or_revoke(
+                &oidc2,
+                tokens(
+                    &idp2.uri(),
+                    "access-new-2",
+                    Some("rt-new-2"),
+                    Some(Duration::from_secs(300)),
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)));
+        let revocations2 = requests(&idp2, wiremock::http::Method::POST, "/revoke").await;
+        assert_eq!(revocations2.len(), 1);
+        assert_eq!(
+            form(&revocations2[0]).get("token").map(String::as_str),
+            Some("rt-new-2")
+        );
+        assert!(holding.load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_token_save_without_a_refresh_token_clears_a_half_written_store() {
+        let api = MockServer::start().await;
+        let idp = MockServer::start().await;
+        idp_with_revocation(&idp).await;
+        let oidc = test_support::client_for(&idp.uri()).await;
+        let clock = ManualClock::new(start_time());
+
+        let store = RecordingStore::new();
+        let session = session_for(&api, store.clone(), &clock);
+        let error = session
+            .sign_in_with_tokens_or_revoke(
+                &oidc,
+                tokens(
+                    &idp.uri(),
+                    "access-only",
+                    None,
+                    Some(Duration::from_secs(300)),
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)));
+        assert_eq!(store.clear_count(), 1);
+
+        let earlier = RecordingStore::new();
+        earlier
+            .inner
+            .save(&StoredSession::ApiKey {
+                key: SecretString::from("earlier-key"),
+            })
+            .await
+            .unwrap();
+        let session2 = session_for(&api, earlier.clone(), &clock);
+        let error = session2
+            .sign_in_with_tokens_or_revoke(
+                &oidc,
+                tokens(
+                    &idp.uri(),
+                    "access-only-2",
+                    None,
+                    Some(Duration::from_secs(300)),
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Store(_)));
+        assert_eq!(earlier.clear_count(), 0);
+        assert!(matches!(
+            earlier.load().await.unwrap(),
+            Some(StoredSession::ApiKey { .. })
+        ));
+    }
+
+    #[test]
+    fn is_transient_covers_network_429_5xx_and_refresh_failed() {
+        let api_error = |status: StatusCode| {
+            ClientError::Api(crate::error::ApiError {
+                status,
+                problem: axon_core::wire::Problem {
+                    kind: "urn:axon:problem:unknown".to_owned(),
+                    title: "unknown".to_owned(),
+                    status: u16::from(status),
+                    code: ErrorCode::Unknown,
+                    request_id: None,
+                    detail: None,
+                    teams: None,
+                },
+                retry_after: None,
+            })
+        };
+        assert!(
+            ClientError::Http(HttpError::RetryNotAllowed {
+                method: axon_http::Method::POST,
+            })
+            .is_transient()
+        );
+        assert!(api_error(StatusCode::TOO_MANY_REQUESTS).is_transient());
+        assert!(api_error(StatusCode::INTERNAL_SERVER_ERROR).is_transient());
+        assert!(
+            ClientError::UnexpectedStatus {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+            }
+            .is_transient()
+        );
+        assert!(
+            ClientError::RefreshFailed(Arc::new(ClientError::UnexpectedStatus {
+                status: StatusCode::BAD_GATEWAY,
+            }))
+            .is_transient()
+        );
+        assert!(!ClientError::NotSignedIn.is_transient());
+        assert!(!api_error(StatusCode::BAD_REQUEST).is_transient());
+        assert!(
+            !ClientError::UnexpectedStatus {
+                status: StatusCode::NOT_FOUND,
+            }
+            .is_transient()
+        );
+        assert!(!ClientError::RefreshFailed(Arc::new(ClientError::NotSignedIn)).is_transient());
     }
 }

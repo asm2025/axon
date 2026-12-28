@@ -6,11 +6,13 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use axon_client::Url;
-use emixcrypto::{HashAlgorithm as _, Sha256Hash};
+use axon_client::storage::{ServerUrlError, ensure_private_dir};
 use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
 use crate::error::CliError;
+
+pub use axon_client::storage::{canonical_url_string, server_key};
 
 /// The directories the CLI keeps its config, locks and insecure session files in.
 #[derive(Clone, Debug)]
@@ -212,36 +214,13 @@ fn invalid_config(message: &str) -> CliError {
 /// Returns [`CliError::Usage`] when `raw` is not a URL or fails the client's
 /// [`check_url`](axon_client::check_url) rule.
 pub fn canonical_server_url(raw: &str) -> Result<Url, CliError> {
-    let mut url =
-        Url::parse(raw).map_err(|_| CliError::Usage("the server URL is not valid".to_owned()))?;
-    axon_client::check_url(&url).map_err(|_| {
-        CliError::Usage(
+    axon_client::storage::canonical_server_url(raw).map_err(|error| match error {
+        ServerUrlError::Invalid => CliError::Usage("the server URL is not valid".to_owned()),
+        ServerUrlError::Insecure => CliError::Usage(
             "the server URL must use https, or http on a loopback host, with no credentials, query or fragment"
                 .to_owned(),
-        )
-    })?;
-    let trimmed = url.path().trim_end_matches('/').to_owned();
-    if !trimmed.is_empty() && trimmed != url.path() {
-        url.set_path(&trimmed);
-    }
-    Ok(url)
-}
-
-/// `url` in the canonical text form used for config, keys and account names: the URL without a
-/// trailing slash on its path.
-#[must_use]
-pub fn canonical_url_string(url: &Url) -> String {
-    url.as_str().trim_end_matches('/').to_owned()
-}
-
-/// The lowercase hex SHA-256 of [`canonical_url_string`] of `url`.
-#[must_use]
-pub fn server_key(url: &Url) -> String {
-    let canonical = canonical_url_string(url);
-    // `Sha256Hash` over a byte slice has no failure path; an error would be unreachable.
-    Sha256Hash::new()
-        .compute_hash_string(&canonical)
-        .unwrap_or_default()
+        ),
+    })
 }
 
 /// Resolves the server URL with the precedence `--server` flag, non-empty `AXON_SERVER`, then
@@ -267,35 +246,6 @@ pub fn resolve_server_url(
     Err(CliError::Usage(
         "no server URL: pass --server, set AXON_SERVER, or set server in config.toml".to_owned(),
     ))
-}
-
-/// Creates `path` and its parents with owner-only permissions on Unix, and tightens an existing
-/// directory to `0700` on Unix.
-pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)?;
-        let metadata = fs::metadata(path)?;
-        if !metadata.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the private path is not a directory",
-            ));
-        }
-        if metadata.permissions().mode() & 0o777 != 0o700 {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(path)
-    }
 }
 
 /// Writes `bytes` to `path` atomically through an exclusively created temporary file in the same
