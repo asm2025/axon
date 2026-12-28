@@ -95,6 +95,8 @@ class InviteRedemptionController extends ChangeNotifier {
       final joined = await bridge.redeemInvite(code);
       if (_disposed || run != _run) return null;
       if (!controller.isCurrentSession(generation)) return null;
+      _phase = InviteRedemptionPhase.ready;
+      _update();
       return joined;
     } catch (error) {
       if (_disposed || run != _run) return null;

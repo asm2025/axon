@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:axon/bridge/api/types.dart';
@@ -782,4 +783,89 @@ void main() {
       handle.dispose();
     },
   );
+
+  testWidgets('user_detail_disables_other_actions_while_action_is_in_flight', (
+    tester,
+  ) async {
+    final target = _user(
+      'target-1',
+      name: 'Target User',
+      status: UserStatus.pending,
+    );
+    final gate = Completer<void>();
+    final bridge = _adminBridge()
+      ..usersHandler = ({search, status, page, pageSize}) async {
+        if (pageSize == 1) {
+          return BridgeUserPage(
+            items: const [],
+            total: BigInt.one,
+            page: BigInt.one,
+            pageSize: BigInt.one,
+          );
+        }
+        return BridgeUserPage(
+          items: [target],
+          total: BigInt.one,
+          page: BigInt.one,
+          pageSize: BigInt.from(20),
+        );
+      }
+      ..updateUserGate = gate;
+    bridge.userDetails['target-1'] = BridgeUserDetail(
+      user: target,
+      teams: const [],
+    );
+    bridge.updateUserHandler = (id, {role, status}) async {
+      final updated = _user(
+        'target-1',
+        name: 'Target User',
+        role: role ?? UserRole.member,
+        status: status ?? UserStatus.pending,
+      );
+      bridge.userDetails['target-1'] = BridgeUserDetail(
+        user: updated,
+        teams: const [],
+      );
+      return updated;
+    };
+    await pumpAxonApp(tester, bridge);
+    await _openUsers(tester);
+    await tester.tap(find.byKey(const ValueKey('details-user-target-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: _topDialog(),
+        matching: find.widgetWithText(AxonButton, 'Approve'),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: _topDialog(),
+        matching: find.text('Approving…'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(
+        of: _topDialog(),
+        matching: find.widgetWithText(AxonButton, 'Disable user'),
+      ),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(find.byType(AxonDialog), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: _topDialog(),
+        matching: find.widgetWithText(AxonButton, 'Delete user'),
+      ),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(find.byType(AxonDialog), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(bridge.calls, contains('updateUser:target-1::active'));
+  });
 }

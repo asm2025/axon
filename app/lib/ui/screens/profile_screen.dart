@@ -36,6 +36,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _openAccount(String url) async {
     final controller = ref.read(authControllerProvider.notifier);
     final gen = controller.sessionGeneration;
+    if (_externalProblem != null) {
+      setState(() => _externalProblem = null);
+    }
     try {
       await ref.read(bridgeProvider).openExternalUrl(url);
     } catch (error) {
@@ -232,9 +235,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 label: l10n.profileMemberSince,
                 value: Text(
                   formatDate(me.user.createdAt),
-                  style: tabularNumbers(
-                    AxonTypography.metric,
-                  ).copyWith(color: tokens.ink),
+                  style: tabularNumbers(AxonTypography.metric)
+                      .copyWith(color: tokens.ink),
                 ),
               ),
               (

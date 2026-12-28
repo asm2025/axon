@@ -63,6 +63,7 @@ class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
   }) async {
     final controller = ref.read(authControllerProvider.notifier);
     final gen = controller.sessionGeneration;
+    ({ApiError? error, bool ok})? outcome;
     final result = await showAxonDialog<bool>(
       context: context,
       builder: (_) => AxonConfirmDialog(
@@ -73,10 +74,17 @@ class _OwnerlessTeamsSectionState extends ConsumerState<OwnerlessTeamsSection> {
         confirmValue: confirmValue,
         confirmInputLabel: confirmInputLabel,
         confirmInputPlaceholder: confirmValue,
-        onConfirm: () async => (await run()).error,
+        onConfirm: () async {
+          final value = await run();
+          outcome = value;
+          return value.error;
+        },
       ),
     );
-    return result == true && mounted && controller.isCurrentSession(gen);
+    return result == true &&
+        (outcome?.ok ?? false) &&
+        mounted &&
+        controller.isCurrentSession(gen);
   }
 
   void _afterChange() {

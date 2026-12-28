@@ -725,4 +725,51 @@ void main() {
     expect(changedState, isA<AuthUnauthenticated>());
     expect((changedState as AuthUnauthenticated).inviteDropped, isTrue);
   });
+
+  testWidgets(
+    'late_pending_badge_error_after_sign_out_does_not_end_a_new_session',
+    (tester) async {
+      final gate = Completer<void>();
+      var first = true;
+      final bridge = FakeAxonBridge()
+        ..signedIn = true
+        ..meValue = fakeMe();
+      bridge.usersHandler = ({search, status, page, pageSize}) async {
+        if (first) {
+          first = false;
+          await gate.future;
+          throw const ApiError(
+            kind: ApiErrorKind.notSignedIn,
+            title: 'not signed in',
+          );
+        }
+        return BridgeUserPage(
+          items: const [],
+          total: BigInt.from(2),
+          page: BigInt.one,
+          pageSize: BigInt.one,
+        );
+      };
+      await pumpAxonApp(tester, bridge);
+      expect(bridge.calls.where((c) => c.startsWith('users:')), isNotEmpty);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AxonApp)),
+      );
+      final controller = container.read(authControllerProvider.notifier);
+      await controller.signOut();
+      await tester.pumpAndSettle();
+      expect(find.byType(SignInScreen), findsOneWidget);
+
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppShell), findsOneWidget);
+      expect(container.read(authControllerProvider), isA<AuthAuthenticated>());
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AppShell), findsOneWidget);
+      expect(find.byType(ProblemAlert), findsNothing);
+      expect(container.read(authControllerProvider), isA<AuthAuthenticated>());
+    },
+  );
 }

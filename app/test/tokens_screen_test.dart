@@ -411,4 +411,69 @@ void main() {
       handle.dispose();
     },
   );
+
+  testWidgets('tokens_table_headers_align_with_cells_at_1280', (tester) async {
+    final bridge = _bridge()
+      ..tokensValue = [
+        _token(
+          expiresAt: '2099-01-01T00:00:00Z',
+          lastUsedAt: '2026-12-27T08:15:00Z',
+        ),
+      ];
+    await pumpAxonApp(tester, bridge, size: const Size(1280, 800));
+    await _goTokens(tester);
+    double left(Finder finder) => tester.getTopLeft(finder).dx;
+    double right(Finder finder) => tester.getTopRight(finder).dx;
+    expect(
+      left(find.byKey(const ValueKey('token-name-t1'))),
+      closeTo(left(find.text('NAME')), 1),
+    );
+    expect(
+      left(find.byKey(const ValueKey('token-prefix-t1'))),
+      closeTo(left(find.text('TOKEN')), 1),
+    );
+    expect(
+      right(find.byKey(const ValueKey('token-expires-t1'))),
+      closeTo(right(find.text('EXPIRES')), 1),
+    );
+    expect(
+      right(find.byKey(const ValueKey('token-lastused-t1'))),
+      closeTo(right(find.text('LAST USED')), 1),
+    );
+  });
+
+  testWidgets('in_flight_token_create_ignores_escape_and_barrier', (
+    tester,
+  ) async {
+    final bridge = _bridge()..createTokenGate = Completer<void>();
+    await pumpAxonApp(tester, bridge);
+    await _goTokens(tester);
+    await _openCreate(tester);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AxonDialog),
+        matching: find.byType(TextField),
+      ),
+      'ci-runner',
+    );
+    await tester.tap(_dialogButton('Create token'));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(AxonDialog),
+        matching: find.text('Creating…'),
+      ),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AxonDialog), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.byType(AxonDialog), findsOneWidget);
+    bridge.createTokenGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Shown once'), findsOneWidget);
+    expect(find.textContaining('axk_1a2b3c4d_secret'), findsOneWidget);
+  });
 }

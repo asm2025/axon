@@ -141,6 +141,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
   }) async {
     final controller = ref.read(authControllerProvider.notifier);
     final gen = controller.sessionGeneration;
+    ({ApiError? error, bool ok})? outcome;
     final result = await showAxonDialog<bool>(
       context: context,
       builder: (_) => AxonConfirmDialog(
@@ -151,10 +152,17 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen> {
         confirmValue: confirmValue,
         confirmInputLabel: confirmInputLabel,
         confirmInputPlaceholder: confirmValue,
-        onConfirm: () async => (await run()).error,
+        onConfirm: () async {
+          final value = await run();
+          outcome = value;
+          return value.error;
+        },
       ),
     );
-    return result == true && mounted && controller.isCurrentSession(gen);
+    return result == true &&
+        (outcome?.ok ?? false) &&
+        mounted &&
+        controller.isCurrentSession(gen);
   }
 
   Future<void> _makeOwner(BridgeTeamMember member) async {
@@ -1023,6 +1031,7 @@ class _RenameTeamDialogState extends ConsumerState<_RenameTeamDialog> {
     return AxonDialog(
       title: l10n.teamsRenameTitle,
       description: l10n.teamsRenameDescription,
+      dismissible: !_saving,
       actions: [
         AxonButton(
           label: l10n.commonCancel,
@@ -1167,6 +1176,7 @@ class _InviteMemberDialogState extends ConsumerState<_InviteMemberDialog> {
     return AxonDialog(
       title: l10n.teamsInviteTitle,
       description: l10n.teamsInviteDescription,
+      dismissible: !_creating,
       actions: [
         AxonButton(
           label: l10n.commonCancel,

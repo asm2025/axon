@@ -168,6 +168,7 @@ class FakeAxonBridge implements AxonBridge {
     code: 'axi_secret',
   );
   Object? createInviteError;
+  Completer<void>? createInviteGate;
   Future<BridgeCreatedInvite> Function({required String id, String? email})?
   createInviteHandler;
   Object? revokeInviteError;
@@ -184,6 +185,7 @@ class FakeAxonBridge implements AxonBridge {
   Map<String, BridgeUserDetail> userDetails = {};
   Map<String, Object?> userErrors = {};
   Object? updateUserError;
+  Completer<void>? updateUserGate;
   Future<BridgeUser> Function(
     String id, {
     UserRole? role,
@@ -546,6 +548,7 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<BridgeCreatedInvite> createInvite(String id, {String? email}) async {
     calls.add('createInvite:$id:${email ?? ''}');
+    await createInviteGate?.future;
     if (createInviteError != null) throw createInviteError!;
     if (createInviteHandler != null) {
       return createInviteHandler!(id: id, email: email);
@@ -660,6 +663,7 @@ class FakeAxonBridge implements AxonBridge {
     UserStatus? status,
   }) async {
     calls.add('updateUser:$id:${role?.name ?? ''}:${status?.name ?? ''}');
+    await updateUserGate?.future;
     if (updateUserError != null) throw updateUserError!;
     if (updateUserHandler != null) {
       return updateUserHandler!(id, role: role, status: status);

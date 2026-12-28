@@ -80,6 +80,7 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
   }) async {
     final controller = ref.read(authControllerProvider.notifier);
     final gen = controller.sessionGeneration;
+    ({ApiError? error, bool ok})? outcome;
     final result = await showAxonDialog<bool>(
       context: context,
       builder: (_) => AxonConfirmDialog(
@@ -87,11 +88,18 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
         description: description,
         confirmLabel: confirmLabel,
         pendingLabel: pendingLabel,
-        onConfirm: () async => (await run()).error,
+        onConfirm: () async {
+          final value = await run();
+          outcome = value;
+          return value.error;
+        },
         errorExtraBuilder: errorExtraBuilder,
       ),
     );
-    return result == true && mounted && controller.isCurrentSession(gen);
+    return result == true &&
+        (outcome?.ok ?? false) &&
+        mounted &&
+        controller.isCurrentSession(gen);
   }
 
   Future<void> _afterUserChange(String userId, {required bool deleted}) async {
@@ -317,6 +325,7 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
       title: user.displayName,
       description: l10n.adminUsersDetailDescription,
       maxWidth: 560,
+      dismissible: _actionPending == null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -493,25 +502,33 @@ class _UserDetailDialogState extends ConsumerState<UserDetailDialog> {
                 AxonButton(
                   label: l10n.adminUsersDisable,
                   variant: AxonButtonVariant.danger,
-                  onPressed: () => _confirmDisable(user),
+                  onPressed: _actionPending == null
+                      ? () => _confirmDisable(user)
+                      : null,
                 ),
               if (user.status != UserStatus.pending)
                 user.role == UserRole.admin
                     ? AxonButton(
                         label: l10n.adminUsersMakeMember,
                         variant: AxonButtonVariant.secondary,
-                        onPressed: () => _changeRole(user, UserRole.member),
+                        onPressed: _actionPending == null
+                            ? () => _changeRole(user, UserRole.member)
+                            : null,
                       )
                     : AxonButton(
                         label: l10n.adminUsersMakeAdmin,
                         variant: AxonButtonVariant.secondary,
-                        onPressed: () => _changeRole(user, UserRole.admin),
+                        onPressed: _actionPending == null
+                            ? () => _changeRole(user, UserRole.admin)
+                            : null,
                       ),
               if (user.id != selfId)
                 AxonButton(
                   label: l10n.adminUsersDeleteUser,
                   variant: AxonButtonVariant.danger,
-                  onPressed: () => _confirmDelete(user, detail.teams),
+                  onPressed: _actionPending == null
+                      ? () => _confirmDelete(user, detail.teams)
+                      : null,
                 ),
             ],
           ),

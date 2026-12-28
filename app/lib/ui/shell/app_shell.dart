@@ -9,9 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../auth/auth_controller.dart';
 import '../../auth/auth_state.dart';
 import '../../bridge/api/types.dart';
+import '../../bridge/error.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../providers/session_fetch.dart';
 import '../../l10n/l10n.dart';
-import '../../services/axon_bridge.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 import '../widgets/axon_icon_button.dart';
@@ -22,19 +23,20 @@ import 'sidebar.dart';
 import 'sidebar_controller.dart';
 
 final pendingUsersCountProvider = FutureProvider<int>((ref) async {
-  final auth = ref.watch(authControllerProvider);
-  if (auth is! AuthAuthenticated || auth.me.user.role != UserRole.admin) {
-    return 0;
-  }
+  final isAdmin = ref.watch(
+    authControllerProvider.select(
+      (state) =>
+          state is AuthAuthenticated && state.me.user.role == UserRole.admin,
+    ),
+  );
+  if (!isAdmin) return 0;
   try {
-    final page = await ref
-        .watch(bridgeProvider)
-        .users(status: UserStatus.pending, pageSize: 1);
+    final page = await sessionFetch(
+      ref,
+      (bridge) => bridge.users(status: UserStatus.pending, pageSize: 1),
+    );
     return page.total.toInt();
-  } catch (error) {
-    // The session the call was made for may be gone.
-    if (!ref.mounted) return 0;
-    ref.read(authControllerProvider.notifier).handleError(error);
+  } on ApiError {
     return 0;
   }
 });

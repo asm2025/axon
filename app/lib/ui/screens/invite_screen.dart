@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../auth/auth_controller.dart';
 import '../../auth/auth_state.dart';
+import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
 import '../../providers/teams_provider.dart';
 import '../../services/axon_bridge.dart';
@@ -33,6 +34,7 @@ class _InviteScreenState extends ConsumerState<InviteScreen> {
   late final InviteRedemptionController _flow;
   final _rawController = TextEditingController();
   String? _inputError;
+  ApiError? _refreshProblem;
 
   String get _widgetCode => widget.code?.trim() ?? '';
 
@@ -82,13 +84,18 @@ class _InviteScreenState extends ConsumerState<InviteScreen> {
   }
 
   Future<void> _join() async {
+    setState(() => _refreshProblem = null);
     final joined = await _flow.join();
     if (!mounted || joined == null) return;
     final controller = ref.read(authControllerProvider.notifier);
     final auth = ref.read(authControllerProvider);
     if (auth is AuthPending) {
-      await controller.refreshMe();
+      final result = await controller.refreshMe();
       if (!mounted) return;
+      if (result.error != null) {
+        setState(() => _refreshProblem = result.error);
+        return;
+      }
       context.go('/pending?joined=${Uri.encodeComponent(joined.team.name)}');
     } else {
       ref.invalidate(teamsProvider);
@@ -101,7 +108,7 @@ class _InviteScreenState extends ConsumerState<InviteScreen> {
     final l10n = context.l10n;
     final tokens = context.axonTokens;
     final preview = _flow.preview;
-    final problem = _flow.problem;
+    final problem = _flow.problem ?? _refreshProblem;
     final phase = _flow.phase;
     final cancelTarget = pending ? '/pending' : '/';
 

@@ -69,6 +69,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           return location == '/sign-in' ? null : '/sign-in';
         case AuthPending():
           if (hasScheme && inviteCode != null) {
+            pendingInvite.clear();
             return '/invite/${Uri.encodeComponent(inviteCode)}';
           }
           if (onInvitePath) return null;
@@ -79,6 +80,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           return location == '/disabled' ? null : '/disabled';
         case AuthAuthenticated(me: final me):
           if (hasScheme && inviteCode != null) {
+            pendingInvite.clear();
             return '/invite/${Uri.encodeComponent(inviteCode)}';
           }
           if (onInvitePath) return null;

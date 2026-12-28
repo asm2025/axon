@@ -347,6 +347,7 @@ class _CreateTeamDialogState extends ConsumerState<_CreateTeamDialog> {
     return AxonDialog(
       title: l10n.teamsCreateTitle,
       description: l10n.teamsCreateDescription,
+      dismissible: !_creating,
       actions: [
         AxonButton(
           label: l10n.commonCancel,

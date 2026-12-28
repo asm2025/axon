@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:axon/auth/auth_controller.dart';
 import 'package:axon/bridge/api/types.dart';
 import 'package:axon/bridge/error.dart';
@@ -6,6 +8,7 @@ import 'package:axon/main.dart';
 import 'package:axon/providers/session_fetch.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
+import 'package:axon/ui/screens/disabled_screen.dart';
 import 'package:axon/ui/screens/team_detail_screen.dart';
 import 'package:axon/ui/screens/teams_screen.dart';
 import 'package:axon/ui/theme/theme_controller.dart';
@@ -616,4 +619,54 @@ void main() {
       handle.dispose();
     },
   );
+
+  testWidgets('in_flight_invite_create_ignores_escape_and_barrier', (
+    tester,
+  ) async {
+    final bridge = _bridge()
+      ..teamDetails[_teamId] = _detail()
+      ..invitesValue[_teamId] = []
+      ..createInviteGate = Completer<void>();
+    await pumpAxonApp(tester, bridge);
+    await _openTeam(tester, _teamId);
+    await tester.tap(find.widgetWithText(AxonButton, 'Invite member'));
+    await tester.pumpAndSettle();
+    await tester.tap(_dialogButton('Create invite'));
+    await tester.pump();
+    expect(
+      find.descendant(of: _dialog(), matching: find.text('Creating…')),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AxonDialog), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.byType(AxonDialog), findsOneWidget);
+    bridge.createInviteGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Shown once'), findsOneWidget);
+    expect(find.textContaining('axi_secret'), findsOneWidget);
+  });
+
+  testWidgets('auth_transition_error_in_confirm_does_not_run_success_path', (
+    tester,
+  ) async {
+    final bridge = _bridge()
+      ..teamDetails[_teamId] = _detail()
+      ..setMemberRoleError = const ApiError(
+        kind: ApiErrorKind.problem,
+        code: ErrorCode.accountDisabled,
+        title: 'Account disabled',
+        status: 403,
+      );
+    await pumpAxonApp(tester, bridge);
+    await _openTeam(tester, _teamId);
+    await tester.tap(find.byKey(const ValueKey('make-member-owner-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(_dialogButton('Make member'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DisabledScreen), findsOneWidget);
+    expect(_path(tester), '/disabled');
+  });
 }

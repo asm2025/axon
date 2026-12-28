@@ -7,6 +7,8 @@ import 'package:axon/ui/screens/sign_in_screen.dart';
 import 'package:axon/ui/theme/theme_controller.dart';
 import 'package:axon/ui/widgets/axon_button.dart';
 import 'package:axon/ui/widgets/axon_dialog.dart';
+import 'package:axon/ui/widgets/problem_alert.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -316,5 +318,31 @@ void main() {
       await tester.pumpAndSettle();
     }
     handle.dispose();
+  });
+
+  testWidgets('profile_clears_external_link_error_after_successful_retry', (
+    tester,
+  ) async {
+    final bridge = FakeAxonBridge()
+      ..signedIn = true
+      ..meValue = fakeMe(accountUrl: 'https://idp.example/account')
+      ..openExternalUrlError = PlatformException(code: 'open_url_failed');
+    await pumpAxonApp(tester, bridge);
+    await _goProfile(tester);
+    await tester.tap(find.text('Manage account at identity provider'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProblemAlert), findsOneWidget);
+    expect(find.text('Sign-in could not be started. Try again.'), findsOneWidget);
+
+    bridge.openExternalUrlError = null;
+    await tester.tap(find.text('Manage account at identity provider'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProblemAlert), findsNothing);
+    expect(
+      bridge.calls
+          .where((c) => c == 'openExternalUrl:https://idp.example/account')
+          .length,
+      2,
+    );
   });
 }

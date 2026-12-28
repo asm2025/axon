@@ -5,6 +5,7 @@ import 'package:axon/bridge/api/types.dart';
 import 'package:axon/bridge/error.dart';
 import 'package:axon/config/app_config.dart';
 import 'package:axon/main.dart';
+import 'package:axon/providers/session_fetch.dart';
 import 'package:axon/router/app_router.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
@@ -442,6 +443,7 @@ void main() {
           await tester.pump();
           await tester.pumpWidget(
             ProviderScope(
+              retry: noProviderRetry,
               overrides: [
                 bridgeProvider.overrideWithValue(entry.value.bridge),
                 appConfigProvider.overrideWithValue(

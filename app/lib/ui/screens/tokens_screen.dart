@@ -206,13 +206,14 @@ class _TokenTable extends StatelessWidget {
                       vertical: AxonSpacing.space2,
                     ),
                     child: Row(
+                      spacing: AxonSpacing.space3,
                       children: [
                         Expanded(
                           flex: 3,
                           child: _eyebrow(context, l10n.tokensColumnsName),
                         ),
                         Expanded(
-                          flex: 2,
+                          flex: 3,
                           child: _eyebrow(context, l10n.tokensColumnsToken),
                         ),
                         Expanded(
@@ -286,11 +287,13 @@ class _TokenRow extends StatelessWidget {
         vertical: AxonSpacing.space3,
       ),
       child: Row(
+        spacing: AxonSpacing.space3,
         children: [
           Expanded(
             flex: 3,
             child: Text(
               token.name,
+              key: ValueKey('token-name-${token.id}'),
               style: AxonTypography.bodyStrong.copyWith(color: colors.ink),
             ),
           ),
@@ -298,6 +301,7 @@ class _TokenRow extends StatelessWidget {
             flex: 3,
             child: Text(
               maskedTokenPrefix(token.prefix),
+              key: ValueKey('token-prefix-${token.id}'),
               style: AxonTypography.labelMono.copyWith(color: colors.inkMuted),
             ),
           ),
@@ -324,6 +328,7 @@ class _TokenRow extends StatelessWidget {
                         ],
                         Text(
                           formatDateTime(expiresAt),
+                          key: ValueKey('token-expires-${token.id}'),
                           style: tabularNumbers(AxonTypography.metric).copyWith(
                             color: expired ? colors.inkMuted : colors.ink,
                           ),
@@ -340,6 +345,7 @@ class _TokenRow extends StatelessWidget {
                 lastUsedAt == null
                     ? l10n.commonNever
                     : formatDateTime(lastUsedAt),
+                key: ValueKey('token-lastused-${token.id}'),
                 style: tabularNumbers(AxonTypography.metric)
                     .copyWith(color: colors.ink),
               ),
@@ -663,6 +669,7 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
     return AxonDialog(
       title: l10n.tokensCreateTitle,
       description: l10n.tokensCreateDescription,
+      dismissible: !_creating,
       actions: [
         AxonButton(
           label: l10n.commonCancel,

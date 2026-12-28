@@ -470,4 +470,58 @@ void main() {
     }
     handle.dispose();
   });
+
+  testWidgets('pending_invite_join_surfaces_refresh_error_and_allows_retry', (
+    tester,
+  ) async {
+    const team = BridgeTeam(
+      id: 'team-refresh',
+      name: 'Refresh team',
+      createdAt: '2026-01-01T00:00:00Z',
+    );
+    final bridge = FakeAxonBridge()
+      ..signedIn = true
+      ..meValue = fakeMe(
+        id: 'user-p',
+        displayName: 'Pending User',
+        role: UserRole.member,
+        status: UserStatus.pending,
+      )
+      ..invitePreviews['axi_refresh'] = const BridgeInvitePreview(
+        teamId: 'team-refresh',
+        teamName: 'Refresh team',
+        expiresAt: '2099-01-01T00:00:00Z',
+      );
+    var failRefresh = true;
+    bridge.redeemInviteHandler = (code) async {
+      if (failRefresh) {
+        failRefresh = false;
+        bridge.meError = const ApiError(
+          kind: ApiErrorKind.problem,
+          code: ErrorCode.serviceUnavailable,
+          title: 'Service unavailable',
+          status: 503,
+        );
+      }
+      return const BridgeTeamMembership(team: team, role: TeamRole.member);
+    };
+    await pumpAxonApp(tester, bridge);
+    _router(tester).go('/invite/axi_refresh');
+    await tester.pumpAndSettle();
+    expect(find.byType(InviteScreen), findsOneWidget);
+    await tester.tap(find.widgetWithText(AxonButton, 'Join team'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The service is temporarily unavailable. Try again in a moment.'),
+      findsOneWidget,
+    );
+    expect(_path(tester), '/invite/axi_refresh');
+    expect(find.byType(PendingScreen), findsNothing);
+
+    bridge.meError = null;
+    await tester.tap(find.widgetWithText(AxonButton, 'Join team'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PendingScreen), findsOneWidget);
+    expect(_path(tester), '/pending');
+  });
 }
