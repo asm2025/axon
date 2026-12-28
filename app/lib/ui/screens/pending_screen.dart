@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../auth/auth_controller.dart';
@@ -9,6 +10,7 @@ import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 import '../widgets/axon_button.dart';
 import '../widgets/problem_alert.dart';
+import '../widgets/redeem_invite_dialog.dart';
 import 'status_layout.dart';
 
 class PendingScreen extends ConsumerStatefulWidget {
@@ -21,6 +23,7 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
   bool _refreshing = false;
   bool _stillPending = false;
   ApiError? _problem;
+  String? _joinedTeam;
 
   Future<void> _check() async {
     setState(() {
@@ -37,12 +40,28 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
     });
   }
 
+  Future<void> _openInviteDialog() async {
+    final joined = await showRedeemInviteDialog(context, ref);
+    if (!mounted || joined == null) return;
+    setState(() {
+      _joinedTeam = joined.team.name;
+      _problem = null;
+    });
+    final result = await ref.read(authControllerProvider.notifier).refreshMe();
+    if (!mounted) return;
+    if (result.error != null) setState(() => _problem = result.error);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final tokens = context.axonTokens;
     final state = ref.watch(authControllerProvider);
     final me = state is AuthPending ? state.me : null;
+    final routeJoined = GoRouterState.of(context).uri.queryParameters['joined'];
+    final joinedTeam =
+        _joinedTeam ??
+        (routeJoined != null && routeJoined.isNotEmpty ? routeJoined : null);
     return StatusLayout(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -98,6 +117,16 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
               l10n.pendingTeamsEmpty,
               style: AxonTypography.caption.copyWith(color: tokens.inkMuted),
             ),
+          if (joinedTeam != null) ...[
+            const SizedBox(height: AxonSpacing.space4),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.pendingJoined(joinedTeam),
+                style: AxonTypography.body.copyWith(color: tokens.ink),
+              ),
+            ),
+          ],
           if (_stillPending) ...[
             const SizedBox(height: AxonSpacing.space4),
             Semantics(
@@ -122,6 +151,11 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
                     ? l10n.pendingCheckingStatus
                     : l10n.pendingCheckStatus,
                 onPressed: _refreshing ? null : _check,
+              ),
+              AxonButton(
+                label: l10n.pendingHaveInvite,
+                variant: AxonButtonVariant.secondary,
+                onPressed: _openInviteDialog,
               ),
               AxonButton(
                 label: l10n.authSignOut,

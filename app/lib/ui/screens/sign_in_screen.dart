@@ -210,6 +210,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ProblemAlert.fromApi(l10n, state.error!),
             const SizedBox(height: AxonSpacing.space4),
           ],
+          if (state is AuthUnauthenticated && state.inviteDropped) ...[
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.authInviteDropped,
+                style: AxonTypography.caption.copyWith(color: tokens.inkMuted),
+              ),
+            ),
+            const SizedBox(height: AxonSpacing.space4),
+          ],
           if (mode == AuthMode.oidc) ...[
             Text(
               l10n.authSignInOidcBody,

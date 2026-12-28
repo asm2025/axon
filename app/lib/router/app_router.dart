@@ -5,10 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../auth/auth_state.dart';
+import '../auth/pending_invite.dart';
 import '../bridge/api/types.dart';
+import '../services/preferences.dart';
+import '../utils/invite.dart';
 import '../ui/screens/bootstrap_screens.dart';
 import '../ui/screens/disabled_screen.dart';
 import '../ui/screens/home_screen.dart';
+import '../ui/screens/invite_screen.dart';
 import '../ui/screens/pending_screen.dart';
 import '../ui/screens/placeholders.dart';
 import '../ui/screens/profile_screen.dart';
@@ -31,23 +35,53 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
+      final config = ref.read(appConfigProvider);
+      final pendingInvite = ref.read(pendingInviteProvider);
       final location = state.uri.path;
+      final hasScheme = state.uri.scheme.isNotEmpty;
+      final inviteCode = extractDeepLinkInviteCode(
+        state.uri,
+        expectedScheme: config.urlScheme,
+      );
+      final onInvitePath =
+          location == '/invite' || location.startsWith('/invite/');
+      String takePendingOr(String fallback) {
+        if (!pendingInvite.isHeld) return fallback;
+        final code = pendingInvite.take();
+        if (code == null || code.isEmpty) return fallback;
+        return '/invite/${Uri.encodeComponent(code)}';
+      }
+
       switch (auth) {
         case AuthBootstrapping():
         case AuthLoadingProfile():
+          if (inviteCode != null) pendingInvite.set(inviteCode);
           return location == '/loading' ? null : '/loading';
         case AuthBootstrapError():
         case AuthSignOutError():
+          if (inviteCode != null) pendingInvite.set(inviteCode);
           return location == '/error' ? null : '/error';
         case AuthUnauthenticated():
         case AuthSigningIn():
         case AuthSigningOut():
+          if (inviteCode != null) pendingInvite.set(inviteCode);
           return location == '/sign-in' ? null : '/sign-in';
         case AuthPending():
+          if (hasScheme && inviteCode != null) {
+            return '/invite/${Uri.encodeComponent(inviteCode)}';
+          }
+          if (onInvitePath) return null;
+          if (pendingInvite.isHeld) return takePendingOr('/pending');
           return location == '/pending' ? null : '/pending';
         case AuthDisabled():
+          pendingInvite.clear();
           return location == '/disabled' ? null : '/disabled';
         case AuthAuthenticated(me: final me):
+          if (hasScheme && inviteCode != null) {
+            return '/invite/${Uri.encodeComponent(inviteCode)}';
+          }
+          if (onInvitePath) return null;
+          if (pendingInvite.isHeld) return takePendingOr('/');
           const authRoutes = {
             '/sign-in',
             '/loading',
@@ -85,14 +119,22 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/disabled',
         builder: (context, state) => const DisabledScreen(),
       ),
+      GoRoute(
+        path: '/invite',
+        builder: (context, state) => const InviteScreen(),
+      ),
+      GoRoute(
+        path: '/invite/:code',
+        builder: (context, state) =>
+            InviteScreen(code: state.pathParameters['code']),
+      ),
       ShellRoute(
         builder: (context, state, child) =>
             AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(
             path: '/',
-            builder: (context, state) =>
-                const ShellPage(child: HomeScreen()),
+            builder: (context, state) => const ShellPage(child: HomeScreen()),
           ),
           GoRoute(
             path: '/profile',
@@ -101,13 +143,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/tokens',
-            builder: (context, state) =>
-                const ShellPage(child: TokensScreen()),
+            builder: (context, state) => const ShellPage(child: TokensScreen()),
           ),
           GoRoute(
             path: '/teams',
-            builder: (context, state) =>
-                const ShellPage(child: TeamsScreen()),
+            builder: (context, state) => const ShellPage(child: TeamsScreen()),
           ),
           GoRoute(
             path: '/teams/:teamId',

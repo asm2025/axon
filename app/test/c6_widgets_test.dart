@@ -186,7 +186,8 @@ void main() {
     await _pump(
       tester,
       Builder(
-        builder: (context) => Row(
+        builder: (context) => Wrap(
+          spacing: 8,
           children: [
             AxonButton(
               label: 'Open locked',
