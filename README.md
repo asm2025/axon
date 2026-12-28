@@ -121,6 +121,36 @@ To run the server and the web client as containers instead, stop the processes o
 ./compose.sh up --app
 ```
 
+### Use the Flutter app
+
+### Run the Flutter app
+
+The Flutter client lives in `app/`; its Rust bridge is `app/rust/` (`axon_app_bridge`), built through the vendored Cargokit package in `app/rust_builder/`. Flutter 3.50.1 is pinned in `app/pubspec.yaml`. Install the two pinned bridge tools when regenerating bindings:
+
+```bash
+cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+cargo install cargo-expand --version 1.0.131 --locked
+cd backend && cargo xtask bridge        # or: cargo xtask bridge --check
+```
+
+- **Windows:** with the development stack running and the dev CA trusted (`./cert.sh setup`), run:
+
+  ```bash
+  cd app
+  flutter run -d windows --dart-define-from-file=config/development.json --suppress-analytics
+  ```
+
+  The Windows desktop build needs Visual Studio's Desktop development with C++ workload (including CMake) and plugin symlink support (enable Developer Mode, or use directory junctions for the plugin cache). `flutter_secure_storage_windows`'s ATL dependency falls back to the small compatibility header in `app/windows/compat/` when ATL is absent.
+- **Android:** use a Google APIs (no Google Play) emulator of API 29–35 started with `-writable-system` (for example `emulator -avd axon-c5 -writable-system`). Prepare it with `app/tool/android-dev.ps1` (or `app/tool/android-dev.sh`), then:
+
+  ```bash
+  cd app
+  flutter run -d <emulator> --flavor development --dart-define-from-file=config/development.json --suppress-analytics
+  ```
+
+  The Android build needs the Android SDK (platform 36+, an NDK, CMake and Ninja), OpenJDK 17 or newer, and the Rust targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` (plus `i686-linux-android` when Cargokit builds all ABIs). The development flavor trusts the dev CA in the user store only; qa and production carry no dev trust.
+- **iOS simulator:** scaffolded, unverified until a Mac is available. Install `docker/shared/nginx/certs/axon-dev-ca.crt` as a configuration profile in the simulator and trust it under Settings → General → About → Certificate Trust Settings. macOS and iOS checks stay in the phase's `-verification-deferred.md`.
+
 ### Use the CLI
 
 With the development stack running (step 4 above), run the CLI from `backend/`:
@@ -175,7 +205,7 @@ Run any script with no arguments or `--help` for its usage, options, examples, a
 
 ```text
 axon/
-  app/          # Flutter client for desktop and mobile: fonts, icon and generated design tokens
+  app/          # Flutter client (Windows, macOS, Linux, Android, iOS), Rust bridge app/rust/, l10n and generated design tokens
   assets/       # Brand mark, lockups (-on-dark / -on-light), and app icon SVGs
   backend/      # Cargo workspace, config/<env>.toml, .sqlx/ offline cache, openapi.json
   deploy/       # Environment file templates for running the server without Compose

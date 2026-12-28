@@ -6,7 +6,7 @@ axon is a self-hosted AI gateway and agent-CLI manager: one server speaks the Op
 
 - `backend/`: the Rust workspace, `config/`, the SQLx offline cache and the generated `openapi.json`. Rust is pinned in `rust-toolchain.toml` (edition 2024); tokio, axum, sqlx on PostgreSQL 18, utoipa.
 - `web/`: the web client: React, strict TypeScript, Vite, Tailwind CSS, shadcn/ui.
-- `app/`: the Flutter client. So far it holds only fonts, the app icon and generated design tokens.
+- `app/`: the Flutter client (Windows, macOS, Linux, Android, iOS), its `rust/` bridge crate (`axon_app_bridge`), `rust_builder/` (vendored Cargokit), configs, l10n, assets and generated bridge/theme files.
 - `docs/design/system/`: the design system. `assets/` and `web/src/assets/fonts/` are copies of its files, checked by `cargo xtask tokens --check`.
 - `docker/`: Compose files, images, nginx and the Zitadel seed.
 - `scripts/lib/`: helpers shared by the root scripts. `scripts/ci/`: CI checks. `tests/scripts/`: tests of the root scripts, run against `fakes/`.
@@ -26,6 +26,7 @@ cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
 cargo xtask openapi [--check] [--rust-only]   # needs Node and ./js.sh install, except with --rust-only
 cargo xtask tokens [--check]
+cargo xtask bridge [--check]
 cargo xtask zitadel-bootstrap
 cargo serve
 cargo cli <args>
@@ -56,12 +57,27 @@ bash docker/ci/smoke.sh
 
 Scoped web tests, in `web/`: `pnpm exec vitest run <path>`.
 
+Scoped Flutter and bridge commands:
+
+```bash
+cd app
+flutter analyze --suppress-analytics
+flutter test test/<file>.dart --suppress-analytics
+flutter test integration_test/smoke_test.dart -d <device> --dart-define-from-file=config/development.json --suppress-analytics
+cd rust
+cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --lib -- -D warnings
+cargo test --lib
+# From the repository root, with the development database:
+./db.sh test --manifest-path ../app/rust/Cargo.toml --features testkit --test bridge
+```
+
 ## Rules
 
 - Before writing or starting any plan that touches UI, read the [design system](docs/design/system/README.md) and relevant component examples. Reuse tokens and shared components. Plan visual, responsive and accessibility checks.
 - US English in everything, including identifiers and wire values.
 - Every concern has one owner: read the [ownership table](docs/contracts/01.%20Vision%20and%20architecture.md#dry-and-ownership) before adding a helper.
-- Generated files are regenerated, never edited by hand: `backend/openapi.json`, `backend/.sqlx/`, `web/src/api/schema.d.ts`, `web/src/styles/tokens.css`, `app/lib/ui/theme/tokens.g.dart`.
+- Generated files are regenerated, never edited by hand: `backend/openapi.json`, `backend/.sqlx/`, `web/src/api/schema.d.ts`, `web/src/styles/tokens.css`, `app/lib/ui/theme/tokens.g.dart`, `app/lib/bridge/`, `app/rust/src/frb_generated.rs`, `app/lib/l10n/generated/`.
 - `0001_InitialSchema.sql` is edited in place until the first release ([Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model)).
 - `.dockerignore` is an allowlist: a new build input outside `backend/`, `web/` and `docker/web/` must be allowed there.
 - Commits are Conventional Commits.
