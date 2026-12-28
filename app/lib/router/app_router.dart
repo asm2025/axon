@@ -13,6 +13,8 @@ import '../ui/screens/pending_screen.dart';
 import '../ui/screens/placeholders.dart';
 import '../ui/screens/profile_screen.dart';
 import '../ui/screens/sign_in_screen.dart';
+import '../ui/screens/team_detail_screen.dart';
+import '../ui/screens/teams_screen.dart';
 import '../ui/screens/tokens_screen.dart';
 import '../ui/shell/app_shell.dart';
 import '../ui/shell/shell_page.dart';
@@ -105,7 +107,15 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/teams',
             builder: (context, state) =>
-                const ShellPage(child: TeamsPlaceholder()),
+                const ShellPage(child: TeamsScreen()),
+          ),
+          GoRoute(
+            path: '/teams/:teamId',
+            builder: (context, state) => ShellPage(
+              child: TeamDetailScreen(
+                teamId: state.pathParameters['teamId'] ?? '',
+              ),
+            ),
           ),
           GoRoute(
             path: '/admin/users',

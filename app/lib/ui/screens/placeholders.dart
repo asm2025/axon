@@ -24,15 +24,6 @@ class _Placeholder extends StatelessWidget {
   }
 }
 
-class TeamsPlaceholder extends StatelessWidget {
-  const TeamsPlaceholder({super.key});
-  @override
-  Widget build(BuildContext context) => _Placeholder(
-    title: context.l10n.teamsTitle,
-    body: context.l10n.teamsDescription,
-  );
-}
-
 class UsersPlaceholder extends StatelessWidget {
   const UsersPlaceholder({super.key});
   @override

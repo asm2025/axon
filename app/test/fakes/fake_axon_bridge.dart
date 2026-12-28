@@ -601,11 +601,25 @@ class FakeAxonBridge implements AxonBridge {
     calls.add('setMemberRole:$id:$userId:${role.name}');
     if (setMemberRoleError != null) throw setMemberRoleError!;
     final detail = teamDetails[id];
-    if (detail != null && role == TeamRole.member && userId == meValue?.user.id) {
+    if (detail != null) {
+      final self = userId == meValue?.user.id;
       teamDetails[id] = BridgeTeamDetail(
         team: detail.team,
-        role: TeamRole.member,
-        members: detail.members,
+        role: self ? role : detail.role,
+        members: [
+          for (final m in detail.members)
+            if (m.userId == userId)
+              BridgeTeamMember(
+                userId: m.userId,
+                displayName: m.displayName,
+                email: m.email,
+                status: m.status,
+                role: role,
+                joinedAt: m.joinedAt,
+              )
+            else
+              m,
+        ],
       );
     }
   }
