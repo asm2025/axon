@@ -1,0 +1,7 @@
+# `rust_output` is omitted on purpose: FRB 2.13.0 on Windows cannot relativize an explicit
+# output path against the canonicalized crate path; the fallback is rust/src/frb_generated.rs.
+rust_root: rust
+rust_input: crate::api
+dart_output: lib/bridge
+web: false
+rust_format: true

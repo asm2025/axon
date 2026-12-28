@@ -6,10 +6,13 @@
 //!   step on a machine without Node.
 //! - `tokens` writes the web and Flutter design token files and mirrors the shared fonts and
 //!   logos; with `--check` it compares them and verifies the Flutter TTF and app icon checksums.
+//! - `bridge` regenerates the Flutter Rust bridge bindings; with `--check` it generates in a
+//!   mirrored copy and reports stale, missing or extra committed files.
 //! - `zitadel-bootstrap` creates the development Zitadel project, OIDC applications and member
 //!   user idempotently, writes their ids into `backend/config/local.toml`, and applies the design
 //!   system's colors, logos and font and the web client's languages to the Zitadel login.
 
+mod bridge;
 mod local_toml;
 mod openapi;
 mod tokens;
@@ -25,7 +28,7 @@ use axon_http::{HttpClient, HttpOptions, RootSource};
 use time::OffsetDateTime;
 use url::Url;
 
-const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask tokens [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
+const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask tokens [--check]\n       cargo xtask bridge [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
 const DEFAULT_ISSUER: &str = "https://axongw.local:44400";
 
 fn main() -> ExitCode {
@@ -38,6 +41,10 @@ fn main() -> ExitCode {
         },
         rest if rest.first() == Some(&"tokens") => match tokens::parse_args(&rest[1..]) {
             Ok(options) => report(run_tokens_command(&options)),
+            Err(message) => usage_error(&message),
+        },
+        rest if rest.first() == Some(&"bridge") => match bridge::parse_args(&rest[1..]) {
+            Ok(options) => report(run_bridge_command(&options)),
             Err(message) => usage_error(&message),
         },
         rest if rest.first() == Some(&"zitadel-bootstrap") => match parse_bootstrap(&rest[1..]) {
@@ -92,6 +99,10 @@ fn run_openapi_command(options: &openapi::OpenApiOptions) -> Result<bool> {
 
 fn run_tokens_command(options: &tokens::TokensOptions) -> Result<bool> {
     tokens::run(&repo_root()?, options)
+}
+
+fn run_bridge_command(options: &bridge::BridgeOptions) -> Result<bool> {
+    bridge::run(&repo_root()?, options)
 }
 
 #[derive(Debug, Default)]

@@ -1,0 +1,14 @@
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/axon-app-icon.png"
+  macos:
+    generate: true
+    image_path: "assets/icon/axon-app-icon.png"
+  windows:
+    generate: true
+    image_path: "assets/icon/axon-app-icon.png"
+    icon_size: 256
+  linux:
+    generate: true
+    image_path: "assets/icon/axon-app-icon.png"

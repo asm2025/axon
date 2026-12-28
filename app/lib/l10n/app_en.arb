@@ -1,0 +1,516 @@
+{
+  "@@locale": "en",
+  "errorsBadRequest": "The request could not be read. Check what was sent and try again.",
+  "errorsUnauthenticated": "Your session is not valid. Sign in again.",
+  "errorsAccountPending": "Your account is waiting for approval.",
+  "errorsAccountDisabled": "Your account has been disabled. Ask an administrator to re-enable it.",
+  "errorsForbidden": "You do not have permission to do that.",
+  "errorsGatewayTokenNotAllowed": "A gateway token cannot be used for this action. Sign in as a user instead.",
+  "errorsNotFound": "The item was not found. It may have been removed.",
+  "errorsMethodNotAllowed": "That action is not supported here.",
+  "errorsConflict": "That change conflicts with the current state. Reload and try again.",
+  "errorsLastAdmin": "axon needs at least one active administrator.",
+  "errorsLastTeamOwner": "A team needs at least one owner.",
+  "errorsSoleTeamOwner": "This user is the only active owner of one or more teams.",
+  "errorsTokenLimitReached": "You have reached the limit of gateway tokens.",
+  "errorsPayloadTooLarge": "The request is too large.",
+  "errorsUnsupportedMediaType": "That content type is not supported.",
+  "errorsValidationFailed": "Some fields need attention. Check them and try again.",
+  "errorsInviteInvalid": "This invite is not valid or has been revoked.",
+  "errorsRateLimited": "Too many requests. Wait a moment and try again.",
+  "errorsInternal": "Something went wrong on the server. Try again.",
+  "errorsServiceUnavailable": "The service is temporarily unavailable. Try again in a moment.",
+  "errorsRequestTimeout": "The request took too long. Try again.",
+  "errorsNetworkError": "axon could not be reached. Check your connection and try again.",
+  "errorsWrongApiKey": "That key is not valid. Check the key and try again.",
+  "errorsUnknown": "Something went wrong. Try again.",
+  "authSignInTitle": "Sign in to axon",
+  "authSignInOidcBody": "Use your organization account to continue.",
+  "authSignInButton": "Sign in",
+  "authSigningIn": "Signing in…",
+  "authApiKeyLabel": "Local key",
+  "authApiKeyPlaceholder": "Paste your local key",
+  "authApiKeyHelp": "The key is kept in this device's secure storage and is removed when you sign out.",
+  "authShowSecret": "Show value",
+  "authHideSecret": "Hide value",
+  "authSigningOut": "Signing out…",
+  "authCallbackTitle": "Completing sign-in",
+  "authCallbackBody": "axon is confirming your session.",
+  "authCallbackFailed": "Sign-in could not be completed. Try again.",
+  "authProfileErrorTitle": "Your account could not be loaded",
+  "authSignOut": "Sign out",
+  "authCheckingSession": "Checking your session…",
+  "shellPrimaryNavigation": "Primary navigation",
+  "shellAdminNavigation": "Admin",
+  "shellSidebar": "Sidebar",
+  "shellOpenSidebar": "Open sidebar",
+  "shellPinSidebar": "Pin sidebar",
+  "shellUnpinSidebar": "Unpin sidebar",
+  "shellResizeSidebar": "Resize sidebar",
+  "shellHome": "Home",
+  "shellTokens": "Tokens",
+  "shellTeams": "Teams",
+  "shellUsers": "Users",
+  "shellAudit": "Audit",
+  "shellProfile": "Profile",
+  "shellMore": "More",
+  "shellCloseMenu": "Close menu",
+  "shellAccountMenu": "{name}, account menu",
+  "@shellAccountMenu": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "shellUsersPending": "{label}, {total} pending",
+  "@shellUsersPending": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "shellMobileNavigation": "Mobile navigation",
+  "shellRoleMember": "member",
+  "shellRoleAdmin": "admin",
+  "shellRoleOwner": "owner",
+  "homeTitle": "Home",
+  "homeBody": "Your account at a glance. Create a gateway token or a team to get started.",
+  "homeNextSteps": "Next steps",
+  "homeCreateToken": "Create a gateway token",
+  "homeCreateTeam": "Create a team",
+  "homeName": "Name",
+  "homeEmail": "Email",
+  "homeRole": "Role",
+  "homeStatus": "Status",
+  "homeAuthMode": "Auth mode",
+  "homeTeams": "Teams",
+  "homeLocalKey": "Local key",
+  "tokensTitle": "Tokens",
+  "tokensDescription": "Gateway tokens are accepted only on the /v1/* front doors.",
+  "tokensCreate": "Create token",
+  "tokensColumnsName": "Name",
+  "tokensColumnsToken": "Token",
+  "tokensColumnsExpires": "Expires",
+  "tokensColumnsLastUsed": "Last used",
+  "tokensColumnsActions": "Actions",
+  "tokensExpired": "Expired",
+  "tokensRevoke": "Revoke",
+  "tokensLoading": "Loading tokens…",
+  "tokensEmpty": "No gateway tokens yet.",
+  "tokensCreateTitle": "Create token",
+  "tokensCreateDescription": "Give the token a name and choose when it expires.",
+  "tokensNameLabel": "Name",
+  "tokensNamePlaceholder": "ci-runner",
+  "tokensNameHelp": "1 to 100 characters.",
+  "tokensNameError": "Enter a name of 1 to 100 characters.",
+  "tokensExpiryLabel": "Expiry",
+  "tokensExpiryNever": "Never",
+  "tokensExpiry30d": "30 days",
+  "tokensExpiry90d": "90 days",
+  "tokensExpiry365d": "365 days",
+  "tokensExpiryCustom": "Custom",
+  "tokensCustomExpiryLabel": "Custom expiry",
+  "tokensCustomExpiryError": "Choose a time in the future.",
+  "tokensCreating": "Creating…",
+  "tokensRevealTitle": "Token created",
+  "tokensRevealOnce": "Shown once",
+  "tokensRevealWarning": "Copy this token now. It will not be shown again.",
+  "tokensDone": "Done",
+  "tokensRevokeTitle": "Revoke token",
+  "tokensRevokeDescription": "Revoke “{name}” ({prefix})? Requests using it stop working at once.",
+  "@tokensRevokeDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "prefix": {
+        "type": "String"
+      }
+    }
+  },
+  "tokensRevoking": "Revoking…",
+  "tokensRevoked": "Revoked “{name}”.",
+  "@tokensRevoked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamsTitle": "Teams",
+  "teamsDescription": "Teams you belong to.",
+  "teamsCreate": "Create team",
+  "teamsCreateTitle": "Create team",
+  "teamsCreateDescription": "Give the new team a name. You will be its owner.",
+  "teamsTeamName": "Team name",
+  "teamsNameError": "Enter a name of 1 to 100 characters.",
+  "teamsCreating": "Creating…",
+  "teamsColumnsTeam": "Team",
+  "teamsColumnsRole": "Role",
+  "teamsColumnsCreated": "Created",
+  "teamsColumnsName": "Name",
+  "teamsColumnsEmail": "Email",
+  "teamsColumnsStatus": "Status",
+  "teamsColumnsJoined": "Joined",
+  "teamsColumnsExpires": "Expires",
+  "teamsColumnsActions": "Actions",
+  "teamsLoading": "Loading teams…",
+  "teamsLoadingDetail": "Loading team…",
+  "teamsEmpty": "No teams yet.",
+  "teamsBack": "Back to teams",
+  "teamsRename": "Rename",
+  "teamsRenameTitle": "Rename team",
+  "teamsRenameDescription": "Everyone in the team sees the new name.",
+  "teamsJoinWithInvite": "Join with invite",
+  "teamsInviteMember": "Invite member",
+  "teamsInviteTitle": "Invite member",
+  "teamsInviteDescription": "Create an invite link for a new member.",
+  "teamsEmailLabel": "Email",
+  "teamsEmailHelp": "Leave blank for anyone with the link.",
+  "teamsCreateInvite": "Create invite",
+  "teamsInviteCreatedTitle": "Invite created",
+  "teamsInviteWarning": "Copy this invite link now. It will not be shown again.",
+  "teamsShownOnce": "Shown once",
+  "teamsDone": "Done",
+  "teamsMembersTitle": "Members",
+  "teamsMakeOwner": "Make owner",
+  "teamsMakeOwnerNeedsActive": "Only an active user can become an owner.",
+  "teamsMakeMember": "Make member",
+  "teamsMakeMemberTitle": "Make member",
+  "teamsDemoteDescription": "Make {name} a member of {team}?",
+  "@teamsDemoteDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "team": {
+        "type": "String"
+      }
+    }
+  },
+  "teamsRemove": "Remove",
+  "teamsRemoveTitle": "Remove member",
+  "teamsRemoveDescription": "Remove {name} from {team}?",
+  "@teamsRemoveDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "team": {
+        "type": "String"
+      }
+    }
+  },
+  "teamsRemoving": "Removing…",
+  "teamsOpenInvitesTitle": "Open invites",
+  "teamsInvitesLoading": "Loading invites…",
+  "teamsInvitesEmpty": "No open invites.",
+  "teamsAnyoneWithLink": "Anyone with the link",
+  "teamsRevoke": "Revoke",
+  "teamsRevokeInviteTitle": "Revoke invite",
+  "teamsRevokeInviteDescription": "Revoke the invite for {who}? The link stops working at once.",
+  "@teamsRevokeInviteDescription": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "teamsRevoking": "Revoking…",
+  "teamsLeave": "Leave team",
+  "teamsLeaveTitle": "Leave team",
+  "teamsLeaveDescription": "Leave {team}? You lose access to it at once.",
+  "@teamsLeaveDescription": {
+    "placeholders": {
+      "team": {
+        "type": "String"
+      }
+    }
+  },
+  "teamsLeaving": "Leaving…",
+  "teamsDangerTitle": "Danger zone",
+  "teamsDeleteBody": "Deleting the team removes its members, invites and resources. This cannot be undone.",
+  "teamsDeleteTeam": "Delete team",
+  "teamsDeleteTitle": "Delete team",
+  "teamsDeleteDescription": "Delete {name} and everything it owns? Type the team name to confirm.",
+  "@teamsDeleteDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "teamsDeleting": "Deleting…",
+  "inviteTitle": "Join a team",
+  "inviteDescription": "Open an invite link or paste the code you received.",
+  "inviteDialogDescription": "Paste the invite link or code to see the team you are joining.",
+  "inviteCodeLabel": "Invite link or code",
+  "inviteCodePlaceholder": "https://…/invite#… or a code",
+  "inviteCodeHelp": "Paste the full invite link or just the code.",
+  "inviteCodeError": "Enter an invite link or code.",
+  "inviteCheck": "Check invite",
+  "inviteChecking": "Checking…",
+  "inviteCheckingInvite": "Checking invite…",
+  "inviteConfirmTitle": "Confirm invite",
+  "inviteTeamLabel": "Team",
+  "inviteExpires": "The invite expires {date}.",
+  "@inviteExpires": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteJoin": "Join team",
+  "inviteJoining": "Joining…",
+  "inviteOpenInApp": "Open in the app",
+  "inviteCancel": "Cancel",
+  "adminUsersTitle": "Users",
+  "adminUsersDescription": "Search, filter and manage the users of this deployment.",
+  "adminUsersSearchLabel": "Search users",
+  "adminUsersSearchPlaceholder": "Search name or email",
+  "adminUsersStatusFilter": "Status filter",
+  "adminUsersFilterAll": "All",
+  "adminUsersFilterPending": "Pending",
+  "adminUsersFilterActive": "Active",
+  "adminUsersFilterDisabled": "Disabled",
+  "adminUsersLoading": "Loading users…",
+  "adminUsersEmpty": "No users match these filters.",
+  "adminUsersColumnsUser": "User",
+  "adminUsersColumnsRole": "Role",
+  "adminUsersColumnsStatus": "Status",
+  "adminUsersColumnsLastSeen": "Last seen",
+  "adminUsersColumnsActions": "Actions",
+  "adminUsersApprove": "Approve",
+  "adminUsersApproving": "Approving…",
+  "adminUsersDetails": "Details",
+  "adminUsersOwnerlessTitle": "Teams without an active owner",
+  "adminUsersNoOwner": "No owner",
+  "adminUsersMakeOwner": "Make owner",
+  "adminUsersRemoveOwner": "Remove as owner",
+  "adminUsersRemoveOwnerTitle": "Remove as owner",
+  "adminUsersRemoveOwnerDescription": "Remove {name} as an owner of {team}?",
+  "@adminUsersRemoveOwnerDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "team": {
+        "type": "String"
+      }
+    }
+  },
+  "adminUsersDeleteTeam": "Delete team",
+  "adminUsersDeleteTeamTitle": "Delete team",
+  "adminUsersDeleteTeamDescription": "Delete {name} and everything it owns? Type the team name to confirm.",
+  "@adminUsersDeleteTeamDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "adminUsersTeamName": "Team name",
+  "adminUsersDeleting": "Deleting…",
+  "adminUsersLocalUserOwns": "The local user of api_key mode owns this team, so only an owner made here can delete it.",
+  "adminUsersDetailTitle": "User details",
+  "adminUsersDetailDescription": "The account, its role and its teams.",
+  "adminUsersLoadingUser": "Loading user…",
+  "adminUsersUserId": "User ID",
+  "adminUsersEmail": "Email",
+  "adminUsersEmailVerified": "Verified",
+  "adminUsersEmailUnverified": "Not verified",
+  "adminUsersRole": "Role",
+  "adminUsersStatus": "Status",
+  "adminUsersCreated": "Created",
+  "adminUsersLastSeen": "Last seen",
+  "adminUsersViewAudit": "View audit log",
+  "adminUsersTeamsTitle": "Teams",
+  "adminUsersTeamsEmpty": "No teams yet.",
+  "adminUsersInvitedBy": "Invited by",
+  "adminUsersUnknownInviter": "Unknown or removed user",
+  "adminUsersInviterUnavailable": "Name could not be loaded",
+  "adminUsersReenable": "Re-enable",
+  "adminUsersDisable": "Disable user",
+  "adminUsersDisableTitle": "Disable user",
+  "adminUsersDisableDescription": "Disable {name}? They cannot sign in until re-enabled.",
+  "@adminUsersDisableDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "adminUsersDisabling": "Disabling…",
+  "adminUsersMakeAdmin": "Make admin",
+  "adminUsersMakeAdminTitle": "Make admin",
+  "adminUsersMakeAdminDescription": "Make {name} an administrator?",
+  "@adminUsersMakeAdminDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "adminUsersMakeMember": "Make member",
+  "adminUsersMakeMemberTitle": "Make member",
+  "adminUsersMakeMemberDescription": "Make {name} a member?",
+  "@adminUsersMakeMemberDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "adminUsersDeleteUser": "Delete user",
+  "adminUsersDeleteUserTitle": "Delete user",
+  "adminUsersDeleteUserDescription": "Delete {name}? This cannot be undone.",
+  "@adminUsersDeleteUserDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "adminUsersSoleTeamOwnerGuidance": "Disable the user, settle these teams in Teams without an active owner on this page, then delete the user.",
+  "adminAuditTitle": "Audit",
+  "adminAuditDescription": "Recent activity across this deployment, newest first.",
+  "adminAuditKindLabel": "Kind",
+  "adminAuditKindAll": "All kinds",
+  "adminAuditRangeLabel": "Time range",
+  "adminAuditRangeAll": "All",
+  "adminAuditRange1h": "1h",
+  "adminAuditRange24h": "24h",
+  "adminAuditRange7d": "7d",
+  "adminAuditRange30d": "30d",
+  "adminAuditRangeCustom": "Custom",
+  "adminAuditFromLabel": "From",
+  "adminAuditToLabel": "To",
+  "adminAuditRangeError": "The start time must be before the end time.",
+  "adminAuditUserLabel": "User ID",
+  "adminAuditUserPlaceholder": "UUID",
+  "adminAuditUserError": "Enter a valid UUID.",
+  "adminAuditApplyFilters": "Apply filters",
+  "adminAuditClearFilters": "Clear filters",
+  "adminAuditRefresh": "Refresh",
+  "adminAuditLoading": "Loading audit events…",
+  "adminAuditEmpty": "No audit events match these filters.",
+  "adminAuditTimelineLabel": "Audit events",
+  "adminAuditIdActor": "Actor",
+  "adminAuditIdUser": "User",
+  "adminAuditIdTeam": "Team",
+  "adminAuditIdItem": "Item",
+  "adminAuditDetailsChange": "{from} → {to}",
+  "@adminAuditDetailsChange": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "adminAuditDetailsStatus": "status: {status}",
+  "@adminAuditDetailsStatus": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "profileTitle": "Profile",
+  "profileIdentityTitle": "Identity",
+  "profileName": "Name",
+  "profileEmail": "Email",
+  "profileEmailVerified": "Verified",
+  "profileEmailUnverified": "Not verified",
+  "profileManageAccount": "Manage account at identity provider",
+  "profileApiKeyBody": "This deployment uses one local key. There is no separate account to manage here.",
+  "profileAccountTitle": "Account",
+  "profileRole": "Role",
+  "profileStatus": "Status",
+  "profileMemberSince": "Member since",
+  "profileTeams": "Teams",
+  "profileTeamsEmpty": "You have not joined a team yet.",
+  "profileDangerTitle": "Danger zone",
+  "profileDeleteBody": "Deleting your account removes you from axon. This cannot be undone.",
+  "profileDeleteAccount": "Delete my axon account",
+  "profileDeleteTitle": "Delete my axon account",
+  "profileDeleteDescription": "This removes your account and your memberships. Type your display name to confirm.",
+  "profileDeleteInputLabel": "Display name",
+  "profileDeleting": "Deleting…",
+  "profileSoleTeamOwnerGuidance": "Add another active owner to each team or delete the team first, then delete your account.",
+  "notFoundTitle": "Page not found",
+  "notFoundBody": "The page you asked for does not exist.",
+  "pendingTitle": "Waiting for approval",
+  "pendingBody": "An administrator needs to approve your account before you can use axon.",
+  "pendingTeamsTitle": "Teams you have joined",
+  "pendingTeamsEmpty": "You have not joined a team yet.",
+  "pendingCheckStatus": "Check status",
+  "pendingCheckingStatus": "Checking status…",
+  "pendingStillPending": "Your account is still waiting for approval.",
+  "pendingHaveInvite": "I have an invite",
+  "pendingJoined": "You joined {team}.",
+  "@pendingJoined": {
+    "placeholders": {
+      "team": {
+        "type": "String"
+      }
+    }
+  },
+  "disabledTitle": "Account disabled",
+  "disabledBody": "Your account has been disabled. Ask an administrator to re-enable it.",
+  "bootstrapLoading": "Starting axon…",
+  "bootstrapErrorTitle": "axon could not start",
+  "bootstrapErrorBody": "The client could not load its configuration.",
+  "themeLabel": "Theme",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "statusActive": "active",
+  "statusPending": "pending",
+  "statusDisabled": "disabled",
+  "commonRetry": "Retry",
+  "commonClose": "Close",
+  "commonCancel": "Cancel",
+  "commonSave": "Save",
+  "commonSaving": "Saving…",
+  "commonCopy": "Copy",
+  "commonCopied": "Copied",
+  "commonCopyFailed": "Copy failed",
+  "commonNever": "Never",
+  "commonPrevious": "Previous",
+  "commonNext": "Next",
+  "commonShowingRange": "{start}–{end} of {total}",
+  "@commonShowingRange": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "commonLoading": "Loading…",
+  "authServerUrl": "Server",
+  "authChangeServer": "Change",
+  "authServerDialogTitle": "Change server",
+  "authServerDialogDescription": "Enter the URL of the axon server to use.",
+  "authServerPlaceholder": "https://axon.example",
+  "authServerInvalid": "Enter a valid https URL (http is allowed only for a loopback host).",
+  "authServerUnreachable": "axon could not be reached at that address.",
+  "authServerChanged": "Server changed. Sign in again.",
+  "statusScreensSessionEnded": "Your session ended. Sign in again.",
+  "statusScreensSignInCanceled": "Sign-in was canceled.",
+  "statusScreensProfileErrorBody": "Your account could not be loaded. Try again."
+}

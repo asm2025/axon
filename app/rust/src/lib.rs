@@ -1,5 +1,8 @@
 //! The Rust bridge of the Flutter app: a Dart-facing layer over `axon-client` and `axon-core`.
 
+#[allow(unsafe_code, clippy::all, clippy::pedantic, clippy::unwrap_used)]
+mod frb_generated;
+
 mod android_tls;
 pub mod api;
 mod error;
