@@ -126,176 +126,185 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     return Scaffold(
       backgroundColor: tokens.ground,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth;
-          if (width < 600) {
-            return MobileNav(
-              me: me,
-              pendingCount: pendingCount,
-              location: widget.location,
-              onSignOut: () => controller.signOut(),
-              onNavigate: navigate,
-              child: content,
-            );
-          }
-          if (width < 960) {
-            return Row(
-              children: [
-                SidebarRail(
-                  me: me,
-                  pendingCount: pendingCount,
-                  location: widget.location,
-                  onSignOut: () => controller.signOut(),
-                  onNavigate: navigate,
-                ),
-                Expanded(
-                  child: _workspace(
-                    me,
-                    pendingCount,
-                    layout,
-                    sidebarController,
-                    navigate,
-                    l10n,
-                    showOpen: false,
-                    content: content,
-                  ),
-                ),
-              ],
-            );
-          }
-          final pinned = layout.pinned;
-          return MouseRegion(
-            onHover: (_) => _edgeArmed = true,
-            child: Stack(
-              children: [
-                if (pinned)
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: layout.width,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: tokens.ground,
-                        border: Border(right: BorderSide(color: tokens.line)),
-                      ),
-                      child: SidebarContent(
-                        me: me,
-                        pendingCount: pendingCount,
-                        location: widget.location,
-                        onSignOut: () => controller.signOut(),
-                        onNavigate: navigate,
-                        pinned: true,
-                        onTogglePin: () => sidebarController.setPinned(false),
-                      ),
+      body: FocusTraversalGroup(
+        policy: _ShellTraversalPolicy(),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            if (width < 600) {
+              return MobileNav(
+                me: me,
+                pendingCount: pendingCount,
+                location: widget.location,
+                onSignOut: () => controller.signOut(),
+                onNavigate: navigate,
+                child: content,
+              );
+            }
+            if (width < 960) {
+              return Row(
+                children: [
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(1),
+                    child: SidebarRail(
+                      me: me,
+                      pendingCount: pendingCount,
+                      location: widget.location,
+                      onSignOut: () => controller.signOut(),
+                      onNavigate: navigate,
                     ),
                   ),
-                Positioned.fill(
-                  child: Padding(
-                    padding: EdgeInsets.only(left: pinned ? layout.width : 0),
-                    child: _workspace(
-                      me,
-                      pendingCount,
-                      layout,
-                      sidebarController,
-                      navigate,
-                      l10n,
-                      showOpen: !pinned,
-                      content: content,
-                    ),
-                  ),
-                ),
-                if (pinned)
-                  Positioned(
-                    left: layout.width - 4,
-                    top: 0,
-                    bottom: 0,
-                    width: 8,
-                    child: SidebarResizeHandle(
-                      width: layout.width,
-                      onChanged: sidebarController.setWidth,
-                      onReset: sidebarController.resetWidth,
-                    ),
-                  ),
-                if (!pinned)
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: 8,
-                    child: MouseRegion(
-                      onEnter: (_) {
-                        if (!_overlayOpen && _edgeArmed) {
-                          _openOverlay(fromEdge: true);
-                        }
-                      },
-                      child: const SizedBox(width: 8),
-                    ),
-                  ),
-                if (!pinned && _overlayOpen) ...[
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: layout.width,
-                    child: Focus(
-                      focusNode: _overlayFocus,
-                      onKeyEvent: (node, event) {
-                        if (event is KeyDownEvent &&
-                            event.logicalKey == LogicalKeyboardKey.escape) {
-                          _closeOverlay();
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
-                      },
-                      child: MouseRegion(
-                        onEnter: (_) => _cancelHide(),
-                        onExit: (_) => _scheduleEdgeHide(),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: tokens.ground,
-                            boxShadow: [tokens.shadowFloat],
-                            border: Border(
-                              right: BorderSide(color: tokens.line),
-                            ),
-                          ),
-                          child: Stack(
-                            children: [
-                              SidebarContent(
-                                me: me,
-                                pendingCount: pendingCount,
-                                location: widget.location,
-                                onSignOut: () => controller.signOut(),
-                                onNavigate: navigate,
-                                pinned: false,
-                                onTogglePin: () {
-                                  _closeOverlay();
-                                  sidebarController.setPinned(true);
-                                },
-                              ),
-                              Positioned(
-                                right: 0,
-                                top: 0,
-                                bottom: 0,
-                                width: 8,
-                                child: SidebarResizeHandle(
-                                  width: layout.width,
-                                  onChanged: sidebarController.setWidth,
-                                  onReset: sidebarController.resetWidth,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                  Expanded(
+                    child: FocusTraversalOrder(
+                      order: const NumericFocusOrder(2),
+                      child: _workspace(
+                        me,
+                        pendingCount,
+                        layout,
+                        sidebarController,
+                        navigate,
+                        l10n,
+                        showOpen: false,
+                        content: content,
                       ),
                     ),
                   ),
                 ],
-              ],
-            ),
-          );
-        },
+              );
+            }
+            final pinned = layout.pinned;
+            return MouseRegion(
+              onHover: (_) => _edgeArmed = true,
+              child: Stack(
+                children: [
+                  if (pinned)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: layout.width,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: tokens.ground,
+                          border: Border(right: BorderSide(color: tokens.line)),
+                        ),
+                        child: SidebarContent(
+                          me: me,
+                          pendingCount: pendingCount,
+                          location: widget.location,
+                          onSignOut: () => controller.signOut(),
+                          onNavigate: navigate,
+                          pinned: true,
+                          onTogglePin: () => sidebarController.setPinned(false),
+                        ),
+                      ),
+                    ),
+                  Positioned.fill(
+                    child: Padding(
+                      padding: EdgeInsets.only(left: pinned ? layout.width : 0),
+                      child: _workspace(
+                        me,
+                        pendingCount,
+                        layout,
+                        sidebarController,
+                        navigate,
+                        l10n,
+                        showOpen: !pinned,
+                        content: content,
+                      ),
+                    ),
+                  ),
+                  if (pinned)
+                    Positioned(
+                      left: layout.width - 4,
+                      top: 0,
+                      bottom: 0,
+                      width: 8,
+                      child: SidebarResizeHandle(
+                        width: layout.width,
+                        onChanged: sidebarController.setWidth,
+                        onReset: sidebarController.resetWidth,
+                      ),
+                    ),
+                  if (!pinned)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 8,
+                      child: MouseRegion(
+                        onEnter: (_) {
+                          if (!_overlayOpen && _edgeArmed) {
+                            _openOverlay(fromEdge: true);
+                          }
+                        },
+                        child: const SizedBox(width: 8),
+                      ),
+                    ),
+                  if (!pinned && _overlayOpen) ...[
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: layout.width,
+                      child: Focus(
+                        focusNode: _overlayFocus,
+                        onKeyEvent: (node, event) {
+                          if (event is KeyDownEvent &&
+                              event.logicalKey == LogicalKeyboardKey.escape) {
+                            _closeOverlay();
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: MouseRegion(
+                          onEnter: (_) => _cancelHide(),
+                          onExit: (_) => _scheduleEdgeHide(),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: tokens.ground,
+                              boxShadow: [tokens.shadowFloat],
+                              border: Border(
+                                right: BorderSide(color: tokens.line),
+                              ),
+                            ),
+                            child: Stack(
+                              children: [
+                                SidebarContent(
+                                  me: me,
+                                  pendingCount: pendingCount,
+                                  location: widget.location,
+                                  onSignOut: () => controller.signOut(),
+                                  onNavigate: navigate,
+                                  pinned: false,
+                                  onTogglePin: () {
+                                    _closeOverlay();
+                                    sidebarController.setPinned(true);
+                                  },
+                                ),
+                                Positioned(
+                                  right: 0,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: 8,
+                                  child: SidebarResizeHandle(
+                                    width: layout.width,
+                                    onChanged: sidebarController.setWidth,
+                                    onReset: sidebarController.resetWidth,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -311,6 +320,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     required Widget content,
   }) {
     return FocusTraversalGroup(
+      policy: _WorkspaceTraversalPolicy(),
       child: Column(
         children: [
           Padding(
@@ -335,10 +345,72 @@ class _AppShellState extends ConsumerState<AppShell> {
               ],
             ),
           ),
-          Expanded(child: content),
+          Expanded(child: _WorkspaceContent(child: content)),
         ],
       ),
     );
+  }
+}
+
+class _WorkspaceContent extends StatelessWidget {
+  const _WorkspaceContent({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+List<FocusNode> _rankFocusNodes(
+  Iterable<FocusNode> sorted,
+  int Function(FocusNode node) rank,
+) {
+  final buckets = <int, List<FocusNode>>{};
+  for (final node in sorted) {
+    buckets.putIfAbsent(rank(node), () => <FocusNode>[]).add(node);
+  }
+  final keys = buckets.keys.toList()..sort();
+  return [for (final key in keys) ...buckets[key]!];
+}
+
+/// Orders the shell regions: sidebar, its resize handle, then the workspace.
+class _ShellTraversalPolicy extends ReadingOrderTraversalPolicy {
+  @override
+  Iterable<FocusNode> sortDescendants(
+    Iterable<FocusNode> descendants,
+    FocusNode currentNode,
+  ) {
+    final sorted = super.sortDescendants(descendants, currentNode);
+    final ranked = _rankFocusNodes(sorted, (node) {
+      final ctx = node.context;
+      if (ctx == null) return 2;
+      if (ctx.findAncestorWidgetOfExactType<SidebarContent>() != null) {
+        return 0;
+      }
+      if (ctx.findAncestorWidgetOfExactType<SidebarResizeHandle>() != null) {
+        return 1;
+      }
+      return 2;
+    });
+    return ranked;
+  }
+}
+
+/// Orders the workspace header controls before the page content.
+class _WorkspaceTraversalPolicy extends ReadingOrderTraversalPolicy {
+  @override
+  Iterable<FocusNode> sortDescendants(
+    Iterable<FocusNode> descendants,
+    FocusNode currentNode,
+  ) {
+    final sorted = super.sortDescendants(descendants, currentNode);
+    return _rankFocusNodes(sorted, (node) {
+      final ctx = node.context;
+      if (ctx != null &&
+          ctx.findAncestorWidgetOfExactType<_WorkspaceContent>() != null) {
+        return 1;
+      }
+      return 0;
+    });
   }
 }
 
@@ -354,11 +426,26 @@ class _ContentTraversalPolicy extends ReadingOrderTraversalPolicy {
         : scope.enclosingScope;
   }
 
-  @override
-  bool next(FocusNode currentNode) =>
-      _shellScope(currentNode)?.nextFocus() ?? super.next(currentNode);
+  /// Whether the page's own scope has focus, before any of its controls.
+  bool _isPageScope(FocusNode node) {
+    final scope = node.nearestScope;
+    return scope == node && scope?.enclosingScope != null;
+  }
 
   @override
-  bool previous(FocusNode currentNode) =>
-      _shellScope(currentNode)?.previousFocus() ?? super.previous(currentNode);
+  bool next(FocusNode currentNode) {
+    if (_isPageScope(currentNode)) {
+      return currentNode.nearestScope!.enclosingScope!.nextFocus();
+    }
+    return _shellScope(currentNode)?.nextFocus() ?? super.next(currentNode);
+  }
+
+  @override
+  bool previous(FocusNode currentNode) {
+    if (_isPageScope(currentNode)) {
+      return currentNode.nearestScope!.enclosingScope!.previousFocus();
+    }
+    return _shellScope(currentNode)?.previousFocus() ??
+        super.previous(currentNode);
+  }
 }

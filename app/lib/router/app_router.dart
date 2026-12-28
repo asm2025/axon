@@ -8,8 +8,10 @@ import '../auth/auth_state.dart';
 import '../bridge/api/types.dart';
 import '../ui/screens/bootstrap_screens.dart';
 import '../ui/screens/disabled_screen.dart';
+import '../ui/screens/home_screen.dart';
 import '../ui/screens/pending_screen.dart';
 import '../ui/screens/placeholders.dart';
+import '../ui/screens/profile_screen.dart';
 import '../ui/screens/sign_in_screen.dart';
 import '../ui/shell/app_shell.dart';
 import '../ui/shell/shell_page.dart';
@@ -87,12 +89,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/',
             builder: (context, state) =>
-                const ShellPage(child: HomePlaceholder()),
+                const ShellPage(child: HomeScreen()),
           ),
           GoRoute(
             path: '/profile',
             builder: (context, state) =>
-                const ShellPage(child: ProfilePlaceholder()),
+                const ShellPage(child: ProfileScreen()),
           ),
           GoRoute(
             path: '/tokens',

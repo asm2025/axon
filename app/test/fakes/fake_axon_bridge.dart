@@ -17,6 +17,8 @@ const fakeOidcConfig = BridgeOidcConfig(
 BridgeMe fakeMe({
   String id = '0190e8a0-0000-7000-8000-000000000001',
   String displayName = 'Alice Admin',
+  String? email = 'alice@axongw.dev',
+  bool emailVerified = true,
   UserRole role = UserRole.admin,
   UserStatus status = UserStatus.active,
   List<BridgeTeamMembership> teams = const [],
@@ -25,7 +27,8 @@ BridgeMe fakeMe({
   user: BridgeUser(
     id: id,
     displayName: displayName,
-    emailVerified: true,
+    email: email,
+    emailVerified: emailVerified,
     role: role,
     status: status,
     createdAt: '2026-01-01T00:00:00Z',

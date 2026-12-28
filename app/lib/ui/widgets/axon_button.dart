@@ -115,30 +115,39 @@ class AxonButton extends StatelessWidget {
                         horizontal: AxonSpacing.space3,
                       ),
                       child: ExcludeSemantics(
-                        child: Row(
-                          mainAxisSize: expand
-                              ? MainAxisSize.max
-                              : MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (icon != null) ...[
-                              IconTheme(
-                                data: IconThemeData(
-                                  color: effectiveForeground,
-                                  size: 16,
-                                ),
-                                child: icon!,
-                              ),
-                              const SizedBox(width: AxonSpacing.space2),
-                            ],
-                            Text(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final name = Text(
                               label,
                               style: AxonTypography.bodyStrong.copyWith(
                                 color: effectiveForeground,
                               ),
                               overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+                              softWrap: false,
+                            );
+                            return Row(
+                              mainAxisSize: expand
+                                  ? MainAxisSize.max
+                                  : MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (icon != null) ...[
+                                  IconTheme(
+                                    data: IconThemeData(
+                                      color: effectiveForeground,
+                                      size: 16,
+                                    ),
+                                    child: icon!,
+                                  ),
+                                  const SizedBox(width: AxonSpacing.space2),
+                                ],
+                                if (constraints.maxWidth.isFinite)
+                                  Flexible(fit: FlexFit.loose, child: name)
+                                else
+                                  name,
+                              ],
+                            );
+                          },
                         ),
                       ),
                     ),

@@ -7,7 +7,9 @@ import 'package:axon/main.dart';
 import 'package:axon/providers/session_fetch.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
+import 'package:axon/ui/screens/home_screen.dart';
 import 'package:axon/ui/screens/placeholders.dart';
+import 'package:axon/ui/screens/profile_screen.dart';
 import 'package:axon/ui/screens/sign_in_screen.dart';
 import 'package:axon/ui/shell/app_shell.dart';
 import 'package:axon/ui/shell/rail.dart';
@@ -139,11 +141,11 @@ void main() {
       expect(find.text('Sign out'), findsOneWidget);
       await tester.tap(find.text('Profile').last);
       await tester.pumpAndSettle();
-      expect(find.byType(ProfilePlaceholder), findsOneWidget);
+      expect(find.byType(ProfileScreen), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('user-card')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sign out'));
+      await tester.tap(find.text('Sign out').last);
       await tester.pumpAndSettle();
       expect(bridge.calls, contains('signOut:'));
       expect(find.byType(SignInScreen), findsOneWidget);
@@ -206,11 +208,11 @@ void main() {
 
   testWidgets('non_admin_redirects_from_admin_users', (tester) async {
     await pumpAxonApp(tester, _bridge(role: UserRole.member));
-    expect(find.byType(HomePlaceholder), findsOneWidget);
-    final context = tester.element(find.byType(HomePlaceholder));
+    expect(find.byType(HomeScreen), findsOneWidget);
+    final context = tester.element(find.byType(HomeScreen));
     GoRouter.of(context).go('/admin/users');
     await tester.pumpAndSettle();
-    expect(find.byType(HomePlaceholder), findsOneWidget);
+    expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(UsersPlaceholder), findsNothing);
   });
 
@@ -410,14 +412,14 @@ void main() {
   ) async {
     await pumpAxonApp(tester, _bridge());
     // Four links, the user card, the pin button, the resize handle and three theme buttons.
-    expect(await tabThrough(tester, 24), hasLength(10));
+    expect(await tabThrough(tester, 30), hasLength(13));
 
     await pumpAxonApp(tester, _bridge(), size: const Size(768, 1024));
     // Four links, the user card and three theme buttons.
-    expect(await tabThrough(tester, 20), hasLength(8));
+    expect(await tabThrough(tester, 30), hasLength(11));
 
     await pumpAxonApp(tester, _bridge(), size: const Size(360, 800));
-    expect(await tabThrough(tester, 10), hasLength(4));
+    expect(await tabThrough(tester, 20), hasLength(7));
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
     // Close, Users, Profile, three theme buttons and Sign out.
@@ -462,7 +464,12 @@ void main() {
       }
 
       visit(
-        tester.binding.renderViews.first.owner!.semanticsOwner!
+        tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
             .rootSemanticsNode!,
       );
       return hits;

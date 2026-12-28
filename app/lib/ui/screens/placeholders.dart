@@ -24,22 +24,6 @@ class _Placeholder extends StatelessWidget {
   }
 }
 
-class HomePlaceholder extends StatelessWidget {
-  const HomePlaceholder({super.key});
-  @override
-  Widget build(BuildContext context) =>
-      _Placeholder(title: context.l10n.homeTitle, body: context.l10n.homeBody);
-}
-
-class ProfilePlaceholder extends StatelessWidget {
-  const ProfilePlaceholder({super.key});
-  @override
-  Widget build(BuildContext context) => _Placeholder(
-    title: context.l10n.profileTitle,
-    body: context.l10n.profileIdentityTitle,
-  );
-}
-
 class TokensPlaceholder extends StatelessWidget {
   const TokensPlaceholder({super.key});
   @override
