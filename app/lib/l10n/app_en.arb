@@ -512,5 +512,6 @@
   "authServerChanged": "Server changed. Sign in again.",
   "statusScreensSessionEnded": "Your session ended. Sign in again.",
   "statusScreensSignInCanceled": "Sign-in was canceled.",
-  "statusScreensProfileErrorBody": "Your account could not be loaded. Try again."
+  "statusScreensProfileErrorBody": "Your account could not be loaded. Try again.",
+  "authChangeServerUrl": "Change server URL"
 }

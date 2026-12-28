@@ -2188,6 +2188,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Your account could not be loaded. Try again.'**
   String get statusScreensProfileErrorBody;
+
+  /// No description provided for @authChangeServerUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Change server URL'**
+  String get authChangeServerUrl;
 }
 
 class _AppLocalizationsDelegate

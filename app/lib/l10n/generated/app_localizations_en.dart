@@ -1143,4 +1143,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get statusScreensProfileErrorBody =>
       'Your account could not be loaded. Try again.';
+
+  @override
+  String get authChangeServerUrl => 'Change server URL';
 }
