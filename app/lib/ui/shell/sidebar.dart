@@ -445,23 +445,10 @@ class _UserCard extends StatelessWidget {
               final selected = await showMenu<String>(
                 context: cardContext,
                 position: position,
-                color: tokens.surface,
                 items: [
-                  _AccountMenuItem(
-                    value: 'profile',
-                    child: Text(
-                      l10n.shellProfile,
-                      style: AxonTypography.body.copyWith(color: tokens.ink),
-                    ),
-                  ),
+                  _AccountMenuItem(value: 'profile', label: l10n.shellProfile),
                   const PopupMenuDivider(),
-                  _AccountMenuItem(
-                    value: 'sign_out',
-                    child: Text(
-                      l10n.authSignOut,
-                      style: AxonTypography.body.copyWith(color: tokens.ink),
-                    ),
-                  ),
+                  _AccountMenuItem(value: 'sign_out', label: l10n.authSignOut),
                 ],
               );
               if (selected == 'profile') onNavigate('/profile');
@@ -522,7 +509,16 @@ class _UserCard extends StatelessWidget {
 }
 
 class _AccountMenuItem extends PopupMenuItem<String> {
-  const _AccountMenuItem({required super.value, required super.child});
+  _AccountMenuItem({required super.value, required String label})
+    : super(
+        // The theme can change while the menu is open, so the color comes from its own context.
+        child: Builder(
+          builder: (context) => Text(
+            label,
+            style: AxonTypography.body.copyWith(color: context.axonTokens.ink),
+          ),
+        ),
+      );
 
   @override
   PopupMenuItemState<String, _AccountMenuItem> createState() =>

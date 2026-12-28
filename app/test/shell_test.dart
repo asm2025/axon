@@ -9,6 +9,7 @@ import 'package:axon/ui/shell/rail.dart';
 import 'package:axon/ui/shell/sidebar.dart';
 import 'package:axon/ui/shell/sidebar_controller.dart';
 import 'package:axon/ui/theme/theme_controller.dart';
+import 'package:axon/ui/theme/tokens.g.dart';
 import 'package:axon/ui/widgets/axon_logo.dart';
 import 'package:axon/ui/widgets/status_badge.dart';
 import 'package:axon/ui/widgets/theme_switcher.dart';
@@ -262,6 +263,80 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
     }
+    handle.dispose();
+  });
+
+  /// Switches the theme both ways and checks the open popup's surface and [labels] each time.
+  Future<void> expectPopupFollowsTheme(
+    WidgetTester tester, {
+    required Finder popup,
+    required List<String> labels,
+  }) async {
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AxonApp)),
+    );
+    for (final (mode, tokens) in [
+      (ThemeMode.light, AxonThemeTokens.light),
+      (ThemeMode.dark, AxonThemeTokens.dark),
+      (ThemeMode.light, AxonThemeTokens.light),
+    ]) {
+      await container.read(themeControllerProvider.notifier).setMode(mode);
+      await tester.pumpAndSettle();
+      final surface = tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.descendant(of: popup, matching: find.text(labels.first)),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Material && widget.color != Colors.transparent,
+              ),
+            )
+            .first,
+      );
+      expect(surface.color, tokens.surface, reason: '$mode surface');
+      for (final label in labels) {
+        final text = tester.widget<Text>(
+          find.descendant(of: popup, matching: find.text(label)),
+        );
+        expect(text.style!.color, tokens.ink, reason: '$mode $label');
+      }
+      for (final divider in tester.widgetList<Divider>(
+        find.descendant(of: popup, matching: find.byType(Divider)),
+      )) {
+        expect(divider.color ?? tokens.line, tokens.line, reason: '$mode line');
+      }
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+    }
+  }
+
+  testWidgets('open_more_sheet_follows_a_theme_change', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pumpAxonApp(tester, _bridge(), size: const Size(360, 800));
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    await expectPopupFollowsTheme(
+      tester,
+      popup: find.byType(BottomSheet),
+      labels: ['More', 'Users', 'Profile', 'Sign out'],
+    );
+    handle.dispose();
+  });
+
+  testWidgets('open_account_menu_follows_a_theme_change', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pumpAxonApp(tester, _bridge());
+    await tester.tap(find.byKey(const ValueKey('user-card')));
+    await tester.pumpAndSettle();
+    await expectPopupFollowsTheme(
+      tester,
+      popup: find
+          .ancestor(
+            of: find.text('Sign out'),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first,
+      labels: ['Profile', 'Sign out'],
+    );
     handle.dispose();
   });
 

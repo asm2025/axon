@@ -120,18 +120,18 @@ class MobileNav extends ConsumerWidget {
 
   void _showMore(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final tokens = context.axonTokens;
     final isAdmin = me.user.role == UserRole.admin;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: tokens.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(AxonRadius.lg),
         ),
       ),
       builder: (sheetContext) {
+        // The theme can change while the sheet is open, so its colors come from its own context.
+        final tokens = sheetContext.axonTokens;
         void closeAndGo(String path) {
           Navigator.of(sheetContext).pop();
           onNavigate(path);

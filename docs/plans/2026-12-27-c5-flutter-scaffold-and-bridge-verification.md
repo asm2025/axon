@@ -43,3 +43,57 @@ These checks need a person, a real browser session, and a running development st
   on a bootstrap error and names the state it stopped in. This closes the Android run of item 6
   without an API key. The Custom Tab flow and the phone checks (item 3), TalkBack (item 5) and API
   key sign-in remain open.
+
+## Live verification (2026-12-28, 26b9920)
+
+- **Windows and Linux OIDC (items 1 and 4).** Fresh admin sign-in through Zitadel reached
+  the authenticated desktop shell on both platforms. Users appeared with zero pending
+  accounts, so a nonzero badge remains unverified live. The sidebar clamped at 200 and
+  480 px, reset to 248 px on double-click, and unpinned and pinned again. System, Light
+  and Dark all worked. On both platforms the bridge reported `revoked` for the refresh
+  token, the browser completed logout and axon returned to Sign in.
+- **Desktop test scope.** Temporary Flutter integration tests used the real bridge and
+  loopback callbacks. The launcher handed the URL to Playwright through a one-use loopback
+  redirect. Default browser selection and the visible native window title remain unchecked.
+  On Windows a separate run with the normal launcher confirmed Cancel. Dark persisted
+  across two Windows processes and System was restored.
+- **Windows local key (item 2).** A temporary loopback server on 44412 used the development
+  vault key. The Flutter form rejected a mistyped key and accepted the real key, opening the
+  admin shell. Switching back to the OIDC server on 44410 cleared the active session and
+  showed Sign in. The test invoked the app controller for valid switches. The earlier
+  same-dialog editing check remains open.
+- **Linux setup (item 4).** Installed the checksum-verified Linux Flutter 3.50.1 SDK in
+  `~/development/flutter` on Ubuntu 24.04 under WSL2. GTK 3.24.41 and libsecret 0.21.4
+  were available through pkg-config. The Linux debug build including Cargokit passed.
+  An isolated GNOME keyring passed store, lookup and clear through libsecret before the
+  WSLg app test. The temporary workspace and keyring were removed.
+- **Android (item 3).** On Google APIs API 35, Chrome Custom Tab admin sign-in returned
+  to Home. The development header and bottom navigation appeared. More showed Users,
+  Profile, theme controls and Sign out. The accessibility tree marked Home selected.
+  At 420 dpi the bottom targets were 168 physical pixels high (64 dp), menu rows 126
+  (48 dp) and theme segments 115 (about 44 dp). Logout returned to axon's sign-in screen.
+- **Failed Android theme check.** With More open, switch from light System to Dark.
+  Users, Profile and Sign out change to light text while the sheet stays white. Closing
+  and reopening fixes contrast. Switching back to Light on the reopened dark sheet
+  reproduces the inverse. See `app/lib/ui/shell/mobile_nav.dart` in `_showMore`, which
+  captures the sheet background before the theme changes. System was restored.
+  **Fixed after 26b9920:** the sheet and the desktop account menu, which kept its old colors in the
+  same way, now read their colors from the current theme. Widget tests switch the theme in both
+  directions with each one open and check its colors and text contrast. The fix has not been
+  rechecked on the emulator.
+- **Screen readers (item 5).** Narrator and TalkBack speech and reading order remain open.
+
+## Live follow-up (2026-12-28, 26b9920 with the working-tree theme fixes)
+
+- **Windows title and default browser.** The native window named `axon (dev)` belonged
+  to the test process. Sign in used the production launcher. Chrome, the registered HTTPS
+  handler, opened the callback page and the existing session signed in. The app's logout
+  wait had ended by the time the operator reported selecting the account in Chrome.
+- **Server URL editing.** In one Change dialog on Windows, the same text controller accepted
+  edits after each error. The form rejected `http://axongw.local:44410` as insecure, reported
+  `https://127.0.0.1:1` as unreachable and closed on saving `https://axongw.local:44410`.
+- **Pending badge.** With one temporary pending development member, the admin API returned
+  one and the live Windows shell displayed 1. The separate Playwright-assisted OIDC run
+  completed logout with refresh-token revocation. Removing just the test member left zero
+  pending members and no test owner record.
+- **Regression suite.** All 30 shell, widget and theme tests passed.

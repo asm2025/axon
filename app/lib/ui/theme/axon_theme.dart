@@ -76,6 +76,7 @@ ThemeData buildAxonTheme(Brightness brightness) {
         side: BorderSide(color: tokens.line),
       ),
     ),
+    popupMenuTheme: PopupMenuThemeData(color: tokens.surface),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: tokens.surface,
       modalBackgroundColor: tokens.surface,
