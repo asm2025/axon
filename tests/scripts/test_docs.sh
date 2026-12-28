@@ -61,7 +61,7 @@ scripts_md_covers_every_flag() {
 relative_links_resolve() {
   local files rel path dir targets target misses="" path_file
   files=""
-  for rel in README.md AGENTS.md CONTEXT.md; do
+  for rel in README.md AGENTS.md CONTEXT.md web/AGENTS.md app/AGENTS.md; do
     files="${files}${rel}"$'\n'
   done
   for path_file in "$REPO"/docs/*.md "$REPO"/docs/contracts/*.md "$REPO"/.claude/skills/scripts/SKILL.md; do
@@ -96,6 +96,23 @@ EOF_FILES
   t_eq "" "$misses" "relative links resolve"
 }
 
+agent_guides_have_claude_pointers() {
+  local file content misses=""
+  for file in AGENTS.md web/AGENTS.md app/AGENTS.md CLAUDE.md web/CLAUDE.md app/CLAUDE.md; do
+    if [ ! -f "$REPO/$file" ]; then
+      misses="${misses}missing $file"$'\n'
+    fi
+  done
+  for file in CLAUDE.md web/CLAUDE.md app/CLAUDE.md; do
+    [ -f "$REPO/$file" ] || continue
+    content=$(tr -d '\r' < "$REPO/$file" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    if [ "$content" != "@AGENTS.md" ]; then
+      misses="${misses}${file}: expected @AGENTS.md, got '$content'"$'\n'
+    fi
+  done
+  t_eq "" "$misses" "agent guides have CLAUDE.md pointers"
+}
+
 every_script_is_covered() {
   local path base twin misses=""
   for path in "$REPO"/*.sh; do
@@ -119,5 +136,6 @@ every_script_is_covered() {
 t_case scripts_md_covers_every_command scripts_md_covers_every_command
 t_case scripts_md_covers_every_flag scripts_md_covers_every_flag
 t_case relative_links_resolve relative_links_resolve
+t_case agent_guides_have_claude_pointers agent_guides_have_claude_pointers
 t_case every_script_is_covered every_script_is_covered
 t_done

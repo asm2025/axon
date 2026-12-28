@@ -5,8 +5,8 @@ axon is a self-hosted AI gateway and agent-CLI manager: one server speaks the Op
 ## Layout
 
 - `backend/`: the Rust workspace, `config/`, the SQLx offline cache and the generated `openapi.json`. Rust is pinned in `rust-toolchain.toml` (edition 2024); tokio, axum, sqlx on PostgreSQL 18, utoipa.
-- `web/`: the web client: React, strict TypeScript, Vite, Tailwind CSS, shadcn/ui.
-- `app/`: the Flutter client (Windows, macOS, Linux, Android, iOS), its `rust/` bridge crate (`axon_app_bridge`), `rust_builder/` (vendored Cargokit), configs, l10n, assets and generated bridge/theme files.
+- `web/`: the web client: React, strict TypeScript, Vite, Tailwind CSS, shadcn/ui. Agent guide: [`web/AGENTS.md`](web/AGENTS.md).
+- `app/`: the Flutter client (Windows, macOS, Linux, Android, iOS), its `rust/` bridge crate (`axon_app_bridge`), `rust_builder/` (vendored Cargokit), configs, l10n, assets and generated bridge/theme files. Agent guide: [`app/AGENTS.md`](app/AGENTS.md).
 - `docs/design/system/`: the design system. `assets/` and `web/src/assets/fonts/` are copies of its files, checked by `cargo xtask tokens --check`.
 - `docker/`: Compose files, images, nginx and the Zitadel seed.
 - `scripts/lib/`: helpers shared by the root scripts. `scripts/ci/`: CI checks. `tests/scripts/`: tests of the root scripts, run against `fakes/`.
@@ -50,7 +50,10 @@ From the repository root (Git Bash on Windows for the `bash` lines):
 AXON_TEST_JOBS=8 bash tests/scripts/run.sh [name]
 bash scripts/ci/clippy.sh
 bash scripts/ci/testkit-free.sh
+bash scripts/ci/rust-toolchain-sync.sh
+bash scripts/ci/bridge-clippy.sh
 bash scripts/ci/openapi-breaking.sh
+bash app/tool/check-android-release.sh <apk>
 bash docker/ci/check.sh
 bash docker/ci/smoke.sh
 ```
@@ -61,6 +64,7 @@ Scoped Flutter and bridge commands:
 
 ```bash
 cd app
+dart --suppress-analytics format --output=none --set-exit-if-changed lib test integration_test
 flutter analyze --suppress-analytics
 flutter test test/<file>.dart --suppress-analytics
 flutter test integration_test/smoke_test.dart -d <device> --dart-define-from-file=config/development.json --suppress-analytics
