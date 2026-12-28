@@ -18,6 +18,9 @@ class AxonTextField extends StatelessWidget {
     this.onSubmitted,
     this.autofocus = false,
     this.readOnly = false,
+    this.mono = false,
+    this.hideLabel = false,
+    this.textInputAction,
   });
 
   final String label;
@@ -32,6 +35,9 @@ class AxonTextField extends StatelessWidget {
   final ValueChanged<String>? onSubmitted;
   final bool autofocus;
   final bool readOnly;
+  final bool mono;
+  final bool hideLabel;
+  final TextInputAction? textInputAction;
 
   @override
   Widget build(BuildContext context) {
@@ -51,24 +57,28 @@ class AxonTextField extends StatelessWidget {
       borderRadius: BorderRadius.circular(AxonRadius.sm),
       borderSide: BorderSide(color: tokens.danger, width: AxonLayout.hairline),
     );
-    return Column(
+    final field = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: AxonTypography.bodyStrong.copyWith(color: tokens.ink),
-        ),
-        const SizedBox(height: AxonSpacing.space1),
+        if (!hideLabel) ...[
+          Text(
+            label,
+            style: AxonTypography.bodyStrong.copyWith(color: tokens.ink),
+          ),
+          const SizedBox(height: AxonSpacing.space1),
+        ],
         TextField(
           controller: controller,
           obscureText: obscureText,
           keyboardType: keyboardType,
+          textInputAction: textInputAction,
           onChanged: onChanged,
           onSubmitted: onSubmitted,
           autofocus: autofocus,
           readOnly: readOnly,
-          style: AxonTypography.body.copyWith(color: tokens.ink),
+          style: (mono ? AxonTypography.labelMono : AxonTypography.body)
+              .copyWith(color: tokens.ink),
           cursorColor: tokens.accent,
           decoration: InputDecoration(
             hintText: placeholder,
@@ -129,5 +139,7 @@ class AxonTextField extends StatelessWidget {
         ],
       ],
     );
+    if (!hideLabel) return field;
+    return Semantics(label: label, child: field);
   }
 }

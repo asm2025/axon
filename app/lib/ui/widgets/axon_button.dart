@@ -5,7 +5,7 @@ import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 import 'focus_ring.dart';
 
-enum AxonButtonVariant { primary, secondary, ghost, danger }
+enum AxonButtonVariant { primary, secondary, ghost, ghostDanger, danger }
 
 class AxonButton extends StatelessWidget {
   const AxonButton({
@@ -43,6 +43,11 @@ class AxonButton extends StatelessWidget {
       AxonButtonVariant.ghost => (
         Colors.transparent,
         tokens.ink,
+        Colors.transparent,
+      ),
+      AxonButtonVariant.ghostDanger => (
+        Colors.transparent,
+        tokens.danger,
         Colors.transparent,
       ),
       AxonButtonVariant.danger => (

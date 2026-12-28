@@ -343,6 +343,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tokensCustomExpiryLabel => 'Custom expiry';
 
   @override
+  String get tokensCustomExpiryPick => 'Choose date and time';
+
+  @override
   String get tokensCustomExpiryError => 'Choose a time in the future.';
 
   @override

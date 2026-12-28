@@ -707,6 +707,12 @@ abstract class AppLocalizations {
   /// **'Custom expiry'**
   String get tokensCustomExpiryLabel;
 
+  /// No description provided for @tokensCustomExpiryPick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose date and time'**
+  String get tokensCustomExpiryPick;
+
   /// No description provided for @tokensCustomExpiryError.
   ///
   /// In en, this message translates to:

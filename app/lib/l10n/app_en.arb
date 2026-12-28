@@ -119,6 +119,7 @@
   "tokensExpiry365d": "365 days",
   "tokensExpiryCustom": "Custom",
   "tokensCustomExpiryLabel": "Custom expiry",
+  "tokensCustomExpiryPick": "Choose date and time",
   "tokensCustomExpiryError": "Choose a time in the future.",
   "tokensCreating": "Creating…",
   "tokensRevealTitle": "Token created",
