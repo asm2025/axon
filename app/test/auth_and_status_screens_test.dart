@@ -3,9 +3,11 @@ import 'package:axon/bridge/error.dart';
 import 'package:axon/main.dart';
 import 'package:axon/ui/screens/sign_in_screen.dart';
 import 'package:axon/ui/shell/app_shell.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:axon/ui/theme/theme_controller.dart';
 import 'package:axon/ui/widgets/axon_input.dart';
+import 'package:axon/ui/widgets/problem_alert.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -191,7 +193,7 @@ void main() {
       containsAllInOrder([
         'validate:https://new.example',
         'discover:https://new.example',
-        'signOut:',
+        'signOutLocal',
         'openSession:development:https://new.example',
       ]),
     );
@@ -200,6 +202,12 @@ void main() {
       'https://new.example',
     );
     expect(find.text('https://new.example'), findsOneWidget);
+    expect(
+      bridge.calls.where(
+        (c) => c.startsWith('signOut:') || c.contains('Logout'),
+      ),
+      isEmpty,
+    );
   });
 
   testWidgets(
@@ -393,5 +401,124 @@ void main() {
       const Size(360, 800),
     );
     handle.dispose();
+  });
+
+  testWidgets('mobile_oidc_cancel_returns_cleanly_and_drops_pending_state', (
+    tester,
+  ) async {
+    final bridge = FakeAxonBridge()
+      ..waitMobileError = PlatformException(
+        code: 'CANCELED',
+        message: 'User canceled login',
+      );
+    await pumpAxonApp(tester, bridge, platform: TargetPlatform.android);
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SignInScreen), findsOneWidget);
+    expect(find.byType(ProblemAlert), findsNothing);
+    expect(find.textContaining('CANCELED'), findsNothing);
+    expect(bridge.calls, contains('cancelMobilePkce:mobile-pending'));
+  });
+
+  testWidgets(
+    'desktop_browser_launch_failure_cancels_pending_and_shows_localized_error',
+    (tester) async {
+      final bridge = FakeAxonBridge()
+        ..openExternalUrlError = PlatformException(code: 'open_url_failed');
+      await pumpAxonApp(tester, bridge);
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(bridge.calls, contains('cancelDesktopPkce:desktop-pending'));
+      expect(find.byType(SignInScreen), findsOneWidget);
+      expect(find.byType(ProblemAlert), findsOneWidget);
+      expect(
+        find.text('Sign-in could not be started. Try again.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('open_url_failed'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'cancel_during_desktop_pkce_start_cancels_returned_pending_without_browser',
+    (tester) async {
+      final bridge = FakeAxonBridge()..blockStartDesktop = true;
+      await pumpAxonApp(tester, bridge);
+      await tester.tap(find.text('Sign in'));
+      await tester.pump();
+      expect(find.text('Signing in…'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      bridge.startDesktopCompleter!.complete();
+      await tester.pumpAndSettle();
+      expect(bridge.calls, contains('cancelDesktopPkce:desktop-pending'));
+      expect(
+        bridge.calls.where((c) => c.startsWith('openExternalUrl:')),
+        isEmpty,
+      );
+      expect(find.byType(SignInScreen), findsOneWidget);
+      expect(find.byType(ProblemAlert), findsNothing);
+    },
+  );
+
+  testWidgets('sign_out_storage_failure_shows_error_and_keeps_session', (
+    tester,
+  ) async {
+    final bridge = FakeAxonBridge()
+      ..signedIn = true
+      ..meValue = fakeMe()
+      ..signOutError = _storage;
+    await pumpAxonApp(tester, bridge);
+    await tester.tap(find.byKey(const ValueKey('user-card')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('axon could not sign out'), findsOneWidget);
+    expect(find.textContaining('secure storage'), findsOneWidget);
+    expect(find.byType(SignInScreen), findsNothing);
+    expect(bridge.signedIn, isTrue);
+    bridge.signOutError = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SignInScreen), findsOneWidget);
+    expect(bridge.calls.where((c) => c.startsWith('signOut:')).length, 2);
+  });
+
+  testWidgets('pending_refresh_failure_shows_localized_error', (tester) async {
+    final bridge = FakeAxonBridge()
+      ..signedIn = true
+      ..meValue = fakeMe(
+        role: UserRole.member,
+        status: UserStatus.pending,
+        teams: [fakeTeam('t1', 'Alpha')],
+      );
+    await pumpAxonApp(tester, bridge);
+    expect(find.text('Waiting for approval'), findsOneWidget);
+    bridge.meError = const ApiError(
+      kind: ApiErrorKind.problem,
+      code: ErrorCode.serviceUnavailable,
+      title: 'Service unavailable',
+      status: 503,
+    );
+    await tester.tap(find.text('Check status'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'The service is temporarily unavailable. Try again in a moment.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Waiting for approval'), findsOneWidget);
+  });
+
+  testWidgets('boot_account_pending_without_profile_shows_pending_screen', (
+    tester,
+  ) async {
+    final bridge = FakeAxonBridge()
+      ..signedIn = true
+      ..meError = _pending;
+    await pumpAxonApp(tester, bridge);
+    expect(find.text('Waiting for approval'), findsOneWidget);
+    expect(find.text('axon could not start'), findsNothing);
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:axon/bridge/api/types.dart';
+import 'package:axon/bridge/error.dart';
 import 'package:axon/config/app_config.dart';
 import 'package:axon/l10n/generated/app_localizations.dart';
 import 'package:axon/services/preferences.dart';
@@ -173,6 +174,8 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(360, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final handle = tester.ensureSemantics();
     for (final brightness in [Brightness.light, Brightness.dark]) {
       await _pump(
@@ -208,16 +211,8 @@ void main() {
       );
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     }
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    await _pump(
-      tester,
-      Center(
-        child: AxonButton(label: 'Sign in', onPressed: () {}),
-      ),
-    );
-    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
-    debugDefaultTargetPlatformOverride = null;
     handle.dispose();
   });
 
@@ -249,4 +244,34 @@ void main() {
       );
     },
   );
+
+  testWidgets('problem_alert_localizes_non_problem_error_kinds', (
+    tester,
+  ) async {
+    late AppLocalizations l10n;
+    await _pump(
+      tester,
+      Builder(
+        builder: (context) {
+          l10n = AppLocalizations.of(context)!;
+          return Column(
+            children: [
+              ProblemAlert.fromApi(
+                l10n,
+                const ApiError(kind: ApiErrorKind.network, title: 'dial'),
+              ),
+              ProblemAlert.fromApi(
+                l10n,
+                const ApiError(kind: ApiErrorKind.storage, title: 'store'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    expect(find.text(l10n.errorsNetworkError), findsOneWidget);
+    expect(find.text(l10n.errorsStorageError), findsOneWidget);
+    expect(find.text('dial'), findsNothing);
+    expect(find.text('store'), findsNothing);
+  });
 }

@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 613895495;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1078787156;
 
 // Section: executor
 
@@ -201,6 +201,112 @@ fn wire__crate__api__AxonSession_cancel_desktop_pkce_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::AxonSession::cancel_desktop_pkce(
+                        &*api_that_guard,
+                        api_pending_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__AxonSession_cancel_mobile_logout_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "AxonSession_cancel_mobile_logout",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AxonSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_pending_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::error::ApiError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::AxonSession::cancel_mobile_logout(
+                        &*api_that_guard,
+                        api_pending_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__AxonSession_cancel_mobile_pkce_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "AxonSession_cancel_mobile_pkce",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AxonSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_pending_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::error::ApiError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::AxonSession::cancel_mobile_pkce(
                         &*api_that_guard,
                         api_pending_id,
                     )?;
@@ -1749,6 +1855,62 @@ fn wire__crate__api__AxonSession_sign_out_impl(
                             api_logout_redirect_uri,
                         )
                         .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__AxonSession_sign_out_local_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "AxonSession_sign_out_local",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AxonSession>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::error::ApiError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::AxonSession::sign_out_local(&*api_that_guard).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3437,79 +3599,89 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        4 => wire__crate__api__AxonSession_complete_mobile_logout_impl(
+        4 => wire__crate__api__AxonSession_cancel_mobile_logout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        5 => wire__crate__api__AxonSession_complete_mobile_pkce_impl(
+        5 => {
+            wire__crate__api__AxonSession_cancel_mobile_pkce_impl(port, ptr, rust_vec_len, data_len)
+        }
+        6 => wire__crate__api__AxonSession_complete_mobile_logout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        6 => wire__crate__api__AxonSession_create_invite_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__AxonSession_create_team_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__AxonSession_create_token_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__AxonSession_delete_me_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__AxonSession_delete_ownerless_team_impl(
+        7 => wire__crate__api__AxonSession_complete_mobile_pkce_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__AxonSession_delete_team_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__AxonSession_delete_user_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__AxonSession_health_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__AxonSession_inspect_invite_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__AxonSession_invites_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__AxonSession_is_signed_in_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__AxonSession_make_team_owner_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__AxonSession_me_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__AxonSession_ownerless_teams_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__AxonSession_ready_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__AxonSession_redeem_invite_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__AxonSession_remove_member_impl(port, ptr, rust_vec_len, data_len),
-        23 => {
+        8 => wire__crate__api__AxonSession_create_invite_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__AxonSession_create_team_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__AxonSession_create_token_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__AxonSession_delete_me_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__AxonSession_delete_ownerless_team_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        13 => wire__crate__api__AxonSession_delete_team_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__AxonSession_delete_user_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__AxonSession_health_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__AxonSession_inspect_invite_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__AxonSession_invites_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__AxonSession_is_signed_in_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__AxonSession_make_team_owner_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__AxonSession_me_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__AxonSession_ownerless_teams_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__AxonSession_ready_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__AxonSession_redeem_invite_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__AxonSession_remove_member_impl(port, ptr, rust_vec_len, data_len),
+        25 => {
             wire__crate__api__AxonSession_remove_team_owner_impl(port, ptr, rust_vec_len, data_len)
         }
-        24 => wire__crate__api__AxonSession_rename_team_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__AxonSession_revoke_invite_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__AxonSession_revoke_token_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__AxonSession_set_member_role_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__AxonSession_sign_in_with_api_key_impl(
+        26 => wire__crate__api__AxonSession_rename_team_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__AxonSession_revoke_invite_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__AxonSession_revoke_token_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__AxonSession_set_member_role_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__AxonSession_sign_in_with_api_key_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__AxonSession_sign_out_impl(port, ptr, rust_vec_len, data_len),
-        30 => {
+        31 => wire__crate__api__AxonSession_sign_out_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__AxonSession_sign_out_local_impl(port, ptr, rust_vec_len, data_len),
+        33 => {
             wire__crate__api__AxonSession_start_desktop_pkce_impl(port, ptr, rust_vec_len, data_len)
         }
-        31 => {
+        34 => {
             wire__crate__api__AxonSession_start_mobile_pkce_impl(port, ptr, rust_vec_len, data_len)
         }
-        32 => wire__crate__api__AxonSession_team_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__AxonSession_teams_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__AxonSession_tokens_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__AxonSession_update_user_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__AxonSession_user_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__AxonSession_users_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__AxonSession_wait_desktop_logout_impl(
+        35 => wire__crate__api__AxonSession_team_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__AxonSession_teams_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__AxonSession_tokens_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__AxonSession_update_user_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__AxonSession_user_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__AxonSession_users_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__AxonSession_wait_desktop_logout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => {
+        42 => {
             wire__crate__api__AxonSession_wait_desktop_pkce_impl(port, ptr, rust_vec_len, data_len)
         }
-        40 => wire__crate__api__create_session_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__discover_auth_config_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__validate_server_url_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__create_session_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__discover_auth_config_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__validate_server_url_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

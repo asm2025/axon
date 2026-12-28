@@ -1,6 +1,7 @@
 import 'package:axon/config/app_config.dart';
 import 'package:axon/services/axon_bridge.dart';
 import 'package:axon/services/preferences.dart';
+import 'package:axon/services/rust_axon_bridge.dart';
 import 'package:axon/services/window_title.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -102,6 +103,20 @@ void main() {
     await expectLater(
       callbacks.deleteSecret('key'),
       throwsA(isA<PlatformException>()),
+    );
+  });
+
+  test('bridge_launch_failure_reports_a_platform_error', () async {
+    final bridge = RustAxonBridge(launcher: (_) async => false);
+    await expectLater(
+      bridge.openExternalUrl('https://idp.example/authorize'),
+      throwsA(
+        isA<PlatformException>().having(
+          (e) => e.code,
+          'code',
+          'open_url_failed',
+        ),
+      ),
     );
   });
 }

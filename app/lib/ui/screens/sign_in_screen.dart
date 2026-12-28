@@ -33,6 +33,7 @@ class _ChangeServerDialog extends ConsumerStatefulWidget {
 class _ChangeServerDialogState extends ConsumerState<_ChangeServerDialog> {
   late final TextEditingController _controller;
   String? _errorText;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -81,22 +82,29 @@ class _ChangeServerDialogState extends ConsumerState<_ChangeServerDialog> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         AxonButton(
-          label: l10n.commonSave,
-          onPressed: () async {
-            final failure = await ref
-                .read(authControllerProvider.notifier)
-                .changeServer(_controller.text.trim());
-            if (!context.mounted) return;
-            if (failure == null) {
-              Navigator.of(context).pop();
-              return;
-            }
-            setState(() {
-              _errorText = failure.kind == ApiErrorKind.invalidUrl
-                  ? l10n.authServerInvalid
-                  : l10n.authServerUnreachable;
-            });
-          },
+          label: _saving ? l10n.commonSaving : l10n.commonSave,
+          onPressed: _saving
+              ? null
+              : () async {
+                  setState(() {
+                    _saving = true;
+                    _errorText = null;
+                  });
+                  final failure = await ref
+                      .read(authControllerProvider.notifier)
+                      .changeServer(_controller.text.trim());
+                  if (!context.mounted) return;
+                  if (failure == null) {
+                    Navigator.of(context).pop();
+                    return;
+                  }
+                  setState(() {
+                    _saving = false;
+                    _errorText = failure.kind == ApiErrorKind.invalidUrl
+                        ? l10n.authServerInvalid
+                        : l10n.authServerUnreachable;
+                  });
+                },
         ),
       ],
     );
@@ -130,7 +138,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final authConfig = controller.authConfig;
     final mode = authConfig?.mode ?? AuthMode.unknown;
 
-    if (state is AuthSigningIn) {
+    if (state is AuthSigningIn || state is AuthSigningOut) {
+      final signingOut = state is AuthSigningOut;
       return StatusLayout(
         logo: false,
         child: Column(
@@ -138,14 +147,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             const AxonLockup(height: 56),
             const SizedBox(height: AxonSpacing.space5),
             Text(
-              l10n.authSigningIn,
+              signingOut ? l10n.authSigningOut : l10n.authSigningIn,
               style: AxonTypography.body.copyWith(color: tokens.inkMuted),
             ),
             const SizedBox(height: AxonSpacing.space4),
             AxonButton(
               label: l10n.commonCancel,
               variant: AxonButtonVariant.secondary,
-              onPressed: () => controller.cancelSignIn(),
+              onPressed: () => signingOut
+                  ? controller.cancelSignOut()
+                  : controller.cancelSignIn(),
             ),
           ],
         ),
@@ -183,10 +194,10 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ],
           ),
           const SizedBox(height: AxonSpacing.space5),
-          if (state is AuthUnauthenticated && state.message == 'session-ended')
+          if (state is AuthUnauthenticated && state.sessionEnded)
             ProblemAlert(l10n: l10n, code: ErrorCode.unauthenticated)
-          else if (state is AuthUnauthenticated && state.message != null) ...[
-            ProblemAlert(l10n: l10n, title: state.message),
+          else if (state is AuthUnauthenticated && state.error != null) ...[
+            ProblemAlert.fromApi(l10n, state.error!),
             const SizedBox(height: AxonSpacing.space4),
           ],
           if (mode == AuthMode.oidc) ...[

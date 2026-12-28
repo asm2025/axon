@@ -257,6 +257,22 @@ impl AxonSession {
         Ok(())
     }
 
+    /// Cancels a pending mobile PKCE sign-in. Unknown ids are harmless.
+    ///
+    /// # Errors
+    ///
+    /// This operation currently never fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "flutter_rust_bridge exports owned String parameters"
+    )]
+    pub fn cancel_mobile_pkce(&self, pending_id: String) -> Result<(), ApiError> {
+        if let Ok(id) = Uuid::parse_str(&pending_id) {
+            self.pending.cancel_mobile_auth(id);
+        }
+        Ok(())
+    }
+
     /// Starts a desktop loopback PKCE sign-in.
     ///
     /// # Errors
@@ -381,6 +397,18 @@ impl AxonSession {
         }
     }
 
+    /// Signs out locally without starting a browser end-session redirect.
+    ///
+    /// Used by server switching, where the old session is cleared before the new server URL is
+    /// saved. The refresh token is still revoked when the provider names a revocation endpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiErrorKind::Storage`] when the local session cannot be cleared.
+    pub async fn sign_out_local(&self) -> Result<BridgeSignOutResult, ApiError> {
+        self.sign_out_plain().await
+    }
+
     async fn sign_out_mobile(
         &self,
         logout_redirect_uri: &str,
@@ -461,6 +489,22 @@ impl AxonSession {
     pub fn cancel_desktop_logout(&self, pending_id: String) -> Result<(), ApiError> {
         if let Ok(id) = Uuid::parse_str(&pending_id) {
             self.pending.cancel_desktop_logout(id);
+        }
+        Ok(())
+    }
+
+    /// Cancels a pending mobile sign-out without completing it. Unknown ids are harmless.
+    ///
+    /// # Errors
+    ///
+    /// This operation currently never fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "flutter_rust_bridge exports owned String parameters"
+    )]
+    pub fn cancel_mobile_logout(&self, pending_id: String) -> Result<(), ApiError> {
+        if let Ok(id) = Uuid::parse_str(&pending_id) {
+            self.pending.cancel_mobile_logout(id);
         }
         Ok(())
     }

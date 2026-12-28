@@ -125,8 +125,16 @@ impl Pending {
         lock(&self.mobile_auth).remove(&id)
     }
 
+    pub(crate) fn cancel_mobile_auth(&self, id: Uuid) -> bool {
+        lock(&self.mobile_auth).remove(&id).is_some()
+    }
+
     pub(crate) fn take_mobile_logout(&self, id: Uuid) -> Option<EndSession> {
         lock(&self.mobile_logout).remove(&id)
+    }
+
+    pub(crate) fn cancel_mobile_logout(&self, id: Uuid) -> bool {
+        lock(&self.mobile_logout).remove(&id).is_some()
     }
 
     #[cfg(test)]

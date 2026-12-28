@@ -44,12 +44,15 @@ abstract class AxonBridge {
   Future<void> waitDesktopPkce(String pendingId);
   Future<void> cancelDesktopPkce(String pendingId);
   Future<BridgePkceStart> startMobilePkce(String redirectUri);
+  Future<void> cancelMobilePkce(String pendingId);
   Future<void> completeMobilePkce(String pendingId, String callbackUrl);
   Future<void> openExternalUrl(String url);
   Future<String> openMobileAuth(String url, String callbackUri);
   Future<BridgeSignOutResult> signOut({String? logoutRedirectUri});
+  Future<BridgeSignOutResult> signOutLocal();
   Future<void> waitDesktopLogout(String pendingId);
   Future<void> cancelDesktopLogout(String pendingId);
+  Future<void> cancelMobileLogout(String pendingId);
   Future<void> completeMobileLogout(String pendingId, String callbackUrl);
   Future<BridgeUserPage> users({
     String? search,

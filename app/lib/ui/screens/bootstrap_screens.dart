@@ -41,18 +41,25 @@ class BootstrapErrorScreen extends ConsumerWidget {
     final l10n = context.l10n;
     final tokens = context.axonTokens;
     final state = ref.watch(authControllerProvider);
-    final error = state is AuthBootstrapError ? state.error : null;
+    final signOutFailed = state is AuthSignOutError;
+    final error = switch (state) {
+      AuthBootstrapError(:final error) => error,
+      AuthSignOutError(:final error) => error,
+      _ => null,
+    };
     return StatusLayout(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            l10n.bootstrapErrorTitle,
+            signOutFailed
+                ? l10n.authSignOutErrorTitle
+                : l10n.bootstrapErrorTitle,
             style: AxonTypography.heading1.copyWith(color: tokens.ink),
           ),
           const SizedBox(height: AxonSpacing.space1),
           Text(
-            l10n.bootstrapErrorBody,
+            signOutFailed ? l10n.authSignOutErrorBody : l10n.bootstrapErrorBody,
             style: AxonTypography.body.copyWith(color: tokens.inkMuted),
           ),
           if (error != null) ...[
@@ -66,8 +73,14 @@ class BootstrapErrorScreen extends ConsumerWidget {
             children: [
               AxonButton(
                 label: l10n.commonRetry,
-                onPressed: () =>
-                    ref.read(authControllerProvider.notifier).retryBootstrap(),
+                onPressed: () {
+                  final controller = ref.read(authControllerProvider.notifier);
+                  if (signOutFailed) {
+                    controller.retrySignOut();
+                  } else {
+                    controller.retryBootstrap();
+                  }
+                },
               ),
               AxonButton(
                 label: l10n.authChangeServerUrl,

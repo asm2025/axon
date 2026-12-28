@@ -15,8 +15,9 @@ final class AuthBootstrapError extends AuthState {
 }
 
 final class AuthUnauthenticated extends AuthState {
-  const AuthUnauthenticated({this.message});
-  final String? message;
+  const AuthUnauthenticated({this.error, this.sessionEnded = false});
+  final ApiError? error;
+  final bool sessionEnded;
 }
 
 final class AuthSigningIn extends AuthState {
@@ -34,8 +35,8 @@ final class AuthAuthenticated extends AuthState {
 }
 
 final class AuthPending extends AuthState {
-  const AuthPending(this.me);
-  final BridgeMe me;
+  const AuthPending([this.me]);
+  final BridgeMe? me;
 }
 
 final class AuthDisabled extends AuthState {
@@ -45,4 +46,9 @@ final class AuthDisabled extends AuthState {
 
 final class AuthSigningOut extends AuthState {
   const AuthSigningOut();
+}
+
+final class AuthSignOutError extends AuthState {
+  const AuthSignOutError(this.error);
+  final ApiError error;
 }

@@ -29,12 +29,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       switch (auth) {
         case AuthBootstrapping():
         case AuthLoadingProfile():
-        case AuthSigningOut():
           return location == '/loading' ? null : '/loading';
         case AuthBootstrapError():
+        case AuthSignOutError():
           return location == '/error' ? null : '/error';
         case AuthUnauthenticated():
         case AuthSigningIn():
+        case AuthSigningOut():
           return location == '/sign-in' ? null : '/sign-in';
         case AuthPending():
           return location == '/pending' ? null : '/pending';

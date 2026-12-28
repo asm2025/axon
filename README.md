@@ -121,8 +121,6 @@ To run the server and the web client as containers instead, stop the processes o
 ./compose.sh up --app
 ```
 
-### Use the Flutter app
-
 ### Run the Flutter app
 
 The Flutter client lives in `app/`; its Rust bridge is `app/rust/` (`axon_app_bridge`), built through the vendored Cargokit package in `app/rust_builder/`. Flutter 3.50.1 is pinned in `app/pubspec.yaml`. Install the two pinned bridge tools when regenerating bindings:

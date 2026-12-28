@@ -76,6 +76,20 @@ abstract class AxonSession implements RustOpaqueInterface {
   /// This operation currently never fails.
   Future<void> cancelDesktopPkce({required String pendingId});
 
+  /// Cancels a pending mobile sign-out without completing it. Unknown ids are harmless.
+  ///
+  /// # Errors
+  ///
+  /// This operation currently never fails.
+  Future<void> cancelMobileLogout({required String pendingId});
+
+  /// Cancels a pending mobile PKCE sign-in. Unknown ids are harmless.
+  ///
+  /// # Errors
+  ///
+  /// This operation currently never fails.
+  Future<void> cancelMobilePkce({required String pendingId});
+
   /// Completes a mobile sign-out from the callback URL and checks its `state`.
   ///
   /// # Errors
@@ -281,6 +295,16 @@ abstract class AxonSession implements RustOpaqueInterface {
   ///
   /// Returns [`ApiErrorKind::Storage`] when the local session cannot be cleared.
   Future<BridgeSignOutResult> signOut({String? logoutRedirectUri});
+
+  /// Signs out locally without starting a browser end-session redirect.
+  ///
+  /// Used by server switching, where the old session is cleared before the new server URL is
+  /// saved. The refresh token is still revoked when the provider names a revocation endpoint.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`ApiErrorKind::Storage`] when the local session cannot be cleared.
+  Future<BridgeSignOutResult> signOutLocal();
 
   /// Starts a desktop loopback PKCE sign-in.
   ///

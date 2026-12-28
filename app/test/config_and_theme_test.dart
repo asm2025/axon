@@ -93,4 +93,11 @@ void main() {
       expect(theme.dividerColor, tokens.line);
     }
   });
+
+  test('app_config_rejects_unknown_or_missing_env', () {
+    expect(() => AppEnv.parse('unknown'), throwsFormatException);
+    if (const String.fromEnvironment('ENV').isEmpty) {
+      expect(() => AppConfig.fromEnvironment(), throwsStateError);
+    }
+  });
 }

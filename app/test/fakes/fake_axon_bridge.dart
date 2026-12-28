@@ -59,6 +59,12 @@ class FakeAxonBridge implements AxonBridge {
   String? waitDesktopTimeout;
   bool blockDesktopWait = false;
   Completer<void>? desktopWaitCompleter;
+  bool blockStartDesktop = false;
+  Completer<void>? startDesktopCompleter;
+  bool blockMobileAuth = false;
+  Completer<void>? mobileAuthCompleter;
+  Object? openExternalUrlError;
+  Object? signOutLocalError;
   Object? waitDesktopError;
   Object? waitMobileError;
   Object? completeMobileError;
@@ -140,6 +146,10 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<BridgeDesktopPkceStart> startDesktopPkce() async {
     calls.add('startDesktopPkce');
+    if (blockStartDesktop) {
+      startDesktopCompleter = Completer<void>();
+      await startDesktopCompleter!.future;
+    }
     return const BridgeDesktopPkceStart(
       pendingId: 'desktop-pending',
       authorizationUrl: 'https://idp.example/authorize?state=desktop',
@@ -184,6 +194,11 @@ class FakeAxonBridge implements AxonBridge {
   }
 
   @override
+  Future<void> cancelMobilePkce(String pendingId) async {
+    calls.add('cancelMobilePkce:$pendingId');
+  }
+
+  @override
   Future<void> completeMobilePkce(String pendingId, String callbackUrl) async {
     calls.add('completeMobilePkce:$pendingId:$callbackUrl');
     if (completeMobileError != null) throw completeMobileError!;
@@ -193,11 +208,16 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<void> openExternalUrl(String url) async {
     calls.add('openExternalUrl:$url');
+    if (openExternalUrlError != null) throw openExternalUrlError!;
   }
 
   @override
   Future<String> openMobileAuth(String url, String callbackUri) async {
     calls.add('openMobileAuth:$url:$callbackUri');
+    if (blockMobileAuth) {
+      mobileAuthCompleter = Completer<void>();
+      await mobileAuthCompleter!.future;
+    }
     if (waitMobileError != null) throw waitMobileError!;
     return callbackUri.contains('/auth/logout')
         ? logoutCallback
@@ -213,6 +233,17 @@ class FakeAxonBridge implements AxonBridge {
   }
 
   @override
+  Future<BridgeSignOutResult> signOutLocal() async {
+    calls.add('signOutLocal');
+    if (signOutLocalError != null) throw signOutLocalError!;
+    signedIn = false;
+    return const BridgeSignOutResult(
+      wasSignedIn: true,
+      revocation: BridgeRevocation.revoked,
+    );
+  }
+
+  @override
   Future<void> waitDesktopLogout(String pendingId) async {
     calls.add('waitDesktopLogout:$pendingId');
     if (failLogoutWait) {
@@ -224,6 +255,11 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<void> cancelDesktopLogout(String pendingId) async {
     calls.add('cancelDesktopLogout:$pendingId');
+  }
+
+  @override
+  Future<void> cancelMobileLogout(String pendingId) async {
+    calls.add('cancelMobileLogout:$pendingId');
   }
 
   @override

@@ -119,6 +119,10 @@ class RustAxonBridge implements AxonBridge {
       _active.startMobilePkce(redirectUri: redirectUri);
 
   @override
+  Future<void> cancelMobilePkce(String pendingId) =>
+      _active.cancelMobilePkce(pendingId: pendingId);
+
+  @override
   Future<void> completeMobilePkce(String pendingId, String callbackUrl) =>
       _active.completeMobilePkce(
         pendingId: pendingId,
@@ -140,12 +144,19 @@ class RustAxonBridge implements AxonBridge {
       _active.signOut(logoutRedirectUri: logoutRedirectUri);
 
   @override
+  Future<BridgeSignOutResult> signOutLocal() => _active.signOutLocal();
+
+  @override
   Future<void> waitDesktopLogout(String pendingId) =>
       _active.waitDesktopLogout(pendingId: pendingId);
 
   @override
   Future<void> cancelDesktopLogout(String pendingId) =>
       _active.cancelDesktopLogout(pendingId: pendingId);
+
+  @override
+  Future<void> cancelMobileLogout(String pendingId) =>
+      _active.cancelMobileLogout(pendingId: pendingId);
 
   @override
   Future<void> completeMobileLogout(String pendingId, String callbackUrl) =>

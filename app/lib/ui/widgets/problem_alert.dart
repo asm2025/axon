@@ -41,6 +41,21 @@ String errorCodeText(
   };
 }
 
+String apiErrorKindText(AppLocalizations l10n, ApiErrorKind kind) {
+  return switch (kind) {
+    ApiErrorKind.network => l10n.errorsNetworkError,
+    ApiErrorKind.storage => l10n.errorsStorageError,
+    ApiErrorKind.timeout => l10n.errorsRequestTimeout,
+    ApiErrorKind.invalidUrl => l10n.authServerInvalid,
+    ApiErrorKind.notSignedIn => l10n.errorsUnauthenticated,
+    ApiErrorKind.signIn => l10n.authSignInFailed,
+    ApiErrorKind.canceled => l10n.errorsUnknown,
+    ApiErrorKind.problem ||
+    ApiErrorKind.unexpectedStatus ||
+    ApiErrorKind.internal => l10n.errorsUnknown,
+  };
+}
+
 class ProblemAlert extends StatelessWidget {
   const ProblemAlert({
     super.key,
@@ -62,7 +77,9 @@ class ProblemAlert extends StatelessWidget {
     key: key,
     l10n: l10n,
     code: error.code,
-    title: title,
+    title:
+        title ??
+        (error.code == null ? apiErrorKindText(l10n, error.kind) : null),
     detail: error.detail,
     requestId: error.requestId,
     wrongApiKey: wrongApiKey,

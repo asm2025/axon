@@ -152,14 +152,16 @@ class SidebarContent extends ConsumerWidget {
                             : l10n.shellPinSidebar,
                         child: IconButton(
                           key: const ValueKey('sidebar-pin'),
-                          constraints: const BoxConstraints.tightFor(
-                            width: 32,
-                            height: 32,
+                          constraints: BoxConstraints.tightFor(
+                            width: isTouchLayout(context) ? 44 : 32,
+                            height: isTouchLayout(context) ? 44 : 32,
                           ),
                           padding: EdgeInsets.zero,
                           style: IconButton.styleFrom(
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            minimumSize: const Size(32, 32),
+                            minimumSize: Size.square(
+                              isTouchLayout(context) ? 44 : 32,
+                            ),
                           ),
                           iconSize: 16,
                           onPressed: onTogglePin,
@@ -303,7 +305,7 @@ class _SidebarLinkState extends State<_SidebarLink> {
         ? label
         : l10n.shellUsersPending(label, '$badge');
     final row = SizedBox(
-      height: 36,
+      height: isTouchLayout(context) ? 44 : 36,
       child: Row(
         children: [
           Container(

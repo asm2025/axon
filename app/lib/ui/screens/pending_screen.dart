@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../auth/auth_controller.dart';
 import '../../auth/auth_state.dart';
+import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
 import '../theme/axon_theme.dart';
 import '../theme/tokens.g.dart';
 import '../widgets/axon_button.dart';
+import '../widgets/problem_alert.dart';
 import 'status_layout.dart';
 
 class PendingScreen extends ConsumerStatefulWidget {
@@ -18,17 +20,20 @@ class PendingScreen extends ConsumerStatefulWidget {
 class _PendingScreenState extends ConsumerState<PendingScreen> {
   bool _refreshing = false;
   bool _stillPending = false;
+  ApiError? _problem;
 
   Future<void> _check() async {
     setState(() {
       _refreshing = true;
       _stillPending = false;
+      _problem = null;
     });
-    final still = await ref.read(authControllerProvider.notifier).refreshMe();
+    final result = await ref.read(authControllerProvider.notifier).refreshMe();
     if (!mounted) return;
     setState(() {
       _refreshing = false;
-      _stillPending = still;
+      _stillPending = result.stillPending;
+      _problem = result.error;
     });
   }
 
@@ -93,8 +98,8 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
               l10n.pendingTeamsEmpty,
               style: AxonTypography.caption.copyWith(color: tokens.inkMuted),
             ),
-          const SizedBox(height: AxonSpacing.space4),
-          if (_stillPending)
+          if (_stillPending) ...[
+            const SizedBox(height: AxonSpacing.space4),
             Semantics(
               liveRegion: true,
               child: Text(
@@ -102,6 +107,11 @@ class _PendingScreenState extends ConsumerState<PendingScreen> {
                 style: AxonTypography.caption.copyWith(color: tokens.inkMuted),
               ),
             ),
+          ],
+          if (_problem != null) ...[
+            const SizedBox(height: AxonSpacing.space4),
+            ProblemAlert.fromApi(l10n, _problem!),
+          ],
           const SizedBox(height: AxonSpacing.space4),
           Wrap(
             spacing: AxonSpacing.space2,

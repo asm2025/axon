@@ -441,6 +441,60 @@ async fn cancel_before_wait_and_unknown_pending_id_are_harmless() {
 }
 
 #[tokio::test]
+async fn cancel_mobile_pending_and_local_sign_out_drop_entries() {
+    let api = MockServer::start().await;
+    let idp = MockServer::start().await;
+    mount_oidc(&api, &idp).await;
+    let dir = tempdir().unwrap();
+    let backend = MemoryBackend::new();
+    preseed_refresh_only(&backend, "development", &api.uri(), &idp.uri());
+    let session = session_for(&api.uri(), Arc::new(backend), dir.path());
+
+    let redirect = "io.github.asm2025.axon.dev:/auth/callback";
+    let start = session
+        .start_mobile_pkce(redirect.to_owned())
+        .await
+        .unwrap();
+    assert_eq!(session.pending_count(), 1);
+    session
+        .cancel_mobile_pkce(start.pending_id.clone())
+        .unwrap();
+    assert_eq!(session.pending_count(), 0);
+    session.cancel_mobile_pkce(start.pending_id).unwrap();
+
+    let signed_out = session
+        .sign_out(Some("io.github.asm2025.axon.dev:/auth/logout".to_owned()))
+        .await
+        .unwrap();
+    assert!(signed_out.end_session_url.is_some());
+    let pending_id = signed_out
+        .logout_pending_id
+        .expect("a mobile logout pending id");
+    assert_eq!(session.pending_count(), 1);
+    session.cancel_mobile_logout(pending_id.clone()).unwrap();
+    assert_eq!(session.pending_count(), 0);
+    session.cancel_mobile_logout(pending_id).unwrap();
+}
+
+#[tokio::test]
+async fn sign_out_local_leaves_no_pending_logout() {
+    let api = MockServer::start().await;
+    let idp = MockServer::start().await;
+    mount_oidc(&api, &idp).await;
+    let dir = tempdir().unwrap();
+    let backend = MemoryBackend::new();
+    preseed_refresh_only(&backend, "development", &api.uri(), &idp.uri());
+    let session = session_for(&api.uri(), Arc::new(backend), dir.path());
+
+    let result = session.sign_out_local().await.unwrap();
+    assert!(result.was_signed_in);
+    assert!(result.end_session_url.is_none());
+    assert!(result.logout_pending_id.is_none());
+    assert_eq!(session.pending_count(), 0);
+    assert!(!session.is_signed_in().await.unwrap());
+}
+
+#[tokio::test]
 async fn sign_out_without_a_logout_port_still_signs_out() {
     let api = MockServer::start().await;
     let idp = MockServer::start().await;

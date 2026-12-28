@@ -70,6 +70,7 @@ class _ThemeSegment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.axonTokens;
+    final minHeight = isTouchLayout(context) ? 44.0 : 36.0;
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -97,7 +98,7 @@ class _ThemeSegment extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(AxonRadius.xs),
             child: Container(
-              constraints: BoxConstraints(minWidth: 44, minHeight: 36),
+              constraints: BoxConstraints(minWidth: 44, minHeight: minHeight),
               padding: EdgeInsets.symmetric(
                 horizontal: labeled ? AxonSpacing.space2 : AxonSpacing.space2,
                 vertical: AxonSpacing.space1,

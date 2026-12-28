@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,11 +36,7 @@ class _AxonButtonState extends State<AxonButton> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.axonTokens;
-    final width = MediaQuery.sizeOf(context).width;
-    final touch =
-        defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS ||
-        width < 600;
+    final touch = isTouchLayout(context);
     final height = touch ? 44.0 : (widget.small ? 28.0 : 34.0);
     final enabled = widget.onPressed != null;
     final (background, foreground, border) = switch (widget.variant) {

@@ -92,6 +92,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'axon could not be reached. Check your connection and try again.';
 
   @override
+  String get errorsStorageError =>
+      'axon could not use this device\'s secure storage. Try again.';
+
+  @override
   String get errorsWrongApiKey =>
       'That key is not valid. Check the key and try again.';
 
@@ -111,6 +115,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get authSigningIn => 'Signing in…';
 
   @override
+  String get authSignInFailed => 'Sign-in could not be started. Try again.';
+
+  @override
   String get authApiKeyLabel => 'Local key';
 
   @override
@@ -128,6 +135,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get authSigningOut => 'Signing out…';
+
+  @override
+  String get authSignOutErrorTitle => 'axon could not sign out';
+
+  @override
+  String get authSignOutErrorBody =>
+      'The session could not be removed from this device. Try again.';
 
   @override
   String get authCallbackTitle => 'Completing sign-in';

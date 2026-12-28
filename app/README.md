@@ -1,17 +1,5 @@
-# axon
+# axon Flutter client
 
-axon
+The Flutter client for Windows, macOS, Linux, Android and iOS. Its Rust bridge is `app/rust/` (`axon_app_bridge`), built by the vendored Cargokit package in `app/rust_builder/`.
 
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+See the repository root `README.md` for build prerequisites, the Windows and Android run commands, and `cargo xtask bridge`. Generated files under `lib/bridge/`, `lib/ui/theme/tokens.g.dart` and `lib/l10n/generated/` are never edited by hand.

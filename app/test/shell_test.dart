@@ -264,4 +264,35 @@ void main() {
     }
     handle.dispose();
   });
+
+  testWidgets('touch_shell_targets_meet_44px_on_android_phone_and_tablet', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await pumpAxonApp(
+      tester,
+      _bridge(),
+      size: const Size(360, 800),
+      platform: TargetPlatform.android,
+    );
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+
+    await pumpAxonApp(
+      tester,
+      _bridge(),
+      size: const Size(768, 1024),
+      platform: TargetPlatform.android,
+    );
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    expect(
+      tester.getSize(find.byKey(const ValueKey('nav-/'))).height,
+      greaterThanOrEqualTo(44),
+    );
+    handle.dispose();
+  });
 }

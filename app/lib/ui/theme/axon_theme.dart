@@ -2,6 +2,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.g.dart';
 
+/// Whether controls should use touch-sized targets (44 px) rather than desktop sizes.
+bool isTouchLayout(BuildContext context) {
+  final platform = Theme.of(context).platform;
+  return platform == TargetPlatform.android ||
+      platform == TargetPlatform.iOS ||
+      MediaQuery.sizeOf(context).width < 600;
+}
+
 /// The axon Material theme built from the design-system tokens.
 ThemeData buildAxonTheme(Brightness brightness) {
   final tokens = brightness == Brightness.dark

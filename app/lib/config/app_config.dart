@@ -8,7 +8,9 @@ enum AppEnv {
     for (final env in AppEnv.values) {
       if (env.name == value) return env;
     }
-    return AppEnv.development;
+    throw FormatException(
+      'Unknown ENV "$value": expected development, qa or production',
+    );
   }
 }
 
@@ -17,9 +19,13 @@ class AppConfig {
   const AppConfig({required this.env, required this.defaultApiBaseUrl});
 
   factory AppConfig.fromEnvironment() {
-    final env = AppEnv.parse(
-      const String.fromEnvironment('ENV', defaultValue: 'development'),
-    );
+    const rawEnv = String.fromEnvironment('ENV');
+    if (rawEnv.isEmpty) {
+      throw StateError(
+        'ENV dart-define is required: pass --dart-define-from-file=config/<env>.json',
+      );
+    }
+    final env = AppEnv.parse(rawEnv);
     const configured = String.fromEnvironment('API_BASE_URL');
     return AppConfig(
       env: env,

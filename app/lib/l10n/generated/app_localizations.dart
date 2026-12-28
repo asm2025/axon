@@ -227,6 +227,12 @@ abstract class AppLocalizations {
   /// **'axon could not be reached. Check your connection and try again.'**
   String get errorsNetworkError;
 
+  /// No description provided for @errorsStorageError.
+  ///
+  /// In en, this message translates to:
+  /// **'axon could not use this device\'s secure storage. Try again.'**
+  String get errorsStorageError;
+
   /// No description provided for @errorsWrongApiKey.
   ///
   /// In en, this message translates to:
@@ -263,6 +269,12 @@ abstract class AppLocalizations {
   /// **'Signing in…'**
   String get authSigningIn;
 
+  /// No description provided for @authSignInFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in could not be started. Try again.'**
+  String get authSignInFailed;
+
   /// No description provided for @authApiKeyLabel.
   ///
   /// In en, this message translates to:
@@ -298,6 +310,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Signing out…'**
   String get authSigningOut;
+
+  /// No description provided for @authSignOutErrorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'axon could not sign out'**
+  String get authSignOutErrorTitle;
+
+  /// No description provided for @authSignOutErrorBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The session could not be removed from this device. Try again.'**
+  String get authSignOutErrorBody;
 
   /// No description provided for @authCallbackTitle.
   ///
