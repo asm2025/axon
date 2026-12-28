@@ -65,3 +65,26 @@ stack, and real device or screen-reader sessions. They are the human exit checks
    - **Why an agent cannot:** it needs the running development stack, an emulator, and the vault
      local key.
    - **Trigger:** the C6 exit.
+
+## Verification results (2026-12-28, fdc6023)
+
+- **Item 4 passed.** The Windows and Android development smoke tests passed against the
+  running stack without the optional API key. The Android setup script verified the hosts
+  entry and development CA on the API 35 `axon-c5` emulator. The smoke test accepts either
+  Sign in or the authenticated shell.
+- **Supporting checks for items 1–3.** Flutter analysis reported no issues. All 136 regular
+  tests passed. The opt-in visual test passed separately and produced 66 captures. At 360 px,
+  Tokens, Team Detail and Users showed separated rows and readable actions without horizontal
+  clipping. These captures use fixtures. The Windows automation helper failed to start twice
+  with OS error 2, leaving audible Narrator verification open for C5 and C6.
+- **Item 2, signed-out Android routing.** With the regular development APK, both cold
+  launches of synthetic invite links exceeded the ADB launch timeout (about 14 seconds).
+  The warm intent went to the running MainActivity and Sign in appeared. Changing the
+  server to a temporary loopback relay on 44412 showed the dropped-invite notice.
+  After stopping the app and opening a new cold link, Sign in appeared after the timeout
+  without a warm intent. Restoring 44410 showed the notice again. The relay exited.
+  The initial cold and warm links were sent before the first switch, so that switch alone
+  cannot establish which code was held.
+- **Still open.** The authenticated Windows and Android flows, including real invite
+  redemption, the Chrome handoff, approval, token and team actions, account deletion on
+  a throwaway user, live phone dialog and theme checks, and Narrator and TalkBack speech.
