@@ -10,4 +10,4 @@
   the local network, with steps for name resolution and the CA on both Android and iPhone. The documentation
   must warn that the initial passwords are in the README.
 - **Why not now:** the user postponed it on 2026-12-26.
-- **Trigger:** the user asks for it, or a plan needs a real phone (04 C5 to C7), whichever comes first.
+- **Trigger:** the user asks for it, or a plan needs a real phone, whichever comes first. (Reworded on 2026-12-28: it named 04 C5 to C7, and C7 is planned without a phone.)
