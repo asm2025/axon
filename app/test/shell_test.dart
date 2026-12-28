@@ -153,10 +153,13 @@ void main() {
     expect(find.byType(SidebarRail), findsOneWidget);
     expect(tester.getSize(find.byType(SidebarRail)).width, 64);
     expect(find.byType(AxonMark), findsWidgets);
-    expect(find.byTooltip('Home'), findsWidgets);
-    expect(find.byTooltip('Tokens'), findsWidgets);
-    expect(find.byTooltip('Teams'), findsWidgets);
-    expect(find.byTooltip('Users'), findsWidgets);
+    Finder tooltipMessage(String message) => find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == message,
+    );
+    expect(tooltipMessage('Home'), findsOneWidget);
+    expect(tooltipMessage('Tokens'), findsOneWidget);
+    expect(tooltipMessage('Teams'), findsOneWidget);
+    expect(tooltipMessage('Users'), findsOneWidget);
     expect(find.byType(AxonEnvMark), findsOneWidget);
     expect(find.byType(ThemeSwitcher), findsOneWidget);
   });

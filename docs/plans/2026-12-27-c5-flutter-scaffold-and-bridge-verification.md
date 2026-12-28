@@ -97,3 +97,31 @@ These checks need a person, a real browser session, and a running development st
   completed logout with refresh-token revocation. Removing just the test member left zero
   pending members and no test owner record.
 - **Regression suite.** All 30 shell, widget and theme tests passed.
+
+## Live follow-up 2 (2026-12-28, 4b29d18 plus tooltip semantics fix)
+
+- **Android More sheet theme recheck (item 3).** Signed in as `admin@axongw.dev` on the API 35
+  `axon-c5` emulator running the updated APK (`4b29d18`). With the More sheet open, switching
+  System (light) to Dark and back to Light updated the sheet background, title, dividers and rows
+  immediately with clean contrast in both directions. Restored System.
+- **TalkBack pass (item 5).** Enabled TalkBack on the emulator with verbose speech logging and
+  verified verbatim `SpeechControllerImpl` announcements and keyboard traversal order:
+  - Bottom navigation: `selected. Home Button`, `Tokens Button`, `Teams Button`, `More Button`.
+  - More sheet: `Dialog`, `Close menu. Button`, `Users`, `Profile Button`, `selected. System`,
+    `Light Button`, `Dark Button`, `Sign out Button`.
+  - Sign-in screen (after completing Zitadel Custom Tab logout back to Sign in):
+    `selected. System Button`, `Light Button`, `Dark Button`, `Change Button`, `Sign in Button`.
+  - Restored TalkBack off and reset its developer logging/overlay settings.
+- **Windows UIA/MSAA check and Narrator fix (item 5).** Live `IAccessible` inspection on Windows
+  (`axon (dev)`) caught duplicate names on `ThemeSwitcher` (`System. System`, `Light. Light`,
+  `Dark. Dark`) and tooltip leakage onto sidebar landmarks because `Tooltip` defaults to
+  `excludeFromSemantics: false`. Added `excludeFromSemantics: true` in
+  `app/lib/ui/widgets/theme_switcher.dart`, `app/lib/ui/shell/sidebar.dart`, and
+  `app/lib/ui/widgets/status_badge.dart` (`AxonEnvMark`), extended
+  `controls_have_one_semantics_label` in `app/test/shell_test.dart` to reject any node carrying
+  both a semantics label and a tooltip, verified all 67 Flutter tests and `flutter analyze` pass,
+  rebuilt the Windows debug app, and re-checked the live Windows `IAccessible` tree
+  (`development`, `Theme` -> `System` [`Selected=True`], `Light`, `Dark`, `axon`, `Server`,
+  `https://axongw.local:44410`, `Change`, `Use your organization account to continue.`, `Sign in`).
+  An audible Windows Narrator pass (especially across the authenticated desktop shell and narrow
+  More sheet) remains the only open human check in C5.

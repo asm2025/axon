@@ -96,6 +96,7 @@ class _ThemeSegment extends StatelessWidget {
       label: label,
       child: Tooltip(
         message: label,
+        excludeFromSemantics: true,
         child: Material(
           color: Colors.transparent,
           child: AxonFocusRing(

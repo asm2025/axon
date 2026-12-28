@@ -117,12 +117,18 @@ class AxonEnvMark extends StatelessWidget {
       'production' => '▲',
       _ => env,
     };
-    return Tooltip(
-      message: env,
-      child: Text(
-        label,
-        style: AxonTypography.labelMono.copyWith(
-          color: production ? tokens.warning : tokens.inkMuted,
+    return Semantics(
+      label: env,
+      child: Tooltip(
+        message: env,
+        excludeFromSemantics: true,
+        child: ExcludeSemantics(
+          child: Text(
+            label,
+            style: AxonTypography.labelMono.copyWith(
+              color: production ? tokens.warning : tokens.inkMuted,
+            ),
+          ),
         ),
       ),
     );

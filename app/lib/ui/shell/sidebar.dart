@@ -336,6 +336,7 @@ class _SidebarLinkState extends State<_SidebarLink> {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Tooltip(
         message: semantic,
+        excludeFromSemantics: true,
         child: Semantics(
           container: true,
           button: true,

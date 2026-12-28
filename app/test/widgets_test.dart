@@ -129,7 +129,13 @@ void main() {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(ThemeSwitcher).first),
     );
-    await tester.tap(find.byTooltip('Light').first);
+    await tester.tap(
+      find
+          .byWidgetPredicate(
+            (widget) => widget is Tooltip && widget.message == 'Light',
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
     expect(container.read(themeControllerProvider), ThemeMode.light);
     await tester.tap(find.text('Dark').last);
