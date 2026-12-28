@@ -6,6 +6,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "`zvariant`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
     { id = "RUSTSEC-2026-0371", reason = "`zbus_names`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
     { id = "RUSTSEC-2026-0372", reason = "`zvariant_derive`, merged into `zbus` 6; no vulnerability, remove once `zbus-secret-service-keyring-store` is on `zbus` 6" },
+    { id = "RUSTSEC-2026-0724", reason = "`zbus` 5.19 stops reading D-Bus messages with unknown header fields (local DoS); `keyring` 4.2 pins `zbus-secret-service-keyring-store` 1.0 on `zbus` 5, so no stable fix exists; remove once `keyring` is on `zbus` 6" },
 ]
 
 [licenses]
