@@ -131,7 +131,7 @@ jobs:
 
   contract:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,6 +143,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+          key: frb-2.13.0-expand-1.0.131
           save-if: ${{ github.event_name == 'push' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -152,6 +153,11 @@ jobs:
           node-version-file: web/.nvmrc
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: app/pubspec.yaml
+          cache: true
       - name: Install web packages
         working-directory: web
         run: pnpm install --frozen-lockfile
@@ -161,6 +167,14 @@ jobs:
       - name: Check design tokens and shared assets
         working-directory: backend
         run: cargo xtask tokens --check
+      - name: Install bridge codegen tools
+        working-directory: backend
+        run: |
+          cargo install cargo-expand --version 1.0.131 --locked
+          cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      - name: Check Flutter bridge bindings
+        working-directory: backend
+        run: cargo xtask bridge --check
       - name: Install oasdiff
         env:
           VERSION: 1.46.0
@@ -218,3 +232,131 @@ jobs:
       - name: Run script tests
         shell: bash
         run: bash tests/scripts/run.sh
+
+  web:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install web packages
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Audit web packages
+        working-directory: web
+        run: pnpm audit --audit-level high
+      - name: Typecheck web
+        working-directory: web
+        run: pnpm run typecheck
+      - name: Lint web
+        working-directory: web
+        run: pnpm run lint
+      - name: Check web formatting
+        working-directory: web
+        run: pnpm run format:check
+      - name: Test web
+        working-directory: web
+        run: pnpm run test
+      - name: Build web
+        working-directory: web
+        run: pnpm run build
+
+  app:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: axon
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d axon"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/axon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Rust toolchain parity
+        run: bash scripts/ci/rust-toolchain-sync.sh
+      - name: Install Rust toolchain and Android targets
+        working-directory: app/rust
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/rust
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version-file: app/pubspec.yaml
+          cache: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Flutter packages
+        working-directory: app
+        run: flutter pub get --suppress-analytics
+      - name: Check generated localizations
+        working-directory: app
+        run: |
+          flutter gen-l10n --suppress-analytics
+          git diff --exit-code -- lib/l10n/generated
+      - name: Check Dart formatting
+        working-directory: app
+        run: dart --suppress-analytics format --output=none --set-exit-if-changed lib test integration_test
+      - name: Analyze Flutter app
+        working-directory: app
+        run: flutter analyze --suppress-analytics
+      - name: Test Flutter app
+        working-directory: app
+        run: flutter test --suppress-analytics
+      - name: Test Cargokit toolchain patch
+        working-directory: app/rust_builder/cargokit/build_tool
+        run: dart --suppress-analytics pub get && dart --suppress-analytics test
+      - name: Check bridge Rust formatting
+        working-directory: app/rust
+        run: cargo fmt --check
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+      - name: Check bridge dependencies with cargo-deny
+        working-directory: app/rust
+        run: cargo deny check
+      - name: Run bridge clippy
+        run: bash scripts/ci/bridge-clippy.sh
+      - name: Test bridge unit tests
+        working-directory: app/rust
+        run: cargo test --lib
+      - name: Test bridge integration tests
+        working-directory: app/rust
+        run: cargo test --features testkit --test bridge
+      - name: Build QA Android APK
+        working-directory: app
+        run: flutter build apk --release --flavor qa --dart-define-from-file=config/qa.json --suppress-analytics
+      - name: Check QA Android APK
+        run: bash app/tool/check-android-release.sh app/build/app/outputs/flutter-apk/app-qa-release.apk
+      - name: Build production Android APK
+        working-directory: app
+        run: flutter build apk --release --flavor production --dart-define-from-file=config/production.json --suppress-analytics
+      - name: Check production Android APK
+        run: bash app/tool/check-android-release.sh app/build/app/outputs/flutter-apk/app-production-release.apk

@@ -811,6 +811,103 @@ EOF_SHELL
   t_eq "" "$bad" "every tracked *.sh is 100755"
 }
 
+job_block() {
+  local name=$1
+  awk -v name="$name" '
+    $0 == "  " name ":" { on = 1; next }
+    on && /^  [^ ]/ { exit }
+    on { print }
+  ' "$REPO/.github/workflows/ci.yml"
+}
+
+job_block_reads_one_job() {
+  local contract unknown
+  contract=$(job_block contract)
+  unknown=$(job_block does-not-exist)
+  t_true "contract job block is not empty" test -n "$contract"
+  t_match 'cargo xtask openapi --check' "$contract" "contract block contains openapi check"
+  t_not_contains 'postgres:18' "$contract" "contract block excludes server postgres service"
+  t_not_contains 'docker/ci/smoke.sh' "$contract" "contract block excludes docker smoke"
+  t_eq "" "$unknown" "unknown job block is empty"
+}
+
+ci_contract_checks_all_shared_artifacts() {
+  local block
+  t_file "$REPO/.github/workflows/ci.yml"
+  block=$(job_block contract)
+  t_match 'cargo xtask openapi --check' "$block" "contract runs openapi check"
+  t_match 'cargo xtask tokens --check' "$block" "contract runs tokens check"
+  t_match 'cargo xtask bridge --check' "$block" "contract runs bridge check"
+  t_match 'flutter-version-file: app/pubspec\.yaml' "$block" "contract sets up Flutter from app/pubspec.yaml"
+  t_match 'cargo install cargo-expand --version 1\.0\.131 --locked' "$block" "contract installs pinned cargo-expand"
+  t_match 'cargo install flutter_rust_bridge_codegen --version 2\.13\.0 --locked' "$block" \
+    "contract installs pinned flutter_rust_bridge_codegen"
+}
+
+ci_web_runs_audit_and_full_gate() {
+  local block
+  block=$(job_block web)
+  t_true "web job block is not empty" test -n "$block"
+  t_match 'pnpm install --frozen-lockfile' "$block" "web installs frozen lockfile"
+  t_match 'pnpm audit --audit-level high' "$block" "web runs pnpm audit"
+  t_match 'pnpm run typecheck' "$block" "web runs typecheck"
+  t_match 'pnpm run lint' "$block" "web runs lint"
+  t_match 'pnpm run format:check' "$block" "web runs format check"
+  t_match 'pnpm run test' "$block" "web runs tests"
+  t_match 'pnpm run build' "$block" "web runs build"
+}
+
+ci_app_runs_flutter_and_bridge_checks() {
+  local block
+  block=$(job_block app)
+  t_true "app job block is not empty" test -n "$block"
+  t_match 'postgres:18' "$block" "app has postgres 18 service"
+  t_match 'flutter-version-file: app/pubspec\.yaml' "$block" "app sets up Flutter from app/pubspec.yaml"
+  t_match 'java-version: "17"' "$block" "app sets up Java 17"
+  t_match 'bash scripts/ci/rust-toolchain-sync\.sh' "$block" "app checks toolchain parity"
+  t_match 'flutter gen-l10n --suppress-analytics' "$block" "app regenerates localizations"
+  t_match 'git diff --exit-code -- lib/l10n/generated' "$block" "app checks localization staleness"
+  t_match 'dart --suppress-analytics format --output=none --set-exit-if-changed lib test integration_test' "$block" \
+    "app checks Dart formatting"
+  t_match 'flutter analyze --suppress-analytics' "$block" "app analyzes Flutter"
+  t_match 'flutter test --suppress-analytics' "$block" "app tests Flutter"
+  t_match 'dart --suppress-analytics test' "$block" "app tests Cargokit build_tool"
+  t_match 'cargo fmt --check' "$block" "app checks bridge formatting"
+  t_match 'cargo deny check' "$block" "app checks bridge dependencies"
+  t_match 'bash scripts/ci/bridge-clippy\.sh' "$block" "app runs bridge clippy"
+  t_match 'cargo test --lib' "$block" "app runs bridge unit tests"
+  t_match 'cargo test --features testkit --test bridge' "$block" "app runs bridge integration tests"
+}
+
+ci_app_checks_qa_and_production_apks_without_dev_trust() {
+  local block wf
+  block=$(job_block app)
+  wf=$(cat "$REPO/.github/workflows/ci.yml")
+  t_match 'bash app/tool/check-android-release\.sh app/build/app/outputs/flutter-apk/app-qa-release\.apk' "$block" \
+    "app checks QA release APK"
+  t_match 'bash app/tool/check-android-release\.sh app/build/app/outputs/flutter-apk/app-production-release\.apk' "$block" \
+    "app checks production release APK"
+  t_not_contains '--allow-dev-trust' "$wf" "ci.yml never allows dev trust"
+}
+
+codeql_covers_actions_js_ts_and_rust() {
+  local wf
+  t_file "$REPO/.github/workflows/codeql.yml"
+  wf=$(cat "$REPO/.github/workflows/codeql.yml")
+  t_match 'language: \[actions, javascript-typescript, rust\]' "$wf" "CodeQL matrix includes actions, JS/TS and Rust"
+  t_match 'persist-credentials: false' "$wf" "CodeQL checkout does not persist credentials"
+  t_match 'backend/\*\*/tests/\*\*' "$wf" "CodeQL ignores backend tests"
+  t_match 'web/src/\*\*/\*\.test\.ts$' "$wf" "CodeQL ignores web .test.ts files"
+  t_match 'web/src/\*\*/\*\.test\.tsx$' "$wf" "CodeQL ignores web .test.tsx files"
+  t_match 'web/src/test/\*\*' "$wf" "CodeQL ignores web test helpers"
+}
+
+t_case job_block_reads_one_job job_block_reads_one_job
+t_case ci_contract_checks_all_shared_artifacts ci_contract_checks_all_shared_artifacts
+t_case ci_web_runs_audit_and_full_gate ci_web_runs_audit_and_full_gate
+t_case ci_app_runs_flutter_and_bridge_checks ci_app_runs_flutter_and_bridge_checks
+t_case ci_app_checks_qa_and_production_apks_without_dev_trust ci_app_checks_qa_and_production_apks_without_dev_trust
+t_case codeql_covers_actions_js_ts_and_rust codeql_covers_actions_js_ts_and_rust
 t_case toolchain_sync_matches_passes toolchain_sync_matches_passes
 t_case toolchain_sync_handles_crlf_and_comments toolchain_sync_handles_crlf_and_comments
 t_case toolchain_sync_fails_on_mismatch toolchain_sync_fails_on_mismatch
