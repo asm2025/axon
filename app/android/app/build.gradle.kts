@@ -1,7 +1,34 @@
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val expectedVerifierAndroid = "0.2.0"
+val cargoLock = rootProject.file("../rust/Cargo.lock")
+if (!cargoLock.isFile) {
+    throw GradleException("app/rust/Cargo.lock is missing; cannot verify the rustls-platform-verifier version")
+}
+val cargoLockText = cargoLock.readText()
+val verifierAndroidLocked = Regex(
+    "(?m)^name = \"rustls-platform-verifier-android\"\\nversion = \"([^\"]+)\"$"
+).find(cargoLockText)?.groupValues?.get(1)
+if (verifierAndroidLocked != expectedVerifierAndroid) {
+    throw GradleException(
+        "app/rust/Cargo.lock pins rustls-platform-verifier-android=${verifierAndroidLocked ?: "missing"}, " +
+            "but app/android/app/build.gradle.kts needs $expectedVerifierAndroid"
+    )
+}
+
+repositories {
+    maven {
+        url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
+        content {
+            includeGroup("org.rustls")
+        }
+    }
 }
 
 android {
@@ -14,28 +41,50 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        resValues = true
+    }
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "io.github.asm2025.axon"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 29
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
-    buildTypes {
-        release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+    flavorDimensions += "env"
+    productFlavors {
+        create("development") {
+            dimension = "env"
+            applicationId = "io.github.asm2025.axon.dev"
+            resValue("string", "app_name", "axon (dev)")
+        }
+        create("qa") {
+            dimension = "env"
+            applicationId = "io.github.asm2025.axon.qa"
+            resValue("string", "app_name", "axon (qa)")
+        }
+        create("production") {
+            dimension = "env"
+            applicationId = "io.github.asm2025.axon"
+            resValue("string", "app_name", "axon")
         }
     }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+}
+
+dependencies {
+    implementation("org.rustls:rustls-platform-verifier:0.2.0")
 }
 
 kotlin {

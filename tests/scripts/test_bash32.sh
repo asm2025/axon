@@ -12,6 +12,9 @@ no_bash4_constructs() {
     if [ -d "$REPO/docker/ci" ]; then
       find "$REPO/docker/ci" -type f -name '*.sh'
     fi
+    if [ -d "$REPO/app/tool" ]; then
+      find "$REPO/app/tool" -type f -name '*.sh'
+    fi
     find "$REPO/tests/scripts" -type f -name '*.sh' ! -path "$REPO/tests/scripts/test_bash32.sh"
     if [ -d "$REPO/tests/scripts/fakes" ]; then
       find "$REPO/tests/scripts/fakes" -maxdepth 1 -type f ! -name '*.*'

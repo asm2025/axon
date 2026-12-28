@@ -53,6 +53,14 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 
+# flutter_secure_storage_windows uses ATL's CA2W/CW2A. Fall back to the small compatibility
+# header when the Visual Studio installation has no ATL headers.
+include(CheckIncludeFileCXX)
+check_include_file_cxx(atlstr.h AXON_HAS_ATL)
+if(NOT AXON_HAS_ATL)
+  list(APPEND CMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/compat")
+endif()
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)

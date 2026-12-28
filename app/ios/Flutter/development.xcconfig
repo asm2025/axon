@@ -1,0 +1,3 @@
+#include "Generated.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = io.github.asm2025.axon.dev
+APP_DISPLAY_NAME = axon (dev)
