@@ -72,12 +72,14 @@ done
 
 if [ "$allow_dev_trust" = false ]; then
   manifest=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk") || fail "aapt2 could not read the APK manifest"
+  [ -n "$manifest" ] || fail "aapt2 returned an empty APK manifest"
   case "$manifest" in
     *networkSecurityConfig*)
       fail "the manifest declares networkSecurityConfig; release APKs (qa/production) must not carry dev trust"
       ;;
   esac
   resources=$("$aapt2" dump resources "$apk") || fail "aapt2 could not read the APK resources"
+  [ -n "$resources" ] || fail "aapt2 returned empty APK resources"
   case "$resources" in
     *xml/network_security_config*)
       fail "the APK contains xml/network_security_config; release APKs (qa/production) must not carry dev trust"

@@ -489,6 +489,343 @@ $ws_lines
 EOF_WS
 }
 
+make_toolchain_repo() {
+  local dir=$1
+  make_ci_repo "$dir"
+  mkdir -p "$dir/app/rust"
+  printf '[toolchain]\nchannel = "1.100.1"\n' > "$dir/backend/rust-toolchain.toml"
+  printf '[toolchain]\nchannel = "1.100.1"\n' > "$dir/app/rust/rust-toolchain.toml"
+}
+
+run_toolchain_sync() {
+  local repo=$1 out=$2 err=$3 rc=0
+  (
+    cd "$T_TMP/cwd"
+    "$TWIN_BASH_BIN" "$repo/scripts/ci/rust-toolchain-sync.sh"
+  ) > "$out" 2> "$err" || rc=$?
+  printf '%s' "$rc"
+}
+
+toolchain_sync_matches_passes() {
+  local repo out err rc
+  repo="$T_TMP/toolchain-match"
+  out="$T_TMP/toolchain-match.out"
+  err="$T_TMP/toolchain-match.err"
+  make_toolchain_repo "$repo"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 0 "$rc" "matching toolchains exit"
+  t_eq "" "$(cat "$err")" "matching toolchains stderr"
+}
+
+toolchain_sync_handles_crlf_and_comments() {
+  local repo out err rc
+  repo="$T_TMP/toolchain-crlf"
+  out="$T_TMP/toolchain-crlf.out"
+  err="$T_TMP/toolchain-crlf.err"
+  make_toolchain_repo "$repo"
+  printf '[toolchain]\nchannel = "1.100.1" # pin\n' > "$repo/backend/rust-toolchain.toml"
+  printf '[toolchain]\r\nchannel   =   "1.100.1"\r\nprofile = "minimal"\r\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 0 "$rc" "CRLF and comments exit"
+  t_eq "" "$(cat "$err")" "CRLF and comments stderr"
+}
+
+toolchain_sync_fails_on_mismatch() {
+  local repo out err rc
+  repo="$T_TMP/toolchain-mismatch"
+  out="$T_TMP/toolchain-mismatch.out"
+  err="$T_TMP/toolchain-mismatch.err"
+  make_toolchain_repo "$repo"
+  printf '[toolchain]\nchannel = "1.99.0"\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 1 "$rc" "mismatched toolchains exit"
+  t_match '^error: app/rust/rust-toolchain\.toml pins 1\.99\.0, but backend/rust-toolchain\.toml pins 1\.100\.1$' \
+    "$(cat "$err")" "mismatch names both files and versions"
+}
+
+toolchain_sync_rejects_missing_or_empty_channel() {
+  local repo out err rc
+  repo="$T_TMP/toolchain-missing-file"
+  out="$T_TMP/toolchain-missing-file.out"
+  err="$T_TMP/toolchain-missing-file.err"
+  make_toolchain_repo "$repo"
+  rm "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 1 "$rc" "missing toolchain file exit"
+  t_match '^error: ' "$(cat "$err")" "missing toolchain file stderr"
+
+  repo="$T_TMP/toolchain-empty-channel"
+  out="$T_TMP/toolchain-empty-channel.out"
+  err="$T_TMP/toolchain-empty-channel.err"
+  make_toolchain_repo "$repo"
+  printf '[toolchain]\nchannel = ""\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 1 "$rc" "empty channel exit"
+  t_match '^error: ' "$(cat "$err")" "empty channel stderr"
+
+  repo="$T_TMP/toolchain-no-channel"
+  out="$T_TMP/toolchain-no-channel.out"
+  err="$T_TMP/toolchain-no-channel.err"
+  make_toolchain_repo "$repo"
+  printf '[toolchain]\nprofile = "minimal"\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 1 "$rc" "missing channel exit"
+  t_match '^error: ' "$(cat "$err")" "missing channel stderr"
+
+  repo="$T_TMP/toolchain-duplicate-channel"
+  out="$T_TMP/toolchain-duplicate-channel.out"
+  err="$T_TMP/toolchain-duplicate-channel.err"
+  make_toolchain_repo "$repo"
+  printf '[toolchain]\nchannel = "1.100.1"\nchannel = "1.100.1"\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 1 "$rc" "duplicate channel exit"
+  t_match '^error: ' "$(cat "$err")" "duplicate channel stderr"
+}
+
+run_bridge_clippy() {
+  local d=$1 state=$2 log=$3 out=$4 err=$5 rc=0
+  (
+    cd "$T_TMP/cwd"
+    PATH="$REPO/tests/scripts/fakes:$PATH" AXON_FAKE_DIR="$d" AXON_FAKE_STATE="$state" AXON_FAKE_LOG="$log" \
+      "$TWIN_BASH_BIN" "$REPO/scripts/ci/bridge-clippy.sh"
+  ) > "$out" 2> "$err" || rc=$?
+  printf '%s' "$rc"
+}
+
+bridge_clippy_runs_both_passes() {
+  local d state log out err rc expected
+  d="$T_TMP/bridge-clippy-pass"
+  state="$T_TMP/bridge-clippy-pass.state"
+  log="$T_TMP/bridge-clippy-pass.log"
+  out="$T_TMP/bridge-clippy-pass.out"
+  err="$T_TMP/bridge-clippy-pass.err"
+  mkdir -p "$d" "$state"
+  : > "$log"
+  rc=$(run_bridge_clippy "$d" "$state" "$log" "$out" "$err")
+  t_eq 0 "$rc" "bridge clippy exit"
+  expected=$(printf 'cargo\tclippy\t--all-targets\t--all-features\t--\t-D\twarnings\ncargo\tclippy\t--lib\t--\t-D\twarnings')
+  t_eq "$expected" "$(cat "$log")" "bridge clippy command log"
+}
+
+bridge_clippy_failure_is_kept() {
+  local d state log out err rc
+  d="$T_TMP/bridge-clippy-fail"
+  state="$T_TMP/bridge-clippy-fail.state"
+  log="$T_TMP/bridge-clippy-fail.log"
+  out="$T_TMP/bridge-clippy-fail.out"
+  err="$T_TMP/bridge-clippy-fail.err"
+  mkdir -p "$d" "$state"
+  : > "$log"
+  printf '101' > "$d/cargo.clippy.2.exit"
+  rc=$(run_bridge_clippy "$d" "$state" "$log" "$out" "$err")
+  t_eq 1 "$rc" "bridge clippy failure exit"
+  t_match '^error: ' "$(cat "$err")" "bridge clippy failure stderr"
+}
+
+bridge_clippy_unresolved_path_fails() {
+  local d state log out err rc
+  d="$T_TMP/bridge-clippy-unresolved"
+  state="$T_TMP/bridge-clippy-unresolved.state"
+  log="$T_TMP/bridge-clippy-unresolved.log"
+  out="$T_TMP/bridge-clippy-unresolved.out"
+  err="$T_TMP/bridge-clippy-unresolved.err"
+  mkdir -p "$d" "$state"
+  : > "$log"
+  printf 'warning: `a::b` does not refer to a reachable function\n' > "$d/cargo.clippy.2.stderr"
+  rc=$(run_bridge_clippy "$d" "$state" "$log" "$out" "$err")
+  t_eq 1 "$rc" "bridge unresolved path exit"
+  t_match '^error: .*app/rust/clippy\.toml' "$(cat "$err")" "bridge unresolved path names app/rust/clippy.toml"
+}
+
+make_android_sdk() {
+  local home=$1
+  mkdir -p "$home/build-tools/37.0.0" "$home/cmdline-tools/latest/bin"
+  cat > "$home/build-tools/37.0.0/aapt2" <<'EOF_AAPT2'
+#!/usr/bin/env bash
+case "$2" in
+  xmltree) cat "$AXON_FAKE_ANDROID_DIR/aapt2.manifest" ;;
+  resources) cat "$AXON_FAKE_ANDROID_DIR/aapt2.resources" ;;
+esac
+EOF_AAPT2
+  cat > "$home/cmdline-tools/latest/bin/apkanalyzer" <<'EOF_APKANALYZER'
+#!/usr/bin/env bash
+cat "$AXON_FAKE_ANDROID_DIR/apkanalyzer.dex"
+EOF_APKANALYZER
+  chmod +x "$home/build-tools/37.0.0/aapt2" "$home/cmdline-tools/latest/bin/apkanalyzer"
+}
+
+default_android_outputs() {
+  local cfg=$1
+  mkdir -p "$cfg"
+  printf 'package: name=io.github.asm2025.axon\n' > "$cfg/aapt2.manifest"
+  printf 'resource xml icons\n' > "$cfg/aapt2.resources"
+  printf 'org.rustls.platformverifier.CertificateVerifier\nio.github.asm2025.axon.AxonTlsInit\n' > "$cfg/apkanalyzer.dex"
+}
+
+run_android_release_check() {
+  local home=$1 cfg=$2 apk=$3 out=$4 err=$5 rc=0
+  shift 5
+  (
+    cd "$T_TMP/cwd"
+    ANDROID_HOME="$home" AXON_FAKE_ANDROID_DIR="$cfg" \
+      "$TWIN_BASH_BIN" "$REPO/app/tool/check-android-release.sh" "$@" "$apk"
+  ) > "$out" 2> "$err" || rc=$?
+  printf '%s' "$rc"
+}
+
+android_release_clean_apk_passes() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-clean-sdk"
+  cfg="$T_TMP/android-clean-cfg"
+  apk="$T_TMP/android-clean.apk"
+  out="$T_TMP/android-clean.out"
+  err="$T_TMP/android-clean.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  : > "$apk"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 0 "$rc" "clean APK exit"
+  t_match '^ok: ' "$(cat "$out")" "clean APK stdout"
+}
+
+android_release_manifest_network_security_config_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-manifest-sdk"
+  cfg="$T_TMP/android-manifest-cfg"
+  apk="$T_TMP/android-manifest.apk"
+  out="$T_TMP/android-manifest.out"
+  err="$T_TMP/android-manifest.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  printf 'application android:networkSecurityConfig=@xml/network_security_config\n' > "$cfg/aapt2.manifest"
+  : > "$apk"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "manifest networkSecurityConfig exit"
+  t_match '^error: .*networkSecurityConfig' "$(cat "$err")" "manifest failure names networkSecurityConfig"
+}
+
+android_release_resource_network_security_config_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-resource-sdk"
+  cfg="$T_TMP/android-resource-cfg"
+  apk="$T_TMP/android-resource.apk"
+  out="$T_TMP/android-resource.out"
+  err="$T_TMP/android-resource.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  printf 'resource xml/network_security_config\n' > "$cfg/aapt2.resources"
+  : > "$apk"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "resource network_security_config exit"
+  t_match '^error: .*xml/network_security_config' "$(cat "$err")" "resource failure names xml/network_security_config"
+}
+
+android_release_missing_verifier_class_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-verifier-sdk"
+  cfg="$T_TMP/android-verifier-cfg"
+  apk="$T_TMP/android-verifier.apk"
+  out="$T_TMP/android-verifier.out"
+  err="$T_TMP/android-verifier.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  printf 'io.github.asm2025.axon.AxonTlsInit\n' > "$cfg/apkanalyzer.dex"
+  : > "$apk"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "missing verifier class exit"
+  t_match '^error: .*CertificateVerifier' "$(cat "$err")" "missing verifier class named"
+}
+
+android_release_missing_tls_init_class_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-tlsinit-sdk"
+  cfg="$T_TMP/android-tlsinit-cfg"
+  apk="$T_TMP/android-tlsinit.apk"
+  out="$T_TMP/android-tlsinit.out"
+  err="$T_TMP/android-tlsinit.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  printf 'org.rustls.platformverifier.CertificateVerifier\n' > "$cfg/apkanalyzer.dex"
+  : > "$apk"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "missing AxonTlsInit exit"
+  t_match '^error: .*AxonTlsInit' "$(cat "$err")" "missing AxonTlsInit named"
+}
+
+android_release_allow_dev_trust_skips_config_but_keeps_dex_check() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-devtrust-sdk"
+  cfg="$T_TMP/android-devtrust-cfg"
+  apk="$T_TMP/android-devtrust.apk"
+  out="$T_TMP/android-devtrust.out"
+  err="$T_TMP/android-devtrust.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  printf 'application android:networkSecurityConfig=@xml/network_security_config\n' > "$cfg/aapt2.manifest"
+  printf 'resource xml/network_security_config\n' > "$cfg/aapt2.resources"
+  : > "$apk"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err" --allow-dev-trust)
+  t_eq 0 "$rc" "allow dev trust with dex classes exit"
+  printf 'org.rustls.platformverifier.CertificateVerifier\n' > "$cfg/apkanalyzer.dex"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err" --allow-dev-trust)
+  t_eq 1 "$rc" "allow dev trust still checks dex exit"
+  t_match '^error: .*AxonTlsInit' "$(cat "$err")" "allow dev trust names AxonTlsInit"
+}
+
+android_release_empty_aapt2_output_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-empty-sdk"
+  cfg="$T_TMP/android-empty-cfg"
+  apk="$T_TMP/android-empty.apk"
+  out="$T_TMP/android-empty.out"
+  err="$T_TMP/android-empty.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  : > "$apk"
+  : > "$cfg/aapt2.manifest"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "empty manifest exit"
+  t_match '^error: .*empty' "$(cat "$err")" "empty manifest stderr"
+
+  default_android_outputs "$cfg"
+  : > "$cfg/aapt2.resources"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "empty resources exit"
+  t_match '^error: .*empty' "$(cat "$err")" "empty resources stderr"
+}
+
+shell_scripts_are_executable() {
+  local listing line mode path bad=""
+  listing=$(cd "$REPO" && git ls-files -s -- '*.sh')
+  t_true "git lists tracked shell scripts" test -n "$listing"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    mode=${line%% *}
+    path=$(printf '%s\n' "$line" | cut -f2)
+    if [ "$mode" != "100755" ]; then
+      bad="${bad}${path} (${mode})"$'\n'
+    fi
+  done <<EOF_SHELL
+$listing
+EOF_SHELL
+  t_eq "" "$bad" "every tracked *.sh is 100755"
+}
+
+t_case toolchain_sync_matches_passes toolchain_sync_matches_passes
+t_case toolchain_sync_handles_crlf_and_comments toolchain_sync_handles_crlf_and_comments
+t_case toolchain_sync_fails_on_mismatch toolchain_sync_fails_on_mismatch
+t_case toolchain_sync_rejects_missing_or_empty_channel toolchain_sync_rejects_missing_or_empty_channel
+t_case bridge_clippy_runs_both_passes bridge_clippy_runs_both_passes
+t_case bridge_clippy_failure_is_kept bridge_clippy_failure_is_kept
+t_case bridge_clippy_unresolved_path_fails bridge_clippy_unresolved_path_fails
+t_case android_release_clean_apk_passes android_release_clean_apk_passes
+t_case android_release_manifest_network_security_config_fails android_release_manifest_network_security_config_fails
+t_case android_release_resource_network_security_config_fails android_release_resource_network_security_config_fails
+t_case android_release_missing_verifier_class_fails android_release_missing_verifier_class_fails
+t_case android_release_missing_tls_init_class_fails android_release_missing_tls_init_class_fails
+t_case android_release_allow_dev_trust_skips_config_but_keeps_dex_check android_release_allow_dev_trust_skips_config_but_keeps_dex_check
+t_case android_release_empty_aapt2_output_fails android_release_empty_aapt2_output_fails
+t_case shell_scripts_are_executable shell_scripts_are_executable
 t_case clippy_passes_through clippy_passes_through
 t_case clippy_failure_is_kept clippy_failure_is_kept
 t_case clippy_unresolved_path_fails clippy_unresolved_path_fails
