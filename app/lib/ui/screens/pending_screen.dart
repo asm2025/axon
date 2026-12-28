@@ -1,0 +1,128 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../auth/auth_controller.dart';
+import '../../auth/auth_state.dart';
+import '../../l10n/l10n.dart';
+import '../theme/axon_theme.dart';
+import '../theme/tokens.g.dart';
+import '../widgets/axon_button.dart';
+import 'status_layout.dart';
+
+class PendingScreen extends ConsumerStatefulWidget {
+  const PendingScreen({super.key});
+  @override
+  ConsumerState<PendingScreen> createState() => _PendingScreenState();
+}
+
+class _PendingScreenState extends ConsumerState<PendingScreen> {
+  bool _refreshing = false;
+  bool _stillPending = false;
+
+  Future<void> _check() async {
+    setState(() {
+      _refreshing = true;
+      _stillPending = false;
+    });
+    final still = await ref.read(authControllerProvider.notifier).refreshMe();
+    if (!mounted) return;
+    setState(() {
+      _refreshing = false;
+      _stillPending = still;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final tokens = context.axonTokens;
+    final state = ref.watch(authControllerProvider);
+    final me = state is AuthPending ? state.me : null;
+    return StatusLayout(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.pendingTitle,
+            style: AxonTypography.heading1.copyWith(color: tokens.ink),
+          ),
+          const SizedBox(height: AxonSpacing.space1),
+          Text(
+            l10n.pendingBody,
+            style: AxonTypography.body.copyWith(color: tokens.inkMuted),
+          ),
+          const SizedBox(height: AxonSpacing.space5),
+          Text(
+            l10n.pendingTeamsTitle,
+            style: AxonTypography.eyebrow.copyWith(color: tokens.inkMuted),
+          ),
+          const SizedBox(height: AxonSpacing.space2),
+          if (me != null && me.teams.isNotEmpty)
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: tokens.line),
+                  bottom: BorderSide(color: tokens.line),
+                ),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < me.teams.length; i++) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AxonSpacing.space2,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          me.teams[i].team.name,
+                          style: AxonTypography.body.copyWith(
+                            color: tokens.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (i < me.teams.length - 1)
+                      Divider(color: tokens.line, height: 1),
+                  ],
+                ],
+              ),
+            )
+          else
+            Text(
+              l10n.pendingTeamsEmpty,
+              style: AxonTypography.caption.copyWith(color: tokens.inkMuted),
+            ),
+          const SizedBox(height: AxonSpacing.space4),
+          if (_stillPending)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.pendingStillPending,
+                style: AxonTypography.caption.copyWith(color: tokens.inkMuted),
+              ),
+            ),
+          const SizedBox(height: AxonSpacing.space4),
+          Wrap(
+            spacing: AxonSpacing.space2,
+            runSpacing: AxonSpacing.space2,
+            children: [
+              AxonButton(
+                label: _refreshing
+                    ? l10n.pendingCheckingStatus
+                    : l10n.pendingCheckStatus,
+                onPressed: _refreshing ? null : _check,
+              ),
+              AxonButton(
+                label: l10n.authSignOut,
+                variant: AxonButtonVariant.secondary,
+                onPressed: () =>
+                    ref.read(authControllerProvider.notifier).signOut(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
