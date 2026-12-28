@@ -60,12 +60,18 @@ read_channel() {
         raw = line
         sub(/^channel[[:space:]]*=[[:space:]]*/, "", raw)
         raw = trim(raw)
-        if (raw !~ /^"[^"]*"$/ && raw !~ /^\047[^\047]*\047$/) {
+        quote = substr(raw, 1, 1)
+        if (length(raw) < 2 || (quote != "\"" && quote != "\047") || substr(raw, length(raw), 1) != quote) {
           print "error: " FILENAME ": channel must be a quoted string"
           failed = 1
           exit 1
         }
         value = substr(raw, 2, length(raw) - 2)
+        if (index(value, quote) > 0) {
+          print "error: " FILENAME ": channel must be a quoted string"
+          failed = 1
+          exit 1
+        }
         value = trim(value)
         if (value == "") {
           print "error: " FILENAME ": channel is empty"

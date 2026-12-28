@@ -528,6 +528,26 @@ toolchain_sync_handles_crlf_and_comments() {
   rc=$(run_toolchain_sync "$repo" "$out" "$err")
   t_eq 0 "$rc" "CRLF and comments exit"
   t_eq "" "$(cat "$err")" "CRLF and comments stderr"
+
+  repo="$T_TMP/toolchain-single-quotes"
+  out="$T_TMP/toolchain-single-quotes.out"
+  err="$T_TMP/toolchain-single-quotes.err"
+  make_toolchain_repo "$repo"
+  printf "[toolchain]\nchannel = '1.100.1'\n" > "$repo/backend/rust-toolchain.toml"
+  printf "[toolchain]\nchannel = '1.100.1'\n" > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 0 "$rc" "single-quoted channel exit"
+  t_eq "" "$(cat "$err")" "single-quoted channel stderr"
+
+  repo="$T_TMP/toolchain-other-section"
+  out="$T_TMP/toolchain-other-section.out"
+  err="$T_TMP/toolchain-other-section.err"
+  make_toolchain_repo "$repo"
+  printf '[other]\nchannel = "9.9.9"\n[toolchain]\nchannel = "1.100.1"\n' > "$repo/backend/rust-toolchain.toml"
+  printf '[toolchain]\nchannel = "1.100.1"\n[other]\nchannel = "9.9.9"\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 0 "$rc" "other section channel ignored exit"
+  t_eq "" "$(cat "$err")" "other section channel ignored stderr"
 }
 
 toolchain_sync_fails_on_mismatch() {
@@ -580,6 +600,15 @@ toolchain_sync_rejects_missing_or_empty_channel() {
   rc=$(run_toolchain_sync "$repo" "$out" "$err")
   t_eq 1 "$rc" "duplicate channel exit"
   t_match '^error: ' "$(cat "$err")" "duplicate channel stderr"
+
+  repo="$T_TMP/toolchain-other-section-only"
+  out="$T_TMP/toolchain-other-section-only.out"
+  err="$T_TMP/toolchain-other-section-only.err"
+  make_toolchain_repo "$repo"
+  printf '[other]\nchannel = "1.100.1"\n[toolchain]\nprofile = "minimal"\n' > "$repo/app/rust/rust-toolchain.toml"
+  rc=$(run_toolchain_sync "$repo" "$out" "$err")
+  t_eq 1 "$rc" "channel only under other section exit"
+  t_match '^error: ' "$(cat "$err")" "channel only under other section stderr"
 }
 
 run_bridge_clippy() {
@@ -792,6 +821,18 @@ android_release_empty_aapt2_output_fails() {
   rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
   t_eq 1 "$rc" "empty resources exit"
   t_match '^error: .*empty' "$(cat "$err")" "empty resources stderr"
+
+  default_android_outputs "$cfg"
+  printf '  \n\t\n' > "$cfg/aapt2.manifest"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "whitespace manifest exit"
+  t_match '^error: .*empty' "$(cat "$err")" "whitespace manifest stderr"
+
+  default_android_outputs "$cfg"
+  printf '  \n\t\n' > "$cfg/aapt2.resources"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "whitespace resources exit"
+  t_match '^error: .*empty' "$(cat "$err")" "whitespace resources stderr"
 }
 
 shell_scripts_are_executable() {
@@ -820,6 +861,31 @@ job_block() {
   ' "$REPO/.github/workflows/ci.yml"
 }
 
+# Print the working-directory of the step in a job block that contains the given text.
+step_dir() {
+  local block=$1 needle=$2
+  printf '%s\n' "$block" | awk -v needle="$needle" '
+    /^      - / {
+      if (in_step && found) { print dir; done = 1; exit }
+      in_step = 1
+      found = 0
+      dir = ""
+      next
+    }
+    in_step && /^        working-directory: / {
+      dir = $0
+      sub(/^        working-directory: /, "", dir)
+    }
+    in_step && index($0, needle) > 0 { found = 1 }
+    END { if (!done && in_step && found) print dir }
+  '
+}
+
+t_step_dir() {
+  local block=$1 dir=$2 needle=$3 msg=$4
+  t_eq "$dir" "$(step_dir "$block" "$needle")" "$msg"
+}
+
 job_block_reads_one_job() {
   local contract unknown
   contract=$(job_block contract)
@@ -842,6 +908,13 @@ ci_contract_checks_all_shared_artifacts() {
   t_match 'cargo install cargo-expand --version 1\.0\.131 --locked' "$block" "contract installs pinned cargo-expand"
   t_match 'cargo install flutter_rust_bridge_codegen --version 2\.13\.0 --locked' "$block" \
     "contract installs pinned flutter_rust_bridge_codegen"
+  t_step_dir "$block" web 'pnpm install --frozen-lockfile' "contract installs web packages in web"
+  t_step_dir "$block" backend 'cargo xtask openapi --check' "contract openapi check runs in backend"
+  t_step_dir "$block" backend 'cargo xtask tokens --check' "contract tokens check runs in backend"
+  t_step_dir "$block" backend 'cargo xtask bridge --check' "contract bridge check runs in backend"
+  t_step_dir "$block" backend 'cargo install cargo-expand' "contract cargo-expand install runs in backend"
+  t_step_dir "$block" backend 'cargo install flutter_rust_bridge_codegen' \
+    "contract flutter_rust_bridge_codegen install runs in backend"
 }
 
 ci_web_runs_audit_and_full_gate() {
@@ -855,6 +928,13 @@ ci_web_runs_audit_and_full_gate() {
   t_match 'pnpm run format:check' "$block" "web runs format check"
   t_match 'pnpm run test' "$block" "web runs tests"
   t_match 'pnpm run build' "$block" "web runs build"
+  t_step_dir "$block" web 'pnpm install --frozen-lockfile' "web install runs in web"
+  t_step_dir "$block" web 'pnpm audit --audit-level high' "web audit runs in web"
+  t_step_dir "$block" web 'pnpm run typecheck' "web typecheck runs in web"
+  t_step_dir "$block" web 'pnpm run lint' "web lint runs in web"
+  t_step_dir "$block" web 'pnpm run format:check' "web format check runs in web"
+  t_step_dir "$block" web 'pnpm run test' "web test runs in web"
+  t_step_dir "$block" web 'pnpm run build' "web build runs in web"
 }
 
 ci_app_runs_flutter_and_bridge_checks() {
@@ -877,6 +957,28 @@ ci_app_runs_flutter_and_bridge_checks() {
   t_match 'bash scripts/ci/bridge-clippy\.sh' "$block" "app runs bridge clippy"
   t_match 'cargo test --lib' "$block" "app runs bridge unit tests"
   t_match 'cargo test --features testkit --test bridge' "$block" "app runs bridge integration tests"
+  t_step_dir "$block" "" 'bash scripts/ci/rust-toolchain-sync.sh' "app toolchain parity runs at repo root"
+  t_step_dir "$block" app/rust 'rustup target add' "app Rust targets install in app/rust"
+  t_step_dir "$block" app 'flutter pub get' "app pub get runs in app"
+  t_step_dir "$block" app 'flutter gen-l10n' "app localization generation runs in app"
+  t_step_dir "$block" app 'git diff --exit-code -- lib/l10n/generated' "app localization diff runs in app"
+  t_step_dir "$block" app 'dart --suppress-analytics format' "app Dart format runs in app"
+  t_step_dir "$block" app 'flutter analyze --suppress-analytics' "app Flutter analyze runs in app"
+  t_step_dir "$block" app 'flutter test --suppress-analytics' "app Flutter tests run in app"
+  t_step_dir "$block" app/rust_builder/cargokit/build_tool 'dart --suppress-analytics test' \
+    "app Cargokit tests run in build_tool"
+  t_step_dir "$block" app/rust 'cargo fmt --check' "app bridge formatting runs in app/rust"
+  t_step_dir "$block" app/rust 'cargo deny check' "app bridge cargo-deny runs in app/rust"
+  t_step_dir "$block" "" 'bash scripts/ci/bridge-clippy.sh' "app bridge clippy runs at repo root"
+  t_step_dir "$block" app/rust 'cargo test --lib' "app bridge unit tests run in app/rust"
+  t_step_dir "$block" app/rust 'cargo test --features testkit --test bridge' \
+    "app bridge integration tests run in app/rust"
+  t_step_dir "$block" app 'flutter build apk --release --flavor qa' "app QA APK builds in app"
+  t_step_dir "$block" app 'flutter build apk --release --flavor production' "app production APK builds in app"
+  t_step_dir "$block" "" 'bash app/tool/check-android-release.sh app/build/app/outputs/flutter-apk/app-qa-release.apk' \
+    "app QA APK check runs at repo root"
+  t_step_dir "$block" "" 'bash app/tool/check-android-release.sh app/build/app/outputs/flutter-apk/app-production-release.apk' \
+    "app production APK check runs at repo root"
 }
 
 ci_app_checks_qa_and_production_apks_without_dev_trust() {
