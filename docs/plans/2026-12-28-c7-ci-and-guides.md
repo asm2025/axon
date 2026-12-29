@@ -435,3 +435,41 @@ git commit -m "docs: record the C7 exit gate"
 - Publishing Docker images, CLI binaries, or signed mobile installers/store builds (comes with the first-release contract).
 - Enabling GitHub branch-protection required status checks on `main` and `stage` (a repository setting for the user to decide).
 - Contract 05+ work (gateway front doors, providers, chat, key vault, usage).
+
+## Execution record
+
+Finished on 2026-12-29. The exit gate, every CI job green, is met by commit `33351f0`.
+
+**First run.** The [CI run](https://github.com/asm2025/axon/actions/runs/52412478549) of `stage` at `a4d5084` failed. `app` stopped at `Check QA Android APK`, and `cli-macos` was canceled because GitHub had no macOS runner. CodeQL passed.
+
+**Fixed during bring-up (`33351f0`).** The `rustls-platform-verifier` 0.2.0 AAR ships its own `xml/network_security_config`, which `check-android-release.sh` rejected by name. That config trusts only system CAs and allows cleartext to public CAs' revocation-list hosts. The `qa` and `production` manifests removed its manifest attribute, which upstream reports show can make the verifier report valid certificates as revoked ([issue 221](https://github.com/rustls/rustls-platform-verifier/issues/221)). Both manifests are gone, and the script now reads the config: it rejects a missing config, `debug-overrides` and any trust anchor other than the system CAs. This replaces the C5 and C6 plan steps that keep `tools:remove="android:networkSecurityConfig"`, and the two name-based test cases of Task 1.
+
+**Green run.** [CI](https://github.com/asm2025/axon/actions/runs/52491598189) and [CodeQL](https://github.com/asm2025/axon/actions/runs/52491598245) of `33351f0`, on throwaway draft pull request [#1](https://github.com/asm2025/axon/pull/1):
+
+| Job | Duration |
+| --- | --- |
+| `server` | 3m 3s |
+| `server-windows` | 1m 56s |
+| `cli-macos` | 1m 17s |
+| `contract` (warm Cargo cache) | 1m 54s |
+| `docker` | 4m 41s |
+| `scripts` (`ubuntu-26.04`) | 4m 54s |
+| `scripts` (`macos-26`) | 5m 39s |
+| `scripts` (`windows-2025`, shards 1 to 4) | 3m 29s, 7m 57s, 4m 21s, 5m 9s |
+| `web` | 48s |
+| `app` | 14m 8s |
+| CodeQL (`actions`, `javascript-typescript`, `rust`) | 39s, 43s, 8m 23s |
+
+`app` stays under 30 minutes, so Android target caching is not needed.
+
+**Failure proof.** A second commit on the same pull request added the three faults of Task 4 Step 4. In the [resulting run](https://github.com/asm2025/axon/actions/runs/52494019614), each job failed on its own fault:
+
+| Job | Failed step | Message |
+| --- | --- | --- |
+| `contract` | `Check Flutter bridge bindings` | `app/lib/bridge/api.dart is stale; run cargo xtask bridge` |
+| `web` | `Check web formatting` | `[warn] src/main.tsx` |
+| `app` | `Run bridge clippy` | `error: unresolved disallowed-methods path in app/rust/clippy.toml` |
+
+The rest of that run was canceled once the three jobs had failed. The pull request was closed unmerged and its branch deleted.
+
+**Still waiting.** A release build against a public certificate, in `2026-12-28-c7-ci-and-guides-verification-deferred.md`.
