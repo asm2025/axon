@@ -10,7 +10,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **bootstrap admin**: A user who matches `auth.bootstrap` while no active admin exists becomes an `active` `admin`, checked and applied under a Postgres advisory lock. ([01 Decisions: Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access))
 
-**gateway token**: A personal static key (`axk_…`) for tools that speak OpenAI or Anthropic APIs, stored only as a hash and accepted only on the `/v1/*` front doors, never on `/api/v1/*`. ([01 Decisions: Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access))
+**gateway token**: A static key (`axk_…`) for tools that speak OpenAI or Anthropic APIs, issued to one user for one owner (their personal owner or one of their teams), stored only as a hash and accepted only on the `/v1/*` front doors, never on `/api/v1/*`. ([01 Decisions: Identity and access](docs/contracts/01.%20Vision%20and%20architecture.md#identity-and-access))
 
 **invite**: A single-use team code created by a team owner (valid 7 days, optionally restricted to one email) that a `pending` or `active` user redeems to join the team as `member`; redeeming it never approves the user. ([01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
@@ -38,13 +38,13 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **alias**: A model name (`auto`, `coder`, or user-defined) that maps to an ordered fallback chain. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
-**capability**: A flag every model in the catalog carries (`vision`, `tools`, `json_schema`, `reasoning`, context window, maximum output); axon never strips content, and a concrete model that lacks a needed capability returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
+**capability**: A flag every model in the catalog carries (`vision`, `documents`, `tools`, `json_schema`, `reasoning`, context window, maximum output); axon never strips content, and a concrete model that lacks a needed capability returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **catalog**: The model catalog seeded from LiteLLM's `model_prices_and_context_window.json`, refreshed by the worker, with axon's own overrides on top. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **credential (sealed)**: A provider API key or Kaggle credential stored in `provider_credentials` and sealed in Postgres with AES-GCM envelope encryption; in memory it is a `secrecy` type. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 
-**fallback**: The router moving to the next healthy, capable step of an alias's chain on 429, 5xx, timeout or an open circuit; streaming falls back only before the first chunk reaches the client. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
+**fallback**: The router moving to the next healthy, capable step of an alias's chain on 429, 5xx, timeout, a refused key or an open circuit, never to another owner's key; streaming falls back only before the first chunk reaches the client. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **front door**: One of `/v1/chat/completions`, `/v1/responses` and `/v1/messages` (streaming and non-streaming), plus `/v1/models`, each a thin adapter over one normalized request and stream model in `axon-core`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
@@ -52,7 +52,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **provider**: An LLM backend implemented as a compile-time crate on `axon-http` that implements the `Provider` contract; provider-specific auth, request and response shapes, rate-limit headers and stream formats never leave its crate. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
-**quota**: A per-team daily request cap and token cap on team-owned keys, off by default, with a team default and per-member overrides reset at 00:00 UTC; over the cap returns 429 `quota_exceeded` with the reset time, and personal keys are never capped. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
+**quota**: A per-team daily request cap and token cap on calls made for the team, off by default, with a team default and per-member overrides reset at 00:00 UTC; over the cap returns 429 `quota_exceeded` with the reset time, and personal calls are never capped. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **route**: The data row for an alias and its ordered steps (`provider_id`, `model_id`, `credential_id`). ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 

@@ -1,6 +1,6 @@
 Usage and audit: headline metrics, requests by provider, and the audit timeline.
 
-**The consumer provides:** aggregates from `/api/v1/usage` for the selected range (requests, tokens in/out, fallback rate, error rate, per-provider counts) and events from `/api/v1/audit` (time, kind, subject, actor, status code).
+**The consumer provides:** aggregates from `/api/v1/usage` for the selected range (requests, tokens in/out, fallback rate, error rate, per-provider counts) and, for admins, events from `/api/v1/admin/audit` (time, kind, subject, actor, status code).
 
 - Headline numbers in `metric-lg`, deltas and breakdowns in `metric`, all tabular. Stats sit between two `line` rules, not in cards.
 - The bar list is sorted by volume; only the top provider takes `accent`, the rest `ink-muted`. Values right-aligned.
