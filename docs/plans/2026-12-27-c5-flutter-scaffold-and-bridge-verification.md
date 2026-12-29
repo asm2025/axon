@@ -125,3 +125,8 @@ These checks need a person, a real browser session, and a running development st
   `https://axongw.local:44410`, `Change`, `Use your organization account to continue.`, `Sign in`).
   An audible Windows Narrator pass (especially across the authenticated desktop shell and narrow
   More sheet) remains the only open human check in C5.
+
+## Retest (2026-12-29, a4d5084)
+
+Both Windows automation entry points failed to start the helper with OS error 2.
+The Windows smoke test passed. Item 5 remains open for audible Narrator output.

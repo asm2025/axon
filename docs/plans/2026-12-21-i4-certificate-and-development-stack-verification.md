@@ -49,3 +49,11 @@ identity and bootstrap doctor checks all passed. The shell was still unelevated.
 - **Why an agent cannot:** adding a certificate to the machine Root store requires an elevated Windows terminal.
 - **Trigger:** 03 I4 exit, on a Windows machine.
 - **Partial (2026-12-26).** LocalMachine Root contained exactly one Axon Development CA. This shell was unelevated. Repeated installation and forced replacement remain open.
+
+## Retest (2026-12-29, a4d5084)
+
+All 16 development doctor checks passed. Invoke-RestMethod and Schannel curl with
+`--ssl-revoke-best-effort` returned the expected issuer without a CA override. The local
+configuration contained the expected issuer and admin email, with no scopes override.
+LocalMachine Root held one matching CA. This is an existing, unelevated installation.
+Fresh setup, the first password change, repeated trust and elevated CA replacement remain open.

@@ -88,3 +88,17 @@ stack, and real device or screen-reader sessions. They are the human exit checks
 - **Still open.** The authenticated Windows and Android flows, including real invite
   redemption, the Chrome handoff, approval, token and team actions, account deletion on
   a throwaway user, live phone dialog and theme checks, and Narrator and TalkBack speech.
+
+## Retest (2026-12-29, a4d5084)
+
+- **Item 4 passed again.** Windows and Android API 35 smoke tests passed on the development
+  stack without the optional API key. The emulator setup verified the hosts entry and user CA.
+- **Supporting checks.** Flutter analysis found no issues. All 136 regular tests passed.
+  The opt-in test produced 66 fixture captures. At 360 px, Invite, Team Detail and Tokens
+  showed readable actions without horizontal clipping. Both Windows automation entry points
+  failed to start the helper with OS error 2, leaving Narrator open.
+- **API coverage.** All 115 axon-api integration tests passed against SQLx test databases.
+  These tests do not exercise the native screens.
+- **Live Android.** Reinstalled the regular development debug APK after the smoke test.
+  Sign in opened the Zitadel email form in a Chrome Custom Tab. The authenticated flows
+  on both platforms, real invite handoff and screen reader checks remain open.
