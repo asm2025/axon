@@ -1,5 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-    <!-- The verifier AAR declares a network config of its own; qa and production carry none. -->
-    <application tools:remove="android:networkSecurityConfig" />
-</manifest>

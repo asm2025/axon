@@ -672,7 +672,12 @@ make_android_sdk() {
   cat > "$home/build-tools/37.0.0/aapt2" <<'EOF_AAPT2'
 #!/usr/bin/env bash
 case "$2" in
-  xmltree) cat "$AXON_FAKE_ANDROID_DIR/aapt2.manifest" ;;
+  xmltree)
+    case "$4" in
+      AndroidManifest.xml) cat "$AXON_FAKE_ANDROID_DIR/aapt2.manifest" ;;
+      *) cat "$AXON_FAKE_ANDROID_DIR/$4" ;;
+    esac
+    ;;
   resources) cat "$AXON_FAKE_ANDROID_DIR/aapt2.resources" ;;
 esac
 EOF_AAPT2
@@ -683,12 +688,35 @@ EOF_APKANALYZER
   chmod +x "$home/build-tools/37.0.0/aapt2" "$home/cmdline-tools/latest/bin/apkanalyzer"
 }
 
+# Mirrors real aapt2 output for a release APK that keeps the TLS verifier AAR's network config, whose
+# file resource shrinking renames.
 default_android_outputs() {
   local cfg=$1
-  mkdir -p "$cfg"
-  printf 'package: name=io.github.asm2025.axon\n' > "$cfg/aapt2.manifest"
-  printf 'resource xml icons\n' > "$cfg/aapt2.resources"
+  mkdir -p "$cfg/res"
+  {
+    printf 'E: manifest (line=2)\n    E: application (line=30)\n'
+    printf '      A: http://schemas.android.com/apk/res/android:networkSecurityConfig(0x01010527)=@0x7f100001\n'
+  } > "$cfg/aapt2.manifest"
+  {
+    printf '  type style id=0e entryCount=1\n    resource 0x7f0e00db style/LaunchTheme\n      () (style) size=0\n'
+    printf '  type xml id=10 entryCount=2\n    resource 0x7f100001 xml/network_security_config\n'
+    printf '      () (file) res/8G.xml type=XML\n'
+    printf '    resource 0x7f100002 xml/other\n      () (file) res/other.xml type=XML\n'
+  } > "$cfg/aapt2.resources"
+  {
+    printf 'E: network-security-config (line=2)\n    E: base-config (line=3)\n'
+    printf '      A: cleartextTrafficPermitted=false\n    E: domain-config (line=9)\n'
+    printf '      A: cleartextTrafficPermitted=true\n        E: domain (line=10)\n'
+    printf '          A: includeSubdomains=true\n            T: "e5.c.lencr.org"\n'
+  } > "$cfg/res/8G.xml"
   printf 'org.rustls.platformverifier.CertificateVerifier\nio.github.asm2025.axon.AxonTlsInit\n' > "$cfg/apkanalyzer.dex"
+}
+
+# Print a compiled network config with one trust anchor, given the anchor's src value as aapt2 prints it.
+network_config_with_anchor() {
+  printf 'E: network-security-config (line=2)\n    E: base-config (line=3)\n'
+  printf '        E: trust-anchors (line=4)\n            E: certificates (line=5)\n'
+  printf '              A: src=%s\n' "$1"
 }
 
 run_android_release_check() {
@@ -717,36 +745,99 @@ android_release_clean_apk_passes() {
   t_match '^ok: ' "$(cat "$out")" "clean APK stdout"
 }
 
-android_release_manifest_network_security_config_fails() {
+android_release_extra_trust_anchor_fails() {
   local home cfg apk out err rc
-  home="$T_TMP/android-manifest-sdk"
-  cfg="$T_TMP/android-manifest-cfg"
-  apk="$T_TMP/android-manifest.apk"
-  out="$T_TMP/android-manifest.out"
-  err="$T_TMP/android-manifest.err"
+  home="$T_TMP/android-anchor-sdk"
+  cfg="$T_TMP/android-anchor-cfg"
+  apk="$T_TMP/android-anchor.apk"
+  out="$T_TMP/android-anchor.out"
+  err="$T_TMP/android-anchor.err"
   make_android_sdk "$home"
   default_android_outputs "$cfg"
-  printf 'application android:networkSecurityConfig=@xml/network_security_config\n' > "$cfg/aapt2.manifest"
   : > "$apk"
+  network_config_with_anchor '"user" (Raw: "user")' > "$cfg/res/8G.xml"
   rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
-  t_eq 1 "$rc" "manifest networkSecurityConfig exit"
-  t_match '^error: .*networkSecurityConfig' "$(cat "$err")" "manifest failure names networkSecurityConfig"
+  t_eq 1 "$rc" "user trust anchor exit"
+  t_match '^error: .*trust anchor' "$(cat "$err")" "user trust anchor stderr"
+  network_config_with_anchor '@0x7f0f0001' > "$cfg/res/8G.xml"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "bundled trust anchor exit"
+  t_match '^error: .*trust anchor' "$(cat "$err")" "bundled trust anchor stderr"
+  network_config_with_anchor '"system" (Raw: "system")' > "$cfg/res/8G.xml"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 0 "$rc" "system trust anchor exit"
 }
 
-android_release_resource_network_security_config_fails() {
+android_release_every_config_variant_is_checked() {
   local home cfg apk out err rc
-  home="$T_TMP/android-resource-sdk"
-  cfg="$T_TMP/android-resource-cfg"
-  apk="$T_TMP/android-resource.apk"
-  out="$T_TMP/android-resource.out"
-  err="$T_TMP/android-resource.err"
+  home="$T_TMP/android-variant-sdk"
+  cfg="$T_TMP/android-variant-cfg"
+  apk="$T_TMP/android-variant.apk"
+  out="$T_TMP/android-variant.out"
+  err="$T_TMP/android-variant.err"
   make_android_sdk "$home"
   default_android_outputs "$cfg"
-  printf 'resource xml/network_security_config\n' > "$cfg/aapt2.resources"
   : > "$apk"
+  printf '%s\n' '  type xml id=10 entryCount=1' '    resource 0x7f100001 xml/network_security_config' \
+    '      () (file) res/8G.xml type=XML' '      (v31) (file) res/9H.xml type=XML' > "$cfg/aapt2.resources"
+  network_config_with_anchor '"user" (Raw: "user")' > "$cfg/res/9H.xml"
   rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
-  t_eq 1 "$rc" "resource network_security_config exit"
-  t_match '^error: .*xml/network_security_config' "$(cat "$err")" "resource failure names xml/network_security_config"
+  t_eq 1 "$rc" "second config variant exit"
+  t_match '^error: .*trust anchor' "$(cat "$err")" "second config variant stderr"
+}
+
+android_release_debug_overrides_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-debugoverrides-sdk"
+  cfg="$T_TMP/android-debugoverrides-cfg"
+  apk="$T_TMP/android-debugoverrides.apk"
+  out="$T_TMP/android-debugoverrides.out"
+  err="$T_TMP/android-debugoverrides.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  : > "$apk"
+  printf 'E: network-security-config (line=2)\n    E: debug-overrides (line=3)\n' > "$cfg/res/8G.xml"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "debug overrides exit"
+  t_match '^error: .*debug-overrides' "$(cat "$err")" "debug overrides stderr"
+}
+
+android_release_missing_network_config_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-noconfig-sdk"
+  cfg="$T_TMP/android-noconfig-cfg"
+  apk="$T_TMP/android-noconfig.apk"
+  out="$T_TMP/android-noconfig.out"
+  err="$T_TMP/android-noconfig.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  : > "$apk"
+  printf 'E: manifest (line=2)\n    E: application (line=30)\n' > "$cfg/aapt2.manifest"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "missing networkSecurityConfig exit"
+  t_match '^error: .*networkSecurityConfig' "$(cat "$err")" "missing networkSecurityConfig stderr"
+}
+
+android_release_unreadable_network_config_fails() {
+  local home cfg apk out err rc
+  home="$T_TMP/android-unreadable-sdk"
+  cfg="$T_TMP/android-unreadable-cfg"
+  apk="$T_TMP/android-unreadable.apk"
+  out="$T_TMP/android-unreadable.out"
+  err="$T_TMP/android-unreadable.err"
+  make_android_sdk "$home"
+  default_android_outputs "$cfg"
+  : > "$apk"
+  printf '  type xml id=10 entryCount=0\n' > "$cfg/aapt2.resources"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "unresolved network config exit"
+  t_match '^error: .*network config' "$(cat "$err")" "unresolved network config stderr"
+
+  default_android_outputs "$cfg"
+  : > "$cfg/res/8G.xml"
+  rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err")
+  t_eq 1 "$rc" "empty network config exit"
+  t_match '^error: .*empty' "$(cat "$err")" "empty network config stderr"
 }
 
 android_release_missing_verifier_class_fails() {
@@ -790,8 +881,7 @@ android_release_allow_dev_trust_skips_config_but_keeps_dex_check() {
   err="$T_TMP/android-devtrust.err"
   make_android_sdk "$home"
   default_android_outputs "$cfg"
-  printf 'application android:networkSecurityConfig=@xml/network_security_config\n' > "$cfg/aapt2.manifest"
-  printf 'resource xml/network_security_config\n' > "$cfg/aapt2.resources"
+  network_config_with_anchor '"user" (Raw: "user")' > "$cfg/res/8G.xml"
   : > "$apk"
   rc=$(run_android_release_check "$home" "$cfg" "$apk" "$out" "$err" --allow-dev-trust)
   t_eq 0 "$rc" "allow dev trust with dex classes exit"
@@ -1023,8 +1113,11 @@ t_case bridge_clippy_runs_both_passes bridge_clippy_runs_both_passes
 t_case bridge_clippy_failure_is_kept bridge_clippy_failure_is_kept
 t_case bridge_clippy_unresolved_path_fails bridge_clippy_unresolved_path_fails
 t_case android_release_clean_apk_passes android_release_clean_apk_passes
-t_case android_release_manifest_network_security_config_fails android_release_manifest_network_security_config_fails
-t_case android_release_resource_network_security_config_fails android_release_resource_network_security_config_fails
+t_case android_release_extra_trust_anchor_fails android_release_extra_trust_anchor_fails
+t_case android_release_every_config_variant_is_checked android_release_every_config_variant_is_checked
+t_case android_release_debug_overrides_fails android_release_debug_overrides_fails
+t_case android_release_missing_network_config_fails android_release_missing_network_config_fails
+t_case android_release_unreadable_network_config_fails android_release_unreadable_network_config_fails
 t_case android_release_missing_verifier_class_fails android_release_missing_verifier_class_fails
 t_case android_release_missing_tls_init_class_fails android_release_missing_tls_init_class_fails
 t_case android_release_allow_dev_trust_skips_config_but_keeps_dex_check android_release_allow_dev_trust_skips_config_but_keeps_dex_check

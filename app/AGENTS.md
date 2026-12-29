@@ -71,5 +71,5 @@ Never edit these by hand: `lib/ui/theme/tokens.g.dart` (`cargo xtask tokens`), `
 - Warm neutrals, 1 px hairlines, no shadowed cards, no emoji, US English sentence case, all copy in `lib/l10n/app_en.arb`, at least 44 px touch targets where `isTouchLayout` is true, `AxonFocusRing` on focusable controls, `excludeFromSemantics: true` on every `Tooltip`, and layouts down to 360 px.
 - Keep `app/rust/rust-toolchain.toml` equal to `backend/rust-toolchain.toml`.
 - No hand-written `unsafe` in `app/rust/` outside the Android JNI TLS hook.
-- Never ship `networkSecurityConfig` or dev trust in `qa` or `production` Android builds, and keep the R8 rules for `org.rustls.platformverifier.**` and `AxonTlsInit`.
+- Never ship dev trust in `qa` or `production` Android builds: they keep the TLS verifier AAR's own `networkSecurityConfig`, which trusts only system CAs and allows the cleartext revocation-list downloads that public certificates need. Keep the R8 rules for `org.rustls.platformverifier.**` and `AxonTlsInit`.
 - One-time token and invite secrets stay in local widget state only, never in Riverpod providers or storage, and every storage and preferences key is scoped by `ENV`.
