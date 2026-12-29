@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `client`, `default_http_options`, `new`, `parse_id`, `parse_time`, `sign_out_mobile`, `sign_out_plain`
 
-/// Initializes bridge state. Android's TLS verifier is initialized by the Kotlin `AxonTlsInit`
+/// Prepares bridge state. Android's TLS verifier is initialized by the Kotlin `AxonTlsInit`
 /// JNI hook before any TLS call, so this function has no platform work to do.
 Future<void> initApp() => RustLib.instance.api.crateApiInitApp();
 
