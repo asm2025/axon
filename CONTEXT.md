@@ -38,13 +38,13 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **alias**: A model name (`auto`, `coder`, or user-defined) that maps to an ordered fallback chain. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
-**capability**: A flag every model in the catalog carries (`vision`, `documents`, `tools`, `json_schema`, `reasoning`, context window, maximum output); axon never strips content, and a concrete model that lacks a needed capability returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
+**capability**: A flag every model in the catalog carries (`vision`, `documents`, `tools`, `json_schema`, `reasoning`, context window, maximum output), plus provider-level `remote_media` and hosted tools; axon never strips content, and a concrete model that lacks a needed capability, or an alias whose every step lacks the same one, returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **catalog**: The model catalog seeded from LiteLLM's `model_prices_and_context_window.json`, refreshed by the worker, with axon's own overrides on top. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **credential (sealed)**: A provider API key or Kaggle credential stored in `provider_credentials` and sealed in Postgres with AES-GCM envelope encryption; in memory it is a `secrecy` type. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 
-**fallback**: The router moving to the next healthy, capable step of an alias's chain on 429, 5xx, timeout, a refused key or an open circuit, never to another owner's key; streaming falls back only before the first chunk reaches the client. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
+**fallback**: The router moving to the next healthy, capable step of an alias's chain on 429, 5xx, timeout, a refused key, a missing model or an open circuit, never to another owner's key; streaming falls back only before the first chunk reaches the client. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **front door**: One of `/v1/chat/completions`, `/v1/responses` and `/v1/messages` (streaming and non-streaming), plus `/v1/models`, each a thin adapter over one normalized request and stream model in `axon-core`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
