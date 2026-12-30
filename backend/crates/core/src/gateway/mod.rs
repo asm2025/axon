@@ -6,9 +6,11 @@
 
 mod content;
 mod request;
+mod stream;
 
 pub use content::{Content, JsonContent};
 pub use request::*;
+pub use stream::*;
 
 /// The wire format a request or an answer speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
