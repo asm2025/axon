@@ -10,7 +10,8 @@ use tokio::time::Instant;
 use crate::body::{decode_json, encoding_of, next_raw_chunk};
 use crate::redact::RedactedUrl;
 use crate::{
-    HttpError, Response, StatusCode, Url, error_for_status, header, redact_url, retry_after,
+    HttpError, Response, SseStream, StatusCode, Url, error_for_status, header, redact_url,
+    retry_after,
 };
 
 /// Time limits of a call with streamed timeouts.
@@ -80,6 +81,12 @@ impl StreamResponse {
     #[must_use]
     pub fn into_body_stream(self) -> BodyStream {
         self.body
+    }
+
+    /// Turns the body into an SSE stream with an event cap of `max_event_bytes`.
+    #[must_use]
+    pub fn into_sse(self, max_event_bytes: usize) -> SseStream {
+        SseStream::new(self.body, max_event_bytes)
     }
 
     /// The whole body, at most `max_bytes`.

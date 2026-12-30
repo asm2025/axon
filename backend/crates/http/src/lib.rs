@@ -7,6 +7,7 @@ mod options;
 mod redact;
 mod redirect;
 mod retry;
+mod sse;
 mod stream;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
@@ -23,6 +24,7 @@ pub use options::{HttpOptions, RootSource};
 pub use redact::{RedactedUrl, redact_url};
 pub use reqwest::{Body, Method, Request, RequestBuilder, Response, StatusCode, Url, header};
 pub use retry::RetryPolicy;
+pub use sse::{DEFAULT_MAX_SSE_EVENT_BYTES, SseError, SseEvent, SseParser, SseStream};
 pub use stream::{BodyStream, CallTimeouts, StreamResponse};
 
 #[cfg(test)]
