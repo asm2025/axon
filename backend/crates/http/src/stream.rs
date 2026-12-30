@@ -14,7 +14,8 @@ use crate::{HttpError, Response, SseStream, StatusCode, Url, header, redact_url,
 /// Time limits of a call with streamed timeouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CallTimeouts {
-    /// The longest wait until the first body chunk, after the headers arrive.
+    /// The longest wait until the first body chunk, from sending the request; it covers the
+    /// response headers too.
     pub first_byte: Option<Duration>,
     /// The longest wait between body chunks, after the first one.
     pub idle: Option<Duration>,

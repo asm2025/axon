@@ -551,3 +551,35 @@ fn stream_and_collector_output_redacts_content() {
     assert!(!rendered.contains("SENTINEL"), "{rendered}");
     assert!(error.to_string().contains("provider_failed"));
 }
+
+#[test]
+fn empty_deltas_without_opaque_add_no_parts() {
+    let mut collector = StreamCollector::new(1024);
+    collector
+        .push(StreamEvent::ToolCallStart {
+            index: 0,
+            id: "call_0".into(),
+            name: "read".into(),
+            namespace: None,
+            kind: ToolCallStartKind::Function,
+            opaque: None,
+        })
+        .unwrap();
+    collector
+        .push(StreamEvent::TextDelta {
+            text: Content::new(""),
+            opaque: None,
+        })
+        .unwrap();
+    collector
+        .push(StreamEvent::ReasoningDelta {
+            text: Content::new(""),
+            redacted: false,
+            opaque: None,
+        })
+        .unwrap();
+    collector.push(finish_stop()).unwrap();
+    let response = collector.finish().unwrap();
+    assert_eq!(response.parts.len(), 1, "{:?}", response.parts);
+    assert!(matches!(response.parts[0], ContentPart::ToolCall(_)));
+}

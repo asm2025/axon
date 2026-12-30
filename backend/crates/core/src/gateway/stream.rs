@@ -225,6 +225,9 @@ impl StreamCollector {
         text: Content,
         opaque: Option<OpaqueState>,
     ) -> Result<(), CollectError> {
+        if text.is_empty() && opaque.is_none() {
+            return Ok(());
+        }
         self.charge(text.len())?;
         if let Some(opaque) = &opaque {
             self.charge(opaque.value.len())?;
@@ -264,6 +267,9 @@ impl StreamCollector {
         redacted: bool,
         opaque: Option<OpaqueState>,
     ) -> Result<(), CollectError> {
+        if text.is_empty() && opaque.is_none() {
+            return Ok(());
+        }
         self.charge(text.len())?;
         if let Some(opaque) = &opaque {
             self.charge(opaque.value.len())?;
