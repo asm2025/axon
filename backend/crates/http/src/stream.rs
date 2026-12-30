@@ -9,10 +9,7 @@ use tokio::time::Instant;
 
 use crate::body::{decode_json, encoding_of, next_raw_chunk};
 use crate::redact::RedactedUrl;
-use crate::{
-    HttpError, Response, SseStream, StatusCode, Url, error_for_status, header, redact_url,
-    retry_after,
-};
+use crate::{HttpError, Response, SseStream, StatusCode, Url, header, redact_url, retry_after};
 
 /// Time limits of a call with streamed timeouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,10 +41,6 @@ impl StreamResponse {
         Self { body }
     }
 
-    fn new(response: Response) -> Self {
-        Self::from_body(BodyStream::new(response))
-    }
-
     #[must_use]
     pub fn status(&self) -> StatusCode {
         self.body.response.status()
@@ -69,13 +62,21 @@ impl StreamResponse {
     }
 
     /// Turns a 4xx or 5xx response into `HttpError::Status`; any other response is returned as it
-    /// is.
+    /// is, with its call timeouts intact.
     ///
     /// # Errors
     ///
     /// Returns `HttpError::Status` for a status of 400 or above.
     pub fn error_for_status(self) -> Result<Self, HttpError> {
-        error_for_status(self.body.response).map(Self::new)
+        let status = self.body.response.status();
+        if status.as_u16() < 400 {
+            return Ok(self);
+        }
+        Err(HttpError::Status {
+            url: self.body.url,
+            status,
+            retry_after: retry_after(&self.body.response, SystemTime::now()),
+        })
     }
 
     #[must_use]
@@ -600,5 +601,27 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(closed);
+    }
+
+    #[tokio::test]
+    async fn error_for_status_keeps_call_timeouts() {
+        let url = headers_only_server().await;
+        let client = test_client().unwrap();
+        let request = client.request(Method::GET, url);
+        let timeouts = CallTimeouts {
+            first_byte: Some(Duration::from_millis(150)),
+            idle: Some(Duration::from_secs(5)),
+            total: None,
+        };
+        let response = client.send_with_timeouts(request, timeouts).await.unwrap();
+        let response = response.error_for_status().unwrap();
+        let mut body = response.into_body_stream();
+        let started = Instant::now();
+        let chunk = body.next_chunk().await;
+        assert!(
+            matches!(chunk, Some(Err(HttpError::Timeout { .. }))),
+            "{chunk:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
