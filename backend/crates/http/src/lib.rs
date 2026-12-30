@@ -1,5 +1,6 @@
 //! Outbound HTTP: the one place that builds HTTP clients.
 
+mod address;
 mod body;
 mod client;
 mod error;
@@ -14,6 +15,9 @@ mod stream;
 pub mod testkit;
 mod tls;
 
+pub use address::{
+    AddressPolicy, AddressRefusal, AllowedHost, ParseAllowedHostError, is_public_ip,
+};
 pub use body::{
     MAX_BODY_BYTES, read_bytes, read_bytes_limit, read_json, read_json_limit, read_text,
     read_text_limit,

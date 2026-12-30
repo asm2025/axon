@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::HostRateLimit;
+use crate::{AddressPolicy, HostRateLimit};
 
 /// Where the trusted TLS roots come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,8 @@ pub struct HttpOptions {
     pub system_proxy: bool,
     /// The per-host outbound rate limit, if any.
     pub host_rate_limit: Option<HostRateLimit>,
+    /// The outbound address rule, if any.
+    pub address_policy: Option<AddressPolicy>,
 }
 
 impl HttpOptions {
@@ -49,7 +51,23 @@ impl HttpOptions {
             user_agent: user_agent.into(),
             system_proxy: true,
             host_rate_limit: None,
+            address_policy: None,
         }
+    }
+
+    /// The same options, with an outbound address rule and the system proxy off.
+    #[must_use]
+    pub fn with_address_policy(mut self, policy: AddressPolicy) -> Self {
+        self.address_policy = Some(policy);
+        self.system_proxy = false;
+        self
+    }
+
+    /// The same options, with the system proxy on or off.
+    #[must_use]
+    pub const fn with_system_proxy(mut self, enabled: bool) -> Self {
+        self.system_proxy = enabled;
+        self
     }
 
     /// The same options, with a per-host outbound rate limit.

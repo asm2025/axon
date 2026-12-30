@@ -5,6 +5,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tracing::{Instrument, Span, debug, debug_span, field};
 
+use std::sync::Arc;
+
+use crate::address::{AddressPolicy, Lookup, PolicyResolver};
 use crate::rate_limit::{HostRateLimiter, SlotTimeout};
 use crate::redact::prepare;
 use crate::{
@@ -18,6 +21,7 @@ pub struct HttpClient {
     client: reqwest::Client,
     default_timeout: Duration,
     rate_limiter: Option<HostRateLimiter>,
+    address_policy: Option<Arc<AddressPolicy>>,
 }
 
 impl HttpClient {
@@ -29,10 +33,19 @@ impl HttpClient {
     /// Returns a `BuildError` when a CA file cannot be used, when there is no trusted root, or when
     /// TLS or the client cannot be set up.
     pub fn new(options: &HttpOptions) -> Result<Self, BuildError> {
+        Self::build(options, None, None)
+    }
+
+    fn build(
+        options: &HttpOptions,
+        lookup: Option<Arc<dyn Lookup>>,
+        proxy: Option<reqwest::Proxy>,
+    ) -> Result<Self, BuildError> {
         let rate_limiter = options
             .host_rate_limit
             .map(HostRateLimiter::new)
             .transpose()?;
+        let address_policy = options.address_policy.clone().map(Arc::new);
         let config = tls::client_config(options)?;
         #[expect(
             clippy::disallowed_methods,
@@ -41,6 +54,16 @@ impl HttpClient {
         let mut builder = reqwest::Client::builder();
         if !options.system_proxy {
             builder = builder.no_proxy();
+        }
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(proxy);
+        }
+        if let Some(policy) = &address_policy {
+            let resolver = match lookup {
+                Some(lookup) => PolicyResolver::new(lookup, Arc::clone(policy)),
+                None => PolicyResolver::system(Arc::clone(policy)),
+            };
+            builder = builder.dns_resolver(Arc::new(resolver));
         }
         let client = builder
             .tls_backend_preconfigured(config)
@@ -54,6 +77,7 @@ impl HttpClient {
             client,
             default_timeout: options.request_timeout,
             rate_limiter,
+            address_policy,
         })
     }
 
@@ -143,6 +167,14 @@ impl HttpClient {
     ) -> Result<Response, HttpError> {
         span.record("attempt", attempt);
         let url = request.url().clone();
+        if let Some(policy) = &self.address_policy {
+            policy
+                .check_request_url(&url)
+                .map_err(|reason| HttpError::AddressRefused {
+                    url: redact_url(&url),
+                    reason,
+                })?;
+        }
         if let Some(limiter) = &self.rate_limiter {
             limiter
                 .acquire(&url, deadline)
@@ -193,4 +225,16 @@ pub(crate) fn request_span(request: &Request, request_id: &str) -> Span {
         attempt = field::Empty,
         status = field::Empty,
     )
+}
+
+#[cfg(test)]
+impl HttpClient {
+    /// Builds a client with a test lookup in place of the system resolver.
+    pub(crate) fn new_with_lookup(
+        options: &HttpOptions,
+        lookup: Arc<dyn Lookup>,
+        proxy: Option<reqwest::Proxy>,
+    ) -> Result<Self, BuildError> {
+        Self::build(options, Some(lookup), proxy)
+    }
 }

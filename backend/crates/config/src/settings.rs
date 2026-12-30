@@ -270,6 +270,7 @@ impl HttpSettings {
             user_agent,
             system_proxy: true,
             host_rate_limit: None,
+            address_policy: None,
         }
     }
 }

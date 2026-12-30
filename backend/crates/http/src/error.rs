@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::address::{AddressRefusal, AddressRefusedError};
 use crate::header::{HeaderValue, RETRY_AFTER};
 use crate::{Method, RedactedUrl, Response, StatusCode, redact_url};
 
@@ -123,6 +124,11 @@ pub enum HttpError {
     TooLarge { url: RedactedUrl, limit: usize },
     #[error("an SSE event from {url} is larger than {limit} bytes")]
     SseEventTooLarge { url: RedactedUrl, limit: usize },
+    #[error("the address of {url} is refused: {reason}")]
+    AddressRefused {
+        url: RedactedUrl,
+        reason: AddressRefusal,
+    },
     #[error("invalid request")]
     InvalidRequest { source: HttpSource },
     #[error("{method} requests are not idempotent and are never retried")]
@@ -151,6 +157,7 @@ impl HttpError {
             | Self::Decode { .. }
             | Self::TooLarge { .. }
             | Self::SseEventTooLarge { .. }
+            | Self::AddressRefused { .. }
             | Self::InvalidRequest { .. }
             | Self::RetryNotAllowed { .. } => ErrorClass::Permanent,
         }
@@ -159,6 +166,14 @@ impl HttpError {
     /// The error for a request to `url` that got no response.
     pub(crate) fn transport(url: RedactedUrl, source: reqwest::Error) -> Self {
         let source = HttpSource::from(source.without_url());
+        if let Some(refusal) =
+            causes(&source).find_map(|cause| cause.downcast_ref::<AddressRefusedError>())
+        {
+            return Self::AddressRefused {
+                url,
+                reason: refusal.0,
+            };
+        }
         if source.is_timeout() {
             Self::Timeout {
                 url,

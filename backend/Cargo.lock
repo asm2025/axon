@@ -555,6 +555,7 @@ dependencies = [
  "encoding_rs",
  "governor",
  "httpdate",
+ "ipnet",
  "proptest",
  "rand 0.10.5",
  "rcgen",
@@ -572,6 +573,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "url",
  "uuid",
  "wiremock",
 ]
