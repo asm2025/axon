@@ -17,6 +17,18 @@ axon never trusts:
 - The client address before the trusted-proxy walk. A peer outside `server.trusted_proxies` is the client whatever `X-Forwarded-For` says.
 - An identity provider answer until the issuer and endpoint checks in [02. Foundation](contracts/02.%20Foundation.md#axon-auth) have passed, or a userinfo answer whose `sub` differs from the verified token's.
 
+### Addresses set by users
+
+`axon-http` defines the address rule that the provider clients of later phases apply, since no client uses it yet. A URL a user sets, and every request a client sends under the rule, must be `https` (or `http` only when the written host is permitted) and must hold no username, password, query or fragment. Loopback, private, link-local, shared, multicast, documentation and other non-public IPv4 and IPv6 ranges are refused, including IPv4 addresses embedded in IPv6. The rule is checked before sending against an IP address written in the URL, and at connect time against every address a hostname resolves to; a name with any disallowed address is refused, and a name that changes its address later is checked again on the next connection. Redirects stay on the same origin.
+
+`gateway.allowed_private_hosts` lists hosts an operator permits. An entry is a hostname, an IP address or a CIDR; a hostname or an IP address may carry a `:port`, a CIDR may not. Hostnames and entries with a port match only the host as written in the URL; an entry with a port permits that port alone, and a hostname listed only with ports is refused on every other port. An IP address without a port and a CIDR also match the address a hostname resolves to. `http` is allowed only when the host written in the URL is itself permitted, never because of an address it resolves to. The system proxy is off by default.
+
+Operator advice:
+
+- List only private hosts, and public hosts that speak plain `http`. A public `https` host needs no entry on any port. An entry with a port lets users reach that port alone; a bare hostname, an IP address without a port, or a CIDR lets them reach every port.
+- Leave `gateway.use_system_proxy` off unless the network requires it. When it does, set the proxy by IP address and do not list it. If it has only a hostname, list it with its port; users can then send requests to that port.
+- **Warning:** behind a proxy, axon cannot see the final address, so a hostname that resolves to a private address is not refused by axon. Configure the proxy itself to refuse loopback, private and link-local destinations, cloud metadata addresses included.
+
 ## Teams and administrators
 
 A team keeps at least one active owner through its members' own actions: its last active owner cannot leave, be demoted, be removed or be deleted, except when the team goes back to the local user of `api_key` mode in `oidc` mode (below). Disabling a user is never refused because of a team, so it can leave a team without an active owner.
@@ -114,7 +126,7 @@ Request size and time are bounded as follows:
 - The first request of a connection must arrive within 30 seconds. HTTP/1 request heads must arrive within 30 seconds and stay within hyper's default 100 header fields and 8 KiB + 4,096 × 100 byte read buffer. HTTP/2 header lists are limited to 64 KiB and hyper's default stream limit. For HTTP/2 streams after the first request, the server does not bound how long a client may take to send its headers; the header-list and stream limits bound memory, and a deployment's reverse proxy bounds slow HTTP/2 clients.
 - During shutdown, in-flight requests and slow body reads are given at most `server.shutdown_timeout`, then the connections are cut.
 - The number of concurrent connections is not capped by hyper or axum. The operating system's descriptor limit and, in deployment, the reverse proxy bound it; the API relies on the reverse proxy for connection limits and rate limiting in front of the process.
-- Outbound HTTP reads bodies up to 1 MiB; a larger response, from an identity provider or the API, is a typed permanent error.
+- Outbound HTTP reads bodies with a per-call limit, 1 MiB by default for identity provider and `/api/v1` answers; a larger response is a typed permanent error. Contract 05 adds per-call body limits, streamed bodies through `BodyStream`, and an SSE parser with a byte cap per event (1 MiB by default).
 - CORS allows only the configured origins (or the origin of `server.web_url`), sends no `Access-Control-Allow-Credentials`, and never echoes a wildcard or `null` origin. Configuration validation refuses a wildcard origin.
 
 ## Accepted risks

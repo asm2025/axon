@@ -36,6 +36,8 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 ## Gateway
 
+**address rule**: The outbound HTTP rule in `axon-http` that refuses non-public addresses, credentials, queries, fragments and non-`https` schemes unless the written host is permitted, checked before sending and at connect time. ([05 Gateway and providers](docs/contracts/05.%20Gateway%20and%20providers.md#addresses-a-user-can-set))
+
 **alias**: A model name (`auto`, `coder`, or user-defined) that maps to an ordered fallback chain. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **capability**: A flag every model in the catalog carries (`vision`, `documents`, `tools`, `json_schema`, `reasoning`, context window, maximum output), plus provider-level `remote_media` and hosted tools; axon never strips content, and a concrete model that lacks a needed capability, or an alias whose every step lacks the same one, returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
@@ -49,6 +51,10 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 **front door**: One of `/v1/chat/completions`, `/v1/responses` and `/v1/messages` (streaming and non-streaming), plus `/v1/models`, each a thin adapter over one normalized request and stream model in `axon-core`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **master key**: A versioned envelope key from `crypto.keys`, given as `v<N>:<base64 32 bytes>`; the highest version seals and every listed version opens. ([02 `axon-crypto`](docs/contracts/02.%20Foundation.md#axon-crypto))
+
+**normalized model**: The request, stream and collected answer in `axon-core` that every front door and provider maps to and from. ([05 Gateway and providers](docs/contracts/05.%20Gateway%20and%20providers.md#the-normalized-model-axon-core))
+
+**opaque state**: A provider's signed value that axon wraps with the provider's name, hands to the client, and returns only to that provider. ([05 Gateway and providers](docs/contracts/05.%20Gateway%20and%20providers.md#the-normalized-model-axon-core))
 
 **provider**: An LLM backend implemented as a compile-time crate on `axon-http` that implements the `Provider` contract; provider-specific auth, request and response shapes, rate-limit headers and stream formats never leave its crate. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 

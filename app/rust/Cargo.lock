@@ -277,8 +277,11 @@ dependencies = [
 name = "axon-http"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "encoding_rs",
+ "governor",
  "httpdate",
+ "ipnet",
  "rand 0.10.5",
  "reqwest",
  "rustls",
@@ -292,6 +295,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "url",
  "uuid",
  "wiremock",
 ]
