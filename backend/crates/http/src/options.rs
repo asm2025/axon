@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::HostRateLimit;
+
 /// Where the trusted TLS roots come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootSource {
@@ -31,6 +33,8 @@ pub struct HttpOptions {
     /// Whether requests go through the proxy the system sets (`HTTP_PROXY`, `HTTPS_PROXY` and
     /// `NO_PROXY`, or the platform's own settings). On unless [`HttpOptions::without_system_proxy`].
     pub system_proxy: bool,
+    /// The per-host outbound rate limit, if any.
+    pub host_rate_limit: Option<HostRateLimit>,
 }
 
 impl HttpOptions {
@@ -44,7 +48,15 @@ impl HttpOptions {
             request_timeout: Duration::from_secs(30),
             user_agent: user_agent.into(),
             system_proxy: true,
+            host_rate_limit: None,
         }
+    }
+
+    /// The same options, with a per-host outbound rate limit.
+    #[must_use]
+    pub const fn with_host_rate_limit(mut self, limit: HostRateLimit) -> Self {
+        self.host_rate_limit = Some(limit);
+        self
     }
 
     /// The same options, with every request sent direct: for a client that only talks to this

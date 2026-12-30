@@ -269,6 +269,7 @@ impl HttpSettings {
             request_timeout: self.request_timeout,
             user_agent,
             system_proxy: true,
+            host_rate_limit: None,
         }
     }
 }

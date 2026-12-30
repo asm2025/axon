@@ -69,6 +69,8 @@ pub enum BuildError {
     Tls(#[from] rustls::Error),
     #[error("cannot build the HTTP client")]
     Client(#[source] HttpSource),
+    #[error("the host rate limit has a zero period or a sub-nanosecond interval")]
+    InvalidRateLimit,
 }
 
 /// Whether a failed request is worth sending again.

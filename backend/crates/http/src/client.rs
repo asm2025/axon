@@ -1,9 +1,11 @@
 //! The HTTP client: the one `reqwest` factory of the workspace.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use tokio::time::Instant;
 use tracing::{Instrument, Span, debug, debug_span, field};
 
+use crate::rate_limit::{HostRateLimiter, SlotTimeout};
 use crate::redact::prepare;
 use crate::{
     BodyStream, BuildError, CallTimeouts, HttpError, HttpOptions, Method, Request, RequestBuilder,
@@ -15,6 +17,7 @@ use crate::{
 pub struct HttpClient {
     client: reqwest::Client,
     default_timeout: Duration,
+    rate_limiter: Option<HostRateLimiter>,
 }
 
 impl HttpClient {
@@ -26,6 +29,10 @@ impl HttpClient {
     /// Returns a `BuildError` when a CA file cannot be used, when there is no trusted root, or when
     /// TLS or the client cannot be set up.
     pub fn new(options: &HttpOptions) -> Result<Self, BuildError> {
+        let rate_limiter = options
+            .host_rate_limit
+            .map(HostRateLimiter::new)
+            .transpose()?;
         let config = tls::client_config(options)?;
         #[expect(
             clippy::disallowed_methods,
@@ -46,6 +53,7 @@ impl HttpClient {
         Ok(Self {
             client,
             default_timeout: options.request_timeout,
+            rate_limiter,
         })
     }
 
@@ -67,7 +75,8 @@ impl HttpClient {
         self.apply_default_timeout(&mut request);
         let request_id = prepare(&mut request);
         let span = request_span(&request, &request_id);
-        self.execute(request, &span, 1).await
+        let deadline = request.timeout().map(|timeout| Instant::now() + *timeout);
+        self.execute(request, &span, 1, deadline).await
     }
 
     /// Gives `request` the default request timeout unless it has one.
@@ -102,12 +111,17 @@ impl HttpClient {
         let url = redact_url(request.url());
         let outcome = match deadline {
             Some(deadline) => {
-                match tokio::time::timeout_at(deadline, self.execute(request, &span, 1)).await {
+                match tokio::time::timeout_at(
+                    deadline,
+                    self.execute(request, &span, 1, Some(deadline)),
+                )
+                .await
+                {
                     Ok(outcome) => outcome,
                     Err(_) => Err(HttpError::Timeout { url, source: None }),
                 }
             }
-            None => self.execute(request, &span, 1).await,
+            None => self.execute(request, &span, 1, None).await,
         };
         let response = outcome?;
         let body = BodyStream::with_timeouts(
@@ -122,12 +136,27 @@ impl HttpClient {
     /// Sends a prepared request as attempt number `attempt` of the request `span` covers.
     pub(crate) async fn execute(
         &self,
-        request: Request,
+        mut request: Request,
         span: &Span,
         attempt: u32,
+        deadline: Option<Instant>,
     ) -> Result<Response, HttpError> {
         span.record("attempt", attempt);
         let url = request.url().clone();
+        if let Some(limiter) = &self.rate_limiter {
+            limiter
+                .acquire(&url, deadline)
+                .await
+                .map_err(|SlotTimeout| HttpError::Timeout {
+                    url: redact_url(&url),
+                    source: None,
+                })?;
+        }
+        if let Some(deadline) = deadline
+            && request.timeout().is_some()
+        {
+            *request.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
+        }
         let started = Instant::now();
         #[expect(
             clippy::disallowed_methods,

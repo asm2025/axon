@@ -69,10 +69,13 @@ impl HttpClient {
             let copy = (attempt < policy.max_attempts)
                 .then(|| request.try_clone())
                 .flatten();
+            let deadline = request
+                .timeout()
+                .map(|timeout| tokio::time::Instant::now() + *timeout);
             let Some(copy) = copy else {
-                return self.execute(request, &span, attempt).await;
+                return self.execute(request, &span, attempt, deadline).await;
             };
-            let outcome = self.execute(copy, &span, attempt).await;
+            let outcome = self.execute(copy, &span, attempt, deadline).await;
             let Some(delay) = retry_delay(&outcome, policy, attempt) else {
                 return outcome;
             };
