@@ -2,6 +2,7 @@
 //! and the `/api/v1` wire types.
 
 mod clock;
+pub mod gateway;
 mod id_generator;
 mod identity;
 mod ids;
