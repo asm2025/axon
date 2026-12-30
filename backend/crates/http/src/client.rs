@@ -1,19 +1,20 @@
 //! The HTTP client: the one `reqwest` factory of the workspace.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tracing::{Instrument, Span, debug, debug_span, field};
 
 use crate::redact::prepare;
 use crate::{
-    BuildError, HttpError, HttpOptions, Method, Request, RequestBuilder, Response, Url, redact_url,
-    redirect, tls,
+    BodyStream, BuildError, CallTimeouts, HttpError, HttpOptions, Method, Request, RequestBuilder,
+    Response, StreamResponse, Url, redact_url, redirect, tls,
 };
 
 /// An HTTP client with the TLS roots, timeouts and user agent of its `HttpOptions`.
 #[derive(Clone, Debug)]
 pub struct HttpClient {
     client: reqwest::Client,
+    default_timeout: Duration,
 }
 
 impl HttpClient {
@@ -37,13 +38,15 @@ impl HttpClient {
         let client = builder
             .tls_backend_preconfigured(config)
             .connect_timeout(options.connect_timeout)
-            .timeout(options.request_timeout)
             .user_agent(&options.user_agent)
             .gzip(true)
             .redirect(redirect::same_origin_policy())
             .build()
             .map_err(|error| BuildError::Client(error.into()))?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            default_timeout: options.request_timeout,
+        })
     }
 
     /// Starts a request to `url`.
@@ -61,9 +64,59 @@ impl HttpClient {
     /// `HttpError::Timeout`, `Connect` or `Request` when no response arrives.
     pub async fn send(&self, request: RequestBuilder) -> Result<Response, HttpError> {
         let mut request = build(request)?;
+        self.apply_default_timeout(&mut request);
         let request_id = prepare(&mut request);
         let span = request_span(&request, &request_id);
         self.execute(request, &span, 1).await
+    }
+
+    /// Gives `request` the default request timeout unless it has one.
+    pub(crate) fn apply_default_timeout(&self, request: &mut Request) {
+        if request.timeout().is_none() {
+            *request.timeout_mut() = Some(self.default_timeout);
+        }
+    }
+
+    /// Sends `request` with the time limits of `timeouts`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`send`](Self::send).
+    pub async fn send_with_timeouts(
+        &self,
+        request: RequestBuilder,
+        timeouts: CallTimeouts,
+    ) -> Result<StreamResponse, HttpError> {
+        let mut request = build(request)?;
+        // `BodyStream` owns the limits of this call.
+        *request.timeout_mut() = None;
+        let request_id = prepare(&mut request);
+        let span = request_span(&request, &request_id);
+        let started = tokio::time::Instant::now();
+        let first_chunk_deadline = timeouts.first_byte.map(|first| started + first);
+        let total_deadline = timeouts.total.map(|total| started + total);
+        let deadline = match (first_chunk_deadline, total_deadline) {
+            (Some(first), Some(total)) => Some(first.min(total)),
+            (first, total) => first.or(total),
+        };
+        let url = redact_url(request.url());
+        let outcome = match deadline {
+            Some(deadline) => {
+                match tokio::time::timeout_at(deadline, self.execute(request, &span, 1)).await {
+                    Ok(outcome) => outcome,
+                    Err(_) => Err(HttpError::Timeout { url, source: None }),
+                }
+            }
+            None => self.execute(request, &span, 1).await,
+        };
+        let response = outcome?;
+        let body = BodyStream::with_timeouts(
+            response,
+            first_chunk_deadline,
+            timeouts.idle,
+            total_deadline,
+        );
+        Ok(StreamResponse::from_body(body))
     }
 
     /// Sends a prepared request as attempt number `attempt` of the request `span` covers.

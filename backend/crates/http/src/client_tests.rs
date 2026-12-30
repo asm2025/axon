@@ -13,7 +13,8 @@ use crate::testkit::{
 };
 use crate::{
     Body, ErrorClass, HttpClient, HttpError, MAX_BODY_BYTES, Method, Response, RetryPolicy,
-    StatusCode, Url, error_for_status, read_bytes, read_json, read_text, redact_url,
+    StatusCode, Url, error_for_status, read_bytes, read_bytes_limit, read_json, read_json_limit,
+    read_text, read_text_limit, redact_url,
 };
 
 fn url(server: &MockServer, path: &str) -> Url {
@@ -662,4 +663,64 @@ async fn zero_max_attempts_sends_once() {
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(request_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn body_limit_variants_accept_larger_and_reject_smaller_caps() {
+    let (server, client) = mock_server().await.unwrap();
+    let big = vec![b'x'; 3 * 512 * 1024];
+    mount(
+        &server,
+        "/big",
+        ResponseTemplate::new(200).set_body_raw(big.clone(), "application/octet-stream"),
+    )
+    .await;
+    let response = get(&client, url(&server, "/big")).await.unwrap();
+    let error = read_bytes(response).await.unwrap_err();
+    assert!(
+        matches!(error, HttpError::TooLarge { limit, .. } if limit == MAX_BODY_BYTES),
+        "{error:?}"
+    );
+    let response = get(&client, url(&server, "/big")).await.unwrap();
+    let body = read_bytes_limit(response, 2 * 1024 * 1024).await.unwrap();
+    assert_eq!(body.len(), big.len());
+
+    let text = "x".repeat(100);
+    mount(
+        &server,
+        "/text",
+        ResponseTemplate::new(200).set_body_string(text.clone()),
+    )
+    .await;
+    let response = get(&client, url(&server, "/text?token=SENTINEL"))
+        .await
+        .unwrap();
+    let error = read_text_limit(response, 50).await.unwrap_err();
+    assert!(
+        matches!(error, HttpError::TooLarge { limit: 50, .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert_names_only_the_redacted_url(&error);
+
+    let json = serde_json::json!({ "value": "y".repeat(91) }).to_string();
+    assert!(json.len() > 50);
+    mount(
+        &server,
+        "/json",
+        ResponseTemplate::new(200).set_body_raw(json, "application/json"),
+    )
+    .await;
+    let response = get(&client, url(&server, "/json?token=SENTINEL"))
+        .await
+        .unwrap();
+    let error = read_json_limit::<serde_json::Value>(response, 50)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, HttpError::TooLarge { limit: 50, .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert_names_only_the_redacted_url(&error);
 }

@@ -551,6 +551,7 @@ dependencies = [
 name = "axon-http"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "encoding_rs",
  "httpdate",
  "rand 0.10.5",

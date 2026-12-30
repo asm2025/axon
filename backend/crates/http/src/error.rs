@@ -89,7 +89,8 @@ pub enum HttpError {
     #[error("request to {url} timed out")]
     Timeout {
         url: RedactedUrl,
-        source: HttpSource,
+        #[source]
+        source: Option<HttpSource>,
     },
     #[error("cannot connect to {url}")]
     Connect {
@@ -118,6 +119,8 @@ pub enum HttpError {
     /// The body is longer than the limit of [`read_bytes`](crate::read_bytes).
     #[error("the body from {url} is larger than {limit} bytes")]
     TooLarge { url: RedactedUrl, limit: usize },
+    #[error("an SSE event from {url} is larger than {limit} bytes")]
+    SseEventTooLarge { url: RedactedUrl, limit: usize },
     #[error("invalid request")]
     InvalidRequest { source: HttpSource },
     #[error("{method} requests are not idempotent and are never retried")]
@@ -145,6 +148,7 @@ impl HttpError {
             Self::Request { .. }
             | Self::Decode { .. }
             | Self::TooLarge { .. }
+            | Self::SseEventTooLarge { .. }
             | Self::InvalidRequest { .. }
             | Self::RetryNotAllowed { .. } => ErrorClass::Permanent,
         }
@@ -154,7 +158,10 @@ impl HttpError {
     pub(crate) fn transport(url: RedactedUrl, source: reqwest::Error) -> Self {
         let source = HttpSource::from(source.without_url());
         if source.is_timeout() {
-            Self::Timeout { url, source }
+            Self::Timeout {
+                url,
+                source: Some(source),
+            }
         } else if source.is_connect() {
             Self::Connect { url, source }
         } else {

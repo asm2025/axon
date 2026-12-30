@@ -53,6 +53,7 @@ impl HttpClient {
         policy: &RetryPolicy,
     ) -> Result<Response, HttpError> {
         let mut request = build(request)?;
+        self.apply_default_timeout(&mut request);
         if !is_idempotent(request.method()) {
             return Err(HttpError::RetryNotAllowed {
                 method: request.method().clone(),
