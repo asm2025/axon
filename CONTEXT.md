@@ -36,7 +36,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 ## Gateway
 
-**address rule**: The outbound HTTP rule in `axon-http` that refuses non-public addresses, credentials, queries, fragments and non-`https` schemes unless the written host is permitted, checked before sending and at connect time. ([05 Gateway and providers](docs/contracts/05.%20Gateway%20and%20providers.md#addresses-a-user-can-set))
+**address rule**: The outbound HTTP rule in `axon-http` that refuses credentials and fragments always, and non-public addresses and plain `http` unless the operator permits the host, checked before sending and at connect time. A base URL a user sets must not hold a query either. ([05 Gateway and providers](docs/contracts/05.%20Gateway%20and%20providers.md#addresses-a-user-can-set))
 
 **alias**: A model name (`auto`, `coder`, or user-defined) that maps to an ordered fallback chain. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 

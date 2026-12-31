@@ -725,7 +725,7 @@ Expected: FAIL.
 Implementation notes:
 - `StreamCollector` pushes a part into `parts` when its first event arrives, so order is the order of appearance and nothing is flushed later. A `BTreeMap<u32, usize>` maps a tool call index to its position in `parts`, and a `ToolCallDelta` appends there, whatever arrived in between. A second `ToolCallStart` with the same index starts a new part and takes over the index.
 - A `TextDelta` extends the last part when that is an open text part, else it starts one. A `ReasoningDelta` does the same for an open reasoning part with the same `redacted`. A delta with an opaque value sets it on the part and closes the part, because the value signs exactly that part.
-- Track the bytes of every appended string, opaque values, ids and names included, and fail with `CollectError::TooLarge { limit }` before allocating past `limit`.
+- Track the bytes of every appended string, opaque values and their provider, ids and names included, plus `PART_OVERHEAD_BYTES` for each part, and fail with `CollectError::TooLarge { limit }` before allocating past `limit`.
 - The last `Usage` wins, and it may follow `Finish`: OpenAI-compatible services send it in a chunk of its own at the end.
 - `uncached_input_tokens`: `input_tokens.saturating_sub(cached_input_tokens).saturating_sub(cache_creation_input_tokens)`. Anthropic's `input_tokens` leaves out both, so `/v1/messages` (G6) would count written tokens twice without the second subtraction.
 
@@ -842,16 +842,16 @@ bash scripts/ci/testkit-free.sh
 (cd backend && cargo check -p axon --no-default-features --features server)
 (cd backend && cargo check -p axon --no-default-features --features cli)
 (cd backend && cargo xtask openapi --check --rust-only)
-(cd backend && cargo test -p axon-core -p axon-http -p axon-config -p axon-client)
+(cd backend && cargo test -p axon-core -p axon-http -p axon-config)
 (cd app/rust && cargo fmt --check)
 (cd app/rust && cargo deny check)
 bash scripts/ci/bridge-clippy.sh
 (cd app/rust && cargo test --lib)
 bash tests/scripts/run.sh test_docs.sh
 ```
-`axon-auth`, `axon-cli`, `axon-server` and the bridge also send through `axon-http`, and Task 1 moves its default timeout, so their tests are required too. They need the development database:
+`axon-client`, `axon-auth`, `axon-cli`, `axon-server` and the bridge also send through `axon-http`, and Task 1 moves its default timeout, so their tests are required too. They need the development database:
 ```bash
-./db.sh test -p axon-auth -p axon-cli
+./db.sh test -p axon-client -p axon-auth -p axon-cli
 ./db.sh test -p axon-server
 ./db.sh test --manifest-path ../app/rust/Cargo.toml --features testkit --test bridge
 ```
