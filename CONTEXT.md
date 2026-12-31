@@ -22,7 +22,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **owner**: An `owners` row of kind `user` or `team` that every owned row belongs to; also the team role whose holders manage membership, team keys, routes, quotas and the limit-policy default for team projects. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model), [01 Teams](docs/contracts/01.%20Vision%20and%20architecture.md#teams))
 
-**owner scope**: The `OwnerScope { actor, owner }` every owned query goes through; `axon-data` repositories filter by owner and services check that the actor is the owner or a team member with the needed team role. ([01 Owner scope](docs/contracts/01.%20Vision%20and%20architecture.md#owner-scope))
+**owner scope**: The `OwnerScope { actor, owner }` every owned query goes through; `axon-data` repositories filter by owner and services check that the actor is the owner or a team member with the needed team role. On `/v1/*`, a gateway token fixes its owner, while an OIDC access token or the local key names one with `X-Axon-Owner` (personal when omitted), checked against live membership on every request. ([01 Owner scope](docs/contracts/01.%20Vision%20and%20architecture.md#owner-scope), [05 Owners on the gateway](docs/contracts/05.%20Gateway%20and%20providers.md#owners-on-the-gateway))
 
 **pending**: The user status of a newly provisioned user, who can reach only `GET /api/v1/me` and the invite routes until an admin approves them. ([01 Roles and statuses](docs/contracts/01.%20Vision%20and%20architecture.md#roles-and-statuses))
 

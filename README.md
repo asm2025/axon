@@ -162,7 +162,7 @@ cargo cli logout
 
 - `login` runs the device flow against the server's identity provider, prints the verification URL and code, opens the browser, and saves the session in the OS keyring.
 - `whoami` shows the signed-in identity, role, status and teams.
-- `tokens create ci` creates a named gateway token and prints its secret once; keep the output where it is needed.
+- `tokens create ci` creates a named gateway token that acts for you and prints its secret once; keep the output where it is needed. `--team <id or name>` makes the token act for one of your teams instead.
 - `logout` clears the stored session and revokes its refresh token at the identity provider.
 
 ### Development endpoints
