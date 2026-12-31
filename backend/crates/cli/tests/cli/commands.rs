@@ -11,7 +11,7 @@ use axon_cli::error::ExitStatus;
 use axon_cli::store::keyring::{BackendError, KeyringStore};
 use axon_cli::store::lock::FileLock;
 use axon_client::{ClientKind, OidcClient, StoredSession, TokenStore, Url};
-use axon_core::wire::{Me, Token, UserPatch, UserRole, UserStatus};
+use axon_core::wire::{CreateTeamRequest, Me, Token, UserPatch, UserRole, UserStatus};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -61,7 +61,20 @@ fn tokens_create_command(expires: Option<u32>) -> CliCommand {
     CliCommand::Tokens {
         command: TokensCommand::Create(TokensCreateArgs {
             name: "ci".to_owned(),
+            team: None,
             expires,
+            server: None,
+            json: false,
+        }),
+    }
+}
+
+fn tokens_create_team_command(name: &str, team: &str) -> CliCommand {
+    CliCommand::Tokens {
+        command: TokensCommand::Create(TokensCreateArgs {
+            name: name.to_owned(),
+            team: Some(team.to_owned()),
+            expires: None,
             server: None,
             json: false,
         }),
@@ -572,5 +585,146 @@ async fn secrets_never_appear_in_stderr_or_config_file(pool: PgPool) {
         for secret in [LOCAL_KEY, gateway_secret.as_str()] {
             assert!(!text.contains(secret), "{secret} leaked in:\n{text}");
         }
+    }
+}
+
+#[sqlx::test(migrator = "axon_api::testkit::MIGRATOR")]
+async fn tokens_create_team_resolves_case_insensitively_and_exits_2_on_ambiguity(pool: PgPool) {
+    let served = serve(
+        pool,
+        TestOptions {
+            bootstrap_email: Some("admin@example.com".to_owned()),
+            ..TestOptions::default()
+        },
+    )
+    .await;
+    prepare_sign_in(&served, "admin", Some("admin@example.com"));
+    let keyring = Arc::new(FakeKeyring::new());
+    let runner = Runner::new(&served.base, keyring.clone());
+    let login = login_with_approval(
+        &served,
+        &runner,
+        "admin",
+        login_command(false),
+        RunOptions::default(),
+    )
+    .await;
+    assert_eq!(login.status, ExitStatus::Ok, "{}", login.stderr);
+    let admin = signed_in(&served, "admin", Some("admin@example.com")).await;
+    let core = admin
+        .create_team(&CreateTeamRequest {
+            name: "Core".to_owned(),
+        })
+        .await
+        .unwrap();
+    let core_lower = admin
+        .create_team(&CreateTeamRequest {
+            name: "core".to_owned(),
+        })
+        .await
+        .unwrap();
+
+    let ambiguous = runner.run(tokens_create_team_command("ci", "CORE")).await;
+    assert_eq!(ambiguous.status, ExitStatus::Usage, "{}", ambiguous.stderr);
+    assert!(
+        ambiguous.stderr.contains(&core.id.to_string()),
+        "{}",
+        ambiguous.stderr
+    );
+    assert!(
+        ambiguous.stderr.contains(&core_lower.id.to_string()),
+        "{}",
+        ambiguous.stderr
+    );
+    let listed = runner
+        .run_with(tokens_list_command(true), RunOptions::default())
+        .await;
+    assert_eq!(listed.status, ExitStatus::Ok, "{}", listed.stderr);
+    let tokens: Vec<Token> = serde_json::from_str(&listed.stdout).unwrap();
+    assert!(tokens.is_empty(), "{tokens:?}");
+
+    let created = runner
+        .run(tokens_create_team_command("ci", &core.id.to_string()))
+        .await;
+    assert_eq!(created.status, ExitStatus::Ok, "{}", created.stderr);
+    let secret = created.stdout.trim_end_matches('\n');
+    assert_eq!(created.stdout.len(), 48, "{:?}", created.stdout);
+    assert_eq!(created.stdout.lines().count(), 1, "{:?}", created.stdout);
+    assert!(secret.starts_with("axk_"), "{secret}");
+    assert!(created.stderr.contains("Core"), "{}", created.stderr);
+
+    let listed = runner.run(tokens_list_command(false)).await;
+    assert_eq!(listed.status, ExitStatus::Ok, "{}", listed.stderr);
+    assert!(listed.stdout.contains("OWNER"), "{}", listed.stdout);
+    assert!(listed.stdout.contains("Core"), "{}", listed.stdout);
+    let listed_json = runner
+        .run_with(tokens_list_command(true), RunOptions::default())
+        .await;
+    assert_eq!(listed_json.status, ExitStatus::Ok, "{}", listed_json.stderr);
+    let tokens: Vec<Token> = serde_json::from_str(&listed_json.stdout).unwrap();
+    let team_token = tokens
+        .iter()
+        .find(|token| token.team_id == Some(core.id))
+        .unwrap();
+    assert_eq!(team_token.team_name.as_deref(), Some("Core"));
+
+    let whoami = served
+        .app
+        .call(
+            axum::http::Method::GET,
+            "/v1/testkit/whoami",
+            Some(secret),
+            None,
+        )
+        .await;
+    assert_eq!(whoami.status, 200, "{:?}", whoami.body);
+    assert_eq!(whoami.body["owner"], core.id.to_string());
+    assert_eq!(whoami.body["is_personal"], false);
+
+    let infra = admin
+        .create_team(&CreateTeamRequest {
+            name: "Infra".to_owned(),
+        })
+        .await
+        .unwrap();
+    let created_infra = runner
+        .run(tokens_create_team_command("infra-ci", "infra"))
+        .await;
+    assert_eq!(
+        created_infra.status,
+        ExitStatus::Ok,
+        "{}",
+        created_infra.stderr
+    );
+    let listed_json = runner
+        .run_with(tokens_list_command(true), RunOptions::default())
+        .await;
+    let tokens: Vec<Token> = serde_json::from_str(&listed_json.stdout).unwrap();
+    let infra_token = tokens
+        .iter()
+        .find(|token| token.name == "infra-ci")
+        .unwrap();
+    assert_eq!(infra_token.team_id, Some(infra.id));
+    assert_eq!(infra_token.team_name.as_deref(), Some("Infra"));
+
+    let missing = runner
+        .run(tokens_create_team_command("ci", "nonexistent"))
+        .await;
+    assert_eq!(missing.status, ExitStatus::Usage, "{}", missing.stderr);
+}
+
+#[sqlx::test(migrator = "axon_api::testkit::MIGRATOR")]
+async fn tokens_create_refuses_a_blank_team_before_opening_a_session(pool: PgPool) {
+    let served = serve(pool, TestOptions::default()).await;
+    let runner = Runner::new(&served.base, Arc::new(FakeKeyring::new()));
+    for team in ["", "   "] {
+        let out = runner.run(tokens_create_team_command("ci", team)).await;
+        assert_eq!(out.status, ExitStatus::Usage, "{team:?}: {}", out.stderr);
+        assert!(
+            !out.stderr.contains("not signed in"),
+            "{team:?}: {}",
+            out.stderr
+        );
+        assert!(out.stderr.contains("--team"), "{team:?}: {}", out.stderr);
     }
 }

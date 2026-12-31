@@ -96,6 +96,9 @@ pub struct TokensListArgs {
 pub struct TokensCreateArgs {
     /// The name of the token.
     pub name: String,
+    /// The team the token acts for, as an id or a name; omitted for a personal token.
+    #[arg(long)]
+    pub team: Option<String>,
     /// Days until the token expires; omitted for never.
     #[arg(long)]
     pub expires: Option<u32>,
@@ -196,11 +199,24 @@ mod tests {
             CliCommand::Tokens {
                 command: TokensCommand::Create(TokensCreateArgs {
                     ref name,
+                    ref team,
                     expires: Some(30),
                     server: None,
                     json: false
                 })
-            } if name == "ci"
+            } if name == "ci" && team.is_none()
+        ));
+        assert!(matches!(
+            parse(&["tokens", "create", "ci", "--team", "Platform", "--expires", "30"]).unwrap(),
+            CliCommand::Tokens {
+                command: TokensCommand::Create(TokensCreateArgs {
+                    ref name,
+                    team: Some(ref team),
+                    expires: Some(30),
+                    server: None,
+                    json: false
+                })
+            } if name == "ci" && team == "Platform"
         ));
         let id = "0190e8a0-0000-7000-8000-000000000201";
         assert!(matches!(

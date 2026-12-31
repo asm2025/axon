@@ -342,11 +342,11 @@ pub fn render_status_json(report: &StatusReport) -> Result<String, CliError> {
     to_json(report)
 }
 
-const TOKEN_HEADERS: [&str; 5] = ["NAME", "TOKEN", "EXPIRES", "LAST USED", "ID"];
+const TOKEN_HEADERS: [&str; 6] = ["NAME", "OWNER", "TOKEN", "EXPIRES", "LAST USED", "ID"];
 
 fn format_token_row(
-    cells: &[String; 5],
-    widths: &[usize; 5],
+    cells: &[String; 6],
+    widths: &[usize; 6],
     palette: &Palette,
     accent_index: Option<usize>,
 ) -> String {
@@ -373,11 +373,15 @@ pub fn render_tokens_list(tokens: &[Token], palette: &Palette) -> String {
     if tokens.is_empty() {
         return format!("{}\n", palette.idle("No gateway tokens."));
     }
-    let rows: Vec<[String; 5]> = tokens
+    let rows: Vec<[String; 6]> = tokens
         .iter()
         .map(|token| {
             [
                 token.name.clone(),
+                token
+                    .team_name
+                    .clone()
+                    .unwrap_or_else(|| "Personal".to_owned()),
                 format!("{}••••", token.prefix),
                 format_optional_utc(token.expires_at),
                 format_optional_utc(token.last_used_at),
@@ -385,7 +389,7 @@ pub fn render_tokens_list(tokens: &[Token], palette: &Palette) -> String {
             ]
         })
         .collect();
-    let mut widths = [0_usize; 5];
+    let mut widths = [0_usize; 6];
     for (index, header) in TOKEN_HEADERS.iter().enumerate() {
         widths[index] = header.chars().count();
     }
@@ -400,7 +404,7 @@ pub fn render_tokens_list(tokens: &[Token], palette: &Palette) -> String {
     out.push_str(&header);
     out.push('\n');
     for row in &rows {
-        out.push_str(&format_token_row(row, &widths, palette, Some(1)));
+        out.push_str(&format_token_row(row, &widths, palette, Some(2)));
         out.push('\n');
     }
     out
@@ -425,9 +429,10 @@ pub fn render_token_created_stdout(created: &CreatedToken) -> String {
 #[must_use]
 pub fn render_token_created_notice(created: &CreatedToken, palette: &Palette) -> String {
     format!(
-        "  Token: {} ({}••••)\n{}\n",
+        "  Token: {} ({}••••)\n  Owner: {}\n{}\n",
         created.token.name,
         created.token.prefix,
+        created.token.team_name.as_deref().unwrap_or("Personal"),
         palette.warning("▲ Save this token now; it will not be shown again.")
     )
 }
@@ -688,8 +693,8 @@ mod tests {
             id: "0190e8a0-0000-7000-8000-000000000202".parse().unwrap(),
             name: "ci".to_owned(),
             prefix: "axk_9z8y7x6w".to_owned(),
-            team_id: None,
-            team_name: None,
+            team_id: Some("0190e8a0-0000-7000-8000-000000000301".parse().unwrap()),
+            team_name: Some("Platform".to_owned()),
             expires_at: None,
             last_used_at: None,
             created_at: at(JAN_2026),

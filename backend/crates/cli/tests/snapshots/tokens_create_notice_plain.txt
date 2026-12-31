@@ -1,2 +1,3 @@
   Token: laptop (axk_1a2b3c4d••••)
+  Owner: Personal
 ▲ Save this token now; it will not be shown again.

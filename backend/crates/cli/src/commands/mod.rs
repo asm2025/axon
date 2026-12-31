@@ -456,6 +456,7 @@ mod tests {
             let command = CliCommand::Tokens {
                 command: TokensCommand::Create(TokensCreateArgs {
                     name: "ci".to_owned(),
+                    team: None,
                     expires: Some(expires),
                     server: None,
                     json: false,
