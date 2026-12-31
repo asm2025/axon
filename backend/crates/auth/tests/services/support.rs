@@ -199,6 +199,7 @@ pub async fn grant_token(pool: &PgPool, user: UserId) -> SecretString {
     let new = NewToken {
         id: GatewayTokenId::generate(&SystemIdGenerator),
         user_id: user,
+        team_id: None,
         name: "granted",
         prefix: &generated.prefix,
         hash: &generated.hash,

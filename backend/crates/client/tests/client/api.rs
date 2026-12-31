@@ -40,6 +40,7 @@ async fn every_operation_round_trips(pool: PgPool) {
     // create_token, tokens
     let created_token = admin
         .create_token(&CreateTokenRequest {
+            team_id: None,
             name: "laptop".to_owned(),
             expires_at: None,
         })
@@ -293,6 +294,7 @@ async fn problems_come_back_typed(pool: PgPool) {
     // create_token: an empty name is 422 ValidationFailed
     let error = session
         .create_token(&CreateTokenRequest {
+            team_id: None,
             name: String::new(),
             expires_at: None,
         })
@@ -368,6 +370,7 @@ async fn secrets_on_the_wire_stay_redacted(pool: PgPool) {
 
     let created_token = session
         .create_token(&CreateTokenRequest {
+            team_id: None,
             name: "laptop".to_owned(),
             expires_at: None,
         })

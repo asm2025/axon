@@ -120,6 +120,8 @@ pub(crate) fn token(row: &TokenRow) -> wire::Token {
         id: row.id,
         name: row.name.clone(),
         prefix: row.prefix.clone(),
+        team_id: row.team_id,
+        team_name: row.team_name.clone(),
         expires_at: row.expires_at,
         last_used_at: row.last_used_at,
         created_at: row.created_at,

@@ -461,6 +461,7 @@ export interface components {
             expires_at?: string | null;
             /** @description The name of the token. */
             name: string;
+            team_id?: components["schemas"]["TeamId"] | null;
         };
         /** @description A new invite with its code, which is shown once. */
         CreatedInvite: {
@@ -490,7 +491,7 @@ export interface components {
          * @description The stable `code` of a problem document.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthenticated" | "account_pending" | "account_disabled" | "forbidden" | "gateway_token_not_allowed" | "not_found" | "method_not_allowed" | "conflict" | "last_admin" | "last_team_owner" | "sole_team_owner" | "token_limit_reached" | "payload_too_large" | "unsupported_media_type" | "validation_failed" | "invite_invalid" | "rate_limited" | "internal" | "service_unavailable" | "request_timeout";
+        ErrorCode: "bad_request" | "header_not_allowed" | "unauthenticated" | "account_pending" | "account_disabled" | "forbidden" | "gateway_token_not_allowed" | "not_found" | "method_not_allowed" | "conflict" | "last_admin" | "last_team_owner" | "sole_team_owner" | "token_limit_reached" | "payload_too_large" | "unsupported_media_type" | "validation_failed" | "invite_invalid" | "rate_limited" | "internal" | "service_unavailable" | "request_timeout";
         /**
          * Format: uuid
          * @description The id of a gateway token.
@@ -741,6 +742,9 @@ export interface components {
             name: string;
             /** @description The first characters of the secret, to tell tokens apart. */
             prefix: string;
+            team_id?: components["schemas"]["TeamId"] | null;
+            /** @description The name of that team, when the token has one. */
+            team_name?: string | null;
         };
         /** @description A user. */
         User: {

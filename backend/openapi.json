@@ -3387,6 +3387,17 @@
           "name": {
             "type": "string",
             "description": "The name of the token."
+          },
+          "team_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamId",
+                "description": "The team the token acts for; omitted for a personal token."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -3457,6 +3468,7 @@
         "description": "The stable `code` of a problem document.",
         "enum": [
           "bad_request",
+          "header_not_allowed",
           "unauthenticated",
           "account_pending",
           "account_disabled",
@@ -4024,6 +4036,24 @@
           "prefix": {
             "type": "string",
             "description": "The first characters of the secret, to tell tokens apart."
+          },
+          "team_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamId",
+                "description": "The team the token acts for; `null` for a personal token."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of that team, when the token has one."
           }
         }
       },

@@ -74,6 +74,7 @@ async fn create(args: TokensCreateArgs, env: &mut CliEnv) -> Result<ExitStatus, 
     let created = session
         .create_token(&CreateTokenRequest {
             name: args.name,
+            team_id: None,
             expires_at,
         })
         .await?;

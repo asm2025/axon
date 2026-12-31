@@ -4,7 +4,8 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axon_core::{GatewayTokenId, SystemIdGenerator, UserId, UserRole, UserStatus};
-use axon_data::tokens::{self, LiveToken, NewToken, TokenInsert, TokenRow};
+use axon_data::teams;
+use axon_data::tokens::{self, LiveToken, NewToken, RevokedToken, TokenInsert, TokenRow};
 use axon_data::users::{self, UserRow};
 use axon_data::{DataError, LOCAL_ISSUER};
 use sqlx::PgPool;
@@ -33,6 +34,7 @@ fn new_token(user: UserId, hash: &[u8; 32], expires_at: Option<OffsetDateTime>) 
     NewToken {
         id: id(),
         user_id: user,
+        team_id: None,
         name: "token",
         prefix: PREFIX,
         hash,
@@ -79,7 +81,7 @@ async fn list(pool: &PgPool, user: UserId) -> Vec<TokenRow> {
     tokens::list_for_user(&mut connection, user).await.unwrap()
 }
 
-async fn revoke(pool: &PgPool, user: UserId, id: GatewayTokenId) -> bool {
+async fn revoke(pool: &PgPool, user: UserId, id: GatewayTokenId) -> Option<RevokedToken> {
     let mut connection = pool.acquire().await.unwrap();
     tokens::revoke(&mut connection, user, id, now())
         .await
@@ -112,6 +114,8 @@ async fn insert_list_and_revoke(pool: PgPool) {
         TokenRow {
             id: new.id,
             user_id: ada.id,
+            team_id: None,
+            team_name: None,
             name: "token".to_owned(),
             prefix: PREFIX.to_owned(),
             expires_at: None,
@@ -125,10 +129,13 @@ async fn insert_list_and_revoke(pool: PgPool) {
     insert(&pool, bob.id, 3, None).await;
     assert_eq!(list(&pool, ada.id).await, [expired.clone(), row.clone()]);
 
-    assert!(!revoke(&pool, bob.id, row.id).await);
+    assert_eq!(revoke(&pool, bob.id, row.id).await, None);
     assert_eq!(list(&pool, ada.id).await.len(), 2);
-    assert!(revoke(&pool, ada.id, row.id).await);
-    assert!(!revoke(&pool, ada.id, row.id).await);
+    assert_eq!(
+        revoke(&pool, ada.id, row.id).await,
+        Some(RevokedToken { team_id: None })
+    );
+    assert_eq!(revoke(&pool, ada.id, row.id).await, None);
     assert_eq!(list(&pool, ada.id).await, [expired]);
 }
 
@@ -141,12 +148,13 @@ async fn find_live_by_hash_honors_revocation_and_expiry(pool: PgPool) {
     let live = LiveToken {
         id: lasting.id,
         user_id: ada.id,
+        team_id: None,
         owner_issuer: ada.issuer.clone(),
     };
 
     assert_eq!(find(&pool, 1, now()).await, Some(live));
     assert_eq!(find(&pool, 3, now()).await, None);
-    assert!(revoke(&pool, ada.id, lasting.id).await);
+    assert!(revoke(&pool, ada.id, lasting.id).await.is_some());
     assert_eq!(find(&pool, 1, now()).await, None);
 
     assert_eq!(find(&pool, 2, now()).await, None);
@@ -155,6 +163,7 @@ async fn find_live_by_hash_honors_revocation_and_expiry(pool: PgPool) {
         Some(LiveToken {
             id: expiring.id,
             user_id: local.id,
+            team_id: None,
             owner_issuer: LOCAL_ISSUER.to_owned(),
         })
     );
@@ -176,7 +185,7 @@ async fn cap_counts_only_live_tokens(pool: PgPool) {
     let other = new_token(bob.id, &[5; 32], None);
     inserted(try_insert(&pool, &other, 3, now()).await.unwrap());
 
-    assert!(revoke(&pool, ada.id, first.id).await);
+    assert!(revoke(&pool, ada.id, first.id).await.is_some());
     inserted(try_insert(&pool, &fourth, 3, now()).await.unwrap());
 
     let fifth = new_token(ada.id, &[6; 32], None);
@@ -308,4 +317,153 @@ async fn errors_never_show_row_values(pool: PgPool) {
             "an error quotes the name"
         );
     }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn team_tokens_store_team_name_count_toward_cap_and_list_live_for_member(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let team = support::team(&pool, "Platform", ada.id).await;
+    let other = support::team(&pool, "Other", ada.id).await;
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        teams::add_member(&mut tx, team.id, bob.id, axon_core::TeamRole::Member)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let new = NewToken {
+        team_id: Some(team.id),
+        ..new_token(ada.id, &[1; 32], None)
+    };
+    let row = inserted(try_insert(&pool, &new, 50, now()).await.unwrap());
+    assert_eq!(row.team_id, Some(team.id));
+    assert_eq!(row.team_name.as_deref(), Some("Platform"));
+    let personal = insert(&pool, ada.id, 2, None).await;
+    assert_eq!(
+        (personal.team_id, personal.team_name.as_deref()),
+        (None, None)
+    );
+
+    let mut connection = pool.acquire().await.unwrap();
+    teams::rename(&mut connection, team.id, "Core platform")
+        .await
+        .unwrap();
+    drop(connection);
+    let listed = list(&pool, ada.id).await;
+    assert_eq!(
+        listed
+            .iter()
+            .find(|token| token.id == row.id)
+            .unwrap()
+            .team_name
+            .as_deref(),
+        Some("Core platform")
+    );
+    assert_eq!(find(&pool, 1, now()).await.unwrap().team_id, Some(team.id));
+
+    // Personal and team tokens share the cap.
+    let carol = active(&pool, "carol").await;
+    let team_carol = support::team(&pool, "Carol team", carol.id).await;
+    insert(&pool, carol.id, 10, None).await;
+    let carol_team_token = NewToken {
+        team_id: Some(team_carol.id),
+        ..new_token(carol.id, &[11; 32], None)
+    };
+    inserted(
+        try_insert(&pool, &carol_team_token, 2, now())
+            .await
+            .unwrap(),
+    );
+    let refused = try_insert(&pool, &new_token(carol.id, &[12; 32], None), 2, now())
+        .await
+        .unwrap();
+    assert_eq!(refused, TokenInsert::CapReached);
+
+    let mut connection = pool.acquire().await.unwrap();
+    assert_eq!(
+        tokens::revoke(&mut connection, ada.id, row.id, now())
+            .await
+            .unwrap(),
+        Some(RevokedToken {
+            team_id: Some(team.id)
+        })
+    );
+    assert_eq!(
+        tokens::revoke(&mut connection, ada.id, row.id, now())
+            .await
+            .unwrap(),
+        None
+    );
+    drop(connection);
+
+    let live = NewToken {
+        team_id: Some(team.id),
+        ..new_token(ada.id, &[3; 32], None)
+    };
+    let live_row = inserted(try_insert(&pool, &live, 50, now()).await.unwrap());
+    let second_live = NewToken {
+        team_id: Some(team.id),
+        ..new_token(bob.id, &[4; 32], None)
+    };
+    let second_row = inserted(try_insert(&pool, &second_live, 50, now()).await.unwrap());
+    let expired = NewToken {
+        team_id: Some(team.id),
+        ..new_token(ada.id, &[5; 32], Some(now()))
+    };
+    inserted(try_insert(&pool, &expired, 50, now()).await.unwrap());
+    let revoked = NewToken {
+        team_id: Some(team.id),
+        ..new_token(ada.id, &[6; 32], None)
+    };
+    let revoked_row = inserted(try_insert(&pool, &revoked, 50, now()).await.unwrap());
+    let mut connection = pool.acquire().await.unwrap();
+    assert!(
+        tokens::revoke(&mut connection, ada.id, revoked_row.id, now())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let other_token = NewToken {
+        team_id: Some(other.id),
+        ..new_token(ada.id, &[7; 32], None)
+    };
+    inserted(try_insert(&pool, &other_token, 50, now()).await.unwrap());
+    // Older first, ordered by created_at then id.
+    sqlx::query("UPDATE gateway_tokens SET created_at = $2 WHERE id = $1")
+        .bind(live_row.id.as_uuid())
+        .bind(now() - SECOND)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let listed = tokens::list_live_for_member(&mut connection, team.id, ada.id, now())
+        .await
+        .unwrap();
+    assert_eq!(listed, vec![live_row.id]);
+    let bob_listed = tokens::list_live_for_member(&mut connection, team.id, bob.id, now())
+        .await
+        .unwrap();
+    assert_eq!(bob_listed, vec![second_row.id]);
+
+    // An uncommitted revoke makes the listing wait, and after its commit the token is gone.
+    let mut revoking = pool.begin().await.unwrap();
+    tokens::revoke(&mut revoking, ada.id, live_row.id, now())
+        .await
+        .unwrap();
+    let mut listing_tx = pool.begin().await.unwrap();
+    {
+        let mut waiting = pin!(tokens::list_live_for_member(
+            &mut listing_tx,
+            team.id,
+            ada.id,
+            now()
+        ));
+        let early = timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(early.is_err(), "the listing did not wait for the revoke");
+        revoking.commit().await.unwrap();
+        let listed = timeout(Duration::from_secs(5), waiting).await.unwrap();
+        assert_eq!(listed.unwrap(), Vec::new());
+    }
+    listing_tx.commit().await.unwrap();
 }

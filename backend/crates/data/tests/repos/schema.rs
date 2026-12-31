@@ -2,11 +2,12 @@
 
 use std::error::Error;
 
+use axon_core::{GatewayTokenId, SystemIdGenerator, UserRole, UserStatus};
 use axon_data::{DataError, TOMBSTONE_ISSUER, TOMBSTONE_USER_ID};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{PgPool, SqlSafeStr};
 
-use crate::support::everything_said;
+use crate::support::{self, everything_said};
 
 /// A user with a membership and a token (`...01`), a team (`...02`), and an owner of each kind that
 /// has no row yet (`...03` and `...04`).
@@ -196,4 +197,111 @@ async fn a_failed_migration_shows_no_row_value(pool: PgPool) {
         said.iter().all(|text| !text.contains("leak@example.com")),
         "{said:?}"
     );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn team_token_fk_enforces_membership_and_cascades_on_member_and_team_delete(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let bob = support::user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    let token_id = GatewayTokenId::generate(&SystemIdGenerator);
+    let hash: Vec<u8> = vec![0x11; 32];
+
+    let refused = sqlx::query(
+        "INSERT INTO gateway_tokens (id, user_id, team_id, name, prefix, hash)
+         VALUES ($1, $2, $3, 'token', repeat('a', 12), $4)",
+    )
+    .bind(token_id.as_uuid())
+    .bind(bob.id.as_uuid())
+    .bind(team.id.as_uuid())
+    .bind(&hash)
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    let error = refused.as_database_error().unwrap();
+    assert_eq!(error.code().as_deref(), Some("23503"));
+
+    // A personal token needs no membership.
+    let personal_id = GatewayTokenId::generate(&SystemIdGenerator);
+    let personal_hash: Vec<u8> = vec![0x22; 32];
+    sqlx::query(
+        "INSERT INTO gateway_tokens (id, user_id, name, prefix, hash)
+         VALUES ($1, $2, 'personal', repeat('a', 12), $3)",
+    )
+    .bind(personal_id.as_uuid())
+    .bind(bob.id.as_uuid())
+    .bind(&personal_hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let team_token_id = GatewayTokenId::generate(&SystemIdGenerator);
+    let team_hash: Vec<u8> = vec![0x33; 32];
+    sqlx::query(
+        "INSERT INTO gateway_tokens (id, user_id, team_id, name, prefix, hash)
+         VALUES ($1, $2, $3, 'team', repeat('a', 12), $4)",
+    )
+    .bind(team_token_id.as_uuid())
+    .bind(ada.id.as_uuid())
+    .bind(team.id.as_uuid())
+    .bind(&team_hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Deleting the membership deletes only its team tokens.
+    sqlx::query("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2")
+        .bind(team.id.as_uuid())
+        .bind(ada.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT
+             (SELECT count(*) FROM gateway_tokens WHERE id = $1),
+             (SELECT count(*) FROM gateway_tokens WHERE id = $2)",
+    )
+    .bind(team_token_id.as_uuid())
+    .bind(personal_id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, (0, 1));
+
+    // Re-adding the member and deleting the team removes its team tokens.
+    sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')")
+        .bind(team.id.as_uuid())
+        .bind(ada.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let team_token_id = GatewayTokenId::generate(&SystemIdGenerator);
+    let team_hash: Vec<u8> = vec![0x44; 32];
+    sqlx::query(
+        "INSERT INTO gateway_tokens (id, user_id, team_id, name, prefix, hash)
+         VALUES ($1, $2, $3, 'team', repeat('a', 12), $4)",
+    )
+    .bind(team_token_id.as_uuid())
+    .bind(ada.id.as_uuid())
+    .bind(team.id.as_uuid())
+    .bind(&team_hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM owners WHERE id = $1")
+        .bind(team.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT
+             (SELECT count(*) FROM gateway_tokens WHERE id = $1),
+             (SELECT count(*) FROM gateway_tokens WHERE id = $2)",
+    )
+    .bind(team_token_id.as_uuid())
+    .bind(personal_id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, (0, 1));
 }

@@ -165,6 +165,8 @@ wire_enum! {
     ErrorCode {
         /// 400: malformed JSON, path or query.
         BadRequest,
+        /// 400: a header that cannot be used with this credential.
+        HeaderNotAllowed,
         /// 401: no credential, or one that does not verify.
         Unauthenticated,
         /// 403: the account waits for an admin's approval.

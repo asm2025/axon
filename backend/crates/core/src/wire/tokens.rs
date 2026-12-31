@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use super::Secret;
-use crate::GatewayTokenId;
+use crate::{GatewayTokenId, TeamId};
 
 /// A gateway token, without its secret.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,6 +16,12 @@ pub struct Token {
     pub name: String,
     /// The first characters of the secret, to tell tokens apart.
     pub prefix: String,
+    /// The team the token acts for; `null` for a personal token.
+    #[serde(default)]
+    pub team_id: Option<TeamId>,
+    /// The name of that team, when the token has one.
+    #[serde(default)]
+    pub team_name: Option<String>,
     /// When the token stops working; `null` for never.
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
@@ -33,6 +39,9 @@ pub struct Token {
 pub struct CreateTokenRequest {
     /// The name of the token.
     pub name: String,
+    /// The team the token acts for; omitted for a personal token.
+    #[serde(default)]
+    pub team_id: Option<TeamId>,
     /// When the token should stop working; omitted for never.
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,

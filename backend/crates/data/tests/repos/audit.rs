@@ -110,9 +110,17 @@ fn every_event() -> Vec<Columns> {
         details,
     };
     let by_admin = |event, kind| columns(event, kind, actor, Some(user), None, None, json!({}));
-    let on_token = |event, kind| {
+    let on_team_token = |event, kind, actor| {
         let subject = Some(token.as_uuid());
-        columns(event, kind, user, Some(user), None, subject, json!({}))
+        columns(
+            event,
+            kind,
+            actor,
+            Some(user),
+            Some(team),
+            subject,
+            json!({}),
+        )
     };
     let on_team = |event, kind| columns(event, kind, actor, None, Some(team), None, json!({}));
     let on_invite = |event, kind| {
@@ -172,13 +180,24 @@ fn every_event() -> Vec<Columns> {
             AuditEvent::UserDeleted { actor, user },
             AuditKind::UserDeleted,
         ),
-        on_token(
-            AuditEvent::GatewayTokenCreated { user, token },
+        on_team_token(
+            AuditEvent::GatewayTokenCreated {
+                user,
+                team: Some(team),
+                token,
+            },
             AuditKind::GatewayTokenCreated,
+            user,
         ),
-        on_token(
-            AuditEvent::GatewayTokenRevoked { user, token },
+        on_team_token(
+            AuditEvent::GatewayTokenRevoked {
+                actor,
+                user,
+                team: Some(team),
+                token,
+            },
             AuditKind::GatewayTokenRevoked,
+            actor,
         ),
         on_team(
             AuditEvent::TeamCreated { actor, team },
@@ -459,6 +478,7 @@ async fn rows_survive_the_users_they_name(pool: PgPool) {
     };
     let created = AuditEvent::GatewayTokenCreated {
         user: ada.id,
+        team: None,
         token: GatewayTokenId::generate(&SystemIdGenerator),
     };
     record(&pool, &log, &approved).await;
@@ -476,4 +496,56 @@ async fn rows_survive_the_users_they_name(pool: PgPool) {
     tx.commit().await.unwrap();
 
     assert_eq!(list(&pool, &of_ada, 1, 100).await.unwrap().data, before);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn gateway_token_events_record_team_and_distinct_actor(pool: PgPool) {
+    let log = log();
+    let owner = support::user(&pool, "owner", UserRole::Member, UserStatus::Active).await;
+    let member = support::user(&pool, "member", UserRole::Member, UserStatus::Active).await;
+    let team = support::team(&pool, "Team", owner.id).await;
+    let token = GatewayTokenId::generate(&SystemIdGenerator);
+    let created = AuditEvent::GatewayTokenCreated {
+        user: member.id,
+        team: Some(team.id),
+        token,
+    };
+    let revoked = AuditEvent::GatewayTokenRevoked {
+        actor: owner.id,
+        user: member.id,
+        team: Some(team.id),
+        token,
+    };
+    record(&pool, &log, &created).await;
+    record(&pool, &log, &revoked).await;
+
+    let page = list(&pool, &AuditFilter::default(), 1, 100).await.unwrap();
+    assert_eq!(page.data.len(), 2);
+    let expected = |kind, actor, user| AuditRecord {
+        id: page
+            .data
+            .iter()
+            .find(|record| record.kind == kind)
+            .unwrap()
+            .id,
+        occurred_at: page
+            .data
+            .iter()
+            .find(|record| record.kind == kind)
+            .unwrap()
+            .occurred_at,
+        kind,
+        actor_id: actor,
+        subject_user_id: Some(user),
+        subject_team_id: Some(team.id),
+        subject_id: Some(token.as_uuid()),
+        details: json!({}),
+    };
+    assert_eq!(
+        page.data,
+        vec![
+            expected(AuditKind::GatewayTokenRevoked, owner.id, member.id),
+            expected(AuditKind::GatewayTokenCreated, member.id, member.id),
+        ]
+    );
 }

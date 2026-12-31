@@ -44,6 +44,7 @@ async fn device_sign_in_to_tokens(pool: PgPool) {
 
     let created = session
         .create_token(&CreateTokenRequest {
+            team_id: None,
             name: "laptop".to_owned(),
             expires_at: None,
         })

@@ -275,6 +275,7 @@ const fn describe(code: ErrorCode) -> (StatusCode, &'static str) {
     use StatusCode as S;
     match code {
         ErrorCode::BadRequest => (S::BAD_REQUEST, "Bad request"),
+        ErrorCode::HeaderNotAllowed => (S::BAD_REQUEST, "Header not allowed"),
         ErrorCode::Unauthenticated => (S::UNAUTHORIZED, "Unauthenticated"),
         ErrorCode::AccountPending => (S::FORBIDDEN, "Account pending approval"),
         ErrorCode::AccountDisabled => (S::FORBIDDEN, "Account disabled"),

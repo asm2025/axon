@@ -73,6 +73,7 @@ impl Tokens {
         let new = NewToken {
             id: GatewayTokenId::generate(&*self.ctx.ids),
             user_id: p.user_id,
+            team_id: None,
             name,
             prefix: &generated.prefix,
             hash: &generated.hash,
@@ -91,6 +92,7 @@ impl Tokens {
         };
         let event = AuditEvent::GatewayTokenCreated {
             user: p.user_id,
+            team: None,
             token: row.id,
         };
         self.ctx.audit.record(&mut tx, &event).await?;
@@ -110,11 +112,14 @@ impl Tokens {
     pub async fn revoke(&self, p: &Principal, id: GatewayTokenId) -> Result<(), ServiceError> {
         p.require_active()?;
         let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
-        if !tokens::revoke(&mut tx, p.user_id, id, self.ctx.clock.now()).await? {
+        let Some(revoked) = tokens::revoke(&mut tx, p.user_id, id, self.ctx.clock.now()).await?
+        else {
             return Err(ServiceError::NotFound);
-        }
+        };
         let event = AuditEvent::GatewayTokenRevoked {
+            actor: p.user_id,
             user: p.user_id,
+            team: revoked.team_id,
             token: id,
         };
         self.ctx.audit.record(&mut tx, &event).await?;

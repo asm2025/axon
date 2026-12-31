@@ -50,10 +50,13 @@ pub enum AuditEvent {
     },
     GatewayTokenCreated {
         user: UserId,
+        team: Option<TeamId>,
         token: GatewayTokenId,
     },
     GatewayTokenRevoked {
+        actor: UserId,
         user: UserId,
+        team: Option<TeamId>,
         token: GatewayTokenId,
     },
     TeamCreated {
@@ -183,10 +186,20 @@ impl AuditEvent {
                 details: change(from.as_str(), to.as_str()),
                 ..Columns::on_user(actor, user)
             },
-            Self::GatewayTokenCreated { user, token }
-            | Self::GatewayTokenRevoked { user, token } => Columns {
+            Self::GatewayTokenCreated { user, team, token } => Columns {
                 subject: Some(token.as_uuid()),
+                team,
                 ..Columns::on_user(user, user)
+            },
+            Self::GatewayTokenRevoked {
+                actor,
+                user,
+                team,
+                token,
+            } => Columns {
+                subject: Some(token.as_uuid()),
+                team,
+                ..Columns::on_user(actor, user)
             },
             Self::TeamCreated { actor, team }
             | Self::TeamRenamed { actor, team }

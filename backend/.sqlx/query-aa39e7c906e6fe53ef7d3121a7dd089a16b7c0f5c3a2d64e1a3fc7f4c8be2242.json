@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE gateway_tokens SET revoked_at = $3\n         WHERE id = $2 AND user_id = $1 AND revoked_at IS NULL\n         RETURNING team_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "gateway_tokens",
+            "name": "team_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "aa39e7c906e6fe53ef7d3121a7dd089a16b7c0f5c3a2d64e1a3fc7f4c8be2242"
+}

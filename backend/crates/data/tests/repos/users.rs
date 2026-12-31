@@ -248,6 +248,7 @@ async fn delete_reassigns_invites_and_cascades(pool: PgPool) {
     let token = NewToken {
         id: GatewayTokenId::generate(&SystemIdGenerator),
         user_id: ada.id,
+        team_id: None,
         name: "token",
         prefix: "axon_abcdefg",
         hash: &[0; 32],

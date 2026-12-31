@@ -60,15 +60,18 @@ CREATE INDEX ON team_invites (redeemed_by);
 CREATE TABLE gateway_tokens (
     id uuid PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    team_id uuid,
     name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
     prefix text NOT NULL CHECK (char_length(prefix) = 12),
     hash bytea NOT NULL UNIQUE CHECK (octet_length(hash) = 32),
     expires_at timestamptz,
     last_used_at timestamptz,
     revoked_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (team_id, user_id) REFERENCES team_members (team_id, user_id) ON DELETE CASCADE
 );
 CREATE INDEX ON gateway_tokens (user_id);
+CREATE INDEX ON gateway_tokens (team_id, user_id);
 
 -- No foreign keys: the history outlives the users and teams it names.
 CREATE TABLE audit_log (
