@@ -230,7 +230,7 @@ fn provider_key() -> ProviderKey {
         label: "local".into(),
         has_secret: true,
         hint: Some("abcd...wxyz".into()),
-        config: BTreeMap::from([("base_url".into(), "https://model.example/v1".into())]),
+        config: BTreeMap::from([("base_url".into(), "https://example.test/secret-path".into())]),
         status: KeyStatus::Valid,
         is_default: true,
         checked_at: Some(at(9)),
@@ -255,6 +255,23 @@ fn provider_key_debug_redacts_hint_and_timestamps_are_rfc3339() {
     assert_eq!(json["updated_at"], "2026-12-13T11:00:00Z");
     assert_eq!(json["checked_at"], "2026-12-13T09:00:00Z");
     assert_eq!(serde_json::from_value::<ProviderKey>(json).unwrap(), key);
+}
+
+#[test]
+fn provider_key_debug_hides_config_values() {
+    let key = provider_key();
+    let debug = format!("{key:?}");
+    assert!(
+        !debug.contains("https://example.test/secret-path"),
+        "{debug}"
+    );
+    assert!(debug.contains("base_url"), "{debug}");
+
+    let json = serde_json::to_value(&key).unwrap();
+    assert_eq!(
+        json["config"]["base_url"],
+        "https://example.test/secret-path"
+    );
 }
 
 #[test]

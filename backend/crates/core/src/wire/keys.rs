@@ -59,7 +59,7 @@ impl fmt::Debug for ProviderKey {
             .field("label", &self.label)
             .field("has_secret", &self.has_secret)
             .field("hint", &self.hint.as_deref().map(|_| "[REDACTED]"))
-            .field("config", &self.config)
+            .field("config", &self.config.keys().collect::<Vec<_>>())
             .field("status", &self.status)
             .field("is_default", &self.is_default)
             .field("checked_at", &self.checked_at)
