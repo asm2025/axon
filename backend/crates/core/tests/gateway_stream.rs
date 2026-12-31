@@ -1,8 +1,9 @@
 //! Stream events and the bounded collector.
 
 use axon_core::gateway::{
-    CollectError, Content, ContentPart, FinishReason, GatewayResponse, OpaqueState, ReasoningPart,
-    StreamCollector, StreamEvent, TokenUsage, ToolCallKind, ToolCallPart, ToolCallStartKind,
+    CollectError, Content, ContentPart, FinishReason, GatewayResponse, OpaqueState,
+    PART_OVERHEAD_BYTES, ReasoningPart, StreamCollector, StreamEvent, TokenUsage, ToolCallKind,
+    ToolCallPart, ToolCallStartKind,
 };
 
 fn usage(input: u64, output: u64) -> TokenUsage {
@@ -29,7 +30,7 @@ fn finish_stop() -> StreamEvent {
 )]
 fn collector_assembles_text_reasoning_and_parallel_tool_calls() {
     let sig = OpaqueState::new("gemini", "sig");
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     let events = vec![
         StreamEvent::Start {
             id: Some("resp_1".into()),
@@ -138,7 +139,7 @@ fn collector_assembles_text_reasoning_and_parallel_tool_calls() {
 fn an_opaque_value_on_text_is_kept() {
     let sig = OpaqueState::new("gemini", "sig");
 
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     collector
         .push(StreamEvent::TextDelta {
             text: Content::new("a"),
@@ -175,7 +176,7 @@ fn an_opaque_value_on_text_is_kept() {
         ]
     );
 
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     collector
         .push(StreamEvent::TextDelta {
             text: Content::new(""),
@@ -196,7 +197,7 @@ fn an_opaque_value_on_text_is_kept() {
 
 #[test]
 fn late_tool_arguments_land_in_their_call() {
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     collector
         .push(StreamEvent::ToolCallStart {
             index: 0,
@@ -261,7 +262,7 @@ fn late_tool_arguments_land_in_their_call() {
 
 #[test]
 fn unknown_index_and_missing_finish_are_errors() {
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     let error = collector
         .push(StreamEvent::ToolCallDelta {
             index: 7,
@@ -270,7 +271,7 @@ fn unknown_index_and_missing_finish_are_errors() {
         .unwrap_err();
     assert_eq!(error, CollectError::UnknownToolCall { index: 7 });
 
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     collector
         .push(StreamEvent::TextDelta {
             text: Content::new("hi"),
@@ -282,7 +283,8 @@ fn unknown_index_and_missing_finish_are_errors() {
 
 #[test]
 fn collector_enforces_byte_cap_and_surfaces_stream_error() {
-    let mut collector = StreamCollector::new(8);
+    let limit = PART_OVERHEAD_BYTES + 8;
+    let mut collector = StreamCollector::new(limit);
     collector
         .push(StreamEvent::TextDelta {
             text: Content::new("1234"),
@@ -302,10 +304,11 @@ fn collector_enforces_byte_cap_and_surfaces_stream_error() {
                 opaque: None,
             })
             .unwrap_err(),
-        CollectError::TooLarge { limit: 8 }
+        CollectError::TooLarge { limit }
     );
 
-    let mut collector = StreamCollector::new(8);
+    let limit = PART_OVERHEAD_BYTES + 8;
+    let mut collector = StreamCollector::new(limit);
     collector
         .push(StreamEvent::ReasoningDelta {
             text: Content::new("12345"),
@@ -321,10 +324,11 @@ fn collector_enforces_byte_cap_and_surfaces_stream_error() {
                 opaque: None,
             })
             .unwrap_err(),
-        CollectError::TooLarge { limit: 8 }
+        CollectError::TooLarge { limit }
     );
 
-    let mut collector = StreamCollector::new(16);
+    let limit = PART_OVERHEAD_BYTES + 16;
+    let mut collector = StreamCollector::new(limit);
     collector
         .push(StreamEvent::ToolCallStart {
             index: 0,
@@ -348,10 +352,11 @@ fn collector_enforces_byte_cap_and_surfaces_stream_error() {
                 arguments_delta: Content::new("bbb"),
             })
             .unwrap_err(),
-        CollectError::TooLarge { limit: 16 }
+        CollectError::TooLarge { limit }
     );
 
-    let mut collector = StreamCollector::new(5);
+    let limit = PART_OVERHEAD_BYTES + 5;
+    let mut collector = StreamCollector::new(limit);
     collector
         .push(StreamEvent::TextDelta {
             text: Content::new("a"),
@@ -365,10 +370,10 @@ fn collector_enforces_byte_cap_and_surfaces_stream_error() {
                 opaque: Some(OpaqueState::new("p", "xxxxxxxxxx")),
             })
             .unwrap_err(),
-        CollectError::TooLarge { limit: 5 }
+        CollectError::TooLarge { limit }
     );
 
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     let error = collector
         .push(StreamEvent::Error {
             code: "provider_failed".into(),
@@ -507,7 +512,7 @@ fn stream_and_collector_output_redacts_content() {
         assert!(!debug.contains("SENTINEL"), "{debug}");
     }
 
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     collector
         .push(StreamEvent::TextDelta {
             text: Content::new("SENTINEL_ANSWER"),
@@ -554,7 +559,7 @@ fn stream_and_collector_output_redacts_content() {
 
 #[test]
 fn empty_deltas_without_opaque_add_no_parts() {
-    let mut collector = StreamCollector::new(1024);
+    let mut collector = StreamCollector::new(4096);
     collector
         .push(StreamEvent::ToolCallStart {
             index: 0,
@@ -582,4 +587,62 @@ fn empty_deltas_without_opaque_add_no_parts() {
     let response = collector.finish().unwrap();
     assert_eq!(response.parts.len(), 1, "{:?}", response.parts);
     assert!(matches!(response.parts[0], ContentPart::ToolCall(_)));
+}
+
+#[test]
+fn empty_parts_count_toward_the_cap() {
+    let limit = 4096;
+    let events: [fn(u32) -> StreamEvent; 3] = [
+        |index| StreamEvent::ToolCallStart {
+            index,
+            id: String::new(),
+            name: String::new(),
+            namespace: None,
+            kind: ToolCallStartKind::Function,
+            opaque: None,
+        },
+        |_| StreamEvent::TextDelta {
+            text: Content::new(""),
+            opaque: Some(OpaqueState::new("", "")),
+        },
+        |_| StreamEvent::ReasoningDelta {
+            text: Content::new(""),
+            redacted: false,
+            opaque: Some(OpaqueState::new("", "")),
+        },
+    ];
+    for event in events {
+        let mut collector = StreamCollector::new(limit);
+        let error = (0..1000).find_map(|index| collector.push(event(index)).err());
+        assert_eq!(error, Some(CollectError::TooLarge { limit }));
+    }
+}
+
+#[test]
+fn the_provider_of_an_opaque_value_counts_toward_the_cap() {
+    let limit = 4096;
+    let provider = "p".repeat(limit);
+    let opaque = || Some(OpaqueState::new(provider.clone(), "v"));
+    for event in [
+        StreamEvent::TextDelta {
+            text: Content::new("a"),
+            opaque: opaque(),
+        },
+        StreamEvent::ReasoningDelta {
+            text: Content::new("a"),
+            redacted: false,
+            opaque: opaque(),
+        },
+        StreamEvent::ToolCallStart {
+            index: 0,
+            id: "id".into(),
+            name: "fn".into(),
+            namespace: None,
+            kind: ToolCallStartKind::Function,
+            opaque: opaque(),
+        },
+    ] {
+        let mut collector = StreamCollector::new(limit);
+        assert_eq!(collector.push(event), Err(CollectError::TooLarge { limit }));
+    }
 }

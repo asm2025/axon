@@ -121,6 +121,12 @@ enum OpenPart {
     Reasoning { index: usize, redacted: bool },
 }
 
+/// What each part of a collected answer counts toward the cap besides its text, so that many tiny
+/// or empty parts cannot outgrow it.
+pub const PART_OVERHEAD_BYTES: usize = 256;
+
+const _: () = assert!(size_of::<ContentPart>() <= PART_OVERHEAD_BYTES);
+
 /// Collects stream events into one bounded answer.
 pub struct StreamCollector {
     max_bytes: usize,
@@ -135,6 +141,8 @@ pub struct StreamCollector {
 }
 
 impl StreamCollector {
+    /// A collector of at most `max_bytes`: all text, ids and names, and [`PART_OVERHEAD_BYTES`] for
+    /// each part.
     #[must_use]
     pub fn new(max_bytes: usize) -> Self {
         Self {
@@ -220,6 +228,13 @@ impl StreamCollector {
         Ok(())
     }
 
+    fn charge_opaque(&mut self, opaque: Option<&OpaqueState>) -> Result<(), CollectError> {
+        opaque.map_or(Ok(()), |opaque| {
+            self.charge(opaque.provider.len())?;
+            self.charge(opaque.value.len())
+        })
+    }
+
     fn text_delta(
         &mut self,
         text: Content,
@@ -229,9 +244,7 @@ impl StreamCollector {
             return Ok(());
         }
         self.charge(text.len())?;
-        if let Some(opaque) = &opaque {
-            self.charge(opaque.value.len())?;
-        }
+        self.charge_opaque(opaque.as_ref())?;
         if let Some(OpenPart::Text(index)) = self.open
             && let Some(ContentPart::Text {
                 text: existing,
@@ -246,6 +259,7 @@ impl StreamCollector {
             }
             return Ok(());
         }
+        self.charge(PART_OVERHEAD_BYTES)?;
         let index = self.parts.len();
         let closed = opaque.is_some();
         self.parts.push(ContentPart::Text {
@@ -271,9 +285,7 @@ impl StreamCollector {
             return Ok(());
         }
         self.charge(text.len())?;
-        if let Some(opaque) = &opaque {
-            self.charge(opaque.value.len())?;
-        }
+        self.charge_opaque(opaque.as_ref())?;
         if let Some(OpenPart::Reasoning {
             index,
             redacted: open_redacted,
@@ -293,6 +305,7 @@ impl StreamCollector {
             }
             return Ok(());
         }
+        self.charge(PART_OVERHEAD_BYTES)?;
         let index = self.parts.len();
         let closed = opaque.is_some();
         let part_text = if text.is_empty() { None } else { Some(text) };
@@ -319,14 +332,13 @@ impl StreamCollector {
         kind: ToolCallStartKind,
         opaque: Option<OpaqueState>,
     ) -> Result<(), CollectError> {
+        self.charge(PART_OVERHEAD_BYTES)?;
         self.charge(id.len())?;
         self.charge(name.len())?;
         if let Some(namespace) = &namespace {
             self.charge(namespace.len())?;
         }
-        if let Some(opaque) = &opaque {
-            self.charge(opaque.value.len())?;
-        }
+        self.charge_opaque(opaque.as_ref())?;
         let kind = match kind {
             ToolCallStartKind::Function => ToolCallKind::Function {
                 arguments: Content::default(),
