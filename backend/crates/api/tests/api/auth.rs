@@ -5,16 +5,21 @@ use std::net::IpAddr;
 use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_auth::{Principal, Teams};
 use axon_config::AuthMode;
-use axon_core::TeamRole;
+use axon_core::{SystemIdGenerator, TeamId, TeamRole, UserId, UserRole, UserStatus};
+use axon_data::users::{NewUser, Profile, UserRow};
 use axon_data::{LOCAL_ISSUER, LOCAL_SUBJECT, teams, users};
-use axum::http::Method;
+use axum::body::Body;
+use axum::http::{HeaderName, HeaderValue, Method, Request};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use axon_auth::testkit::capture_logs;
 
-use crate::support::{active_user, context, gateway_token, limit, row, start, with_headers};
+use crate::support::{
+    active_user, call_as, context, gateway_token, limit, row, sign_in, start, team_gateway_token,
+    with_headers,
+};
 
 const WWW_AUTHENTICATE: &str = r#"Bearer error="invalid_token""#;
 
@@ -36,6 +41,106 @@ async fn call_with(app: &TestApp, path: &str, headers: &[(&str, &str)]) -> TestR
 
 pub(crate) fn loopback() -> IpAddr {
     "127.0.0.1".parse().unwrap()
+}
+
+fn with_owners(mut request: Request<Body>, owners: &[&[u8]]) -> Request<Body> {
+    for owner in owners {
+        request.headers_mut().append(
+            HeaderName::from_static("x-axon-owner"),
+            HeaderValue::from_bytes(owner).unwrap(),
+        );
+    }
+    request
+}
+
+fn bearer_request(method: &str, path: &str, bearer: &str, owners: &[&[u8]]) -> Request<Body> {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(Body::empty())
+        .unwrap();
+    with_owners(request, owners)
+}
+
+fn whoami_request(credential: &str, as_bearer: bool, owners: &[&[u8]]) -> Request<Body> {
+    let builder = Request::builder().method("GET").uri("/v1/testkit/whoami");
+    let builder = if as_bearer {
+        builder.header("authorization", format!("Bearer {credential}"))
+    } else {
+        builder.header("x-api-key", credential)
+    };
+    with_owners(builder.body(Body::empty()).unwrap(), owners)
+}
+
+async fn whoami(
+    app: &TestApp,
+    credential: &str,
+    as_bearer: bool,
+    owner: Option<&str>,
+) -> TestResponse {
+    let owners: Vec<&[u8]> = owner.into_iter().map(str::as_bytes).collect();
+    app.call_from(loopback(), whoami_request(credential, as_bearer, &owners))
+        .await
+}
+
+async fn whoami_owners(
+    app: &TestApp,
+    credential: &str,
+    as_bearer: bool,
+    owners: &[&[u8]],
+) -> TestResponse {
+    app.call_from(loopback(), whoami_request(credential, as_bearer, owners))
+        .await
+}
+
+fn expect_whoami(response: TestResponse, user: &UserRow, owner: &str, personal: bool, what: &str) {
+    let TestResponse { status, body, .. } = response;
+    assert_eq!(status, 200, "{what}: {body:?}");
+    assert_eq!(body["id"], user.id.to_string(), "{what}");
+    assert_eq!(body["owner"], owner, "{what}");
+    assert_eq!(body["is_personal"], personal, "{what}");
+}
+
+async fn make_team(app: &TestApp, owner: &UserRow, name: &str) -> TeamId {
+    Teams::new(context(app))
+        .create(&Principal::from(owner), name)
+        .await
+        .unwrap()
+        .id
+}
+
+async fn add_member(app: &TestApp, team: TeamId, user: UserId, role: TeamRole) {
+    let mut tx = app.pool.begin().await.unwrap();
+    teams::add_member(&mut tx, team, user, role).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn local_row(app: &TestApp) -> UserRow {
+    let mut connection = app.pool.acquire().await.unwrap();
+    users::find_by_subject(&mut connection, LOCAL_ISSUER, LOCAL_SUBJECT)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn insert_user(pool: &PgPool, name: &str, role: UserRole, status: UserStatus) -> UserRow {
+    let new = NewUser {
+        id: UserId::generate(&SystemIdGenerator),
+        issuer: "https://inserted.test".to_owned(),
+        subject: name.to_owned(),
+        profile: Profile {
+            email: Some(format!("{name}@inserted.test")),
+            email_verified: false,
+            display_name: name.to_owned(),
+        },
+        role,
+        status,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    let row = users::insert(&mut tx, &new).await.unwrap().unwrap();
+    tx.commit().await.unwrap();
+    row
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -597,4 +702,543 @@ async fn a_route_that_reads_the_principal_outside_authentication_is_a_500(pool: 
         "{log}"
     );
     assert!(log.contains("ERROR"), "{log}");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn choosing_the_owner_table_in_oidc_and_api_key_modes(pool: PgPool) {
+    let app = start(pool.clone(), TestOptions::default()).await;
+    let (alice, alice_jwt) = active_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    let team = make_team(&app, &alice, "Core").await;
+    add_member(&app, team, bob.id, TeamRole::Member).await;
+    let alice_personal = gateway_token(&app, &alice).await;
+    let bob_team = team_gateway_token(&app, &bob, team).await;
+    let alice_id = alice.id.to_string();
+    let team_id = team.to_string();
+
+    for as_bearer in [true, false] {
+        let what = |label: &str| format!("oidc {label} bearer={as_bearer}");
+        expect_whoami(
+            whoami(&app, &alice_personal, as_bearer, None).await,
+            &alice,
+            &alice_id,
+            true,
+            &what("personal token"),
+        );
+        expect_whoami(
+            whoami(&app, &bob_team, as_bearer, None).await,
+            &bob,
+            &team_id,
+            false,
+            &what("team token"),
+        );
+        expect_whoami(
+            whoami(&app, &alice_jwt, as_bearer, None).await,
+            &alice,
+            &alice_id,
+            true,
+            &what("jwt without header"),
+        );
+        expect_whoami(
+            whoami(&app, &alice_jwt, as_bearer, Some(&alice_id)).await,
+            &alice,
+            &alice_id,
+            true,
+            &what("jwt own id"),
+        );
+        expect_whoami(
+            whoami(&app, &alice_jwt, as_bearer, Some(&team_id)).await,
+            &alice,
+            &team_id,
+            false,
+            &what("jwt owner team"),
+        );
+        expect_whoami(
+            whoami(&app, &bob_jwt, as_bearer, Some(&team_id)).await,
+            &bob,
+            &team_id,
+            false,
+            &what("jwt member team"),
+        );
+    }
+
+    let app = start(pool, api_key_options()).await;
+    let key = app.local_key().unwrap().to_owned();
+    let local = local_row(&app).await;
+    let local_team = make_team(&app, &local, "Local").await;
+    let other = insert_user(&app.pool, "other", UserRole::Member, UserStatus::Active).await;
+    let other_team = make_team(&app, &other, "Other").await;
+    add_member(&app, other_team, local.id, TeamRole::Member).await;
+    let local_personal = gateway_token(&app, &local).await;
+    let local_team_token = team_gateway_token(&app, &local, local_team).await;
+    let local_id = local.id.to_string();
+    let local_team_id = local_team.to_string();
+    let other_team_id = other_team.to_string();
+
+    for as_bearer in [true, false] {
+        let what = |label: &str| format!("api_key {label} bearer={as_bearer}");
+        expect_whoami(
+            whoami(&app, &local_personal, as_bearer, None).await,
+            &local,
+            &local_id,
+            true,
+            &what("personal token"),
+        );
+        expect_whoami(
+            whoami(&app, &local_team_token, as_bearer, None).await,
+            &local,
+            &local_team_id,
+            false,
+            &what("team token"),
+        );
+        expect_whoami(
+            whoami(&app, &key, as_bearer, None).await,
+            &local,
+            &local_id,
+            true,
+            &what("local key without header"),
+        );
+        expect_whoami(
+            whoami(&app, &key, as_bearer, Some(&local_id)).await,
+            &local,
+            &local_id,
+            true,
+            &what("local key own id"),
+        );
+        expect_whoami(
+            whoami(&app, &key, as_bearer, Some(&local_team_id)).await,
+            &local,
+            &local_team_id,
+            false,
+            &what("local key owner team"),
+        );
+        expect_whoami(
+            whoami(&app, &key, as_bearer, Some(&other_team_id)).await,
+            &local,
+            &other_team_id,
+            false,
+            &what("local key member team"),
+        );
+    }
+}
+
+fn expect_header_not_allowed(response: TestResponse, what: &str) {
+    let TestResponse { status, body, .. } = response;
+    assert_eq!(status, 400, "{what}: {body:?}");
+    assert_eq!(body["code"], "header_not_allowed", "{what}");
+    assert_eq!(body["title"], "Header not allowed", "{what}");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn gateway_token_with_x_axon_owner_is_always_header_not_allowed(pool: PgPool) {
+    let app = start(pool.clone(), TestOptions::default()).await;
+    let (alice, _) = active_user(&app, "alice").await;
+    let (bob, _) = active_user(&app, "bob").await;
+    let team = make_team(&app, &alice, "Core").await;
+    add_member(&app, team, bob.id, TeamRole::Member).await;
+    let personal = gateway_token(&app, &alice).await;
+    let team_token = team_gateway_token(&app, &bob, team).await;
+    let alice_id = alice.id.to_string();
+    let bob_id = bob.id.to_string();
+    let team_id = team.to_string();
+    let malformed: &[u8] = b"not-an-owner";
+    let non_utf8: &[u8] = b"\xff\xfe";
+    let personal_cases: Vec<(&str, Vec<&[u8]>)> = vec![
+        ("own id", vec![alice_id.as_bytes()]),
+        ("team id", vec![team_id.as_bytes()]),
+        ("empty", vec![b""]),
+        ("malformed", vec![malformed]),
+        ("non utf8", vec![non_utf8]),
+        ("duplicate", vec![alice_id.as_bytes(), alice_id.as_bytes()]),
+    ];
+    let team_cases: Vec<(&str, Vec<&[u8]>)> = vec![
+        ("team id", vec![team_id.as_bytes()]),
+        ("own id", vec![bob_id.as_bytes()]),
+        ("malformed", vec![malformed]),
+        ("non utf8", vec![non_utf8]),
+        ("duplicate", vec![team_id.as_bytes(), team_id.as_bytes()]),
+    ];
+    for as_bearer in [true, false] {
+        for (label, owners) in &personal_cases {
+            let response = whoami_owners(&app, &personal, as_bearer, owners).await;
+            expect_header_not_allowed(
+                response,
+                &format!("oidc personal {label} bearer={as_bearer}"),
+            );
+        }
+        for (label, owners) in &team_cases {
+            let response = whoami_owners(&app, &team_token, as_bearer, owners).await;
+            expect_header_not_allowed(response, &format!("oidc team {label} bearer={as_bearer}"));
+        }
+    }
+
+    let app = start(pool, api_key_options()).await;
+    let local = local_row(&app).await;
+    let team = make_team(&app, &local, "Local").await;
+    let personal = gateway_token(&app, &local).await;
+    let team_token = team_gateway_token(&app, &local, team).await;
+    let local_id = local.id.to_string();
+    let team_id = team.to_string();
+    let personal_cases: Vec<(&str, Vec<&[u8]>)> = vec![
+        ("own id", vec![local_id.as_bytes()]),
+        ("team id", vec![team_id.as_bytes()]),
+        ("empty", vec![b""]),
+        ("malformed", vec![malformed]),
+        ("non utf8", vec![non_utf8]),
+        ("duplicate", vec![local_id.as_bytes(), local_id.as_bytes()]),
+    ];
+    let team_cases: Vec<(&str, Vec<&[u8]>)> = vec![
+        ("team id", vec![team_id.as_bytes()]),
+        ("own id", vec![local_id.as_bytes()]),
+        ("malformed", vec![malformed]),
+        ("non utf8", vec![non_utf8]),
+        ("duplicate", vec![team_id.as_bytes(), team_id.as_bytes()]),
+    ];
+    for as_bearer in [true, false] {
+        for (label, owners) in &personal_cases {
+            let response = whoami_owners(&app, &personal, as_bearer, owners).await;
+            expect_header_not_allowed(
+                response,
+                &format!("api_key personal {label} bearer={as_bearer}"),
+            );
+        }
+        for (label, owners) in &team_cases {
+            let response = whoami_owners(&app, &team_token, as_bearer, owners).await;
+            expect_header_not_allowed(
+                response,
+                &format!("api_key team {label} bearer={as_bearer}"),
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn x_axon_owner_enforces_membership_rejects_duplicates_and_is_ignored_on_api_v1(
+    pool: PgPool,
+) {
+    let app = start(pool.clone(), TestOptions::default()).await;
+    let (alice, alice_jwt) = active_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    let (admin, admin_jwt) = active_user(&app, "root").await;
+    sqlx::query("UPDATE users SET role = 'admin' WHERE id = $1")
+        .bind(admin.id.as_uuid())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.cache.evict(admin.id);
+    let owned = make_team(&app, &alice, "Owned").await;
+    let bob_team = make_team(&app, &bob, "Bobs").await;
+    let alice_id = alice.id.to_string();
+    let owned_id = owned.to_string();
+    let bob_team_id = bob_team.to_string();
+    let random = Uuid::now_v7().to_string();
+
+    for (label, credential, owner) in [
+        ("member not in team", bob_jwt.as_str(), owned_id.as_str()),
+        ("admin not in team", admin_jwt.as_str(), owned_id.as_str()),
+        ("another user's id", bob_jwt.as_str(), alice_id.as_str()),
+        ("random uuid", bob_jwt.as_str(), random.as_str()),
+    ] {
+        let response = whoami(&app, credential, true, Some(owner)).await;
+        assert_eq!(response.status, 404, "{label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "not_found", "{label}");
+    }
+    let malformed: &[u8] = b"not-an-owner";
+    let non_utf8: &[u8] = b"\xff\xfe";
+    for (label, owners) in [
+        ("malformed", vec![malformed]),
+        ("empty", vec![b""]),
+        ("non utf8", vec![non_utf8]),
+        ("duplicate", vec![owned_id.as_bytes(), owned_id.as_bytes()]),
+    ] {
+        let response = whoami_owners(&app, &bob_jwt, true, &owners).await;
+        assert_eq!(response.status, 400, "{label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "bad_request", "{label}");
+    }
+
+    // `/api/v1` ignores the header completely.
+    let me_path = "/api/v1/me";
+    let scope_path = "/api/v1/testkit/scope";
+    let team_path = format!("/api/v1/testkit/teams/{owned}/scope");
+    for (label, owners) in [
+        ("valid team", vec![owned_id.as_bytes()]),
+        ("non-member team", vec![bob_team_id.as_bytes()]),
+        ("malformed", vec![malformed]),
+    ] {
+        let me = app
+            .call_from(
+                loopback(),
+                bearer_request("GET", me_path, &alice_jwt, &owners),
+            )
+            .await;
+        assert_eq!(me.status, 200, "me {label}: {:?}", me.body);
+        assert_eq!(me.body["user"]["id"], alice_id, "me {label}");
+        let scope = app
+            .call_from(
+                loopback(),
+                bearer_request("GET", scope_path, &alice_jwt, &owners),
+            )
+            .await;
+        assert_eq!(scope.status, 200, "scope {label}: {:?}", scope.body);
+        assert_eq!(scope.body["owner"], alice_id, "scope {label}");
+        let team_scope = app
+            .call_from(
+                loopback(),
+                bearer_request("GET", &team_path, &alice_jwt, &owners),
+            )
+            .await;
+        assert_eq!(
+            team_scope.status, 200,
+            "team scope {label}: {:?}",
+            team_scope.body
+        );
+        assert_eq!(team_scope.body["owner"], owned_id, "team scope {label}");
+    }
+
+    // The same checks with the local key, which is an admin too.
+    let app = start(pool, api_key_options()).await;
+    let key = app.local_key().unwrap().to_owned();
+    let local = local_row(&app).await;
+    let other = insert_user(&app.pool, "other", UserRole::Member, UserStatus::Active).await;
+    let other_team = make_team(&app, &other, "Other").await;
+    let local_team = make_team(&app, &local, "Local").await;
+    let local_id = local.id.to_string();
+    let other_team_id = other_team.to_string();
+    let other_id = other.id.to_string();
+    let random = Uuid::now_v7().to_string();
+    for (label, owner) in [
+        ("admin not in team", other_team_id.as_str()),
+        ("another user's id", other_id.as_str()),
+        ("random uuid", random.as_str()),
+    ] {
+        let response = whoami(&app, &key, true, Some(owner)).await;
+        assert_eq!(response.status, 404, "{label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "not_found", "{label}");
+    }
+    let malformed: &[u8] = b"not-an-owner";
+    let non_utf8: &[u8] = b"\xff\xfe";
+    for (label, owners) in [
+        ("malformed", vec![malformed]),
+        ("empty", vec![b""]),
+        ("non utf8", vec![non_utf8]),
+        (
+            "duplicate",
+            vec![other_team_id.as_bytes(), other_team_id.as_bytes()],
+        ),
+    ] {
+        let response = whoami_owners(&app, &key, true, &owners).await;
+        assert_eq!(response.status, 400, "{label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "bad_request", "{label}");
+    }
+    let me_path = "/api/v1/me";
+    let scope_path = "/api/v1/testkit/scope";
+    let team_path = format!("/api/v1/testkit/teams/{local_team}/scope");
+    for (label, owners) in [
+        (
+            "valid team",
+            vec![local_team.to_string().as_bytes().to_vec()],
+        ),
+        ("non-member team", vec![other_team_id.as_bytes().to_vec()]),
+        ("malformed", vec![malformed.to_vec()]),
+    ] {
+        let refs: Vec<&[u8]> = owners.iter().map(Vec::as_slice).collect();
+        let me = app
+            .call_from(loopback(), bearer_request("GET", me_path, &key, &refs))
+            .await;
+        assert_eq!(me.status, 200, "me {label}: {:?}", me.body);
+        assert_eq!(me.body["user"]["id"], local_id, "me {label}");
+        let scope = app
+            .call_from(loopback(), bearer_request("GET", scope_path, &key, &refs))
+            .await;
+        assert_eq!(scope.status, 200, "scope {label}: {:?}", scope.body);
+        assert_eq!(scope.body["owner"], local_id, "scope {label}");
+        let team_scope = app
+            .call_from(loopback(), bearer_request("GET", &team_path, &key, &refs))
+            .await;
+        assert_eq!(
+            team_scope.status, 200,
+            "team scope {label}: {:?}",
+            team_scope.body
+        );
+        assert_eq!(
+            team_scope.body["owner"],
+            local_team.to_string(),
+            "team scope {label}"
+        );
+    }
+    drop((alice, local));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn authentication_is_checked_before_x_axon_owner(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (alice, _) = active_user(&app, "alice").await;
+    let owner = alice.id.to_string();
+    let malformed: &[u8] = b"not-an-owner";
+    let owners_set: [(&str, Vec<&[u8]>); 2] = [
+        ("valid id", vec![owner.as_bytes()]),
+        ("malformed", vec![malformed]),
+    ];
+    let unknown = format!("axk_{}", "A".repeat(43));
+    for (label, owners) in &owners_set {
+        let response = whoami_owners(&app, &unknown, true, owners).await;
+        assert_eq!(response.status, 401, "unknown {label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "unauthenticated", "unknown {label}");
+    }
+
+    let (revoked_user, alice_jwt) = active_user(&app, "alice2").await;
+    let _ = revoked_user;
+    let created = call_as(
+        &app,
+        Method::POST,
+        "/api/v1/tokens",
+        &alice_jwt,
+        Some(json!({ "name": "revoked" })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{:?}", created.body);
+    let secret = created.body["secret"].as_str().unwrap().to_owned();
+    let id = created.body["token"]["id"].as_str().unwrap().to_owned();
+    let revoked = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/tokens/{id}"),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(revoked.status, 204, "{:?}", revoked.body);
+    for (label, owners) in &owners_set {
+        let response = whoami_owners(&app, &secret, true, owners).await;
+        assert_eq!(response.status, 401, "revoked {label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "unauthenticated", "revoked {label}");
+    }
+
+    let pending = sign_in(&app, "pending").await;
+    for (label, owners) in &owners_set {
+        let response = whoami_owners(&app, &pending, true, owners).await;
+        assert_eq!(response.status, 403, "pending {label}: {:?}", response.body);
+        assert_eq!(response.body["code"], "account_pending", "pending {label}");
+    }
+
+    let (disabled, disabled_jwt) = active_user(&app, "disabled").await;
+    let mut tx = app.pool.begin().await.unwrap();
+    users::set_status(&mut tx, disabled.id, UserStatus::Disabled)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    app.cache.evict(disabled.id);
+    for (label, owners) in &owners_set {
+        let response = whoami_owners(&app, &disabled_jwt, true, owners).await;
+        assert_eq!(
+            response.status, 403,
+            "disabled {label}: {:?}",
+            response.body
+        );
+        assert_eq!(
+            response.body["code"], "account_disabled",
+            "disabled {label}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_malformed_x_axon_owner_is_never_echoed_or_logged(pool: PgPool) {
+    let (buffer, _guard) = capture_logs();
+    let app = start(pool, TestOptions::default()).await;
+    let (alice, alice_jwt) = active_user(&app, "alice").await;
+    let gateway = gateway_token(&app, &alice).await;
+    let sentinel = "owner-sentinel-secret-value";
+    let owners: Vec<&[u8]> = vec![sentinel.as_bytes()];
+
+    let jwt_response = whoami_owners(&app, &alice_jwt, true, &owners).await;
+    assert_eq!(jwt_response.status, 400, "{:?}", jwt_response.body);
+    assert_eq!(jwt_response.body["code"], "bad_request");
+    let gateway_response = whoami_owners(&app, &gateway, true, &owners).await;
+    assert_eq!(gateway_response.status, 400, "{:?}", gateway_response.body);
+    assert_eq!(gateway_response.body["code"], "header_not_allowed");
+
+    assert!(!jwt_response.body.to_string().contains(sentinel));
+    assert!(!gateway_response.body.to_string().contains(sentinel));
+    let log = buffer.text();
+    assert!(log.contains("/v1/testkit/whoami"), "{log}");
+    assert!(!log.contains(sentinel), "{log}");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn removed_member_loses_team_token_and_header_access_at_once_and_rejoin_does_not_restore_token(
+    pool: PgPool,
+) {
+    let app = start(pool, TestOptions::default()).await;
+    let (alice, alice_jwt) = active_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    let team = make_team(&app, &alice, "Core").await;
+    add_member(&app, team, bob.id, TeamRole::Member).await;
+    let token = team_gateway_token(&app, &bob, team).await;
+    let team_id = team.to_string();
+
+    // Both credentials work, and the member's principal is cached.
+    expect_whoami(
+        whoami(&app, &token, true, None).await,
+        &bob,
+        &team_id,
+        false,
+        "team token before removal",
+    );
+    expect_whoami(
+        whoami(&app, &bob_jwt, true, Some(&team_id)).await,
+        &bob,
+        &team_id,
+        false,
+        "header before removal",
+    );
+
+    let removed = call_as(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/teams/{team}/members/{}", bob.id),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, 204, "{:?}", removed.body);
+
+    let token_after = whoami(&app, &token, true, None).await;
+    assert_eq!(token_after.status, 401, "{:?}", token_after.body);
+    assert_eq!(token_after.body["code"], "unauthenticated");
+    let header_after = whoami(&app, &bob_jwt, true, Some(&team_id)).await;
+    assert_eq!(header_after.status, 404, "{:?}", header_after.body);
+    assert_eq!(header_after.body["code"], "not_found");
+
+    let invite = call_as(
+        &app,
+        Method::POST,
+        &format!("/api/v1/teams/{team}/invites"),
+        &alice_jwt,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(invite.status, 201, "{:?}", invite.body);
+    let code = invite.body["code"].as_str().unwrap().to_owned();
+    let redeemed = call_as(
+        &app,
+        Method::POST,
+        "/api/v1/invites/redeem",
+        &bob_jwt,
+        Some(json!({ "code": code })),
+    )
+    .await;
+    assert_eq!(redeemed.status, 200, "{:?}", redeemed.body);
+
+    let old_token = whoami(&app, &token, true, None).await;
+    assert_eq!(old_token.status, 401, "{:?}", old_token.body);
+    assert_eq!(old_token.body["code"], "unauthenticated");
+    expect_whoami(
+        whoami(&app, &bob_jwt, true, Some(&team_id)).await,
+        &bob,
+        &team_id,
+        false,
+        "header after rejoin",
+    );
 }

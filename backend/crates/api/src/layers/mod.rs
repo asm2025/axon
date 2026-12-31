@@ -163,6 +163,7 @@ fn cors(settings: &Settings) -> Result<CorsLayer, ApiBuildError> {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             HeaderName::from_static("x-api-key"),
+            crate::AXON_OWNER_HEADER,
             REQUEST_ID,
         ])
         .expose_headers([REQUEST_ID, header::RETRY_AFTER])

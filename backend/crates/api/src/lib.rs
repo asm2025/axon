@@ -101,8 +101,8 @@ use axum::routing::get;
 use sqlx::PgPool;
 
 pub use auth::{
-    ActiveUser, Auth, GatewayAuth, NeededTeamRole, RequireAdmin, Scope, TeamMemberRole, TeamOwner,
-    TeamScope,
+    AXON_OWNER_HEADER, ActiveUser, Auth, GatewayAuth, NeededTeamRole, RequireAdmin, Scope,
+    TeamMemberRole, TeamOwner, TeamScope,
 };
 pub use error::ApiError;
 pub use layers::{Limits, RateLimiters};

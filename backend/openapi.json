@@ -2947,7 +2947,7 @@
             }
           },
           "404": {
-            "description": "The account is gone.",
+            "description": "The account is gone, or the caller is not a member of the team.",
             "content": {
               "application/problem+json": {
                 "schema": {

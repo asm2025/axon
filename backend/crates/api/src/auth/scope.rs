@@ -11,19 +11,23 @@ use std::str::FromStr as _;
 
 use axon_auth::ServiceError;
 use axon_core::wire::ErrorCode;
-use axon_core::{OwnerScope, TeamId, TeamRole};
+use axon_core::{OwnerId, OwnerScope, TeamId, TeamRole};
 use axon_data::DataError;
 use axon_data::teams;
 use axum::extract::FromRequestParts;
+use axum::http::HeaderName;
 use axum::http::request::Parts;
 
-use super::active_principal;
+use super::{GatewayTokenScope, active_principal};
 use crate::error::ApiError;
 use crate::input::ApiPath;
 use crate::state::ApiState;
 
 /// The name of the route parameter that holds the team's id.
 const TEAM_PARAM: &str = "id";
+
+/// The header that names the owner of a gateway request.
+pub const AXON_OWNER_HEADER: HeaderName = HeaderName::from_static("x-axon-owner");
 
 /// The personal scope of an active user: their own content.
 pub struct Scope(pub OwnerScope);
@@ -38,6 +42,70 @@ impl FromRequestParts<ApiState> for Scope {
         ready(
             active_principal(parts).map(|principal| Self(OwnerScope::personal(principal.actor()))),
         )
+    }
+}
+
+/// The principal and owner scope of a gateway route (`/v1`): the active user, and the personal
+/// owner or the team that `X-Axon-Owner` or a team gateway token selects.
+pub struct GatewayAuth {
+    pub principal: axon_auth::Principal,
+    pub scope: OwnerScope,
+}
+
+impl FromRequestParts<ApiState> for GatewayAuth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &ApiState,
+    ) -> Result<Self, Self::Rejection> {
+        let principal = active_principal(parts)?;
+        let owners: Vec<_> = parts.headers.get_all(&AXON_OWNER_HEADER).iter().collect();
+        if let Some(token_scope) = parts.extensions.get::<GatewayTokenScope>() {
+            if !owners.is_empty() {
+                return Err(ApiError::new(ErrorCode::HeaderNotAllowed));
+            }
+            return Ok(Self {
+                principal,
+                scope: token_scope.0,
+            });
+        }
+        let scope = match owners.as_slice() {
+            [] => OwnerScope::personal(principal.actor()),
+            [value] => {
+                let text = value
+                    .to_str()
+                    .map_err(|_| ApiError::new(ErrorCode::BadRequest))?;
+                if text.is_empty() {
+                    return Err(ApiError::new(ErrorCode::BadRequest));
+                }
+                let owner: OwnerId = text
+                    .parse()
+                    .map_err(|_| ApiError::new(ErrorCode::BadRequest))?;
+                if owner == OwnerId::from(principal.user_id) {
+                    OwnerScope::personal(principal.actor())
+                } else {
+                    let team = TeamId::from_uuid(owner.as_uuid());
+                    let mut connection = state.parts().pool.acquire().await.map_err(|error| {
+                        ApiError::from(ServiceError::from(DataError::from(error)))
+                    })?;
+                    let role = teams::member_role(&mut connection, team, principal.user_id)
+                        .await
+                        .map_err(|error| ApiError::from(ServiceError::from(error)))?;
+                    if role.is_none() {
+                        return Err(ApiError::new(ErrorCode::NotFound));
+                    }
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "membership was checked on this request just above"
+                    )]
+                    let scope = OwnerScope::team(principal.actor(), team);
+                    scope
+                }
+            }
+            _ => return Err(ApiError::new(ErrorCode::BadRequest)),
+        };
+        Ok(Self { principal, scope })
     }
 }
 

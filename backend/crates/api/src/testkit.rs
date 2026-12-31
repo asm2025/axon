@@ -431,11 +431,23 @@ async fn personal_scope(scope: Scope) -> Json<Value> {
     Json(json!({ "owner": scope.0.owner() }))
 }
 
-/// The user a gateway request was authenticated as.
+/// The user a gateway request was authenticated as, and the owner it acts for.
+#[derive(serde::Serialize)]
+struct GatewayWhoami {
+    #[serde(flatten)]
+    user: User,
+    owner: axon_core::OwnerId,
+    is_personal: bool,
+}
+
 async fn whoami(
     State(state): State<ApiState>,
-    GatewayAuth(principal): GatewayAuth,
-) -> Result<Json<User>, ApiError> {
+    GatewayAuth { principal, scope }: GatewayAuth,
+) -> Result<Json<GatewayWhoami>, ApiError> {
     let found = state.parts().users.me(&principal).await?;
-    Ok(Json(crate::convert::user(&found.user)))
+    Ok(Json(GatewayWhoami {
+        user: crate::convert::user(&found.user),
+        owner: scope.owner(),
+        is_personal: scope.is_personal(),
+    }))
 }

@@ -198,7 +198,13 @@ async fn cors_allows_the_web_origin_without_credentials() {
         assert!(methods.contains(method), "{methods}");
     }
     let headers = answer.header("access-control-allow-headers").unwrap();
-    for name in ["authorization", "content-type", "x-api-key", "x-request-id"] {
+    for name in [
+        "authorization",
+        "content-type",
+        "x-api-key",
+        "x-axon-owner",
+        "x-request-id",
+    ] {
         assert!(headers.contains(name), "{headers}");
     }
 

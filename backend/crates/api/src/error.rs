@@ -441,6 +441,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn header_not_allowed_is_400() {
+        check(
+            ApiError::new(ErrorCode::HeaderNotAllowed),
+            400,
+            "header_not_allowed",
+            None,
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn auth_errors_have_their_status_and_code() {
         check(
             AuthError::Unauthenticated(Unauthenticated::Expired),

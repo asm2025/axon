@@ -39,12 +39,6 @@ pub struct ActiveUser(pub Principal);
 /// The principal of an active admin: what [`ActiveUser`] refuses, and 403 `forbidden` for a member.
 pub struct RequireAdmin(pub Principal);
 
-/// The principal of a request to a gateway route (`/v1`), where the middleware has already refused
-/// a pending or disabled account. It checks the status again, so a route mounted on the wrong
-/// group never hands a pending user through.
-pub struct GatewayAuth(pub Principal);
-
 reads_principal!(Auth, principal_of);
 reads_principal!(ActiveUser, active_principal);
 reads_principal!(RequireAdmin, admin_principal);
-reads_principal!(GatewayAuth, active_principal);

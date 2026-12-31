@@ -12,6 +12,7 @@ mod scope;
 use std::time::Duration;
 
 use axon_auth::{Credential, Principal, RouteGroup};
+use axon_core::OwnerScope;
 use axon_core::wire::ErrorCode;
 use axum::extract::{Request, State};
 use axum::http::header::{AUTHORIZATION, HeaderMap};
@@ -20,8 +21,14 @@ use axum::middleware::Next;
 use axum::response::Response;
 use secrecy::SecretString;
 
-pub use extract::{ActiveUser, Auth, GatewayAuth, RequireAdmin};
-pub use scope::{NeededTeamRole, Scope, TeamMemberRole, TeamOwner, TeamScope};
+pub use extract::{ActiveUser, Auth, RequireAdmin};
+pub use scope::{
+    AXON_OWNER_HEADER, GatewayAuth, NeededTeamRole, Scope, TeamMemberRole, TeamOwner, TeamScope,
+};
+
+/// The owner scope of a gateway token, stored beside the principal by [`authenticate`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GatewayTokenScope(pub OwnerScope);
 
 use crate::error::ApiError;
 use crate::layers::client_ip::ClientIp;
@@ -71,6 +78,9 @@ pub(crate) async fn authenticate(
         .authenticate_gated(&credential, group, &gate)
         .await?;
     request.extensions_mut().insert(authenticated.principal);
+    if let Some(scope) = authenticated.token_scope {
+        request.extensions_mut().insert(GatewayTokenScope(scope));
+    }
     Ok(next.run(request).await)
 }
 

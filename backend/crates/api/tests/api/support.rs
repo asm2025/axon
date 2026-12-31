@@ -14,7 +14,7 @@ use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{StaticJwks, auth_settings};
 use axon_auth::{AuthContext, Principal, PrincipalCache, Tokens};
 use axon_config::{AuthMode, BuildProfile, RateLimit, Settings, load};
-use axon_core::{SystemClock, SystemIdGenerator, UserStatus};
+use axon_core::{SystemClock, SystemIdGenerator, TeamId, UserStatus};
 use axon_data::audit::AuditLog;
 use axon_data::users::{self, UserRow};
 use axum::Router;
@@ -235,6 +235,15 @@ pub fn context(app: &TestApp) -> AuthContext {
 pub async fn gateway_token(app: &TestApp, user: &UserRow) -> String {
     let created = Tokens::new(context(app))
         .create(&Principal::from(user), "test", None, None)
+        .await
+        .unwrap();
+    created.token.expose_secret().to_owned()
+}
+
+/// A team gateway token of `user` for `team`, made by the service.
+pub async fn team_gateway_token(app: &TestApp, user: &UserRow, team: TeamId) -> String {
+    let created = Tokens::new(context(app))
+        .create(&Principal::from(user), "test team", Some(team), None)
         .await
         .unwrap();
     created.token.expose_secret().to_owned()

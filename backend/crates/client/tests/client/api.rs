@@ -531,3 +531,41 @@ async fn an_admin_settles_ownerless_teams(pool: PgPool) {
         .unwrap();
     assert_eq!(listed.total, 0);
 }
+
+#[sqlx::test(migrator = "axon_api::testkit::MIGRATOR")]
+async fn team_tokens_round_trip(pool: PgPool) {
+    let served = serve(
+        pool,
+        TestOptions {
+            bootstrap_email: Some("admin@example.com".to_owned()),
+            ..TestOptions::default()
+        },
+    )
+    .await;
+    let admin = signed_in(&served, "admin", Some("admin@example.com")).await;
+    let team = admin
+        .create_team(&CreateTeamRequest {
+            name: "Platform".to_owned(),
+        })
+        .await
+        .unwrap();
+
+    let created = admin
+        .create_token(&CreateTokenRequest {
+            team_id: Some(team.id),
+            name: "ci".to_owned(),
+            expires_at: None,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(created.token.team_id, Some(team.id));
+    assert_eq!(created.token.team_name.as_deref(), Some("Platform"));
+    let tokens = admin.tokens().await.unwrap();
+    let listed = tokens
+        .iter()
+        .find(|token| token.id == created.token.id)
+        .unwrap();
+    assert_eq!(listed.team_id, Some(team.id));
+    assert_eq!(listed.team_name.as_deref(), Some("Platform"));
+}

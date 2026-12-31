@@ -3,6 +3,8 @@
 use axon_api::testkit::{TestApp, TestOptions, TestResponse};
 use axon_config::AuthMode;
 use axon_core::Clock as _;
+use axon_core::{TeamId, TeamRole};
+use axon_data::teams;
 use axum::http::Method;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -312,4 +314,88 @@ async fn a_sole_team_owner_cannot_delete_themselves(pool: PgPool) {
     assert_eq!(refused.status, 409, "{:?}", refused.body);
     assert_eq!(refused.body["code"], "sole_team_owner");
     assert_eq!(refused.body["teams"], json!([team.body["id"]]));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn team_tokens_create_list_reflect_rename_and_hide_from_other_members(pool: PgPool) {
+    let app = start(pool, TestOptions::default()).await;
+    let (_alice, alice_jwt) = active_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    let (_carol, carol_jwt) = active_user(&app, "carol").await;
+    let created_team = call_as(
+        &app,
+        Method::POST,
+        "/api/v1/teams",
+        &alice_jwt,
+        Some(json!({ "name": "Crew" })),
+    )
+    .await;
+    assert_eq!(created_team.status, 201, "{:?}", created_team.body);
+    let team: TeamId = created_team.body["id"].as_str().unwrap().parse().unwrap();
+    let mut tx = app.pool.begin().await.unwrap();
+    teams::add_member(&mut tx, team, bob.id, TeamRole::Member)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let created = create(
+        &app,
+        &alice_jwt,
+        json!({ "name": "team ci", "team_id": team }),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{:?}", created.body);
+    assert_eq!(created.body["token"]["team_id"], team.to_string());
+    assert_eq!(created.body["token"]["team_name"], "Crew");
+    let alice_token_id = created.body["token"]["id"].as_str().unwrap().to_owned();
+
+    let refused = create(
+        &app,
+        &carol_jwt,
+        json!({ "name": "not mine", "team_id": team }),
+    )
+    .await;
+    assert_eq!(refused.status, 404, "{:?}", refused.body);
+    assert_eq!(refused.body["code"], "not_found");
+
+    let malformed = create(
+        &app,
+        &alice_jwt,
+        json!({ "name": "bad", "team_id": "not-an-id" }),
+    )
+    .await;
+    assert_eq!(malformed.status, 422, "{:?}", malformed.body);
+    assert_eq!(malformed.body["code"], "validation_failed");
+
+    let bob_created = create(
+        &app,
+        &bob_jwt,
+        json!({ "name": "bob team", "team_id": team }),
+    )
+    .await;
+    assert_eq!(bob_created.status, 201, "{:?}", bob_created.body);
+    let bob_token_id = bob_created.body["token"]["id"].as_str().unwrap().to_owned();
+
+    let renamed = call_as(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/teams/{team}"),
+        &alice_jwt,
+        Some(json!({ "name": "Platform" })),
+    )
+    .await;
+    assert_eq!(renamed.status, 200, "{:?}", renamed.body);
+
+    let listed = call_as(&app, Method::GET, "/api/v1/tokens", &alice_jwt, None).await;
+    assert_eq!(listed.status, 200, "{:?}", listed.body);
+    let tokens = listed.body.as_array().unwrap();
+    assert_eq!(tokens.len(), 1, "{:?}", listed.body);
+    assert_eq!(tokens[0]["id"], alice_token_id);
+    assert_eq!(tokens[0]["team_id"], team.to_string());
+    assert_eq!(tokens[0]["team_name"], "Platform");
+    assert_ne!(tokens[0]["id"], bob_token_id);
+    assert!(
+        !listed.body.to_string().contains(&bob_token_id),
+        "the owner lists another member's token"
+    );
 }
