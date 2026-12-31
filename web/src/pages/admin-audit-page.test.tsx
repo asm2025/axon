@@ -36,6 +36,11 @@ const AUDIT_KINDS = [
   "team_member_removed",
   "team_member_left",
   "team_role_changed",
+  "provider_key_created",
+  "provider_key_rotated",
+  "provider_key_deleted",
+  "provider_enabled",
+  "provider_disabled",
 ];
 
 function signedInUser(): OidcUserLike {
@@ -167,6 +172,29 @@ describe("Admin Audit page", () => {
     expect(within(timeline).getAllByText(subject).length).toBe(4);
     expect(within(timeline).getByText("member → admin")).toBeInTheDocument();
     expect(within(timeline).getByText("status: pending")).toBeInTheDocument();
+  });
+
+  it("provider_key_created_renders_the_provider_detail", async () => {
+    server.use(
+      meHandler(activeAdminMe()),
+      pendingCountHandler(0),
+      http.get(`${API_ORIGIN}/api/v1/admin/audit`, () =>
+        HttpResponse.json(
+          auditPage([
+            sampleAuditEvent({
+              id: "e1",
+              kind: "provider_key_created",
+              details: { provider: "groq" },
+            }),
+          ]),
+        ),
+      ),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/admin/audit"] });
+    await screen.findByRole("heading", { name: "Audit" });
+    const timeline = await screen.findByRole("list", { name: "Audit events" });
+    expect(within(timeline).getByText("provider_key_created")).toBeInTheDocument();
+    expect(within(timeline).getByText("provider: groq")).toBeInTheDocument();
   });
 
   it("audit_filters_by_kind_range_preset_custom_dates_and_user_uuid", async () => {

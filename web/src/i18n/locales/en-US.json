@@ -299,7 +299,8 @@
     "id_team": "Team",
     "id_item": "Item",
     "details_change": "{{from}} → {{to}}",
-    "details_status": "status: {{status}}"
+    "details_status": "status: {{status}}",
+    "details_provider": "provider: {{provider}}"
   },
   "profile": {
     "title": "Profile",

@@ -96,7 +96,7 @@ fn openapi_has_no_unknown_values() {
 }
 
 /// The operations of contract 02's endpoint table.
-const OPERATIONS: [(&str, &str); 29] = [
+const OPERATIONS: [(&str, &str); 45] = [
     ("get", "/api/v1/auth/config"),
     ("get", "/api/v1/me"),
     ("delete", "/api/v1/me"),
@@ -109,6 +109,15 @@ const OPERATIONS: [(&str, &str); 29] = [
     ("post", "/api/v1/admin/teams/{id}/owners"),
     ("delete", "/api/v1/admin/teams/{id}/owners/{user_id}"),
     ("delete", "/api/v1/admin/teams/{id}"),
+    ("get", "/api/v1/admin/providers"),
+    ("patch", "/api/v1/admin/providers/{provider_id}"),
+    ("get", "/api/v1/keys"),
+    ("post", "/api/v1/keys"),
+    ("get", "/api/v1/keys/{key_id}"),
+    ("patch", "/api/v1/keys/{key_id}"),
+    ("delete", "/api/v1/keys/{key_id}"),
+    ("post", "/api/v1/keys/{key_id}/rotate"),
+    ("post", "/api/v1/keys/{key_id}/check"),
     ("get", "/api/v1/tokens"),
     ("post", "/api/v1/tokens"),
     ("delete", "/api/v1/tokens/{id}"),
@@ -117,6 +126,13 @@ const OPERATIONS: [(&str, &str); 29] = [
     ("get", "/api/v1/teams/{id}"),
     ("patch", "/api/v1/teams/{id}"),
     ("delete", "/api/v1/teams/{id}"),
+    ("get", "/api/v1/teams/{id}/keys"),
+    ("post", "/api/v1/teams/{id}/keys"),
+    ("get", "/api/v1/teams/{id}/keys/{key_id}"),
+    ("patch", "/api/v1/teams/{id}/keys/{key_id}"),
+    ("delete", "/api/v1/teams/{id}/keys/{key_id}"),
+    ("post", "/api/v1/teams/{id}/keys/{key_id}/rotate"),
+    ("post", "/api/v1/teams/{id}/keys/{key_id}/check"),
     ("get", "/api/v1/teams/{id}/invites"),
     ("post", "/api/v1/teams/{id}/invites"),
     ("delete", "/api/v1/teams/{id}/invites/{invite_id}"),
@@ -144,8 +160,8 @@ fn the_spec_lists_every_operation() {
         .collect();
     assert_eq!(
         expected.len(),
-        29,
-        "27 under /api/v1 and the two probes: a duplicate in the list above"
+        45,
+        "43 under /api/v1 and the two probes: a duplicate in the list above"
     );
     assert_eq!(listed, expected);
 }

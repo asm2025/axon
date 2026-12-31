@@ -15,8 +15,10 @@ use axon_auth::testkit::{StaticJwks, auth_settings};
 use axon_auth::{AuthContext, Principal, PrincipalCache, Tokens};
 use axon_config::{AuthMode, BuildProfile, RateLimit, Settings, load};
 use axon_core::{SystemClock, SystemIdGenerator, TeamId, UserStatus};
+use axon_crypto::Keyring;
 use axon_data::audit::AuditLog;
 use axon_data::users::{self, UserRow};
+use axon_router::ProviderRegistry;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
@@ -93,12 +95,16 @@ pub async fn parts(pool: PgPool, keys_loaded: bool) -> ApiParts {
         settings.auth.principal_cache_ttl,
         ctx.clock.clone(),
     ));
+    let keyring = Arc::new(Keyring::from_settings(&settings.crypto).unwrap());
+    let registry = Arc::new(ProviderRegistry::new());
     let mut parts = ApiParts::start(
         Arc::new(settings),
         axon_config::Environment::Development,
         ctx,
         cache,
         Some((verifier, discovery)),
+        keyring,
+        registry,
     )
     .await
     .unwrap();

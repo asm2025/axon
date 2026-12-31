@@ -7,14 +7,18 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# The test kit of this crate and of `axon-auth`, for the tests of the crates above it.
-testkit = ["axon-auth/testkit"]
+# The test kit of this crate, of `axon-auth` and of `axon-router`, for the tests of the crates
+# above it.
+testkit = ["axon-auth/testkit", "axon-router/testkit"]
 
 [dependencies]
 axon-auth.workspace = true
 axon-config.workspace = true
 axon-core = { workspace = true, features = ["openapi"] }
+axon-crypto.workspace = true
 axon-data.workspace = true
+axon-keys.workspace = true
+axon-router.workspace = true
 axum.workspace = true
 governor.workspace = true
 ipnet.workspace = true

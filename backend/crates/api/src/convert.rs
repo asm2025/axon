@@ -6,10 +6,12 @@ use axon_auth::{InvitePreview, TeamDetail};
 use axon_config::AuthMode;
 use axon_core::wire::{self, ErrorCode, UnknownValue};
 use axon_data::audit::{AuditFilter, AuditRecord};
+use axon_data::credentials::CredentialRow;
 use axon_data::invites::InviteRow;
 use axon_data::teams::{MemberRow, Membership, OwnerlessTeam as OwnerlessTeamRow, TeamRow};
 use axon_data::tokens::TokenRow;
 use axon_data::users::{UserFilter, UserRow};
+use axon_router::AdminProviderView;
 use url::Url;
 
 use crate::error::ApiError;
@@ -125,6 +127,36 @@ pub(crate) fn token(row: &TokenRow) -> wire::Token {
         expires_at: row.expires_at,
         last_used_at: row.last_used_at,
         created_at: row.created_at,
+    }
+}
+
+/// A provider key as the API shows it: no secret, only its hint when it has one.
+pub(crate) fn provider_key(row: &CredentialRow) -> wire::ProviderKey {
+    wire::ProviderKey {
+        id: row.id,
+        provider_id: row.provider_id.clone(),
+        label: row.label.clone(),
+        has_secret: row.has_secret,
+        hint: row.hint.clone(),
+        config: row.config.clone(),
+        status: row.status.into(),
+        is_default: row.is_default,
+        checked_at: row.checked_at,
+        rotated_at: row.rotated_at,
+        notice_accepted_at: row.notice_accepted_at,
+        route_names: row.route_names.clone(),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+/// A provider as an admin sees it.
+pub(crate) fn admin_provider(view: &AdminProviderView) -> wire::AdminProvider {
+    wire::AdminProvider {
+        id: view.id.clone(),
+        display_name: view.display_name.clone(),
+        enabled: view.enabled,
+        experimental: view.experimental,
     }
 }
 

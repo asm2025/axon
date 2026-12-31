@@ -7,8 +7,11 @@ use axon_auth::oidc::{OidcDiscovery, OidcVerifier};
 use axon_auth::{
     AuthContext, AuthError, Authenticator, ListenerWatch, PrincipalCache, Teams, Tokens, Users,
 };
-use axon_config::{Environment, Settings};
+use axon_config::{AddressPolicy, Environment, Settings};
 use axon_core::wire::ErrorCode;
+use axon_crypto::Keyring;
+use axon_keys::KeyStore;
+use axon_router::{AdminProviders, ProviderKeys, ProviderRegistry};
 use axum::extract::FromRef;
 use sqlx::{Connection as _, PgPool};
 use tokio::sync::Mutex;
@@ -32,6 +35,10 @@ pub struct ApiParts {
     pub users: Users,
     pub teams: Teams,
     pub tokens: Tokens,
+    /// The provider keys of personal and team owners.
+    pub provider_keys: ProviderKeys,
+    /// The admin view of the registered providers.
+    pub admin_providers: AdminProviders,
     /// The verifier of access tokens: `Some` in `oidc` mode.
     pub verifier: Option<Arc<OidcVerifier>>,
     /// The identity provider's discovery document: `Some` in `oidc` mode.
@@ -45,9 +52,10 @@ pub struct ApiParts {
 
 impl ApiParts {
     /// The parts of an API over one authentication context: starts the authenticator on `cache`
-    /// and `oidc` (the verifier and discovery, `Some` in `oidc` mode), and builds the three
-    /// services on `ctx`. The pool is the context's. No user-change listener is watched and
-    /// `/ready` answers are kept for [`READY_TTL`]; set `listener` and `ready_ttl` to change that.
+    /// and `oidc` (the verifier and discovery, `Some` in `oidc` mode), and builds the services on
+    /// `ctx`, sealing provider keys under `keyring` and checking them through `registry`. The pool
+    /// is the context's. No user-change listener is watched and `/ready` answers are kept for
+    /// [`READY_TTL`]; set `listener` and `ready_ttl` to change that.
     ///
     /// # Errors
     ///
@@ -58,17 +66,38 @@ impl ApiParts {
         ctx: AuthContext,
         cache: Arc<PrincipalCache>,
         oidc: Option<(Arc<OidcVerifier>, Arc<OidcDiscovery>)>,
+        keyring: Arc<Keyring>,
+        registry: Arc<ProviderRegistry>,
     ) -> Result<Self, AuthError> {
         let authenticator = Authenticator::start(ctx.clone(), cache, oidc.clone()).await?;
         let (verifier, discovery) = oidc.unzip();
+        let pool = ctx.pool.clone();
+        let store = KeyStore::new(
+            pool.clone(),
+            keyring,
+            ctx.ids.clone(),
+            ctx.clock.clone(),
+            ctx.audit.clone(),
+        );
+        let address_policy = AddressPolicy::new(settings.gateway.allowed_private_hosts.clone());
+        let provider_keys = ProviderKeys::new(
+            store,
+            Arc::clone(&registry),
+            pool.clone(),
+            ctx.clock.clone(),
+            address_policy,
+        );
+        let admin_providers = AdminProviders::new(pool.clone(), registry, ctx.audit.clone());
         Ok(Self {
             settings,
             environment,
-            pool: ctx.pool.clone(),
+            pool,
             authenticator: Arc::new(authenticator),
             users: Users::new(ctx.clone()),
             teams: Teams::new(ctx.clone()),
             tokens: Tokens::new(ctx),
+            provider_keys,
+            admin_providers,
             verifier,
             discovery,
             listener: None,

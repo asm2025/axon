@@ -12,10 +12,12 @@ use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::{AuthContext, ListenerHandle, PrincipalCache, spawn_listener, startup_admin_check};
 use axon_config::{AuthMode, BuildProfile, Environment, Settings, load};
 use axon_core::{Clock, IdGenerator, SystemClock, SystemIdGenerator};
+use axon_crypto::Keyring;
 use axon_data::audit::AuditLog;
 use axon_data::user_changes::UserChanges;
 use axon_data::{connect, migrate};
 use axon_http::HttpClient;
+use axon_router::ProviderRegistry;
 use axum_server::tls_rustls::RustlsConfig;
 use sqlx::PgPool;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -274,12 +276,17 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         AuthMode::ApiKey => None,
     };
 
+    let keyring =
+        Arc::new(Keyring::from_settings(&settings.crypto).context("crypto.keys is not valid")?);
+    let registry = Arc::new(ProviderRegistry::new());
     let mut api_parts = ApiParts::start(
         Arc::clone(settings),
         parts.environment,
         ctx,
         Arc::clone(&cache),
         oidc,
+        keyring,
+        registry,
     )
     .await
     .context("cannot start authentication")?;

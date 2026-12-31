@@ -11,6 +11,7 @@ use std::time::Duration;
 use axon_auth::{AuthError, ServiceError};
 use axon_core::TeamId;
 use axon_core::wire::{ErrorCode, Problem};
+use axon_router::RouterError;
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -250,6 +251,28 @@ impl From<ServiceError> for ApiError {
     }
 }
 
+impl From<RouterError> for ApiError {
+    fn from(error: RouterError) -> Self {
+        match error {
+            RouterError::AccountPending => Self::new(ErrorCode::AccountPending),
+            RouterError::AccountDisabled => Self::new(ErrorCode::AccountDisabled),
+            RouterError::Forbidden => Self::new(ErrorCode::Forbidden),
+            RouterError::NotFound => Self::new(ErrorCode::NotFound),
+            RouterError::Conflict => Self::new(ErrorCode::Conflict),
+            RouterError::Validation(text) => {
+                Self::new(ErrorCode::ValidationFailed).with_detail(text)
+            }
+            RouterError::Busy => {
+                Self::new(ErrorCode::ServiceUnavailable).with_retry_after(BUSY_RETRY)
+            }
+            RouterError::Unavailable => {
+                Self::new(ErrorCode::ServiceUnavailable).with_retry_after(UNAVAILABLE_RETRY)
+            }
+            error @ RouterError::Internal(_) => Self::internal(error),
+        }
+    }
+}
+
 /// `error` and its sources, outermost first.
 fn chain(error: &(dyn StdError + 'static)) -> String {
     let mut text = error.to_string();
@@ -438,6 +461,35 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["code"], "validation_failed");
         assert_eq!(body["detail"], "the name is empty");
+    }
+
+    #[tokio::test]
+    async fn router_errors_have_their_status_and_code() {
+        check(RouterError::AccountPending, 403, "account_pending", None).await;
+        check(RouterError::AccountDisabled, 403, "account_disabled", None).await;
+        check(RouterError::Forbidden, 403, "forbidden", None).await;
+        check(RouterError::NotFound, 404, "not_found", None).await;
+        check(RouterError::Conflict, 409, "conflict", None).await;
+        check(RouterError::Busy, 503, "service_unavailable", Some("1")).await;
+        check(
+            RouterError::Unavailable,
+            503,
+            "service_unavailable",
+            Some("5"),
+        )
+        .await;
+        check(
+            RouterError::Internal(Box::new(DataError::NoDatabaseName)),
+            500,
+            "internal",
+            None,
+        )
+        .await;
+
+        let (status, _, body) = seen(RouterError::Validation("a fixed reason")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "validation_failed");
+        assert_eq!(body["detail"], "a fixed reason");
     }
 
     #[tokio::test]

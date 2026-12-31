@@ -8,6 +8,7 @@
 //! the principal without being behind authentication).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -16,12 +17,16 @@ use std::time::{Duration, Instant};
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{auth_settings, t0, test_client};
 use axon_auth::{AuthContext, AuthError, ListenerHandle, PrincipalCache, spawn_listener};
-use axon_config::{BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load};
+use axon_config::{
+    AllowedHost, BuildProfile, Environment, RateLimit, RateLimitSettings, Settings, load,
+};
 use axon_core::wire::User;
 use axon_core::{Clock as _, ManualClock, SystemIdGenerator};
+use axon_crypto::Keyring;
 use axon_data::DataError;
 use axon_data::audit::AuditLog;
 use axon_data::user_changes::UserChanges;
+use axon_router::{ProviderRegistry, RouterError};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
@@ -83,10 +88,14 @@ pub enum TestkitError {
     Listen(#[source] DataError),
     #[error("the router cannot be built")]
     Router(#[from] ApiBuildError),
+    #[error("the master keys are not valid")]
+    Keyring,
+    #[error("the providers cannot be synced")]
+    Providers(#[from] RouterError),
 }
 
 /// What a test chooses about the API it starts.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TestOptions {
     pub mode: AuthMode,
     pub environment: Environment,
@@ -101,6 +110,10 @@ pub struct TestOptions {
     /// How long `/ready` keeps its answer: zero (every probe checks) unless the test is about the
     /// cache, so that a test that flips the state of the app sees it at the next probe.
     pub ready_ttl: Duration,
+    /// The providers the test API registers; empty when the test registers none.
+    pub registry: Option<Arc<ProviderRegistry>>,
+    /// `gateway.allowed_private_hosts`: hosts the address rule permits for custom keys.
+    pub allowed_private_hosts: Vec<AllowedHost>,
 }
 
 impl Default for TestOptions {
@@ -124,7 +137,27 @@ impl Default for TestOptions {
             public_url: None,
             oidc_scopes: None,
             ready_ttl: Duration::ZERO,
+            registry: None,
+            allowed_private_hosts: Vec::new(),
         }
+    }
+}
+
+impl fmt::Debug for TestOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TestOptions")
+            .field("mode", &self.mode)
+            .field("environment", &self.environment)
+            .field("rate_limit", &self.rate_limit)
+            .field("bootstrap_email", &self.bootstrap_email)
+            .field("trusted_proxies", &self.trusted_proxies)
+            .field("web_url", &self.web_url)
+            .field("public_url", &self.public_url)
+            .field("oidc_scopes", &self.oidc_scopes)
+            .field("ready_ttl", &self.ready_ttl)
+            .field("registry", &self.registry.as_ref().map(|_| "<registry>"))
+            .field("allowed_private_hosts", &self.allowed_private_hosts)
+            .finish()
     }
 }
 
@@ -168,9 +201,16 @@ impl TestApp {
         settings.server.trusted_proxies = options.trusted_proxies;
         settings.server.web_url = options.web_url;
         settings.server.public_url = options.public_url;
-        if let Some(scopes) = options.oidc_scopes {
+        if let Some(scopes) = options.oidc_scopes.clone() {
             settings.auth.oidc.scopes = scopes;
         }
+        settings.gateway.allowed_private_hosts = options.allowed_private_hosts.clone();
+        let keyring =
+            Arc::new(Keyring::from_settings(&settings.crypto).map_err(|_| TestkitError::Keyring)?);
+        let registry = options
+            .registry
+            .clone()
+            .unwrap_or_else(|| Arc::new(ProviderRegistry::new()));
 
         let clock = Arc::new(ManualClock::new(t0()));
         let ids = Arc::new(SystemIdGenerator);
@@ -204,6 +244,8 @@ impl TestApp {
             ctx,
             cache.clone(),
             oidc,
+            keyring,
+            registry,
         )
         .await?;
         let changes = UserChanges::listen(&pool)
@@ -212,6 +254,7 @@ impl TestApp {
         let listener = spawn_listener(changes, cache.clone());
         parts.listener = Some(listener.watch());
         parts.ready_ttl = options.ready_ttl;
+        parts.admin_providers.sync().await?;
         let api = router(parts)?;
         Ok(Self {
             router: api.router,

@@ -39,6 +39,11 @@ const AUDIT_KINDS: readonly AuditKind[] = [
   "team_member_removed",
   "team_member_left",
   "team_role_changed",
+  "provider_key_created",
+  "provider_key_rotated",
+  "provider_key_deleted",
+  "provider_enabled",
+  "provider_disabled",
 ];
 
 const AUDIT_META: Record<AuditKind, { glyph: string; className: string }> = {
@@ -60,6 +65,11 @@ const AUDIT_META: Record<AuditKind, { glyph: string; className: string }> = {
   team_member_removed: { glyph: "✕", className: "text-danger" },
   team_member_left: { glyph: "▲", className: "text-warning" },
   team_role_changed: { glyph: "▲", className: "text-warning" },
+  provider_key_created: { glyph: "●", className: "text-success" },
+  provider_key_rotated: { glyph: "▲", className: "text-warning" },
+  provider_key_deleted: { glyph: "✕", className: "text-danger" },
+  provider_enabled: { glyph: "●", className: "text-success" },
+  provider_disabled: { glyph: "✕", className: "text-danger" },
 };
 
 const RANGE_OPTIONS: RangeOption[] = ["all", "1h", "24h", "7d", "30d", "custom"];
@@ -231,6 +241,9 @@ export function AdminAuditPage(): React.JSX.Element {
     }
     if (typeof record.status === "string") {
       parts.push(t("admin_audit.details_status", { status: record.status }));
+    }
+    if (typeof record.provider === "string") {
+      parts.push(t("admin_audit.details_provider", { provider: record.provider }));
     }
     return parts.join(" · ");
   }

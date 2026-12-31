@@ -6,10 +6,12 @@
 //! groups, because only the second sits behind authentication.
 
 pub(crate) mod admin;
+pub(crate) mod admin_providers;
 pub(crate) mod admin_teams;
 pub(crate) mod auth_config;
 pub(crate) mod health;
 pub(crate) mod invites;
+pub(crate) mod keys;
 pub(crate) mod me;
 pub(crate) mod problems;
 pub(crate) mod teams;
@@ -46,6 +48,16 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
             admin::delete_user
         ))
         .routes(routes!(admin::audit_log))
+        .routes(routes!(admin_providers::list_admin_providers))
+        .routes(routes!(admin_providers::update_admin_provider))
+        .routes(routes!(keys::list_personal_keys, keys::create_personal_key))
+        .routes(routes!(
+            keys::get_personal_key,
+            keys::update_personal_key,
+            keys::delete_personal_key
+        ))
+        .routes(routes!(keys::rotate_personal_key))
+        .routes(routes!(keys::check_personal_key))
         .routes(routes!(admin_teams::list_ownerless_teams))
         .routes(routes!(admin_teams::make_team_owner))
         .routes(routes!(admin_teams::remove_team_owner))
@@ -58,6 +70,14 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(teams::list_invites, teams::create_invite))
         .routes(routes!(teams::revoke_invite))
+        .routes(routes!(keys::list_team_keys, keys::create_team_key))
+        .routes(routes!(
+            keys::get_team_key,
+            keys::update_team_key,
+            keys::delete_team_key
+        ))
+        .routes(routes!(keys::rotate_team_key))
+        .routes(routes!(keys::check_team_key))
         .routes(routes!(teams::set_member_role, teams::remove_member))
 }
 
