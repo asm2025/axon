@@ -234,7 +234,7 @@ pub fn context(app: &TestApp) -> AuthContext {
 /// A gateway token of `user`, made by the service.
 pub async fn gateway_token(app: &TestApp, user: &UserRow) -> String {
     let created = Tokens::new(context(app))
-        .create(&Principal::from(user), "test", None)
+        .create(&Principal::from(user), "test", None, None)
         .await
         .unwrap();
     created.token.expose_secret().to_owned()

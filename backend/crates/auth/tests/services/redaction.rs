@@ -32,7 +32,7 @@ async fn no_secret_in_audit_rows_or_debug(pool: PgPool) {
     let tokens = Tokens::new(started.ctx.clone());
     let teams = Teams::new(started.ctx.clone());
 
-    let created = tokens.create(&alice, "ci", None).await.unwrap();
+    let created = tokens.create(&alice, "ci", None, None).await.unwrap();
     let token = created.token.expose_secret().to_owned();
     let team = teams.create(&alice, "Crew").await.unwrap().id;
     let invited = teams.create_invite(&alice, team, None).await.unwrap();

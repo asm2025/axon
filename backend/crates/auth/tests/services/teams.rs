@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use axon_auth::codes::{INVITE_CODE_PREFIX, generate_gateway_token, generate_invite_code};
 use axon_auth::testkit::t0;
-use axon_auth::{INVITE_LIFETIME, Principal, ServiceError, Teams, UserPatch, Users};
+use axon_auth::{INVITE_LIFETIME, Principal, ServiceError, Teams, Tokens, UserPatch, Users};
 use axon_core::{SystemIdGenerator, TeamId, TeamInviteId, TeamRole, UserId, UserRole, UserStatus};
+use axon_data::audit::AuditEvent;
 use axon_data::invites::InviteRow;
 use axon_data::teams;
 use axon_data::users::{self, UserRow};
@@ -17,6 +18,9 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::support::{self, Started, start_oidc};
+
+/// An audit row's actor, subject user, subject team and subject id.
+type AuditRow = (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>);
 
 async fn make(pool: &PgPool, name: &str, status: UserStatus) -> (UserRow, Principal) {
     let row = support::user(pool, name, UserRole::Member, status).await;
@@ -142,6 +146,15 @@ async fn open_invites(teams: &Teams, owner: &Principal, team: TeamId) -> Vec<Tea
 
 fn is_validation<T: std::fmt::Debug>(result: &Result<T, ServiceError>) -> bool {
     matches!(result, Err(ServiceError::Validation(_)))
+}
+
+/// Makes `user` a member of `team` again, without an invite.
+async fn readd(pool: &PgPool, team: TeamId, user: UserId) {
+    let mut tx = pool.begin().await.unwrap();
+    axon_data::teams::add_member(&mut tx, team, user, TeamRole::Member)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -1391,4 +1404,451 @@ async fn an_owner_removes_a_disabled_co_owner(pool: PgPool) {
 
     teams.remove_member(&a_p, team, bob.id).await.unwrap();
     assert_eq!(role_of(&pool, team, bob.id).await, None);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn leaving_or_removal_revokes_only_live_team_tokens_with_right_actor(pool: PgPool) {
+    let (started, teams) = service(&pool).await;
+    let tokens = Tokens::new(started.ctx.clone());
+    let (_, alice) = member(&pool, "alice").await;
+    let (bob, bob_p) = member(&pool, "bob").await;
+    let team = new_team(&teams, &alice, "Crew").await;
+    let other = new_team(&teams, &alice, "Other").await;
+    join(&pool, team, bob.id, TeamRole::Member).await;
+    join(&pool, other, bob.id, TeamRole::Member).await;
+    let live = tokens
+        .create(&bob_p, "live", Some(team), None)
+        .await
+        .unwrap();
+    let expired = tokens
+        .create(
+            &bob_p,
+            "expired",
+            Some(team),
+            Some(t0() + TimeDuration::DAY),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE gateway_tokens SET expires_at = $2 WHERE id = $1")
+        .bind(expired.row.id.as_uuid())
+        .bind(t0() - TimeDuration::SECOND)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let already_revoked = tokens
+        .create(&bob_p, "revoked", Some(team), None)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE gateway_tokens SET revoked_at = $2 WHERE id = $1")
+        .bind(already_revoked.row.id.as_uuid())
+        .bind(t0())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let other_token = tokens
+        .create(&bob_p, "other", Some(other), None)
+        .await
+        .unwrap();
+    let personal = tokens.create(&bob_p, "personal", None, None).await.unwrap();
+
+    teams.remove_member(&bob_p, team, bob.id).await.unwrap();
+
+    let left_team: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM gateway_tokens WHERE team_id = $1 AND user_id = $2",
+    )
+    .bind(team.as_uuid())
+    .bind(bob.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left_team, 0);
+    let survivors: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM gateway_tokens WHERE user_id = $1")
+            .bind(bob.id.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(survivors.len(), 2, "{survivors:?}");
+    assert!(survivors.contains(&other_token.row.id.as_uuid()));
+    assert!(survivors.contains(&personal.row.id.as_uuid()));
+    let events: Vec<AuditRow> = sqlx::query_as(
+        "SELECT actor_id, subject_user_id, subject_team_id, subject_id
+         FROM audit_log WHERE kind = 'gateway_token_revoked' AND subject_team_id = $1",
+    )
+    .bind(team.as_uuid())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        events,
+        vec![(
+            bob.id.as_uuid(),
+            Some(bob.id.as_uuid()),
+            Some(team.as_uuid()),
+            Some(live.row.id.as_uuid())
+        )]
+    );
+
+    // Rejoining does not restore the deleted tokens.
+    readd(&pool, team, bob.id).await;
+    let left_team: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM gateway_tokens WHERE team_id = $1 AND user_id = $2",
+    )
+    .bind(team.as_uuid())
+    .bind(bob.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left_team, 0);
+
+    // An owner removes a member.
+    let (carol, carol_p) = member(&pool, "carol").await;
+    let second = new_team(&teams, &alice, "Second").await;
+    join(&pool, second, carol.id, TeamRole::Member).await;
+    let carol_live = tokens
+        .create(&carol_p, "live", Some(second), None)
+        .await
+        .unwrap();
+    teams.remove_member(&alice, second, carol.id).await.unwrap();
+    let events: Vec<AuditRow> = sqlx::query_as(
+        "SELECT actor_id, subject_user_id, subject_team_id, subject_id
+         FROM audit_log WHERE kind = 'gateway_token_revoked' AND subject_team_id = $1",
+    )
+    .bind(second.as_uuid())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        events,
+        vec![(
+            alice.user_id.as_uuid(),
+            Some(carol.id.as_uuid()),
+            Some(second.as_uuid()),
+            Some(carol_live.row.id.as_uuid())
+        )]
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deleting_team_or_user_deletes_team_tokens_without_per_token_audit_events(pool: PgPool) {
+    let (started, teams) = service(&pool).await;
+    let tokens = Tokens::new(started.ctx.clone());
+    let (_, alice) = member(&pool, "alice").await;
+    let (bob, bob_p) = member(&pool, "bob").await;
+    let crew = new_team(&teams, &alice, "Crew").await;
+    join(&pool, crew, bob.id, TeamRole::Member).await;
+    let team_token = tokens
+        .create(&bob_p, "team", Some(crew), None)
+        .await
+        .unwrap();
+    let personal = tokens.create(&bob_p, "personal", None, None).await.unwrap();
+
+    teams.delete(&alice, crew, "Crew").await.unwrap();
+
+    let rows: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM gateway_tokens WHERE user_id = $1")
+        .bind(bob.id.as_uuid())
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, vec![personal.row.id.as_uuid()]);
+    assert!(!rows.contains(&team_token.row.id.as_uuid()));
+    let deleted: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE kind = 'team_deleted' AND subject_team_id = $1",
+    )
+    .bind(crew.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted, 1);
+    let revoked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE kind = 'gateway_token_revoked'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(revoked, 0);
+
+    let admin_row = support::user(&pool, "root", UserRole::Admin, UserStatus::Active).await;
+    let admin = Principal::from(&admin_row);
+    let users = Users::new(started.ctx.clone());
+    let (dave, dave_p) = member(&pool, "dave").await;
+    let second = new_team(&teams, &alice, "Second").await;
+    join(&pool, second, dave.id, TeamRole::Member).await;
+    tokens
+        .create(&dave_p, "team", Some(second), None)
+        .await
+        .unwrap();
+    tokens
+        .create(&dave_p, "personal", None, None)
+        .await
+        .unwrap();
+
+    users.delete(&admin, dave.id).await.unwrap();
+
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM gateway_tokens WHERE user_id = $1")
+        .bind(dave.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    let deleted: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE kind = 'user_deleted' AND subject_user_id = $1",
+    )
+    .bind(dave.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted, 1);
+    let revoked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE kind = 'gateway_token_revoked'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(revoked, 0);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn concurrent_team_token_create_and_remove_member_leaves_no_orphan_token_or_missing_event(
+    pool: PgPool,
+) {
+    let started = start_oidc(&pool).await;
+    let teams = wide_teams(&pool, &started).await;
+    let tokens = std::sync::Arc::new(Tokens::new(support::wide_context(&pool, &started).await));
+    let (_, alice) = member(&pool, "alice").await;
+    let (bob, bob_p) = member(&pool, "bob").await;
+    let team = new_team(&teams, &alice, "Crew").await;
+    join(&pool, team, bob.id, TeamRole::Member).await;
+
+    // (a) The removal takes the lock first.
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, team).await.unwrap());
+    let removal = {
+        let (teams, p) = (teams.clone(), alice.clone());
+        tokio::spawn(async move { teams.remove_member(&p, team, bob.id).await })
+    };
+    support::wait_for_lock_waiters(&pool, 1).await;
+    let creation = {
+        let (tokens, p) = (tokens.clone(), bob_p.clone());
+        tokio::spawn(async move { tokens.create(&p, "ci", Some(team), None).await.map(|_| ()) })
+    };
+    support::wait_for_lock_waiters(&pool, 2).await;
+    holder.rollback().await.unwrap();
+    let removed = timeout(Duration::from_secs(20), removal)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(removed.is_ok(), "{removed:?}");
+    let created = timeout(Duration::from_secs(20), creation)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(created, Err(ServiceError::NotFound)),
+        "{created:?}"
+    );
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM gateway_tokens WHERE team_id = $1 AND user_id = $2",
+    )
+    .bind(team.as_uuid())
+    .bind(bob.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    let created_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE kind = 'gateway_token_created' AND subject_team_id = $1",
+    )
+    .bind(team.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(created_events, 0);
+
+    // (b) The creation takes the lock first.
+    readd(&pool, team, bob.id).await;
+    let mut holder = pool.begin().await.unwrap();
+    assert!(teams::lock(&mut holder, team).await.unwrap());
+    let creation = {
+        let (tokens, p) = (tokens.clone(), bob_p.clone());
+        tokio::spawn(async move {
+            tokens
+                .create(&p, "ci", Some(team), None)
+                .await
+                .map(|created| created.row.id)
+        })
+    };
+    support::wait_for_lock_waiters(&pool, 1).await;
+    let removal = {
+        let (teams, p) = (teams.clone(), alice.clone());
+        tokio::spawn(async move { teams.remove_member(&p, team, bob.id).await })
+    };
+    support::wait_for_lock_waiters(&pool, 2).await;
+    holder.rollback().await.unwrap();
+    let created = timeout(Duration::from_secs(20), creation)
+        .await
+        .unwrap()
+        .unwrap();
+    let created = created.unwrap();
+    let removed = timeout(Duration::from_secs(20), removal)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(removed.is_ok(), "{removed:?}");
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM gateway_tokens WHERE team_id = $1 AND user_id = $2",
+    )
+    .bind(team.as_uuid())
+    .bind(bob.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    let events: Vec<String> =
+        sqlx::query_scalar("SELECT kind FROM audit_log WHERE subject_id = $1 ORDER BY kind")
+            .bind(created.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(events, ["gateway_token_created", "gateway_token_revoked"]);
+
+    // (c) Race the two calls head to head many times.
+    for iteration in 0..20 {
+        readd(&pool, team, bob.id).await;
+        let creation = {
+            let (tokens, p) = (tokens.clone(), bob_p.clone());
+            let name = format!("iter-{iteration}");
+            tokio::spawn(async move {
+                tokens
+                    .create(&p, &name, Some(team), None)
+                    .await
+                    .map(|created| created.row.id)
+            })
+        };
+        let removal = {
+            let (teams, p) = (teams.clone(), alice.clone());
+            tokio::spawn(async move { teams.remove_member(&p, team, bob.id).await })
+        };
+        let (created, removed) = tokio::join!(
+            async {
+                timeout(Duration::from_secs(20), creation)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            },
+            async {
+                timeout(Duration::from_secs(20), removal)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            }
+        );
+        assert!(removed.is_ok(), "iteration {iteration}: {removed:?}");
+        match created {
+            Ok(_) | Err(ServiceError::NotFound) => {}
+            other => panic!("iteration {iteration}: {other:?}"),
+        }
+        let left: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM gateway_tokens WHERE team_id = $1 AND user_id = $2",
+        )
+        .bind(team.as_uuid())
+        .bind(bob.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0, "iteration {iteration}");
+        let orphans: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log c
+             WHERE c.kind = 'gateway_token_created'
+                 AND c.subject_team_id = $1 AND c.subject_user_id = $2
+                 AND NOT EXISTS (
+                     SELECT 1 FROM audit_log r
+                     WHERE r.kind = 'gateway_token_revoked' AND r.subject_id = c.subject_id
+                 )",
+        )
+        .bind(team.as_uuid())
+        .bind(bob.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(orphans, 0, "iteration {iteration}");
+        let created_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log
+             WHERE kind = 'gateway_token_created' AND subject_team_id = $1 AND subject_user_id = $2",
+        )
+        .bind(team.as_uuid())
+        .bind(bob.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let revoked_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log
+             WHERE kind = 'gateway_token_revoked' AND subject_team_id = $1 AND subject_user_id = $2",
+        )
+        .bind(team.as_uuid())
+        .bind(bob.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(created_count, revoked_count, "iteration {iteration}");
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn revoking_a_token_during_a_removal_records_one_event(pool: PgPool) {
+    let (started, teams) = service(&pool).await;
+    let tokens = Tokens::new(started.ctx.clone());
+    let (_, alice) = member(&pool, "alice").await;
+    let (bob, bob_p) = member(&pool, "bob").await;
+    let team = new_team(&teams, &alice, "Crew").await;
+    join(&pool, team, bob.id, TeamRole::Member).await;
+    let created = tokens
+        .create(&bob_p, "live", Some(team), None)
+        .await
+        .unwrap();
+
+    // A transaction revokes the token and records the event, and stays open.
+    let mut revoking = pool.begin().await.unwrap();
+    let revoked = axon_data::tokens::revoke(&mut revoking, bob.id, created.row.id, t0())
+        .await
+        .unwrap();
+    assert!(revoked.is_some());
+    let event = AuditEvent::GatewayTokenRevoked {
+        actor: bob.id,
+        user: bob.id,
+        team: Some(team),
+        token: created.row.id,
+    };
+    started
+        .ctx
+        .audit
+        .record(&mut revoking, &event)
+        .await
+        .unwrap();
+    let wide = wide_teams(&pool, &started).await;
+    let removal = {
+        let (teams, p) = (wide.clone(), alice.clone());
+        tokio::spawn(async move { teams.remove_member(&p, team, bob.id).await })
+    };
+    support::wait_for_lock_waiters(&pool, 1).await;
+
+    revoking.commit().await.unwrap();
+
+    let removed = timeout(Duration::from_secs(20), removal)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(removed.is_ok(), "{removed:?}");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM gateway_tokens WHERE id = $1")
+        .bind(created.row.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    let events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE kind = 'gateway_token_revoked' AND subject_id = $1",
+    )
+    .bind(created.row.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(events, 1);
 }

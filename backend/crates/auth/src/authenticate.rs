@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axon_config::{AuthMode, ClaimNames, UserinfoMode};
-use axon_core::{UserId, UserRole, UserStatus};
+use axon_core::{OwnerScope, UserId, UserRole, UserStatus};
 use axon_data::audit::AuditEvent;
 use axon_data::tokens;
 use axon_data::users::{self, NewUser, Profile, UserRow};
@@ -58,6 +58,14 @@ pub enum RouteGroup {
     Api,
     /// `/v1`, for active users only.
     Gateway,
+}
+
+/// Who a credential stands for, and the fixed owner scope of a gateway token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Authenticated {
+    pub principal: Principal,
+    /// Fixed owner scope for a gateway token; `None` for an OIDC access token or the local key.
+    pub token_scope: Option<OwnerScope>,
 }
 
 /// Turns a credential into the [`Principal`] it stands for.
@@ -163,7 +171,7 @@ impl Authenticator {
         &self,
         credential: &Credential,
         group: RouteGroup,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<Authenticated, AuthError> {
         self.authenticate_gated(credential, group, &|| Ok(())).await
     }
 
@@ -186,7 +194,7 @@ impl Authenticator {
         credential: &Credential,
         group: RouteGroup,
         provisioning_gate: &ProvisioningGate<'_>,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<Authenticated, AuthError> {
         let secret = credential.0.expose_secret();
         match &self.mode {
             Mode::ApiKey { local_user } => self.with_local_key(secret, *local_user, group).await,
@@ -222,10 +230,14 @@ impl Authenticator {
         secret: &str,
         local_user: UserId,
         group: RouteGroup,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<Authenticated, AuthError> {
         if self.is_local_key(secret) {
             let local = self.principal(local_user).await?;
-            return account_gate(local.ok_or(UNKNOWN_TOKEN)?, group);
+            let principal = account_gate(local.ok_or(UNKNOWN_TOKEN)?, group)?;
+            return Ok(Authenticated {
+                principal,
+                token_scope: None,
+            });
         }
         match group {
             RouteGroup::Api => Err(AuthError::Unauthenticated(Unauthenticated::WrongKey)),
@@ -251,7 +263,7 @@ impl Authenticator {
         credential: &Credential,
         group: RouteGroup,
         provisioning_gate: &ProvisioningGate<'_>,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<Authenticated, AuthError> {
         let token = verifier
             .verify(credential.0.expose_secret())
             .await
@@ -266,7 +278,11 @@ impl Authenticator {
                     .await?
             }
         };
-        account_gate(principal, group)
+        let principal = account_gate(principal, group)?;
+        Ok(Authenticated {
+            principal,
+            token_scope: None,
+        })
     }
 
     /// A gateway token, which only the users of the current mode (`mode_issuer`) can hold. Nothing
@@ -276,7 +292,7 @@ impl Authenticator {
         secret: &str,
         mode_issuer: &str,
         group: RouteGroup,
-    ) -> Result<Principal, AuthError> {
+    ) -> Result<Authenticated, AuthError> {
         if !has_gateway_shape(secret) {
             return Err(AuthError::Unauthenticated(Unauthenticated::Malformed));
         }
@@ -292,10 +308,21 @@ impl Authenticator {
         }
         let owner = self.principal(live.user_id).await?;
         let principal = account_gate(owner.ok_or(UNKNOWN_TOKEN)?, group)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the composite foreign key binds the live token to an existing membership"
+        )]
+        let scope = match live.team_id {
+            Some(team) => OwnerScope::team(principal.actor(), team),
+            None => OwnerScope::personal(principal.actor()),
+        };
         // Only a token that was let through counts as used.
         let mut conn = self.ctx.pool.acquire().await.map_err(DataError::from)?;
         tokens::touch(&mut conn, live.id, now).await?;
-        Ok(principal)
+        Ok(Authenticated {
+            principal,
+            token_scope: Some(scope),
+        })
     }
 
     /// The principal of the user `id`, from the cache or else from the database, which it is then

@@ -97,7 +97,7 @@ pub mod testkit;
 mod tokens;
 mod users;
 
-pub use authenticate::{Authenticator, Credential, ProvisioningGate, RouteGroup};
+pub use authenticate::{Authenticated, Authenticator, Credential, ProvisioningGate, RouteGroup};
 pub use bootstrap::{StartupError, startup_admin_check};
 pub use cache::{LoadTicket, PrincipalCache};
 pub use context::AuthContext;

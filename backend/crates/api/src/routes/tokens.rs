@@ -90,7 +90,12 @@ pub(crate) async fn create_token(
     let created = state
         .parts()
         .tokens
-        .create(&principal, &request.name, request.expires_at)
+        .create(
+            &principal,
+            &request.name,
+            request.team_id,
+            request.expires_at,
+        )
         .await?;
     let body = CreatedToken {
         token: token(&created.row),

@@ -57,7 +57,10 @@ impl Process {
     }
 
     async fn call(&self, token: &str, group: RouteGroup) -> Result<Principal, AuthError> {
-        self.auth.authenticate(&credential(token), group).await
+        self.auth
+            .authenticate(&credential(token), group)
+            .await
+            .map(|auth| auth.principal)
     }
 }
 
@@ -248,6 +251,7 @@ async fn the_gate_is_asked_only_for_an_unknown_subject(pool: PgPool) {
         async move {
             auth.authenticate_gated(&credential(&token), group, gate)
                 .await
+                .map(|authenticated| authenticated.principal)
         }
     };
     let alice = || deployment.token("alice").sign().unwrap();
@@ -1035,7 +1039,8 @@ async fn jwks_not_loaded_is_unavailable(pool: PgPool) {
 
     let refused = auth
         .authenticate(&credential(&token), RouteGroup::Api)
-        .await;
+        .await
+        .map(|authenticated| authenticated.principal);
 
     assert!(matches!(refused, Err(AuthError::Unavailable)));
 }
@@ -1205,6 +1210,7 @@ async fn a_provider_without_userinfo_is_the_token_alone(pool: PgPool) {
         auth.authenticate(&credential(&token), RouteGroup::Api)
             .await
             .unwrap()
+            .principal
     };
     let first = call(deployment.complete_token("alice", "alice@example.test", true)).await;
     assert!(first.email_verified);

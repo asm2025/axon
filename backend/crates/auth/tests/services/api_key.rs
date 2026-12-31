@@ -3,9 +3,11 @@
 use axon_auth::testkit::{LOCAL_KEY, TestIssuer, auth_settings};
 use std::sync::Arc;
 
-use axon_auth::{AuthError, Authenticator, PrincipalCache, RouteGroup, Unauthenticated};
+use axon_auth::{
+    AuthError, Authenticator, Principal, PrincipalCache, RouteGroup, Teams, Tokens, Unauthenticated,
+};
 use axon_config::AuthMode;
-use axon_core::{UserRole, UserStatus};
+use axon_core::{OwnerScope, TeamId, UserRole, UserStatus};
 use axon_data::users::{self, UserRow};
 use axon_data::{LOCAL_ISSUER, LOCAL_SUBJECT};
 use secrecy::SecretString;
@@ -180,11 +182,40 @@ async fn start_restores_the_local_admin(pool: PgPool) {
     let principal = second
         .authenticate(&support::credential(LOCAL_KEY), RouteGroup::Gateway)
         .await
-        .unwrap();
+        .unwrap()
+        .principal;
     assert_eq!(principal.user_id, local.id);
 }
 
 fn secrecy_str(secret: &secrecy::SecretString) -> String {
     use secrecy::ExposeSecret as _;
     secret.expose_secret().to_owned()
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn api_key_mode_local_user_team_token_scopes_to_team_and_fails_in_oidc_mode(pool: PgPool) {
+    let started = start_api_key(&pool).await;
+    let local_row = local_user(&pool).await;
+    let local = Principal::from(&local_row);
+    let teams = Teams::new(started.ctx.clone());
+    let tokens = Tokens::new(started.ctx.clone());
+    let team: TeamId = teams.create(&local, "Local team").await.unwrap().id;
+    let created = tokens.create(&local, "ci", Some(team), None).await.unwrap();
+    let secret = secrecy_str(&created.token);
+
+    let auth = started
+        .call_auth(&secret, RouteGroup::Gateway)
+        .await
+        .unwrap();
+    assert_eq!(auth.principal, local);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests build the expected team scope"
+    )]
+    let expected = OwnerScope::team(local.actor(), team);
+    assert_eq!(auth.token_scope, Some(expected));
+
+    let oidc = support::start_oidc(&pool).await;
+    let refusal = oidc.call(&secret, RouteGroup::Gateway).await;
+    assert!(refused(&refusal, Unauthenticated::WrongMode), "{refusal:?}");
 }

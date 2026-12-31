@@ -7,8 +7,8 @@ use axon_auth::codes::generate_gateway_token;
 use axon_auth::oidc::{JwksSource, OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::testkit::{StaticJwks, TestIssuer, auth_settings, t0};
 use axon_auth::{
-    AuthContext, AuthError, Authenticator, Credential, MAX_LIVE_TOKENS, Principal, PrincipalCache,
-    RouteGroup,
+    AuthContext, AuthError, Authenticated, Authenticator, Credential, MAX_LIVE_TOKENS, Principal,
+    PrincipalCache, RouteGroup,
 };
 use axon_config::{AuthMode, AuthSettings};
 use axon_core::{
@@ -73,6 +73,16 @@ pub struct Started {
 
 impl Started {
     pub async fn call(&self, secret: &str, group: RouteGroup) -> Result<Principal, AuthError> {
+        self.call_auth(secret, group)
+            .await
+            .map(|authenticated| authenticated.principal)
+    }
+
+    pub async fn call_auth(
+        &self,
+        secret: &str,
+        group: RouteGroup,
+    ) -> Result<Authenticated, AuthError> {
         self.auth.authenticate(&credential(secret), group).await
     }
 }

@@ -1,9 +1,10 @@
 //! The gateway tokens of a user: making, listing and revoking them. Only the hash of a token is
 //! stored, and the token itself is shown once, when it is made.
 
-use axon_core::GatewayTokenId;
+use axon_core::{GatewayTokenId, TeamId};
 use axon_data::DataError;
 use axon_data::audit::AuditEvent;
+use axon_data::teams;
 use axon_data::tokens::{self, NewToken, TokenInsert, TokenRow};
 use secrecy::SecretString;
 use time::OffsetDateTime;
@@ -61,6 +62,7 @@ impl Tokens {
         &self,
         p: &Principal,
         name: &str,
+        team_id: Option<TeamId>,
         expires_at: Option<OffsetDateTime>,
     ) -> Result<CreatedToken, ServiceError> {
         p.require_active()?;
@@ -73,13 +75,21 @@ impl Tokens {
         let new = NewToken {
             id: GatewayTokenId::generate(&*self.ctx.ids),
             user_id: p.user_id,
-            team_id: None,
+            team_id,
             name,
             prefix: &generated.prefix,
             hash: &generated.hash,
             expires_at,
         };
         let mut tx = self.ctx.pool.begin().await.map_err(DataError::from)?;
+        if let Some(team) = team_id {
+            if !teams::lock(&mut tx, team).await? {
+                return Err(ServiceError::NotFound);
+            }
+            teams::member_role(&mut tx, team, p.user_id)
+                .await?
+                .ok_or(ServiceError::NotFound)?;
+        }
         let outcome = tokens::insert_capped(&mut tx, &new, MAX_LIVE_TOKENS, now).await?;
         // `insert_capped` holds the user row, and waited for whoever held it before: the account is
         // as the last commit left it. Checked before the outcome, so that a disabled user learns it
@@ -92,7 +102,7 @@ impl Tokens {
         };
         let event = AuditEvent::GatewayTokenCreated {
             user: p.user_id,
-            team: None,
+            team: team_id,
             token: row.id,
         };
         self.ctx.audit.record(&mut tx, &event).await?;

@@ -65,12 +65,12 @@ pub(crate) async fn authenticate(
             limiters.provisioning_gate(client)
         }
     };
-    let principal = state
+    let authenticated = state
         .parts()
         .authenticator
         .authenticate_gated(&credential, group, &gate)
         .await?;
-    request.extensions_mut().insert(principal);
+    request.extensions_mut().insert(authenticated.principal);
     Ok(next.run(request).await)
 }
 

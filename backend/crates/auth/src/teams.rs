@@ -16,6 +16,7 @@ use axon_core::{TeamId, TeamInviteId, TeamRole, UserId, UserStatus};
 use axon_data::audit::AuditEvent;
 use axon_data::invites::{self, InviteRow, NewInvite, OpenInvite};
 use axon_data::teams::{self, MemberRow, Membership, OwnerlessTeam, TeamRow};
+use axon_data::tokens;
 use axon_data::users;
 use axon_data::{DataError, LOCAL_ISSUER, Pagination, ResultSet};
 use secrecy::{ExposeSecret, SecretString};
@@ -594,8 +595,19 @@ impl Teams {
         {
             return Err(ServiceError::LastTeamOwner);
         }
+        let live_tokens =
+            tokens::list_live_for_member(&mut tx, team, user, self.ctx.clock.now()).await?;
         if !teams::remove_member(&mut tx, team, user).await? {
             return Err(ServiceError::NotFound);
+        }
+        for token in live_tokens {
+            let event = AuditEvent::GatewayTokenRevoked {
+                actor: p.user_id,
+                user,
+                team: Some(team),
+                token,
+            };
+            self.ctx.audit.record(&mut tx, &event).await?;
         }
         self.revoke_invites_of(&mut tx, p.user_id, team, user)
             .await?;

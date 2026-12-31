@@ -8,10 +8,10 @@ use std::time::Duration;
 use axon_auth::codes::{GATEWAY_TOKEN_PREFIX, has_gateway_shape, hash_secret};
 use axon_auth::testkit::{LOCAL_KEY, TestIssuer, bridge_log_records, capture_logs, t0};
 use axon_auth::{
-    AuthError, MAX_LIVE_TOKENS, Principal, RouteGroup, ServiceError, Tokens, Unauthenticated,
-    spawn_listener,
+    AuthError, MAX_LIVE_TOKENS, Principal, RouteGroup, ServiceError, Teams, Tokens,
+    Unauthenticated, spawn_listener,
 };
-use axon_core::{GatewayTokenId, UserId, UserRole, UserStatus};
+use axon_core::{GatewayTokenId, OwnerScope, TeamId, TeamRole, UserId, UserRole, UserStatus};
 use axon_data::user_changes::UserChanges;
 use axon_data::users::{self, NewUser, Profile, UserRow};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -20,6 +20,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use time::OffsetDateTime;
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use crate::support::{self, Started, start_api_key, start_oidc, start_oidc_on};
 
@@ -59,7 +60,7 @@ async fn created_once_and_only_the_hash_stored(pool: PgPool) {
     let (_, principal) = member(&pool, "alice", UserStatus::Active).await;
     let tokens = Tokens::new(started.ctx.clone());
 
-    let created = tokens.create(&principal, "ci", None).await.unwrap();
+    let created = tokens.create(&principal, "ci", None, None).await.unwrap();
 
     let token = expose(&created.token);
     assert!(has_gateway_shape(token));
@@ -109,7 +110,7 @@ async fn refused_on_api_accepted_on_gateway(pool: PgPool) {
     let started = start_oidc(&pool).await;
     let (_, principal) = member(&pool, "alice", UserStatus::Active).await;
     let created = Tokens::new(started.ctx.clone())
-        .create(&principal, "ci", None)
+        .create(&principal, "ci", None, None)
         .await
         .unwrap();
     let token = expose(&created.token);
@@ -129,11 +130,15 @@ async fn revoked_and_expired_tokens_fail_at_once(pool: PgPool) {
     let started = start_oidc(&pool).await;
     let (_, principal) = member(&pool, "alice", UserStatus::Active).await;
     let tokens = Tokens::new(started.ctx.clone());
-    let revoked = tokens.create(&principal, "revoked", None).await.unwrap();
+    let revoked = tokens
+        .create(&principal, "revoked", None, None)
+        .await
+        .unwrap();
     let expiring = tokens
         .create(
             &principal,
             "expiring",
+            None,
             Some(t0() + time::Duration::minutes(1)),
         )
         .await
@@ -183,7 +188,7 @@ async fn a_disabled_owner_fails_at_once(pool: PgPool) {
     let started = start_oidc(&pool).await;
     let (user, principal) = member(&pool, "alice", UserStatus::Active).await;
     let token = Tokens::new(started.ctx.clone())
-        .create(&principal, "ci", None)
+        .create(&principal, "ci", None, None)
         .await
         .unwrap()
         .token;
@@ -217,7 +222,7 @@ async fn an_oidc_users_token_is_refused_in_api_key_mode(pool: PgPool) {
     let oidc = start_oidc(&pool).await;
     let (_, principal) = member(&pool, "alice", UserStatus::Active).await;
     let token = Tokens::new(oidc.ctx.clone())
-        .create(&principal, "ci", None)
+        .create(&principal, "ci", None, None)
         .await
         .unwrap()
         .token;
@@ -298,13 +303,13 @@ async fn the_cap_is_fifty(pool: PgPool) {
     let mut first = None;
     for number in 0..50 {
         let created = tokens
-            .create(&principal, &format!("token {number}"), None)
+            .create(&principal, &format!("token {number}"), None, None)
             .await
             .unwrap();
         first.get_or_insert(created.row.id);
     }
 
-    let over = tokens.create(&principal, "one too many", None).await;
+    let over = tokens.create(&principal, "one too many", None, None).await;
     assert!(
         matches!(over, Err(ServiceError::TokenLimitReached)),
         "{over:?}"
@@ -313,7 +318,7 @@ async fn the_cap_is_fifty(pool: PgPool) {
 
     tokens.revoke(&principal, first.unwrap()).await.unwrap();
     tokens
-        .create(&principal, "after a revoke", None)
+        .create(&principal, "after a revoke", None, None)
         .await
         .unwrap();
     assert_eq!(tokens.list(&principal).await.unwrap().len(), 50);
@@ -327,7 +332,7 @@ async fn pending_users_cannot_create(pool: PgPool) {
     let (_, disabled) = member(&pool, "disabled", UserStatus::Disabled).await;
     let id = GatewayTokenId::generate(&axon_core::SystemIdGenerator);
 
-    let create = tokens.create(&pending, "ci", None).await;
+    let create = tokens.create(&pending, "ci", None, None).await;
     assert!(
         matches!(create, Err(ServiceError::AccountPending)),
         "{create:?}"
@@ -342,7 +347,7 @@ async fn pending_users_cannot_create(pool: PgPool) {
         matches!(revoke, Err(ServiceError::AccountPending)),
         "{revoke:?}"
     );
-    let create = tokens.create(&disabled, "ci", None).await;
+    let create = tokens.create(&disabled, "ci", None, None).await;
     assert!(
         matches!(create, Err(ServiceError::AccountDisabled)),
         "{create:?}"
@@ -362,7 +367,7 @@ async fn a_deleted_caller_cannot_create(pool: PgPool) {
     tx.commit().await.unwrap();
 
     let result = Tokens::new(started.ctx.clone())
-        .create(&principal, "ci", None)
+        .create(&principal, "ci", None, None)
         .await;
 
     assert!(matches!(result, Err(ServiceError::NotFound)), "{result:?}");
@@ -385,7 +390,7 @@ async fn names_and_expiry_are_validated(pool: PgPool) {
         ("ok", Some(t0())),
         ("ok", Some(t0() - time::Duration::SECOND)),
     ] {
-        let result = tokens.create(&principal, name, expires_at).await;
+        let result = tokens.create(&principal, name, None, expires_at).await;
         assert!(
             matches!(result, Err(ServiceError::Validation(_))),
             "{name:?} {expires_at:?}: {result:?}"
@@ -394,7 +399,7 @@ async fn names_and_expiry_are_validated(pool: PgPool) {
     assert_eq!(token_rows(&pool).await, 0);
 
     let created = tokens
-        .create(&principal, "  team ci  ", future)
+        .create(&principal, "  team ci  ", None, future)
         .await
         .unwrap();
     assert_eq!(created.row.name, "team ci");
@@ -406,7 +411,7 @@ async fn names_and_expiry_are_validated(pool: PgPool) {
     assert_eq!(stored, "team ci");
     // A hundred characters, counted as characters, fit.
     tokens
-        .create(&principal, &"é".repeat(100), None)
+        .create(&principal, &"é".repeat(100), None, None)
         .await
         .unwrap();
 }
@@ -416,7 +421,7 @@ async fn last_used_at_is_written_at_most_once_a_minute(pool: PgPool) {
     let started = start_oidc(&pool).await;
     let (_, principal) = member(&pool, "alice", UserStatus::Active).await;
     let created = Tokens::new(started.ctx.clone())
-        .create(&principal, "ci", None)
+        .create(&principal, "ci", None, None)
         .await
         .unwrap();
     let token = expose(&created.token);
@@ -601,7 +606,7 @@ async fn logs_never_show_credentials(pool: PgPool) {
     assert!(oidc.call(&good, RouteGroup::Gateway).await.is_ok());
     let principal = Principal::from(&alice);
     let created = Tokens::new(oidc.ctx.clone())
-        .create(&principal, "ci", None)
+        .create(&principal, "ci", None, None)
         .await
         .unwrap();
     let made = expose(&created.token).to_owned();
@@ -664,7 +669,7 @@ async fn a_user_disabled_while_a_token_is_made_is_refused(pool: PgPool) {
         .unwrap();
     let call = {
         let (tokens, p) = (tokens.clone(), principal.clone());
-        tokio::spawn(async move { tokens.create(&p, "ci", None).await.map(|_| ()) })
+        tokio::spawn(async move { tokens.create(&p, "ci", None, None).await.map(|_| ()) })
     };
     timeout(Duration::from_secs(20), async {
         loop {
@@ -697,4 +702,177 @@ async fn a_user_disabled_while_a_token_is_made_is_refused(pool: PgPool) {
         "{result:?}"
     );
     assert_eq!(token_rows(&pool).await, 0);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn team_token_creation_requires_active_membership_and_shares_cap(pool: PgPool) {
+    let started = start_oidc(&pool).await;
+    let tokens = Tokens::new(started.ctx.clone());
+    let teams = Teams::new(started.ctx.clone());
+    let (_, alice) = member(&pool, "alice", UserStatus::Active).await;
+    let (bob_row, bob) = member(&pool, "bob", UserStatus::Active).await;
+    let (carol_row, carol) = member(&pool, "carol", UserStatus::Active).await;
+    let team = teams.create(&alice, "Platform").await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        axon_data::teams::add_member(&mut tx, team.id, bob_row.id, TeamRole::Member)
+            .await
+            .unwrap()
+    );
+    assert!(
+        axon_data::teams::add_member(&mut tx, team.id, carol_row.id, TeamRole::Owner)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let owner_token = tokens
+        .create(&carol, "owner-ci", Some(team.id), None)
+        .await
+        .unwrap();
+    assert_eq!(owner_token.row.team_id, Some(team.id));
+    assert_eq!(owner_token.row.team_name.as_deref(), Some("Platform"));
+    let created = tokens
+        .create(&bob, "ci", Some(team.id), None)
+        .await
+        .unwrap();
+    assert_eq!(created.row.team_id, Some(team.id));
+    assert_eq!(created.row.team_name.as_deref(), Some("Platform"));
+    let audit: (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT actor_id, subject_user_id, subject_team_id, subject_id
+         FROM audit_log WHERE kind = 'gateway_token_created' AND subject_id = $1",
+    )
+    .bind(created.row.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit,
+        (
+            bob.user_id.as_uuid(),
+            Some(bob.user_id.as_uuid()),
+            Some(team.id.as_uuid()),
+            Some(created.row.id.as_uuid())
+        )
+    );
+
+    let auth = started
+        .call_auth(expose(&created.token), RouteGroup::Gateway)
+        .await
+        .unwrap();
+    assert_eq!(auth.principal, bob);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tests build the expected team scope"
+    )]
+    let expected = OwnerScope::team(bob.actor(), team.id);
+    assert_eq!(auth.token_scope, Some(expected));
+
+    let personal = tokens.create(&bob, "personal", None, None).await.unwrap();
+    let auth = started
+        .call_auth(expose(&personal.token), RouteGroup::Gateway)
+        .await
+        .unwrap();
+    assert_eq!(auth.principal, bob);
+    assert_eq!(auth.token_scope, Some(OwnerScope::personal(bob.actor())));
+
+    let issuer = TestIssuer::start().await.unwrap();
+    let oidc = start_oidc_on(&pool, &issuer).await;
+    let jwt = issuer.token("jwt-user").sign().unwrap();
+    let signed = oidc.call_auth(&jwt, RouteGroup::Api).await.unwrap();
+    assert_eq!(signed.token_scope, None);
+    let api_key = start_api_key(&pool).await;
+    let local = api_key.call_auth(LOCAL_KEY, RouteGroup::Api).await.unwrap();
+    assert_eq!(local.token_scope, None);
+
+    let (_, outsider) = member(&pool, "outsider", UserStatus::Active).await;
+    let refused = tokens.create(&outsider, "ci", Some(team.id), None).await;
+    assert!(
+        matches!(refused, Err(ServiceError::NotFound)),
+        "{refused:?}"
+    );
+    let missing = TeamId::generate(&axon_core::SystemIdGenerator);
+    let refused = tokens.create(&bob, "ci", Some(missing), None).await;
+    assert!(
+        matches!(refused, Err(ServiceError::NotFound)),
+        "{refused:?}"
+    );
+    let (_, pending) = member(&pool, "pending", UserStatus::Pending).await;
+    let refused = tokens.create(&pending, "ci", Some(team.id), None).await;
+    assert!(
+        matches!(refused, Err(ServiceError::AccountPending)),
+        "{refused:?}"
+    );
+    let (_, disabled) = member(&pool, "disabled", UserStatus::Disabled).await;
+    let refused = tokens.create(&disabled, "ci", Some(team.id), None).await;
+    assert!(
+        matches!(refused, Err(ServiceError::AccountDisabled)),
+        "{refused:?}"
+    );
+
+    // A principal cached as active, whose user is disabled in the database.
+    let (dormant_row, dormant) = member(&pool, "dormant", UserStatus::Active).await;
+    let mut tx = pool.begin().await.unwrap();
+    axon_data::teams::add_member(&mut tx, team.id, dormant_row.id, TeamRole::Member)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let other_team = teams.create(&alice, "Other").await.unwrap();
+    set_status(&pool, dormant_row.id, UserStatus::Disabled).await;
+    let refused = tokens.create(&dormant, "ci", Some(team.id), None).await;
+    assert!(
+        matches!(refused, Err(ServiceError::AccountDisabled)),
+        "{refused:?}"
+    );
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM gateway_tokens WHERE team_id = $1 AND user_id = $2",
+    )
+    .bind(team.id.as_uuid())
+    .bind(dormant_row.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    let refused = tokens
+        .create(&dormant, "ci", Some(other_team.id), None)
+        .await;
+    assert!(
+        matches!(refused, Err(ServiceError::NotFound)),
+        "{refused:?}"
+    );
+    let refused = tokens.create(&dormant, "ci", Some(missing), None).await;
+    assert!(
+        matches!(refused, Err(ServiceError::NotFound)),
+        "{refused:?}"
+    );
+
+    // Personal and team tokens share the cap.
+    let (capper_row, capper) = member(&pool, "capper", UserStatus::Active).await;
+    let mut tx = pool.begin().await.unwrap();
+    axon_data::teams::add_member(&mut tx, team.id, capper_row.id, TeamRole::Member)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for number in 0..49 {
+        tokens
+            .create(&capper, &format!("personal {number}"), None, None)
+            .await
+            .unwrap();
+    }
+    tokens
+        .create(&capper, "team", Some(team.id), None)
+        .await
+        .unwrap();
+    let over = tokens
+        .create(&capper, "team over", Some(team.id), None)
+        .await;
+    assert!(
+        matches!(over, Err(ServiceError::TokenLimitReached)),
+        "{over:?}"
+    );
+
+    // A team owner's list holds only their own tokens.
+    let listed = tokens.list(&alice).await.unwrap();
+    assert!(listed.iter().all(|row| row.user_id == alice.user_id));
+    assert!(listed.iter().all(|row| row.id != created.row.id));
 }
