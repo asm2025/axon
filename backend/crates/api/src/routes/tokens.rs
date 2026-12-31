@@ -74,7 +74,7 @@ pub(crate) async fn list_tokens(
         problems::NotDeclaredJson,
         (
             status = 422,
-            description = "The name is not valid, or the expiry is not in the future.",
+            description = "The name or the team id is not valid, or the expiry is not in the future.",
             body = Problem,
             content_type = "application/problem+json"
         ),

@@ -1,8 +1,9 @@
 //! The owner a request works on: the personal scope of the user, or a team's after the user's
 //! membership and role were checked.
 //!
-//! This is the one place that builds [`OwnerScope::team`], which `clippy.toml` disallows
-//! everywhere else; `crates/core/tests/constructor_guard.rs` keeps it so.
+//! Outside `axon-auth`, which builds the scope of a team gateway token, this is the one place that
+//! builds [`OwnerScope::team`]. `clippy.toml` disallows it everywhere else, and
+//! `crates/core/tests/constructor_guard.rs` keeps it so.
 
 use std::collections::HashMap;
 use std::future::{Future, ready};

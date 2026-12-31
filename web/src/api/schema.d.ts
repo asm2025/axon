@@ -3144,7 +3144,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The name is not valid, or the expiry is not in the future. */
+            /** @description The name or the team id is not valid, or the expiry is not in the future. */
             422: {
                 headers: {
                     [name: string]: unknown;

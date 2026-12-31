@@ -552,6 +552,27 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('tokens_create_offers_a_team_joined_in_another_client', (
+    tester,
+  ) async {
+    final joined = fakeTeam('team-joined-00000000', 'Joined elsewhere');
+    var teams = <BridgeTeamMembership>[];
+    final bridge = _bridge()
+      ..meHandler = (() async => fakeMe(role: UserRole.member, teams: teams))
+      ..tokensValue = [];
+    await pumpAxonApp(tester, bridge);
+    await _goTokens(tester);
+    teams = [joined];
+    await _openCreate(tester);
+    expect(
+      find.descendant(
+        of: find.byType(AxonDialog),
+        matching: find.text('Joined elsewhere'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'tokens_create_defaults_to_personal_submits_selected_team_and_refreshes_on_404',
     (tester) async {

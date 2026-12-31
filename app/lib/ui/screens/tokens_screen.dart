@@ -56,7 +56,9 @@ String _teamOptionLabel(BridgeTeam team, Set<String> duplicateNames) {
 class TokensScreen extends ConsumerWidget {
   const TokensScreen({super.key});
 
-  Future<void> _showCreateDialog(BuildContext context) {
+  Future<void> _showCreateDialog(BuildContext context, WidgetRef ref) {
+    // The user can have joined a team in another client since the profile was loaded.
+    unawaited(ref.read(authControllerProvider.notifier).refreshMe());
     return showAxonDialog<void>(
       context: context,
       builder: (_) => const _CreateTokenDialog(),
@@ -166,7 +168,7 @@ class TokensScreen extends ConsumerWidget {
           actions: [
             AxonButton(
               label: l10n.tokensCreate,
-              onPressed: () => _showCreateDialog(context),
+              onPressed: () => _showCreateDialog(context, ref),
             ),
           ],
         ),

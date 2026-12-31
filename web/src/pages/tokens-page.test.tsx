@@ -416,23 +416,43 @@ describe("Tokens page", () => {
     expect(within(thirdDialog).getByLabelText("Owner")).toHaveValue("");
   });
 
+  it("create_token_offers_a_team_joined_in_another_client", async () => {
+    const team = sampleTeamMembership({
+      team: sampleTeam({ id: "01950000-0000-7000-8000-000000000055", name: "Joined elsewhere" }),
+    });
+    let joined = false;
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () =>
+        HttpResponse.json({ ...activeMemberMe(), teams: joined ? [team] : [] }),
+      ),
+      tokensResponse([]),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/tokens"] });
+    await screen.findByRole("heading", { name: "Tokens" });
+    joined = true;
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      await within(dialog).findByRole("option", { name: "Joined elsewhere" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Owner")).toHaveValue("");
+  });
+
   it("create_token_refreshes_me_when_selected_team_returns_404", async () => {
     const team = sampleTeamMembership({
       team: sampleTeam({ id: "01950000-0000-7000-8000-000000000044", name: "Gone team" }),
     });
     const meWithTeam = { ...activeMemberMe(), teams: [team] };
-    let meCalls = 0;
-    let tokenGets = 0;
+    let removed = false;
     const posts: Record<string, unknown>[] = [];
     server.use(
-      http.get(`${API_ORIGIN}/api/v1/me`, () => {
-        meCalls += 1;
-        return HttpResponse.json(meCalls === 1 ? meWithTeam : activeMemberMe());
-      }),
+      http.get(`${API_ORIGIN}/api/v1/me`, () =>
+        HttpResponse.json(removed ? activeMemberMe() : meWithTeam),
+      ),
       http.get(`${API_ORIGIN}/api/v1/tokens`, () => {
-        tokenGets += 1;
         return HttpResponse.json(
-          tokenGets === 1
+          !removed
             ? [
                 sampleToken({
                   id: "tok-gone",
@@ -448,6 +468,7 @@ describe("Tokens page", () => {
         const body = (await request.json()) as Record<string, unknown>;
         posts.push(body);
         if (body.team_id !== undefined) {
+          removed = true;
           return problemResponse(problem("not_found", 404, "req-team-gone"), 404);
         }
         return HttpResponse.json(
@@ -471,8 +492,6 @@ describe("Tokens page", () => {
 
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("not_found");
-    await waitFor(() => expect(meCalls).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(tokenGets).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(within(dialog).getByLabelText("Owner")).toHaveValue(""));
     await waitFor(() => expect(screen.queryByText("gone-team-token")).not.toBeInTheDocument());
 

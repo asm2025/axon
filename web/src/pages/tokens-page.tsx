@@ -187,6 +187,8 @@ export function TokensPage(): React.JSX.Element | null {
             onClick={() => {
               resetCreate();
               setCreateOpen(true);
+              // The user can have joined a team in another client since the profile was loaded.
+              void refreshMe();
             }}
           >
             {t("tokens.create")}
