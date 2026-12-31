@@ -188,7 +188,7 @@ impl Runner {
             stderr: Box::new(stderr.clone()),
             stdin: options
                 .stdin
-                .map(|text| Box::new(Cursor::new(text)) as Box<dyn std::io::BufRead + Send>),
+                .map(|text| Box::new(Cursor::new(text)) as Box<dyn std::io::Read + Send>),
             stdin_is_tty: options.stdin_is_tty,
             stdout_is_tty: false,
             stderr_is_tty: false,

@@ -1,6 +1,6 @@
 //! The injectable environment of every CLI command.
 
-use std::io::{self, BufRead, IsTerminal as _, Read as _, Write as _};
+use std::io::{self, IsTerminal as _, Read, Write as _};
 use std::sync::Arc;
 
 use axon_client::{HttpOptions, RootSource, Url};
@@ -31,7 +31,7 @@ pub struct CliEnv {
     /// Standard error.
     pub stderr: Box<dyn io::Write + Send>,
     /// Standard input, read at most once.
-    pub stdin: Option<Box<dyn BufRead + Send>>,
+    pub stdin: Option<Box<dyn Read + Send>>,
     /// Whether standard input is a terminal.
     pub stdin_is_tty: bool,
     /// Whether standard output is a terminal.
@@ -86,7 +86,7 @@ impl CliEnv {
         Ok(Self {
             stdout: Box::new(io::stdout()),
             stderr: Box::new(io::stderr()),
-            stdin: Some(Box::new(io::BufReader::new(io::stdin()))),
+            stdin: Some(Box::new(io::stdin())),
             stdin_is_tty: io::stdin().is_terminal(),
             stdout_is_tty: io::stdout().is_terminal(),
             stderr_is_tty: io::stderr().is_terminal(),
