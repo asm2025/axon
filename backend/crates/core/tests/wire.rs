@@ -5,20 +5,22 @@
     reason = "the helpers of an integration test are test code, outside a `#[test]` function"
 )]
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::str::FromStr;
 
 use axon_core::wire::{
-    self, AuditKind, AuthMode, CreatedToken, ErrorCode, Secret, Token, UnknownValue, User,
-    UserRole, UserStatus,
+    self, AdminProvider, AuditKind, AuthMode, CreateKeyRequest, CreatedToken, ErrorCode, KeyStatus,
+    ProviderKey, RotateKeyRequest, Secret, Token, UnknownValue, UpdateAdminProviderRequest,
+    UpdateKeyRequest, User, UserRole, UserStatus,
 };
-use axon_core::{GatewayTokenId, SequentialIdGenerator, UserId};
+use axon_core::{GatewayTokenId, ProviderCredentialId, SequentialIdGenerator, UserId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::{Date, Month, OffsetDateTime};
 
-/// The 18 audit kinds of contract 02, in order.
-const AUDIT_KINDS: [&str; 18] = [
+/// The 23 audit kinds of contracts 02 and 05, in order.
+const AUDIT_KINDS: [&str; 23] = [
     "user_provisioned",
     "bootstrap_admin_granted",
     "user_approved",
@@ -37,6 +39,11 @@ const AUDIT_KINDS: [&str; 18] = [
     "team_member_removed",
     "team_member_left",
     "team_role_changed",
+    "provider_key_created",
+    "provider_key_rotated",
+    "provider_key_deleted",
+    "provider_enabled",
+    "provider_disabled",
 ];
 
 fn at(hour: u8) -> OffsetDateTime {
@@ -72,6 +79,7 @@ fn unknown_enum_values_read_as_unknown() {
     assert_eq!(parse::<ErrorCode>("teapot"), ErrorCode::Unknown);
     assert_eq!(parse::<wire::TeamRole>("guest"), wire::TeamRole::Unknown);
     assert_eq!(parse::<AuthMode>("passkey"), AuthMode::Unknown);
+    assert_eq!(parse::<KeyStatus>("stale"), KeyStatus::Unknown);
 }
 
 #[test]
@@ -82,6 +90,7 @@ fn unknown_is_never_written() {
     check_unknown(&AuthMode::Unknown);
     check_unknown(&AuditKind::Unknown);
     check_unknown(&ErrorCode::Unknown);
+    check_unknown(&KeyStatus::Unknown);
 }
 
 #[test]
@@ -100,6 +109,11 @@ fn known_values_round_trip() {
     ]);
     check(&[wire::TeamRole::Owner, wire::TeamRole::Member]);
     check(&[AuthMode::Oidc, AuthMode::ApiKey]);
+    check(&[
+        KeyStatus::Valid,
+        KeyStatus::AuthFailed,
+        KeyStatus::Unchecked,
+    ]);
     let kinds: Vec<AuditKind> = AUDIT_KINDS.iter().map(|name| parse(name)).collect();
     assert!(kinds.iter().all(|kind| *kind != AuditKind::Unknown));
     check(&kinds);
@@ -154,6 +168,10 @@ fn request_values_convert_or_refuse_unknown() {
         axon_core::AuditKind::try_from(AuditKind::Unknown),
         Err(UnknownValue)
     );
+    assert_eq!(
+        axon_core::KeyStatus::try_from(KeyStatus::Unknown),
+        Err(UnknownValue)
+    );
 }
 
 fn pair<D, W>(names: &[&str])
@@ -176,6 +194,7 @@ fn wire_enums_spell_like_the_domain_enums() {
     pair::<axon_core::UserRole, UserRole>(&["admin", "member"]);
     pair::<axon_core::UserStatus, UserStatus>(&["pending", "active", "disabled"]);
     pair::<axon_core::TeamRole, wire::TeamRole>(&["owner", "member"]);
+    pair::<axon_core::KeyStatus, KeyStatus>(&["valid", "auth_failed", "unchecked"]);
     pair::<axon_core::AuditKind, AuditKind>(&AUDIT_KINDS);
 }
 
@@ -201,6 +220,132 @@ fn secrets_are_redacted_in_debug() {
     let json = serde_json::to_value(&created).unwrap();
     assert_eq!(json["secret"], "axk_SECRET0123456789");
     assert_eq!(created.secret.expose(), "axk_SECRET0123456789");
+}
+
+fn provider_key() -> ProviderKey {
+    let ids = SequentialIdGenerator::new();
+    ProviderKey {
+        id: ProviderCredentialId::generate(&ids),
+        provider_id: "custom".into(),
+        label: "local".into(),
+        has_secret: true,
+        hint: Some("abcd...wxyz".into()),
+        config: BTreeMap::from([("base_url".into(), "https://model.example/v1".into())]),
+        status: KeyStatus::Valid,
+        is_default: true,
+        checked_at: Some(at(9)),
+        rotated_at: Some(at(8)),
+        notice_accepted_at: Some(at(7)),
+        route_names: vec!["chat".into()],
+        created_at: at(10),
+        updated_at: at(11),
+    }
+}
+
+#[test]
+fn provider_key_debug_redacts_hint_and_timestamps_are_rfc3339() {
+    let key = provider_key();
+    let debug = format!("{key:?}");
+    assert!(!debug.contains("abcd...wxyz"), "{debug}");
+    assert!(debug.contains("[REDACTED]"), "{debug}");
+
+    let json = serde_json::to_value(&key).unwrap();
+    assert_eq!(json["hint"], "abcd...wxyz");
+    assert_eq!(json["created_at"], "2026-12-13T10:00:00Z");
+    assert_eq!(json["updated_at"], "2026-12-13T11:00:00Z");
+    assert_eq!(json["checked_at"], "2026-12-13T09:00:00Z");
+    assert_eq!(serde_json::from_value::<ProviderKey>(json).unwrap(), key);
+}
+
+#[test]
+fn create_key_request_debug_hides_secret_and_config_values() {
+    let request = CreateKeyRequest {
+        provider_id: "custom".into(),
+        label: "local".into(),
+        secret: Some(Secret::new("sk-SECRET-value".into())),
+        config: BTreeMap::from([
+            (
+                "base_url".into(),
+                "https://user:pw-SENTINEL@model.example".into(),
+            ),
+            ("account_id".into(), "account-SENTINEL".into()),
+        ]),
+        accept_notice: false,
+    };
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("SECRET"), "{debug}");
+    assert!(!debug.contains("SENTINEL"), "{debug}");
+    assert!(debug.contains("base_url"), "{debug}");
+    assert!(debug.contains("account_id"), "{debug}");
+    assert!(debug.contains("Secret([REDACTED])"), "{debug}");
+
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["secret"], "sk-SECRET-value");
+    assert_eq!(
+        json["config"]["base_url"],
+        "https://user:pw-SENTINEL@model.example"
+    );
+
+    let defaults: CreateKeyRequest =
+        serde_json::from_str(r#"{"provider_id":"groq","label":"work"}"#).unwrap();
+    assert_eq!(defaults.secret, None);
+    assert!(defaults.config.is_empty());
+    assert!(!defaults.accept_notice);
+}
+
+#[test]
+fn update_key_request_debug_hides_secret_and_config_values() {
+    let request = UpdateKeyRequest {
+        label: Some("new".into()),
+        is_default: Some(true),
+        config: Some(BTreeMap::from([(
+            "base_url".into(),
+            "https://user:pw-SENTINEL@model.example".into(),
+        )])),
+        secret: Some(Secret::new("sk-SECRET-value".into())),
+    };
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("SECRET"), "{debug}");
+    assert!(!debug.contains("SENTINEL"), "{debug}");
+    assert!(debug.contains("base_url"), "{debug}");
+    assert!(debug.contains("Secret([REDACTED])"), "{debug}");
+
+    let defaults: UpdateKeyRequest = serde_json::from_str("{}").unwrap();
+    assert_eq!(defaults.label, None);
+    assert_eq!(defaults.is_default, None);
+    assert_eq!(defaults.config, None);
+    assert_eq!(defaults.secret, None);
+}
+
+#[test]
+fn rotate_key_request_debug_hides_secret() {
+    let request = RotateKeyRequest {
+        secret: Secret::new("sk-SECRET-value".into()),
+    };
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("SECRET"), "{debug}");
+    assert!(debug.contains("Secret([REDACTED])"), "{debug}");
+}
+
+#[test]
+fn admin_provider_request_round_trips() {
+    let provider = AdminProvider {
+        id: "groq".into(),
+        display_name: "Groq".into(),
+        enabled: true,
+        experimental: false,
+    };
+    let json = serde_json::to_string(&provider).unwrap();
+    assert_eq!(
+        serde_json::from_str::<AdminProvider>(&json).unwrap(),
+        provider
+    );
+    let update = UpdateAdminProviderRequest { enabled: false };
+    let json = serde_json::to_string(&update).unwrap();
+    assert_eq!(
+        serde_json::from_str::<UpdateAdminProviderRequest>(&json).unwrap(),
+        update
+    );
 }
 
 #[test]
@@ -288,4 +433,48 @@ fn schemas_spell_ids_secrets_and_timestamps_as_strings() {
     let secret = serde_json::to_value(Secret::schema()).unwrap();
     assert_eq!(secret["type"], "string", "{secret}");
     assert!(secret.get("format").is_none(), "{secret}");
+}
+
+#[cfg(feature = "openapi")]
+#[test]
+fn key_schemas_are_present_and_omit_unknown() {
+    use utoipa::PartialSchema;
+
+    let status = serde_json::to_string(&KeyStatus::schema()).unwrap();
+    assert!(!status.contains("unknown"), "{status}");
+    assert!(
+        status.contains("valid") && status.contains("auth_failed") && status.contains("unchecked"),
+        "{status}"
+    );
+
+    let key = serde_json::to_value(ProviderKey::schema()).unwrap();
+    for field in [
+        "id",
+        "provider_id",
+        "label",
+        "has_secret",
+        "hint",
+        "config",
+        "status",
+        "is_default",
+        "checked_at",
+        "rotated_at",
+        "notice_accepted_at",
+        "route_names",
+        "created_at",
+        "updated_at",
+    ] {
+        assert!(
+            key["properties"].get(field).is_some(),
+            "missing {field} in {key}"
+        );
+    }
+
+    let admin = serde_json::to_value(AdminProvider::schema()).unwrap();
+    for field in ["id", "display_name", "enabled", "experimental"] {
+        assert!(
+            admin["properties"].get(field).is_some(),
+            "missing {field} in {admin}"
+        );
+    }
 }

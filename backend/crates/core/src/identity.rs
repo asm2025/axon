@@ -86,6 +86,18 @@ text_enum! {
 }
 
 text_enum! {
+    /// Whether a provider key was accepted by its provider.
+    KeyStatus, "key status", {
+        /// The provider accepted the key.
+        Valid => "valid",
+        /// The provider refused the key.
+        AuthFailed => "auth_failed",
+        /// The key has not been checked.
+        Unchecked => "unchecked",
+    }
+}
+
+text_enum! {
     /// What an audit event records.
     AuditKind, "audit kind", {
         /// A user signed in for the first time.
@@ -124,6 +136,16 @@ text_enum! {
         TeamMemberLeft => "team_member_left",
         /// The role of a team member was changed.
         TeamRoleChanged => "team_role_changed",
+        /// A provider key was created.
+        ProviderKeyCreated => "provider_key_created",
+        /// A provider key's secret was rotated.
+        ProviderKeyRotated => "provider_key_rotated",
+        /// A provider key was deleted.
+        ProviderKeyDeleted => "provider_key_deleted",
+        /// An admin enabled a provider.
+        ProviderEnabled => "provider_enabled",
+        /// An admin disabled a provider.
+        ProviderDisabled => "provider_disabled",
     }
 }
 
@@ -229,11 +251,37 @@ mod tests {
             (AuditKind::TeamMemberRemoved, "team_member_removed"),
             (AuditKind::TeamMemberLeft, "team_member_left"),
             (AuditKind::TeamRoleChanged, "team_role_changed"),
+            (AuditKind::ProviderKeyCreated, "provider_key_created"),
+            (AuditKind::ProviderKeyRotated, "provider_key_rotated"),
+            (AuditKind::ProviderKeyDeleted, "provider_key_deleted"),
+            (AuditKind::ProviderEnabled, "provider_enabled"),
+            (AuditKind::ProviderDisabled, "provider_disabled"),
         ];
         round_trip(&cases);
         let texts: HashSet<&str> = cases.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(texts.len(), 18);
+        assert_eq!(texts.len(), 23);
         assert_eq!("x".parse::<AuditKind>().unwrap_err().kind, "audit kind");
+    }
+
+    #[test]
+    fn key_status_round_trips_and_rejects_other_text() {
+        round_trip(&[
+            (KeyStatus::Valid, "valid"),
+            (KeyStatus::AuthFailed, "auth_failed"),
+            (KeyStatus::Unchecked, "unchecked"),
+        ]);
+        for input in ["Valid", "unknown", ""] {
+            assert!(input.parse::<KeyStatus>().is_err(), "{input:?}");
+        }
+        let err = "unknown".parse::<KeyStatus>().unwrap_err();
+        assert_eq!(
+            err,
+            ParseEnumError {
+                kind: "key status",
+                value: "unknown".into()
+            }
+        );
+        assert_eq!("x".parse::<KeyStatus>().unwrap_err().kind, "key status");
     }
 
     #[test]

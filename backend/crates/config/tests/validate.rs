@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::time::Duration;
 
-use axon_config::{AuthMode, ConfigError};
+use axon_config::{AddressPolicy, AllowedHost, AuthMode, ConfigError};
 use axon_http::RootSource;
 use common::{
     assert_never_prints, base_vars, config_dir, copy_committed, deployed_vars, failure, issue_for,
@@ -671,6 +671,78 @@ fn redacted_dump_and_debug_hide_every_secret() {
     for debug in [format!("{:?}", config.settings), format!("{config:?}")] {
         assert!(!debug.contains("SENTINEL"), "{debug}");
     }
+}
+
+#[test]
+fn gateway_settings_serialize_in_the_redacted_dump() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    set(
+        &mut vars,
+        "AXON__GATEWAY__ALLOWED_PRIVATE_HOSTS",
+        "model.lan:11434,10.0.0.0/8",
+    );
+    set(&mut vars, "AXON__GATEWAY__USE_SYSTEM_PROXY", "true");
+    let dump = loaded(&vars).settings.redacted();
+    assert_eq!(
+        dump["gateway"]["allowed_private_hosts"],
+        serde_json::json!(["model.lan:11434", "10.0.0.0/8"])
+    );
+    assert_eq!(dump["gateway"]["use_system_proxy"], true);
+
+    let defaults = loaded(&base_vars(&config_dir())).settings.redacted();
+    assert_eq!(
+        defaults["gateway"]["allowed_private_hosts"],
+        serde_json::json!([])
+    );
+    assert_eq!(defaults["gateway"]["use_system_proxy"], false);
+    assert_eq!(defaults["worker"]["secrets_rewrap"], "1h");
+}
+
+#[test]
+fn provider_http_options_use_the_address_rule_and_system_proxy_setting() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    let settings = loaded(&vars).settings;
+    let options = settings.http.to_provider_options(&settings.gateway);
+    assert_eq!(
+        options.address_policy,
+        Some(AddressPolicy::new(Vec::<AllowedHost>::new()))
+    );
+    assert!(!options.system_proxy);
+
+    set(
+        &mut vars,
+        "AXON__GATEWAY__ALLOWED_PRIVATE_HOSTS",
+        "model.lan:11434,10.0.0.0/8",
+    );
+    set(&mut vars, "AXON__GATEWAY__USE_SYSTEM_PROXY", "true");
+    let settings = loaded(&vars).settings;
+    let options = settings.http.to_provider_options(&settings.gateway);
+    assert_eq!(
+        options.address_policy,
+        Some(AddressPolicy::new(vec![
+            "model.lan:11434".parse().unwrap(),
+            "10.0.0.0/8".parse().unwrap(),
+        ]))
+    );
+    assert!(options.system_proxy);
+}
+
+#[test]
+fn secrets_rewrap_interval_must_not_be_zero() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__WORKER__SECRETS_REWRAP", "0s");
+    let (issue, _) = issue_for(&vars, "worker.secrets_rewrap");
+    assert_eq!(
+        issue.layer,
+        "environment variable AXON__WORKER__SECRETS_REWRAP"
+    );
+    assert_eq!(issue.message, "must be greater than 0s");
+
+    set(&mut vars, "AXON__WORKER__SECRETS_REWRAP", "1s");
+    loaded(&vars);
 }
 
 #[test]

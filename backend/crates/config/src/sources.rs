@@ -24,6 +24,7 @@ pub(crate) const LIST_KEYS: &[&str] = &[
     "server.cors.allowed_origins",
     "server.trusted_proxies",
     "http.extra_ca_files",
+    "gateway.allowed_private_hosts",
     "crypto.keys",
 ];
 

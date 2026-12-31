@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use axon_core::TeamId;
+use axon_core::{NameError, TeamId};
 use axon_data::DataError;
 
 use crate::codes::CodeError;
@@ -106,6 +106,12 @@ impl From<DataError> for ServiceError {
             error if error.is_unavailable() => Self::Unavailable,
             error => Self::Internal(error),
         }
+    }
+}
+
+impl From<NameError> for ServiceError {
+    fn from(error: NameError) -> Self {
+        Self::Validation(error.reason())
     }
 }
 

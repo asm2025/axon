@@ -9,6 +9,7 @@
 
 mod account;
 mod enums;
+mod keys;
 mod problem;
 mod teams;
 mod tokens;
@@ -21,7 +22,13 @@ pub use account::{
     AuditEvent, AuditPage, AuditQuery, AuthConfig, DeleteMeRequest, Me, OidcConfig, User,
     UserDetail, UserListQuery, UserPage, UserPatch,
 };
-pub use enums::{AuditKind, AuthMode, ErrorCode, TeamRole, UnknownValue, UserRole, UserStatus};
+pub use enums::{
+    AuditKind, AuthMode, ErrorCode, KeyStatus, TeamRole, UnknownValue, UserRole, UserStatus,
+};
+pub use keys::{
+    AdminProvider, CreateKeyRequest, ProviderKey, RotateKeyRequest, UpdateAdminProviderRequest,
+    UpdateKeyRequest,
+};
 pub use problem::{Health, Problem};
 pub use teams::{
     CreateInviteRequest, CreateTeamRequest, CreatedInvite, DeleteTeamRequest, Invite,

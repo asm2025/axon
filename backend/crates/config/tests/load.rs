@@ -6,11 +6,12 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use axon_config::{ConfigError, Environment, LogFormat};
 use common::{
     assert_never_prints, base_vars, config_dir, copy_committed, deployed_vars, failure, issue_for,
-    loaded, path_of, set, write,
+    issues, loaded, path_of, set, write,
 };
 use figment::Figment;
 use figment::providers::{Format, Toml};
@@ -93,6 +94,52 @@ fn committed_files_deserialize_in_every_environment() {
     let production = loaded(&deployed_vars(&dir, "production"));
     assert_eq!(production.environment, Environment::Production);
     assert_eq!(production.settings.log.level, "info");
+}
+
+#[test]
+fn gateway_and_worker_defaults() {
+    let dir = config_dir();
+    let settings = loaded(&base_vars(&dir)).settings;
+    assert_eq!(settings.gateway.allowed_private_hosts, Vec::new());
+    assert!(!settings.gateway.use_system_proxy);
+    assert_eq!(settings.worker.secrets_rewrap, Duration::from_hours(1));
+}
+
+#[test]
+fn allowed_private_hosts_parse_as_a_list() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    set(
+        &mut vars,
+        "AXON__GATEWAY__ALLOWED_PRIVATE_HOSTS",
+        "model.lan:11434,10.0.0.0/8",
+    );
+    let hosts: Vec<String> = loaded(&vars)
+        .settings
+        .gateway
+        .allowed_private_hosts
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(hosts, ["model.lan:11434", "10.0.0.0/8"]);
+}
+
+#[test]
+fn an_invalid_allowed_private_host_is_refused() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__GATEWAY__ALLOWED_PRIVATE_HOSTS", "*.lan");
+    let found = issues(&failure(&vars));
+    let issue = found
+        .iter()
+        .find(|issue| issue.key.starts_with("gateway.allowed_private_hosts"))
+        .unwrap_or_else(|| panic!("no gateway issue in {found:?}"));
+    assert!(
+        issue.layer.contains("AXON__GATEWAY__ALLOWED_PRIVATE_HOSTS"),
+        "{}",
+        issue.layer
+    );
+    assert!(issue.message.contains("wildcard"), "{}", issue.message);
 }
 
 #[test]

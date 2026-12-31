@@ -89,6 +89,23 @@ wire_enum! {
 pair_with_domain!(TeamRole { Owner, Member });
 
 wire_enum! {
+    /// Whether a provider key was accepted by its provider.
+    KeyStatus {
+        /// The provider accepted the key.
+        Valid,
+        /// The provider refused the key.
+        AuthFailed,
+        /// The key has not been checked.
+        Unchecked,
+    }
+}
+pair_with_domain!(KeyStatus {
+    Valid,
+    AuthFailed,
+    Unchecked
+});
+
+wire_enum! {
     /// How the server authenticates users.
     AuthMode {
         /// Users sign in with an `OpenID` Connect identity provider.
@@ -137,6 +154,16 @@ wire_enum! {
         TeamMemberLeft,
         /// The role of a team member was changed.
         TeamRoleChanged,
+        /// A provider key was created.
+        ProviderKeyCreated,
+        /// A provider key's secret was rotated.
+        ProviderKeyRotated,
+        /// A provider key was deleted.
+        ProviderKeyDeleted,
+        /// An admin enabled a provider.
+        ProviderEnabled,
+        /// An admin disabled a provider.
+        ProviderDisabled,
     }
 }
 pair_with_domain!(AuditKind {
@@ -158,6 +185,11 @@ pair_with_domain!(AuditKind {
     TeamMemberRemoved,
     TeamMemberLeft,
     TeamRoleChanged,
+    ProviderKeyCreated,
+    ProviderKeyRotated,
+    ProviderKeyDeleted,
+    ProviderEnabled,
+    ProviderDisabled,
 });
 
 wire_enum! {

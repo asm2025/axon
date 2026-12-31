@@ -28,7 +28,7 @@ The six layers, lowest first; a later layer overrides an earlier one, and a list
 ## Writing values
 
 - `__` separates levels, and each level is lowercased: `AXON__SERVER__API_BIND` is `server.api_bind`. A name with an empty level or a `.` in a level is a malformed variable.
-- The seven list settings are `auth.oidc.audiences`, `auth.oidc.scopes`, `auth.oidc.algorithms`, `server.cors.allowed_origins`, `server.trusted_proxies`, `http.extra_ca_files` and `crypto.keys`. In a variable, entries are comma-separated with surrounding whitespace trimmed; no entry may contain a comma. An empty variable sets an empty list, and an empty entry among several (`a,,b`) is refused.
+- The eight list settings are `auth.oidc.audiences`, `auth.oidc.scopes`, `auth.oidc.algorithms`, `server.cors.allowed_origins`, `server.trusted_proxies`, `http.extra_ca_files`, `gateway.allowed_private_hosts` and `crypto.keys`. In a variable, entries are comma-separated with surrounding whitespace trimmed; no entry may contain a comma. An empty variable sets an empty list, and an empty entry among several (`a,,b`) is refused.
 - Any other empty variable counts as unset, never as an empty string.
 - `AXON__…__FILE` reads the named file, strips a leading byte order mark and trims one trailing newline, then uses the contents as the value without the suffix. It is read from the process environment only; the secrets file refuses it.
 - Durations are whole numbers with a unit of `ms`, `s`, `m`, `h` or `d`, and sum several groups separated by nothing or one space: `30s`, `5m`, `1h 30m`, `1d 2h 3m 4s 5ms`. A duration must be a whole number of milliseconds.
@@ -120,11 +120,19 @@ Defaults come from `backend/config/default.toml`; `none` means it sets no defaul
 | `http.user_agent`      | `AXON__HTTP__USER_AGENT`      | none    | Defaults in code to `axon/<version>`.                                                                                                                                                             |
 | `http.extra_ca_files`  | `AXON__HTTP__EXTRA_CA_FILES`  | `[]`    | List of trusted CA files added to the platform store. Each file must exist; relative in a TOML file, absolute in a variable. Development names `../../docker/shared/nginx/certs/axon-dev-ca.crt`. |
 
+### `gateway`
+
+| Setting                          | Variable                               | Default | Notes                                                                                                                                        |
+| -------------------------------- | -------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gateway.allowed_private_hosts` | `AXON__GATEWAY__ALLOWED_PRIVATE_HOSTS` | `[]`    | List of hosts permitted for provider calls: hostnames, IP addresses or CIDRs; a hostname or IP address may carry a `:port`, a CIDR may not. |
+| `gateway.use_system_proxy`      | `AXON__GATEWAY__USE_SYSTEM_PROXY`      | `false` | Boolean: whether provider HTTP clients use the system proxy.                                                                                 |
+
 ### `worker`
 
-| Setting                  | Variable                        | Default | Notes                                                 |
-| ------------------------ | ------------------------------- | ------- | ----------------------------------------------------- |
-| `worker.audit_retention` | `AXON__WORKER__AUDIT_RETENTION` | `1d`    | Duration: the interval of the `audit_retention` task. |
+| Setting                  | Variable                         | Default | Notes                                                               |
+| ------------------------ | -------------------------------- | ------- | ------------------------------------------------------------------- |
+| `worker.audit_retention` | `AXON__WORKER__AUDIT_RETENTION`  | `1d`    | Duration: the interval of the `audit_retention` task.               |
+| `worker.secrets_rewrap`  | `AXON__WORKER__SECRETS_REWRAP`   | `1h`    | Duration, greater than `0s`: the interval of the `secrets_rewrap` task. |
 
 ### `log`
 

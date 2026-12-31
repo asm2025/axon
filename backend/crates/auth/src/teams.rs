@@ -12,7 +12,7 @@
 //! removed while the call waited for the lock is refused. The lock order is the one of `axon-data`:
 //! team rows, then the user row, then the other rows.
 
-use axon_core::{TeamId, TeamInviteId, TeamRole, UserId, UserStatus};
+use axon_core::{TeamId, TeamInviteId, TeamRole, UserId, UserStatus, clean_name};
 use axon_data::audit::AuditEvent;
 use axon_data::invites::{self, InviteRow, NewInvite, OpenInvite};
 use axon_data::teams::{self, MemberRow, Membership, OwnerlessTeam, TeamRow};
@@ -25,7 +25,6 @@ use time::{Duration, OffsetDateTime};
 use tracing::instrument;
 
 use crate::codes::{generate_invite_code, has_invite_shape, hash_secret};
-use crate::names::clean_name;
 use crate::principal::{ensure_acting_admin, ensure_active_user, ensure_not_disabled_user};
 use crate::{AuthContext, Principal, ServiceError, emails_match};
 

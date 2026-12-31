@@ -88,7 +88,6 @@ mod context;
 mod error;
 pub mod keys;
 mod listener;
-mod names;
 pub mod oidc;
 mod principal;
 mod teams;

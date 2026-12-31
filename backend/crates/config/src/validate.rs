@@ -35,6 +35,9 @@ pub(crate) fn validate(
         ));
     }
     http_urls(settings, &mut faults);
+    if settings.worker.secrets_rewrap.is_zero() {
+        faults.push(fault("worker.secrets_rewrap", "must be greater than 0s"));
+    }
     if settings.crypto.keys.is_empty() {
         faults.push(fault("crypto.keys", "at least one master key is required"));
     }

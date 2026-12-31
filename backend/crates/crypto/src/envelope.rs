@@ -9,6 +9,15 @@ use crate::sealed::{DATA_KEY_LEN, FORMAT, HEADER_LEN, Parts, TAG_LEN, WRAPPED_LE
 use crate::{Aad, KeyVersion, Keyring, Sealed};
 
 impl Keyring {
+    /// The header of a blob this keyring seals now: the format and the current master key version.
+    #[must_use]
+    pub fn current_header(&self) -> [u8; HEADER_LEN] {
+        let mut header = [0u8; HEADER_LEN];
+        header[0] = FORMAT;
+        header[1..].copy_from_slice(&self.current.get().to_be_bytes());
+        header
+    }
+
     /// Seals `value` for the place `aad` names, under the current master key.
     ///
     /// # Errors
@@ -93,9 +102,7 @@ impl Keyring {
             .keys
             .get(&self.current)
             .ok_or(CryptoError::UnknownKeyVersion(self.current))?;
-        let mut header = [0u8; HEADER_LEN];
-        header[0] = FORMAT;
-        header[1..].copy_from_slice(&self.current.get().to_be_bytes());
+        let header = self.current_header();
         let mut wrapped = Zeroizing::new(Vec::with_capacity(WRAPPED_LEN));
         wrapped.extend_from_slice(data_key);
         let nonce = master

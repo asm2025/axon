@@ -9,12 +9,13 @@ mod settings;
 mod sources;
 mod validate;
 
+pub use axon_http::{AddressPolicy, AddressRefusal, AllowedHost};
 pub use environment::{BuildProfile, Environment, env_from_os, process_env};
 pub use error::{ConfigError, ConfigIssue};
 pub use load::{LoadedConfig, load};
 pub use settings::{
     AuditSettings, AuthMode, AuthSettings, BootstrapSettings, ClaimNames, ConfigPath, CorsSettings,
-    CryptoSettings, DatabaseSettings, HttpSettings, JwtAlgorithm, LogFormat, LogSettings,
-    OidcSettings, RateLimit, RateLimitSettings, ServerSettings, Settings, TlsSettings,
+    CryptoSettings, DatabaseSettings, GatewaySettings, HttpSettings, JwtAlgorithm, LogFormat,
+    LogSettings, OidcSettings, RateLimit, RateLimitSettings, ServerSettings, Settings, TlsSettings,
     UserinfoMode, WorkerSettings,
 };

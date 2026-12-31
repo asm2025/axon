@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use axon_http::{HttpOptions, RootSource};
+use axon_http::{AddressPolicy, AllowedHost, HttpOptions, RootSource};
 use figment::value::magic::RelativePathBuf;
 use ipnet::IpNet;
 use secrecy::SecretString;
@@ -29,6 +29,7 @@ pub struct Settings {
     pub audit: AuditSettings,
     pub rate_limit: RateLimitSettings,
     pub http: HttpSettings,
+    pub gateway: GatewaySettings,
     pub worker: WorkerSettings,
     pub log: LogSettings,
 }
@@ -273,6 +274,32 @@ impl HttpSettings {
             address_policy: None,
         }
     }
+
+    /// The options of the provider HTTP clients: the platform's certificate store plus
+    /// `extra_ca_files`, the address rule of `gateway.allowed_private_hosts`, and the system
+    /// proxy as `gateway.use_system_proxy` says.
+    #[must_use]
+    pub fn to_provider_options(&self, gateway: &GatewaySettings) -> HttpOptions {
+        let mut options = self.to_options();
+        options.address_policy = Some(AddressPolicy::new(gateway.allowed_private_hosts.clone()));
+        options.system_proxy = gateway.use_system_proxy;
+        options
+    }
+}
+
+/// The settings of the gateway and its outbound provider calls.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatewaySettings {
+    /// Hosts an operator permits anyway, for a model server on the same network.
+    #[serde(
+        default,
+        deserialize_with = "allowed_hosts",
+        serialize_with = "serialize_allowed_hosts"
+    )]
+    pub allowed_private_hosts: Vec<AllowedHost>,
+    /// Whether provider clients use the system proxy.
+    pub use_system_proxy: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -281,6 +308,9 @@ pub struct WorkerSettings {
     /// The interval of the `audit_retention` task.
     #[serde(with = "crate::duration")]
     pub audit_retention: Duration,
+    /// The interval of the `secrets_rewrap` task.
+    #[serde(with = "crate::duration")]
+    pub secrets_rewrap: Duration,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -356,6 +386,24 @@ fn networks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<IpNet>, D:
         .into_iter()
         .map(|Network(network)| network)
         .collect())
+}
+
+fn allowed_hosts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<AllowedHost>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .into_iter()
+        .map(|entry| entry.parse::<AllowedHost>().map_err(de::Error::custom))
+        .collect()
+}
+
+fn serialize_allowed_hosts<S: Serializer>(
+    hosts: &[AllowedHost],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    hosts
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .serialize(serializer)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::{CryptoError, KeyVersion};
 /// The only format this build writes and reads.
 pub(crate) const FORMAT: u8 = 1;
 /// The bytes the wrap's associated data covers: format and key version.
-pub(crate) const HEADER_LEN: usize = 5;
+pub const HEADER_LEN: usize = 5;
 /// A data key's length, in bytes.
 pub(crate) const DATA_KEY_LEN: usize = 32;
 /// An AES-GCM tag's length, in bytes.

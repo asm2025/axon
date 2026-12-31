@@ -20,4 +20,4 @@ mod sealed;
 pub use aad::Aad;
 pub use envelope::CryptoError;
 pub use keys::{EntryFault, KeyVersion, Keyring, KeyringError};
-pub use sealed::Sealed;
+pub use sealed::{HEADER_LEN, Sealed};

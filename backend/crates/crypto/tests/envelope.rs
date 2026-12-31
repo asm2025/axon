@@ -178,6 +178,20 @@ fn opens_with_any_listed_version() {
 }
 
 #[test]
+fn current_header_matches_sealed_prefix() {
+    for (keys, version) in [
+        (keyring(&[entry("v1", 1)]), 1u32),
+        (keyring(&[entry("v2", 2)]), 2u32),
+    ] {
+        let sealed = keys.seal(&value("sk-live-123"), &aad()).unwrap();
+        let header = keys.current_header();
+        assert_eq!(&header[..], &sealed.as_bytes()[..5]);
+        assert_eq!(header[0], 1);
+        assert_eq!(&header[1..], &version.to_be_bytes());
+    }
+}
+
+#[test]
 fn sealed_debug_shows_only_its_shape() {
     let sealed = keyring(&[entry("v2", 2)])
         .seal(&value("abcde"), &aad())

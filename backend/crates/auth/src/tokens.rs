@@ -1,7 +1,7 @@
 //! The gateway tokens of a user: making, listing and revoking them. Only the hash of a token is
 //! stored, and the token itself is shown once, when it is made.
 
-use axon_core::{GatewayTokenId, TeamId};
+use axon_core::{GatewayTokenId, TeamId, clean_name};
 use axon_data::DataError;
 use axon_data::audit::AuditEvent;
 use axon_data::teams;
@@ -11,7 +11,6 @@ use time::OffsetDateTime;
 use tracing::instrument;
 
 use crate::codes::generate_gateway_token;
-use crate::names::clean_name;
 use crate::principal::ensure_active_user;
 use crate::{AuthContext, Principal, ServiceError};
 

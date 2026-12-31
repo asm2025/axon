@@ -187,7 +187,7 @@ pub struct AuditEvent {
     /// The team it was done to, if any.
     #[serde(default)]
     pub subject_team_id: Option<TeamId>,
-    /// Another thing it was done to (a token or an invite), if any.
+    /// Another thing it was done to (a token, an invite or a provider key), if any.
     #[serde(default)]
     pub subject_id: Option<Uuid>,
     /// Small typed details of the event.

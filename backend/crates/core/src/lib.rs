@@ -6,6 +6,7 @@ pub mod gateway;
 mod id_generator;
 mod identity;
 mod ids;
+mod names;
 mod scope;
 pub mod wire;
 
@@ -13,4 +14,5 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use id_generator::{IdGenerator, SequentialIdGenerator, SystemIdGenerator};
 pub use identity::*;
 pub use ids::*;
+pub use names::{NameError, clean_name};
 pub use scope::OwnerScope;

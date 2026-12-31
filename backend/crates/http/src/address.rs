@@ -68,6 +68,23 @@ impl FromStr for AllowedHost {
     }
 }
 
+impl fmt::Display for AllowedHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Hostname { host, port } => match port {
+                Some(port) => write!(f, "{host}:{port}"),
+                None => f.write_str(host),
+            },
+            Self::Ip { ip, port } => match (ip, port) {
+                (IpAddr::V6(ip), Some(port)) => write!(f, "[{ip}]:{port}"),
+                (ip, Some(port)) => write!(f, "{ip}:{port}"),
+                (ip, None) => write!(f, "{ip}"),
+            },
+            Self::Cidr(net) => write!(f, "{net}"),
+        }
+    }
+}
+
 fn parse_port(text: &str) -> Result<u16, &'static str> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err("the port is not a number");
@@ -704,6 +721,66 @@ mod tests {
             "model.lan\t",
         ] {
             assert!(entry.parse::<AllowedHost>().is_err(), "{entry:?}");
+        }
+    }
+
+    #[test]
+    fn allowed_host_display_round_trips() {
+        for (text, entry) in [
+            (
+                "model.lan",
+                AllowedHost::Hostname {
+                    host: "model.lan".into(),
+                    port: None,
+                },
+            ),
+            (
+                "model.lan:11434",
+                AllowedHost::Hostname {
+                    host: "model.lan".into(),
+                    port: Some(11434),
+                },
+            ),
+            (
+                "192.168.1.5",
+                AllowedHost::Ip {
+                    ip: v4("192.168.1.5"),
+                    port: None,
+                },
+            ),
+            (
+                "192.168.1.5:8080",
+                AllowedHost::Ip {
+                    ip: v4("192.168.1.5"),
+                    port: Some(8080),
+                },
+            ),
+            (
+                "::1",
+                AllowedHost::Ip {
+                    ip: v6("::1"),
+                    port: None,
+                },
+            ),
+            (
+                "[::1]:8080",
+                AllowedHost::Ip {
+                    ip: v6("::1"),
+                    port: Some(8080),
+                },
+            ),
+            (
+                "10.0.0.0/8",
+                AllowedHost::Cidr("10.0.0.0/8".parse::<IpNet>().unwrap()),
+            ),
+            (
+                "fd00::/8",
+                AllowedHost::Cidr("fd00::/8".parse::<IpNet>().unwrap()),
+            ),
+        ] {
+            assert_eq!(entry.to_string(), text);
+            assert_eq!(text.parse::<AllowedHost>().unwrap(), entry);
+            assert_eq!(entry.to_string().parse::<AllowedHost>().unwrap(), entry);
         }
     }
 
