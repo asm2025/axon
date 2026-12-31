@@ -1,6 +1,7 @@
 {
   "@@locale": "en",
   "errorsBadRequest": "The request could not be read. Check what was sent and try again.",
+  "errorsHeaderNotAllowed": "That header cannot be used with this credential.",
   "errorsUnauthenticated": "Your session is not valid. Sign in again.",
   "errorsAccountPending": "Your account is waiting for approval.",
   "errorsAccountDisabled": "Your account has been disabled. Ask an administrator to re-enable it.",

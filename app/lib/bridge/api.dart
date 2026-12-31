@@ -133,6 +133,7 @@ abstract class AxonSession implements RustOpaqueInterface {
   /// Returns the errors of the request encoding, the session request and the timestamp.
   Future<BridgeCreatedToken> createToken({
     required String name,
+    String? teamId,
     String? expiresAt,
   });
 

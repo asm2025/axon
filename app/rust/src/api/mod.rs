@@ -587,12 +587,18 @@ impl AxonSession {
     pub async fn create_token(
         &self,
         name: String,
+        team_id: Option<String>,
         expires_at: Option<String>,
     ) -> Result<BridgeCreatedToken, ApiError> {
+        let team_id: Option<TeamId> = team_id.as_deref().map(parse_id).transpose()?;
         let expires_at = expires_at.as_deref().map(parse_time).transpose()?;
         Ok(self
             .session
-            .create_token(&axon_core::wire::CreateTokenRequest { name, expires_at })
+            .create_token(&axon_core::wire::CreateTokenRequest {
+                name,
+                team_id,
+                expires_at,
+            })
             .await?
             .into())
     }

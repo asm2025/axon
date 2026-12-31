@@ -101,6 +101,12 @@ abstract class AppLocalizations {
   /// **'The request could not be read. Check what was sent and try again.'**
   String get errorsBadRequest;
 
+  /// No description provided for @errorsHeaderNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'That header cannot be used with this credential.'**
+  String get errorsHeaderNotAllowed;
+
   /// No description provided for @errorsUnauthenticated.
   ///
   /// In en, this message translates to:

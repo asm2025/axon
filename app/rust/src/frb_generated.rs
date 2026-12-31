@@ -579,6 +579,7 @@ fn wire__crate__api__AxonSession_create_token_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AxonSession>,
             >>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
+            let api_team_id = <Option<String>>::sse_decode(&mut deserializer);
             let api_expires_at = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
@@ -604,6 +605,7 @@ fn wire__crate__api__AxonSession_create_token_impl(
                         let output_ok = crate::api::AxonSession::create_token(
                             &*api_that_guard,
                             api_name,
+                            api_team_id,
                             api_expires_at,
                         )
                         .await?;
@@ -3185,6 +3187,8 @@ impl SseDecode for crate::api::types::BridgeToken {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_prefix = <String>::sse_decode(deserializer);
+        let mut var_teamId = <Option<String>>::sse_decode(deserializer);
+        let mut var_teamName = <Option<String>>::sse_decode(deserializer);
         let mut var_expiresAt = <Option<String>>::sse_decode(deserializer);
         let mut var_lastUsedAt = <Option<String>>::sse_decode(deserializer);
         let mut var_createdAt = <String>::sse_decode(deserializer);
@@ -3192,6 +3196,8 @@ impl SseDecode for crate::api::types::BridgeToken {
             id: var_id,
             name: var_name,
             prefix: var_prefix,
+            team_id: var_teamId,
+            team_name: var_teamName,
             expires_at: var_expiresAt,
             last_used_at: var_lastUsedAt,
             created_at: var_createdAt,
@@ -3258,27 +3264,28 @@ impl SseDecode for crate::api::types::ErrorCode {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::types::ErrorCode::BadRequest,
-            1 => crate::api::types::ErrorCode::Unauthenticated,
-            2 => crate::api::types::ErrorCode::AccountPending,
-            3 => crate::api::types::ErrorCode::AccountDisabled,
-            4 => crate::api::types::ErrorCode::Forbidden,
-            5 => crate::api::types::ErrorCode::GatewayTokenNotAllowed,
-            6 => crate::api::types::ErrorCode::NotFound,
-            7 => crate::api::types::ErrorCode::MethodNotAllowed,
-            8 => crate::api::types::ErrorCode::Conflict,
-            9 => crate::api::types::ErrorCode::LastAdmin,
-            10 => crate::api::types::ErrorCode::LastTeamOwner,
-            11 => crate::api::types::ErrorCode::SoleTeamOwner,
-            12 => crate::api::types::ErrorCode::TokenLimitReached,
-            13 => crate::api::types::ErrorCode::PayloadTooLarge,
-            14 => crate::api::types::ErrorCode::UnsupportedMediaType,
-            15 => crate::api::types::ErrorCode::ValidationFailed,
-            16 => crate::api::types::ErrorCode::InviteInvalid,
-            17 => crate::api::types::ErrorCode::RateLimited,
-            18 => crate::api::types::ErrorCode::Internal,
-            19 => crate::api::types::ErrorCode::ServiceUnavailable,
-            20 => crate::api::types::ErrorCode::RequestTimeout,
-            21 => crate::api::types::ErrorCode::Unknown,
+            1 => crate::api::types::ErrorCode::HeaderNotAllowed,
+            2 => crate::api::types::ErrorCode::Unauthenticated,
+            3 => crate::api::types::ErrorCode::AccountPending,
+            4 => crate::api::types::ErrorCode::AccountDisabled,
+            5 => crate::api::types::ErrorCode::Forbidden,
+            6 => crate::api::types::ErrorCode::GatewayTokenNotAllowed,
+            7 => crate::api::types::ErrorCode::NotFound,
+            8 => crate::api::types::ErrorCode::MethodNotAllowed,
+            9 => crate::api::types::ErrorCode::Conflict,
+            10 => crate::api::types::ErrorCode::LastAdmin,
+            11 => crate::api::types::ErrorCode::LastTeamOwner,
+            12 => crate::api::types::ErrorCode::SoleTeamOwner,
+            13 => crate::api::types::ErrorCode::TokenLimitReached,
+            14 => crate::api::types::ErrorCode::PayloadTooLarge,
+            15 => crate::api::types::ErrorCode::UnsupportedMediaType,
+            16 => crate::api::types::ErrorCode::ValidationFailed,
+            17 => crate::api::types::ErrorCode::InviteInvalid,
+            18 => crate::api::types::ErrorCode::RateLimited,
+            19 => crate::api::types::ErrorCode::Internal,
+            20 => crate::api::types::ErrorCode::ServiceUnavailable,
+            21 => crate::api::types::ErrorCode::RequestTimeout,
+            22 => crate::api::types::ErrorCode::Unknown,
             _ => unreachable!("Invalid variant for ErrorCode: {}", inner),
         };
     }
@@ -4206,6 +4213,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::BridgeToken {
             self.id.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.prefix.into_into_dart().into_dart(),
+            self.team_id.into_into_dart().into_dart(),
+            self.team_name.into_into_dart().into_dart(),
             self.expires_at.into_into_dart().into_dart(),
             self.last_used_at.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
@@ -4297,27 +4306,28 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::types::ErrorCode> 
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
             crate::api::types::ErrorCode::BadRequest => 0.into_dart(),
-            crate::api::types::ErrorCode::Unauthenticated => 1.into_dart(),
-            crate::api::types::ErrorCode::AccountPending => 2.into_dart(),
-            crate::api::types::ErrorCode::AccountDisabled => 3.into_dart(),
-            crate::api::types::ErrorCode::Forbidden => 4.into_dart(),
-            crate::api::types::ErrorCode::GatewayTokenNotAllowed => 5.into_dart(),
-            crate::api::types::ErrorCode::NotFound => 6.into_dart(),
-            crate::api::types::ErrorCode::MethodNotAllowed => 7.into_dart(),
-            crate::api::types::ErrorCode::Conflict => 8.into_dart(),
-            crate::api::types::ErrorCode::LastAdmin => 9.into_dart(),
-            crate::api::types::ErrorCode::LastTeamOwner => 10.into_dart(),
-            crate::api::types::ErrorCode::SoleTeamOwner => 11.into_dart(),
-            crate::api::types::ErrorCode::TokenLimitReached => 12.into_dart(),
-            crate::api::types::ErrorCode::PayloadTooLarge => 13.into_dart(),
-            crate::api::types::ErrorCode::UnsupportedMediaType => 14.into_dart(),
-            crate::api::types::ErrorCode::ValidationFailed => 15.into_dart(),
-            crate::api::types::ErrorCode::InviteInvalid => 16.into_dart(),
-            crate::api::types::ErrorCode::RateLimited => 17.into_dart(),
-            crate::api::types::ErrorCode::Internal => 18.into_dart(),
-            crate::api::types::ErrorCode::ServiceUnavailable => 19.into_dart(),
-            crate::api::types::ErrorCode::RequestTimeout => 20.into_dart(),
-            crate::api::types::ErrorCode::Unknown => 21.into_dart(),
+            crate::api::types::ErrorCode::HeaderNotAllowed => 1.into_dart(),
+            crate::api::types::ErrorCode::Unauthenticated => 2.into_dart(),
+            crate::api::types::ErrorCode::AccountPending => 3.into_dart(),
+            crate::api::types::ErrorCode::AccountDisabled => 4.into_dart(),
+            crate::api::types::ErrorCode::Forbidden => 5.into_dart(),
+            crate::api::types::ErrorCode::GatewayTokenNotAllowed => 6.into_dart(),
+            crate::api::types::ErrorCode::NotFound => 7.into_dart(),
+            crate::api::types::ErrorCode::MethodNotAllowed => 8.into_dart(),
+            crate::api::types::ErrorCode::Conflict => 9.into_dart(),
+            crate::api::types::ErrorCode::LastAdmin => 10.into_dart(),
+            crate::api::types::ErrorCode::LastTeamOwner => 11.into_dart(),
+            crate::api::types::ErrorCode::SoleTeamOwner => 12.into_dart(),
+            crate::api::types::ErrorCode::TokenLimitReached => 13.into_dart(),
+            crate::api::types::ErrorCode::PayloadTooLarge => 14.into_dart(),
+            crate::api::types::ErrorCode::UnsupportedMediaType => 15.into_dart(),
+            crate::api::types::ErrorCode::ValidationFailed => 16.into_dart(),
+            crate::api::types::ErrorCode::InviteInvalid => 17.into_dart(),
+            crate::api::types::ErrorCode::RateLimited => 18.into_dart(),
+            crate::api::types::ErrorCode::Internal => 19.into_dart(),
+            crate::api::types::ErrorCode::ServiceUnavailable => 20.into_dart(),
+            crate::api::types::ErrorCode::RequestTimeout => 21.into_dart(),
+            crate::api::types::ErrorCode::Unknown => 22.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4694,6 +4704,8 @@ impl SseEncode for crate::api::types::BridgeToken {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.prefix, serializer);
+        <Option<String>>::sse_encode(self.team_id, serializer);
+        <Option<String>>::sse_encode(self.team_name, serializer);
         <Option<String>>::sse_encode(self.expires_at, serializer);
         <Option<String>>::sse_encode(self.last_used_at, serializer);
         <String>::sse_encode(self.created_at, serializer);
@@ -4738,27 +4750,28 @@ impl SseEncode for crate::api::types::ErrorCode {
         <i32>::sse_encode(
             match self {
                 crate::api::types::ErrorCode::BadRequest => 0,
-                crate::api::types::ErrorCode::Unauthenticated => 1,
-                crate::api::types::ErrorCode::AccountPending => 2,
-                crate::api::types::ErrorCode::AccountDisabled => 3,
-                crate::api::types::ErrorCode::Forbidden => 4,
-                crate::api::types::ErrorCode::GatewayTokenNotAllowed => 5,
-                crate::api::types::ErrorCode::NotFound => 6,
-                crate::api::types::ErrorCode::MethodNotAllowed => 7,
-                crate::api::types::ErrorCode::Conflict => 8,
-                crate::api::types::ErrorCode::LastAdmin => 9,
-                crate::api::types::ErrorCode::LastTeamOwner => 10,
-                crate::api::types::ErrorCode::SoleTeamOwner => 11,
-                crate::api::types::ErrorCode::TokenLimitReached => 12,
-                crate::api::types::ErrorCode::PayloadTooLarge => 13,
-                crate::api::types::ErrorCode::UnsupportedMediaType => 14,
-                crate::api::types::ErrorCode::ValidationFailed => 15,
-                crate::api::types::ErrorCode::InviteInvalid => 16,
-                crate::api::types::ErrorCode::RateLimited => 17,
-                crate::api::types::ErrorCode::Internal => 18,
-                crate::api::types::ErrorCode::ServiceUnavailable => 19,
-                crate::api::types::ErrorCode::RequestTimeout => 20,
-                crate::api::types::ErrorCode::Unknown => 21,
+                crate::api::types::ErrorCode::HeaderNotAllowed => 1,
+                crate::api::types::ErrorCode::Unauthenticated => 2,
+                crate::api::types::ErrorCode::AccountPending => 3,
+                crate::api::types::ErrorCode::AccountDisabled => 4,
+                crate::api::types::ErrorCode::Forbidden => 5,
+                crate::api::types::ErrorCode::GatewayTokenNotAllowed => 6,
+                crate::api::types::ErrorCode::NotFound => 7,
+                crate::api::types::ErrorCode::MethodNotAllowed => 8,
+                crate::api::types::ErrorCode::Conflict => 9,
+                crate::api::types::ErrorCode::LastAdmin => 10,
+                crate::api::types::ErrorCode::LastTeamOwner => 11,
+                crate::api::types::ErrorCode::SoleTeamOwner => 12,
+                crate::api::types::ErrorCode::TokenLimitReached => 13,
+                crate::api::types::ErrorCode::PayloadTooLarge => 14,
+                crate::api::types::ErrorCode::UnsupportedMediaType => 15,
+                crate::api::types::ErrorCode::ValidationFailed => 16,
+                crate::api::types::ErrorCode::InviteInvalid => 17,
+                crate::api::types::ErrorCode::RateLimited => 18,
+                crate::api::types::ErrorCode::Internal => 19,
+                crate::api::types::ErrorCode::ServiceUnavailable => 20,
+                crate::api::types::ErrorCode::RequestTimeout => 21,
+                crate::api::types::ErrorCode::Unknown => 22,
                 _ => {
                     unimplemented!("");
                 }

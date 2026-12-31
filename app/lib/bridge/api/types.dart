@@ -616,6 +616,12 @@ class BridgeToken {
   /// The visible prefix.
   final String prefix;
 
+  /// The team the token acts for, if it is a team token.
+  final String? teamId;
+
+  /// The name of that team, when the token has one.
+  final String? teamName;
+
   /// When it expires, as RFC 3339.
   final String? expiresAt;
 
@@ -629,6 +635,8 @@ class BridgeToken {
     required this.id,
     required this.name,
     required this.prefix,
+    this.teamId,
+    this.teamName,
     this.expiresAt,
     this.lastUsedAt,
     required this.createdAt,
@@ -639,6 +647,8 @@ class BridgeToken {
       id.hashCode ^
       name.hashCode ^
       prefix.hashCode ^
+      teamId.hashCode ^
+      teamName.hashCode ^
       expiresAt.hashCode ^
       lastUsedAt.hashCode ^
       createdAt.hashCode;
@@ -651,6 +661,8 @@ class BridgeToken {
           id == other.id &&
           name == other.name &&
           prefix == other.prefix &&
+          teamId == other.teamId &&
+          teamName == other.teamName &&
           expiresAt == other.expiresAt &&
           lastUsedAt == other.lastUsedAt &&
           createdAt == other.createdAt;
@@ -779,6 +791,7 @@ class BridgeUserPage {
 
 enum ErrorCode {
   badRequest,
+  headerNotAllowed,
   unauthenticated,
   accountPending,
   accountDisabled,

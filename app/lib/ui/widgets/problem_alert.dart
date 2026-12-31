@@ -22,6 +22,7 @@ String errorCodeText(
   }
   return switch (code) {
     ErrorCode.badRequest => l10n.errorsBadRequest,
+    ErrorCode.headerNotAllowed => l10n.errorsHeaderNotAllowed,
     ErrorCode.unauthenticated => l10n.errorsUnauthenticated,
     ErrorCode.accountPending => l10n.errorsAccountPending,
     ErrorCode.accountDisabled => l10n.errorsAccountDisabled,

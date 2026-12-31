@@ -131,6 +131,7 @@ abstract class RustLibApi extends BaseApi {
   Future<BridgeCreatedToken> crateApiAxonSessionCreateToken({
     required AxonSession that,
     required String name,
+    String? teamId,
     String? expiresAt,
   });
 
@@ -677,6 +678,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<BridgeCreatedToken> crateApiAxonSessionCreateToken({
     required AxonSession that,
     required String name,
+    String? teamId,
     String? expiresAt,
   }) {
     return handler.executeNormal(
@@ -688,6 +690,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(name, serializer);
+          sse_encode_opt_String(teamId, serializer);
           sse_encode_opt_String(expiresAt, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -701,7 +704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_api_error,
         ),
         constMeta: kCrateApiAxonSessionCreateTokenConstMeta,
-        argValues: [that, name, expiresAt],
+        argValues: [that, name, teamId, expiresAt],
         apiImpl: this,
       ),
     );
@@ -710,7 +713,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiAxonSessionCreateTokenConstMeta =>
       const TaskConstMeta(
         debugName: "AxonSession_create_token",
-        argNames: ["that", "name", "expiresAt"],
+        argNames: ["that", "name", "teamId", "expiresAt"],
       );
 
   @override
@@ -2574,15 +2577,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BridgeToken dco_decode_bridge_token(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return BridgeToken(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       prefix: dco_decode_String(arr[2]),
-      expiresAt: dco_decode_opt_String(arr[3]),
-      lastUsedAt: dco_decode_opt_String(arr[4]),
-      createdAt: dco_decode_String(arr[5]),
+      teamId: dco_decode_opt_String(arr[3]),
+      teamName: dco_decode_opt_String(arr[4]),
+      expiresAt: dco_decode_opt_String(arr[5]),
+      lastUsedAt: dco_decode_opt_String(arr[6]),
+      createdAt: dco_decode_String(arr[7]),
     );
   }
 
@@ -3209,6 +3214,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_prefix = sse_decode_String(deserializer);
+    var var_teamId = sse_decode_opt_String(deserializer);
+    var var_teamName = sse_decode_opt_String(deserializer);
     var var_expiresAt = sse_decode_opt_String(deserializer);
     var var_lastUsedAt = sse_decode_opt_String(deserializer);
     var var_createdAt = sse_decode_String(deserializer);
@@ -3216,6 +3223,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: var_id,
       name: var_name,
       prefix: var_prefix,
+      teamId: var_teamId,
+      teamName: var_teamName,
       expiresAt: var_expiresAt,
       lastUsedAt: var_lastUsedAt,
       createdAt: var_createdAt,
@@ -3935,6 +3944,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.prefix, serializer);
+    sse_encode_opt_String(self.teamId, serializer);
+    sse_encode_opt_String(self.teamName, serializer);
     sse_encode_opt_String(self.expiresAt, serializer);
     sse_encode_opt_String(self.lastUsedAt, serializer);
     sse_encode_String(self.createdAt, serializer);
@@ -4365,10 +4376,12 @@ class AxonSessionImpl extends RustOpaque implements AxonSession {
   /// Returns the errors of the request encoding, the session request and the timestamp.
   Future<BridgeCreatedToken> createToken({
     required String name,
+    String? teamId,
     String? expiresAt,
   }) => RustLib.instance.api.crateApiAxonSessionCreateToken(
     that: this,
     name: name,
+    teamId: teamId,
     expiresAt: expiresAt,
   );
 

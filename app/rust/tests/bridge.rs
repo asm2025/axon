@@ -495,3 +495,69 @@ async fn two_sessions_sharing_store_and_file_lock_refresh_once(pool: PgPool) {
     assert_eq!(served.app.issuer.refresh_tokens_accepted().len(), 1);
     assert_eq!(served.app.issuer.refresh_reuse_attempts(), 0);
 }
+
+#[sqlx::test(migrator = "axon_api::testkit::MIGRATOR")]
+async fn create_and_list_team_token_through_bridge(pool: PgPool) {
+    let served = serve(
+        pool,
+        TestOptions {
+            mode: AuthMode::ApiKey,
+            ..TestOptions::default()
+        },
+    )
+    .await;
+    let backend = Arc::new(SharedBackend::new());
+    let dir = tempdir().unwrap();
+    let session = bridge_session(
+        &served,
+        "development",
+        Arc::clone(&backend) as Arc<dyn TestBackend>,
+        dir.path(),
+    );
+    session
+        .sign_in_with_api_key(LOCAL_KEY.to_owned())
+        .await
+        .unwrap();
+    let team = session.create_team("Platform".to_owned()).await.unwrap();
+
+    let personal = session
+        .create_token("personal".to_owned(), None, None)
+        .await
+        .unwrap();
+    assert_eq!(personal.token.team_id, None);
+    assert_eq!(personal.token.team_name, None);
+    let created = session
+        .create_token("team".to_owned(), Some(team.id.clone()), None)
+        .await
+        .unwrap();
+    assert_eq!(created.token.team_id, Some(team.id.clone()));
+    assert_eq!(created.token.team_name, Some(team.name.clone()));
+
+    let tokens = session.tokens().await.unwrap();
+    let personal_listed = tokens
+        .iter()
+        .find(|token| token.id == personal.token.id)
+        .unwrap();
+    assert_eq!(personal_listed.team_id, None);
+    assert_eq!(personal_listed.team_name, None);
+    let listed = tokens
+        .iter()
+        .find(|token| token.id == created.token.id)
+        .unwrap();
+    assert_eq!(listed.team_id, Some(team.id.clone()));
+    assert_eq!(listed.team_name, Some(team.name.clone()));
+
+    let invalid = session
+        .create_token("bad".to_owned(), Some("not-an-id".to_owned()), None)
+        .await
+        .unwrap_err();
+    assert_eq!(invalid.kind, ApiErrorKind::Internal);
+    assert_eq!(invalid.status, None);
+    let missing = "0190e8a0-0000-7000-8000-000000000999".to_owned();
+    let non_member = session
+        .create_token("non-member".to_owned(), Some(missing), None)
+        .await
+        .unwrap_err();
+    assert_eq!(non_member.kind, ApiErrorKind::Problem);
+    assert_eq!(non_member.code, Some(ErrorCode::NotFound));
+}

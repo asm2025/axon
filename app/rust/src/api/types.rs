@@ -46,6 +46,7 @@ pub enum _TeamRole {
 #[frb(mirror(ErrorCode))]
 pub enum _ErrorCode {
     BadRequest,
+    HeaderNotAllowed,
     Unauthenticated,
     AccountPending,
     AccountDisabled,
@@ -352,6 +353,10 @@ pub struct BridgeToken {
     pub name: String,
     /// The visible prefix.
     pub prefix: String,
+    /// The team the token acts for, if it is a team token.
+    pub team_id: Option<String>,
+    /// The name of that team, when the token has one.
+    pub team_name: Option<String>,
     /// When it expires, as RFC 3339.
     pub expires_at: Option<String>,
     /// When it was last used, as RFC 3339.
@@ -366,6 +371,8 @@ impl From<wire::Token> for BridgeToken {
             id,
             name,
             prefix,
+            team_id,
+            team_name,
             expires_at,
             last_used_at,
             created_at,
@@ -374,6 +381,8 @@ impl From<wire::Token> for BridgeToken {
             id: id.to_string(),
             name,
             prefix,
+            team_id: team_id.map(|id| id.to_string()),
+            team_name,
             expires_at: optional_timestamp(expires_at),
             last_used_at: optional_timestamp(last_used_at),
             created_at: timestamp(created_at),

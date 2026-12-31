@@ -16,6 +16,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The request could not be read. Check what was sent and try again.';
 
   @override
+  String get errorsHeaderNotAllowed =>
+      'That header cannot be used with this credential.';
+
+  @override
   String get errorsUnauthenticated =>
       'Your session is not valid. Sign in again.';
 
