@@ -122,11 +122,6 @@ impl AdminProviders {
         provider_id: &str,
         enabled: bool,
     ) -> Result<AdminProviderView, RouterError> {
-        let provider = self
-            .registry
-            .get(provider_id)
-            .cloned()
-            .ok_or(RouterError::NotFound)?;
         let mut tx = self.pool.begin().await.map_err(DataError::from)?;
         if !users::lock(&mut tx, actor.user_id()).await? {
             return Err(RouterError::NotFound);
@@ -135,7 +130,13 @@ impl AdminProviders {
             .await?
             .ok_or(RouterError::NotFound)?;
         check_active_admin(actor, &user)?;
-        let Some((row, changed)) = providers::set_enabled(&mut tx, provider_id, enabled).await?
+        let descriptor = self
+            .registry
+            .get(provider_id)
+            .ok_or(RouterError::NotFound)?
+            .descriptor()
+            .clone();
+        let Some((row, changed)) = providers::set_enabled(&mut tx, descriptor.id, enabled).await?
         else {
             return Err(RouterError::NotFound);
         };
@@ -143,18 +144,17 @@ impl AdminProviders {
             let event = if row.enabled {
                 AuditEvent::ProviderEnabled {
                     actor: actor.user_id(),
-                    provider_id: provider_id.to_owned(),
+                    provider_id: descriptor.id.to_owned(),
                 }
             } else {
                 AuditEvent::ProviderDisabled {
                     actor: actor.user_id(),
-                    provider_id: provider_id.to_owned(),
+                    provider_id: descriptor.id.to_owned(),
                 }
             };
             self.audit.record(&mut tx, &event).await?;
         }
         tx.commit().await.map_err(DataError::from)?;
-        let descriptor = provider.descriptor();
         Ok(AdminProviderView {
             id: descriptor.id.to_owned(),
             display_name: descriptor.display_name.to_owned(),

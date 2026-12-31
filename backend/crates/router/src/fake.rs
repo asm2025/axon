@@ -1,6 +1,6 @@
 //! The fake provider and its preset descriptors, for tests.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axon_core::gateway::{Content, GatewayRequest, ProviderCapabilities, WireFormat};
@@ -42,6 +42,7 @@ struct State {
     behavior: CheckBehavior,
     check_calls: usize,
     last_secret: Option<SecretString>,
+    last_config: Option<BTreeMap<String, String>>,
     gate_claimed: bool,
     gate_waiting: bool,
     gate_released: bool,
@@ -65,6 +66,7 @@ impl FakeProvider {
                 behavior: CheckBehavior::Ok,
                 check_calls: 0,
                 last_secret: None,
+                last_config: None,
                 gate_claimed: false,
                 gate_waiting: false,
                 gate_released: false,
@@ -103,6 +105,12 @@ impl FakeProvider {
     #[must_use]
     pub fn last_secret(&self) -> Option<SecretString> {
         self.lock_state().last_secret.clone()
+    }
+
+    /// The non-secret fields of the last check, when a check ran.
+    #[must_use]
+    pub fn last_config(&self) -> Option<BTreeMap<String, String>> {
+        self.lock_state().last_config.clone()
     }
 
     /// Releases the check that [`CheckBehavior::Gate`] holds.
@@ -155,6 +163,7 @@ impl Provider for FakeProvider {
                 let mut state = self.lock_state();
                 state.check_calls += 1;
                 state.last_secret.clone_from(&credential.secret);
+                state.last_config = Some(credential.config.clone());
                 let behavior = state.behavior;
                 let wait = behavior == CheckBehavior::Gate && !state.gate_claimed;
                 if wait {

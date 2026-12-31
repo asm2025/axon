@@ -2853,7 +2853,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The provider is not available. */
+            /** @description The provider is not registered or is turned off. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4409,7 +4409,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The provider is not available. */
+            /** @description The provider is not registered or is turned off. */
             422: {
                 headers: {
                     [name: string]: unknown;

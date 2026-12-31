@@ -236,7 +236,6 @@ pub(crate) async fn get_personal_key(
     request_body = UpdateKeyRequest,
     responses(
         (status = 200, description = "The key after the change.", body = ProviderKey),
-        problems::NotJson,
         (
             status = 400,
             description = "The id is not an id, or the body is not JSON.",
@@ -333,7 +332,6 @@ pub(crate) async fn delete_personal_key(
     request_body = RotateKeyRequest,
     responses(
         (status = 200, description = "The key with its new secret.", body = ProviderKey),
-        problems::NotJson,
         (
             status = 400,
             description = "The id is not an id, or the body is not JSON.",
@@ -416,7 +414,7 @@ pub(crate) async fn rotate_personal_key(
         ),
         (
             status = 422,
-            description = "The provider is not available.",
+            description = "The provider is not registered or is turned off.",
             body = Problem,
             content_type = "application/problem+json"
         ),
@@ -481,7 +479,6 @@ pub(crate) async fn list_team_keys(
     request_body = CreateKeyRequest,
     responses(
         (status = 201, description = "The new key.", body = ProviderKey),
-        problems::NotJson,
         (
             status = 400,
             description = "The id is not an id, or the body is not JSON.",
@@ -577,7 +574,6 @@ pub(crate) async fn get_team_key(
     request_body = UpdateKeyRequest,
     responses(
         (status = 200, description = "The key after the change.", body = ProviderKey),
-        problems::NotJson,
         (
             status = 400,
             description = "A path value is not an id, or the body is not JSON.",
@@ -680,7 +676,6 @@ pub(crate) async fn delete_team_key(
     request_body = RotateKeyRequest,
     responses(
         (status = 200, description = "The key with its new secret.", body = ProviderKey),
-        problems::NotJson,
         (
             status = 400,
             description = "A path value is not an id, or the body is not JSON.",
@@ -766,7 +761,7 @@ pub(crate) async fn rotate_team_key(
         ),
         (
             status = 422,
-            description = "The provider is not available.",
+            description = "The provider is not registered or is turned off.",
             body = Problem,
             content_type = "application/problem+json"
         ),

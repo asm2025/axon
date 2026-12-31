@@ -299,6 +299,7 @@ pub struct GatewaySettings {
     )]
     pub allowed_private_hosts: Vec<AllowedHost>,
     /// Whether provider clients use the system proxy.
+    #[serde(default)]
     pub use_system_proxy: bool,
 }
 

@@ -1,4 +1,4 @@
-//! `ProviderKeys`, `AdminProviders`, `ProviderRegistry` and the fake provider's behaviour.
+//! `ProviderKeys`, `AdminProviders`, `ProviderRegistry` and the fake provider's behavior.
 
 #![expect(
     clippy::panic,
@@ -461,16 +461,6 @@ async fn create_and_rotate_handle_refused_unreachable_notice_disabled_and_person
             scope,
             other.id,
             &UpdateKeyInput {
-                config: Some(&cfg),
-                ..empty_update()
-            },
-        )
-        .await
-        .unwrap_err(),
-        keys.update(
-            scope,
-            other.id,
-            &UpdateKeyInput {
                 secret: Some(&replacement),
                 ..empty_update()
             },
@@ -481,6 +471,18 @@ async fn create_and_rotate_handle_refused_unreachable_notice_disabled_and_person
         assert!(matches!(err, RouterError::Validation(_)), "{err:?}");
     }
     assert_eq!(groq.check_calls(), calls);
+    let unchanged = keys
+        .update(
+            scope,
+            other.id,
+            &UpdateKeyInput {
+                config: Some(&cfg),
+                ..empty_update()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(unchanged, other);
     let renamed = keys
         .update(
             scope,
@@ -535,16 +537,6 @@ async fn create_and_rotate_handle_refused_unreachable_notice_disabled_and_person
             scope,
             ghost.id,
             &UpdateKeyInput {
-                config: Some(&cfg),
-                ..empty_update()
-            },
-        )
-        .await
-        .unwrap_err(),
-        keys.update(
-            scope,
-            ghost.id,
-            &UpdateKeyInput {
                 secret: Some(&replacement),
                 ..empty_update()
             },
@@ -554,6 +546,18 @@ async fn create_and_rotate_handle_refused_unreachable_notice_disabled_and_person
     ] {
         assert!(matches!(err, RouterError::Validation(_)), "{err:?}");
     }
+    let unchanged = keys
+        .update(
+            scope,
+            ghost.id,
+            &UpdateKeyInput {
+                config: Some(&cfg),
+                ..empty_update()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(unchanged, ghost);
     let renamed = keys
         .update(
             scope,
@@ -705,6 +709,7 @@ async fn custom_url_change_requires_secret_and_rejects_secret_without_url_change
         custom_fake.last_secret().unwrap().expose_secret(),
         replacement.expose_secret()
     );
+    assert_eq!(custom_fake.last_config(), Some(cfg_b.clone()));
     assert_eq!(
         audit_count(&pool, "provider_key_rotated").await,
         rotated_before + 1
@@ -733,6 +738,7 @@ async fn custom_url_change_requires_secret_and_rejects_secret_without_url_change
         Some(url_b)
     );
     assert_eq!(custom_fake.check_calls(), calls + 1);
+    assert_eq!(custom_fake.last_config(), Some(cfg_b.clone()));
     assert_eq!(updated.status, KeyStatus::Valid);
 
     let cf_secret = secret("sk-cloudflare-1234567890abcdef");
@@ -764,6 +770,7 @@ async fn custom_url_change_requires_secret_and_rejects_secret_without_url_change
         cloudflare_fake.last_secret().unwrap().expose_secret(),
         cf_secret.expose_secret()
     );
+    assert_eq!(cloudflare_fake.last_config(), Some(cf_new.clone()));
 
     cloudflare_fake.set_check_behavior(CheckBehavior::Transient);
     let updated = keys
@@ -781,6 +788,7 @@ async fn custom_url_change_requires_secret_and_rejects_secret_without_url_change
         updated.config.get("account_id").map(String::as_str),
         Some("acct-2")
     );
+    assert_eq!(cloudflare_fake.last_config(), Some(cf_new.clone()));
     assert_eq!(updated.status, KeyStatus::Unchecked);
     assert!(updated.checked_at.is_none());
 
@@ -856,6 +864,7 @@ async fn patch_without_a_change(pool: PgPool) {
         .unwrap();
     assert_eq!(custom_fake.check_calls(), calls);
     assert_eq!(unchanged.revision, key.revision);
+    assert_eq!(unchanged, key);
 
     let replacement = secret("sk-new-1234567890abcdef");
     let err = keys
@@ -1124,11 +1133,15 @@ async fn config_and_secret_input_rules(pool: PgPool) {
     }
     assert_eq!(custom_fake.check_calls(), calls);
 
-    for bad_secret in [
-        secret("   "),
-        secret("sk-\nvalue"),
-        secret(&format!("sk-{}", "x".repeat(4100))),
-    ] {
+    let long_secret = format!("sk-{}", "x".repeat(4100));
+    for (index, (bad_secret, forbidden)) in [
+        (secret("   "), "   "),
+        (secret("sk-\nvalue"), "sk-\nvalue"),
+        (secret(&long_secret), long_secret.as_str()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let err = create_key(
             &keys,
             scope,
@@ -1141,7 +1154,10 @@ async fn config_and_secret_input_rules(pool: PgPool) {
         .unwrap_err();
         let text = validation_text(&err);
         assert!(!text.contains("api_key"));
-        assert!(!text.contains("sk-value"));
+        assert!(
+            !text.contains(forbidden),
+            "the validation text holds the secret at index {index}"
+        );
     }
     let moved_cfg = config(&[("base_url", "https://moved.example.test/v1")]);
     let bad_patch_secret = secret("   ");
@@ -1381,6 +1397,11 @@ async fn admin_providers_sync_preserves_enabled_and_audits_toggles(pool: PgPool)
     let member_actor = actor(&member);
     let err = admin
         .set_enabled(member_actor, "groq", false)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RouterError::Forbidden), "{err:?}");
+    let err = admin
+        .set_enabled(member_actor, "no-such-provider", false)
         .await
         .unwrap_err();
     assert!(matches!(err, RouterError::Forbidden), "{err:?}");

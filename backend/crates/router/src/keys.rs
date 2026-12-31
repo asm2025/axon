@@ -203,59 +203,70 @@ impl ProviderKeys {
         }
         let label = input.label.map(clean_name).transpose()?;
         let row = self.keys.get(scope, id).await?;
-        if input.config.is_none() && input.secret.is_none() {
-            let stored = self
-                .keys
-                .update(
-                    scope,
-                    id,
-                    &UpdateStoredKey {
-                        label,
-                        is_default: input.is_default,
-                        config: None,
-                        secret: None,
-                        status: None,
-                        checked_at: None,
-                        expected_revision: None,
-                    },
-                )
-                .await?;
-            return Ok(stored);
-        }
-        let (provider, descriptor) = self.available_provider(&row.provider_id).await?;
-        ensure_scope_allows(scope, &descriptor)?;
-        let plan = plan_patch(&descriptor, &row, input, &self.address_policy)?;
-        let (status, checked_at) = if plan.needs_check {
-            let config = plan
-                .sent_config
-                .clone()
-                .unwrap_or_else(|| row.config.clone());
-            let credential = if let Some(secret) = &plan.new_secret {
-                OpenedCredential {
-                    secret: Some(secret.clone()),
-                    config,
-                }
-            } else if row.has_secret {
-                let opened = self.keys.open(scope, id).await?;
-                OpenedCredential {
-                    secret: opened.secret,
-                    config,
-                }
-            } else {
-                OpenedCredential {
-                    secret: None,
-                    config,
-                }
-            };
-            let now = self.clock.now();
-            let result = self.run_check(&provider, &credential).await;
-            let (status, checked_at) = save_outcome(&result, now)?;
-            (Some(status), Some(checked_at))
+        let provider_plan = if input.config.is_none() && input.secret.is_none() {
+            None
+        } else if let Some(provider) = self.registry.get(&row.provider_id).cloned() {
+            let descriptor = provider.descriptor().clone();
+            let plan = plan_patch(&descriptor, &row, input, &self.address_policy)?;
+            Some((provider, descriptor, plan))
+        } else if input.secret.is_some() || input.config.is_some_and(|config| config != &row.config)
+        {
+            return Err(RouterError::Validation(PROVIDER_UNAVAILABLE));
         } else {
-            (None, None)
+            None
         };
+        let (sent_config, new_secret, status, checked_at) = match provider_plan {
+            Some((provider, descriptor, plan)) => {
+                if plan.sent_config.is_some() || plan.new_secret.is_some() {
+                    ensure_scope_allows(scope, &descriptor)?;
+                    self.ensure_provider_enabled(&row.provider_id).await?;
+                }
+                if plan.needs_check {
+                    let config = plan
+                        .sent_config
+                        .clone()
+                        .unwrap_or_else(|| row.config.clone());
+                    let credential = if let Some(secret) = &plan.new_secret {
+                        OpenedCredential {
+                            secret: Some(secret.clone()),
+                            config,
+                        }
+                    } else if row.has_secret {
+                        let opened = self.keys.open(scope, id).await?;
+                        OpenedCredential {
+                            secret: opened.secret,
+                            config,
+                        }
+                    } else {
+                        OpenedCredential {
+                            secret: None,
+                            config,
+                        }
+                    };
+                    let now = self.clock.now();
+                    let result = self.run_check(&provider, &credential).await;
+                    let (status, checked_at) = save_outcome(&result, now)?;
+                    (
+                        plan.sent_config,
+                        plan.new_secret,
+                        Some(status),
+                        Some(checked_at),
+                    )
+                } else {
+                    (plan.sent_config, plan.new_secret, None, None)
+                }
+            }
+            None => (None, None, None, None),
+        };
+        let is_default = input
+            .is_default
+            .filter(|enabled| *enabled != row.is_default);
+        if label.is_none() && is_default.is_none() && sent_config.is_none() && new_secret.is_none()
+        {
+            return Ok(row);
+        }
         let expected_revision =
-            (plan.sent_config.is_some() || plan.new_secret.is_some()).then_some(row.revision);
+            (sent_config.is_some() || new_secret.is_some()).then_some(row.revision);
         let stored = self
             .keys
             .update(
@@ -263,9 +274,9 @@ impl ProviderKeys {
                 id,
                 &UpdateStoredKey {
                     label,
-                    is_default: input.is_default,
-                    config: plan.sent_config.as_ref(),
-                    secret: plan.new_secret.as_ref(),
+                    is_default,
+                    config: sent_config.as_ref(),
+                    secret: new_secret.as_ref(),
                     status,
                     checked_at,
                     expected_revision,
@@ -366,10 +377,15 @@ impl ProviderKeys {
             .cloned()
             .ok_or(RouterError::Validation(PROVIDER_UNAVAILABLE))?;
         let descriptor = provider.descriptor().clone();
+        self.ensure_provider_enabled(provider_id).await?;
+        Ok((provider, descriptor))
+    }
+
+    async fn ensure_provider_enabled(&self, provider_id: &str) -> Result<(), RouterError> {
         let mut conn = self.pool.acquire().await.map_err(DataError::from)?;
         let row = providers::get(&mut conn, provider_id).await?;
         if row.is_some_and(|row| row.enabled) {
-            Ok((provider, descriptor))
+            Ok(())
         } else {
             Err(RouterError::Validation(PROVIDER_UNAVAILABLE))
         }

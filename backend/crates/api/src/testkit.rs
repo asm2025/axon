@@ -143,6 +143,8 @@ impl Default for TestOptions {
     }
 }
 
+// Manual `Debug` so the registry prints a placeholder instead of every descriptor; update this
+// when a field is added to [`TestOptions`].
 impl fmt::Debug for TestOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TestOptions")

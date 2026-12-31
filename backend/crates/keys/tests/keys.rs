@@ -389,6 +389,7 @@ async fn update_rotates_only_with_a_secret(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(row.label, "renamed");
+    assert_eq!(row.revision, created.revision);
     assert_eq!(row.rotated_at, None);
     assert_eq!(row.hint, long_hint);
     assert_eq!(rotated_events(&pool).await, 0);
@@ -405,6 +406,7 @@ async fn update_rotates_only_with_a_secret(pool: PgPool) {
         .await
         .unwrap();
     assert!(row.is_default);
+    assert_eq!(row.revision, second.revision);
     assert_eq!(row.rotated_at, None);
     assert_eq!(row.hint, long_hint);
     assert_eq!(rotated_events(&pool).await, 0);
@@ -883,6 +885,14 @@ async fn rewrap_cas_does_not_overwrite_concurrent_rotation(pool: PgPool) {
         .map(|row| (row.id, row.rotated_at, row.updated_at, row.revision))
         .collect();
     assert_eq!(before.len(), 6);
+    let target_id = *secrets.keys().next().unwrap();
+    let old_bytes: Vec<u8> =
+        sqlx::query_scalar("SELECT secret FROM provider_credentials WHERE id = $1")
+            .bind(target_id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(old_bytes[4], 1, "the target starts sealed under v1");
 
     let store2 = shared.store(&pool, v2_v1());
     let report = store2.rewrap_all(2).await.unwrap();
@@ -914,13 +924,6 @@ async fn rewrap_cas_does_not_overwrite_concurrent_rotation(pool: PgPool) {
             .is_none()
     );
 
-    let target_id = *secrets.keys().next().unwrap();
-    let old_bytes: Vec<u8> =
-        sqlx::query_scalar("SELECT secret FROM provider_credentials WHERE id = $1")
-            .bind(target_id.as_uuid())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
     let target = store2.get(scope, target_id).await.unwrap();
     let rotated_secret = SecretString::from("sk-rotated-concurrently-1234567890");
     let rotated = store2
@@ -934,6 +937,8 @@ async fn rewrap_cas_does_not_overwrite_concurrent_rotation(pool: PgPool) {
         )
         .await
         .unwrap();
+    // The re-wrap task read `old_bytes` (the v1 blob) before the rotation above; its CAS must
+    // not overwrite the rotated secret that replaced it.
     let replacement = v2_v1()
         .rewrap(&Sealed::from_bytes(old_bytes.clone()).unwrap())
         .unwrap();

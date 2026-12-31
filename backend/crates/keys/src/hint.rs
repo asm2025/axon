@@ -9,12 +9,11 @@ pub const MIN_HINT_CHARS: usize = 20;
 /// secret has fewer than [`MIN_HINT_CHARS`] characters.
 #[must_use]
 pub fn compute_hint(secret: &SecretString) -> Option<String> {
-    let chars: Vec<char> = secret.expose_secret().chars().collect();
-    let len = chars.len();
-    if len < MIN_HINT_CHARS {
+    let text = secret.expose_secret();
+    if text.chars().count() < MIN_HINT_CHARS {
         return None;
     }
-    let head: String = chars.iter().take(4).collect();
-    let tail: String = chars.iter().skip(len - 4).collect();
-    Some(format!("{head}...{tail}"))
+    let head: String = text.chars().take(4).collect();
+    let (tail_start, _) = text.char_indices().rev().nth(3)?;
+    Some(format!("{head}...{}", &text[tail_start..]))
 }

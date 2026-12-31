@@ -53,7 +53,6 @@ pub(crate) async fn list_admin_providers(
     request_body = UpdateAdminProviderRequest,
     responses(
         (status = 200, description = "The provider after the change.", body = AdminProvider),
-        problems::NotJson,
         (
             status = 400,
             description = "The body is not JSON.",

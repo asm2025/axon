@@ -16,8 +16,8 @@ use crate::page_bounds;
 use crate::{DataError, Pagination, ResultSet};
 
 /// Something to record. An event holds ids and enums only, so no secret and no free text fits in
-/// it. The provider's id always comes from the credential or provider row, never from the request.
-/// The actor is `actor`, and `user` where there is no `actor`.
+/// it. The provider's id always comes from the provider descriptor or the credential row, never
+/// from the request. The actor is `actor`, and `user` where there is no `actor`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditEvent {
     UserProvisioned {
@@ -188,13 +188,7 @@ fn provider_key_columns(
 ) -> Columns {
     let mut columns = match team {
         Some(team) => Columns::on_team(actor, team),
-        None => Columns {
-            actor,
-            user: Some(actor),
-            team: None,
-            subject: None,
-            details: json!({}),
-        },
+        None => Columns::on_user(actor, actor),
     };
     columns.subject = Some(key.as_uuid());
     columns.details = json!({"provider": provider_id});

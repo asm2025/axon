@@ -316,11 +316,11 @@ fn actor(user: &UserRow) -> Actor {
     Actor::new(user.id, user.role)
 }
 
-fn store(pool: &PgPool, keyring: Keyring) -> KeyStore {
+fn store(pool: &PgPool, keyring: Arc<Keyring>) -> KeyStore {
     let ids: Arc<dyn IdGenerator> = Arc::new(SystemIdGenerator);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let audit = Arc::new(AuditLog::new(Arc::clone(&ids)));
-    KeyStore::new(pool.clone(), Arc::new(keyring), ids, clock, audit)
+    KeyStore::new(pool.clone(), keyring, ids, clock, audit)
 }
 
 async fn provider(pool: &PgPool, id: &str) {
@@ -375,7 +375,7 @@ async fn secrets_rewrap_rotates_all_keys_in_batches_and_preserves_concurrent_rot
     provider(&pool, "groq").await;
     let alice = active_user(&pool, "alice").await;
     let scope = OwnerScope::personal(actor(&alice));
-    let v1_store = store(&pool, keyring(&[K1]));
+    let v1_store = store(&pool, Arc::new(keyring(&[K1])));
     let mut secrets: BTreeMap<ProviderCredentialId, SecretString> = BTreeMap::new();
     for n in 0..5 {
         let secret = SecretString::from(format!("sk-key-{n}-1234567890abcdef"));
@@ -388,10 +388,11 @@ async fn secrets_rewrap_rotates_all_keys_in_batches_and_preserves_concurrent_rot
     let target_id = *secrets.keys().next().unwrap();
     let target = v1_store.get(scope, target_id).await.unwrap();
     let rotated_secret = SecretString::from("sk-rotated-concurrently-1234567890");
-    let v2_v1_store = store(&pool, keyring(&[K2, K1]));
+    let v2_keyring = Arc::new(keyring(&[K2, K1]));
+    let v2_v1_store = store(&pool, Arc::clone(&v2_keyring));
     let task = secrets_rewrap_with_batch(
         pool.clone(),
-        Arc::new(keyring(&[K2, K1])),
+        Arc::clone(&v2_keyring),
         Duration::from_secs(3600),
         2,
     );
@@ -414,6 +415,9 @@ async fn secrets_rewrap_rotates_all_keys_in_batches_and_preserves_concurrent_rot
     assert_eq!(report.counts[2], ("remaining", 0));
     let rewrapped = report.counts[0];
     assert_eq!(rewrapped.0, "rewrapped");
+    // The rotation seals its new secret under v2, so the count depends on whether the re-wrap
+    // task's batch read comes before (5, including the rotated key) or after (4, the rotated key
+    // is already current) the rotation commits. Either way nothing stays stale.
     assert!(
         (4..=5).contains(&rewrapped.1),
         "{} keys rewrapped",
@@ -431,7 +435,7 @@ async fn secrets_rewrap_rotates_all_keys_in_batches_and_preserves_concurrent_rot
 
     // Every sealed value opens with only the new master key, and the rotated key keeps its new
     // plaintext.
-    let v2_store = store(&pool, keyring(&[K2]));
+    let v2_store = store(&pool, Arc::new(keyring(&[K2])));
     for (id, original) in &secrets {
         let opened = v2_store.open(scope, *id).await.unwrap();
         let expected = if *id == target_id {
@@ -459,7 +463,7 @@ async fn two_workers_run_secrets_rewrap_idempotently(pool: PgPool) {
     provider(&pool, "groq").await;
     let alice = active_user(&pool, "alice").await;
     let scope = OwnerScope::personal(actor(&alice));
-    let v1_store = store(&pool, keyring(&[K1]));
+    let v1_store = store(&pool, Arc::new(keyring(&[K1])));
     let mut secrets = Vec::new();
     for n in 0..3 {
         let secret = SecretString::from(format!("sk-idem-{n}-1234567890abcdef"));
@@ -501,7 +505,7 @@ async fn two_workers_run_secrets_rewrap_idempotently(pool: PgPool) {
         after.counts,
         vec![("rewrapped", 0), ("failed", 0), ("remaining", 0)]
     );
-    let v2_store = store(&pool, keyring(&[K2]));
+    let v2_store = store(&pool, Arc::new(keyring(&[K2])));
     for (id, secret) in &secrets {
         let opened = v2_store.open(scope, *id).await.unwrap();
         assert_eq!(
@@ -517,7 +521,7 @@ async fn secrets_rewrap_logs_only_counts(pool: PgPool) {
     provider(&pool, "groq").await;
     let alice = active_user(&pool, "alice").await;
     let scope = OwnerScope::personal(actor(&alice));
-    let v1_store = store(&pool, keyring(&[K1]));
+    let v1_store = store(&pool, Arc::new(keyring(&[K1])));
     let secret = SecretString::from(SENTINEL);
     let created = create_key(&v1_store, scope, "groq", "sentinel", Some(&secret)).await;
     let hint = created.hint.clone().unwrap();

@@ -509,11 +509,31 @@ async fn key_routes_enforce_personal_team_member_owner_admin_and_auth_rules(pool
     // Malformed ids in the path are 400.
     for (method, path, body) in [
         (Method::GET, "/api/v1/keys/not-an-id".to_owned(), None),
+        (
+            Method::PATCH,
+            "/api/v1/keys/not-an-id".to_owned(),
+            Some(json!({ "label": "renamed" })),
+        ),
         (Method::DELETE, "/api/v1/keys/not-an-id".to_owned(), None),
+        (
+            Method::POST,
+            "/api/v1/keys/not-an-id/check".to_owned(),
+            None,
+        ),
         (Method::GET, "/api/v1/teams/not-an-id/keys".to_owned(), None),
         (
             Method::GET,
             format!("/api/v1/teams/{team}/keys/not-an-id"),
+            None,
+        ),
+        (
+            Method::PATCH,
+            format!("/api/v1/teams/{team}/keys/not-an-id"),
+            Some(json!({ "label": "renamed" })),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/teams/{team}/keys/not-an-id/check"),
             None,
         ),
         (
@@ -598,7 +618,7 @@ async fn personal_and_team_key_lifecycle_end_to_end(pool: PgPool) {
     }
 
     let text = audit.body.to_string();
-    for forbidden in [
+    for (index, forbidden) in [
         "Primary",
         "Secondary",
         "team Primary",
@@ -608,8 +628,14 @@ async fn personal_and_team_key_lifecycle_end_to_end(pool: PgPool) {
         "sk_f...2345",
         "sk_s...6789",
         "sk_t...4321",
-    ] {
-        assert!(!text.contains(forbidden), "audit body holds {forbidden:?}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            !text.contains(forbidden),
+            "audit body holds forbidden text at index {index}"
+        );
     }
 }
 
@@ -937,8 +963,14 @@ async fn custom_key_url_ssrf_and_secret_rules(pool: PgPool) {
     assert_eq!(events[0]["details"]["provider"], "custom");
     assert_eq!(events[0]["subject_id"], json!(with_secret_id));
     let text = audit.body.to_string();
-    for forbidden in [new_secret, "sk_n...7890", "sk_short_secret"] {
-        assert!(!text.contains(forbidden), "audit body holds {forbidden:?}");
+    for (index, forbidden) in [new_secret, "sk_n...7890", "sk_short_secret"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            !text.contains(forbidden),
+            "audit body holds forbidden text at index {index}"
+        );
     }
 }
 

@@ -2266,7 +2266,7 @@
             }
           },
           "422": {
-            "description": "The provider is not available.",
+            "description": "The provider is not registered or is turned off.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4262,7 +4262,7 @@
             }
           },
           "422": {
-            "description": "The provider is not available.",
+            "description": "The provider is not registered or is turned off.",
             "content": {
               "application/problem+json": {
                 "schema": {
