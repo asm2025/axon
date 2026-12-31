@@ -595,6 +595,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "axon-router"
+version = "0.1.0"
+dependencies = [
+ "axon-config",
+ "axon-core",
+ "axon-crypto",
+ "axon-data",
+ "axon-keys",
+ "axon-router",
+ "futures-core",
+ "secrecy",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "axon-server"
 version = "0.1.0"
 dependencies = [
