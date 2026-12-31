@@ -6,6 +6,7 @@ members = [
     "crates/http",
     "crates/crypto",
     "crates/data",
+    "crates/keys",
     "crates/auth",
     "crates/api",
     "crates/server",
@@ -30,7 +31,9 @@ axon-http = { path = "crates/http" }
 axon-cli = { path = "crates/cli" }
 axon-config = { path = "crates/config" }
 axon-core = { path = "crates/core" }
+axon-crypto = { path = "crates/crypto" }
 axon-data = { path = "crates/data" }
+axon-keys = { path = "crates/keys" }
 axon-auth = { path = "crates/auth" }
 axon-api = { path = "crates/api" }
 axon-client = { path = "crates/client" }

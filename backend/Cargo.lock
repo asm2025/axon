@@ -579,6 +579,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "axon-keys"
+version = "0.1.0"
+dependencies = [
+ "axon-core",
+ "axon-crypto",
+ "axon-data",
+ "axon-http",
+ "secrecy",
+ "sqlx",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "axon-server"
 version = "0.1.0"
 dependencies = [
