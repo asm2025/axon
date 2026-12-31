@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.100.1-slim-trixie AS chef
+FROM rust:1.101.0-slim-trixie AS chef
 # Outranks backend/rust-toolchain.toml, whose `components` list would otherwise make rustup
 # download clippy and rustfmt inside the image build.
-ENV RUSTUP_TOOLCHAIN=1.100.1 SQLX_OFFLINE=true
+ENV RUSTUP_TOOLCHAIN=1.101.0 SQLX_OFFLINE=true
 RUN cargo install cargo-chef --version 0.1.79 --locked
 WORKDIR /src
 
