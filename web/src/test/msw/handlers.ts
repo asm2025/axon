@@ -168,6 +168,8 @@ export function sampleToken(overrides: Partial<Token> = {}): Token {
     id: "01950000-0000-7000-8000-000000000101",
     name: "ci-runner",
     prefix: "axk_1a2b3c4d",
+    team_id: null,
+    team_name: null,
     created_at: "2026-12-01T10:00:00Z",
     expires_at: "2027-01-01T10:00:00Z",
     last_used_at: "2026-12-20T08:30:00Z",

@@ -27,6 +27,11 @@ import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Token = components["schemas"]["Token"];
+type Team = components["schemas"]["Team"];
+
+function formatTeamOption(team: Team, duplicateNames: ReadonlySet<string>): string {
+  return duplicateNames.has(team.name) ? `${team.id.slice(-8)} · ${team.name}` : team.name;
+}
 
 const EXPIRY_DAYS: Record<string, number> = {
   "30d": 30,
@@ -35,13 +40,15 @@ const EXPIRY_DAYS: Record<string, number> = {
 };
 
 export function TokensPage(): React.JSX.Element | null {
-  const { apiClient } = useAuth();
+  const { apiClient, state, refreshMe } = useAuth();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const teams = state.status === "authenticated" ? state.me.teams : [];
 
   const [createOpen, setCreateOpen] = useState(false);
   const [step, setStep] = useState<"form" | "reveal">("form");
   const [name, setName] = useState("");
+  const [owner, setOwner] = useState("");
   const [expiry, setExpiry] = useState("never");
   const [customExpiry, setCustomExpiry] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
@@ -65,6 +72,7 @@ export function TokensPage(): React.JSX.Element | null {
   function resetCreate(): void {
     setStep("form");
     setName("");
+    setOwner("");
     setExpiry("never");
     setCustomExpiry("");
     setNameError(null);
@@ -92,6 +100,7 @@ export function TokensPage(): React.JSX.Element | null {
       return;
     }
     setNameError(null);
+    const selectedOwner = teams.some(({ team }) => team.id === owner) ? owner : "";
     let expiresAt: string | null = null;
     if (expiry === "custom") {
       const parsed = customExpiry.length > 0 ? Date.parse(customExpiry) : Number.NaN;
@@ -110,19 +119,26 @@ export function TokensPage(): React.JSX.Element | null {
     setCreating(true);
     setCreateProblem(null);
     try {
-      const created = unwrap(
-        await apiClient.POST("/api/v1/tokens", {
-          body:
-            expiresAt === null
-              ? { name: trimmedName }
-              : { name: trimmedName, expires_at: expiresAt },
-        }),
-      );
+      const body: { name: string; expires_at?: string; team_id?: string } = {
+        name: trimmedName,
+      };
+      if (selectedOwner !== "") {
+        body.team_id = selectedOwner;
+      }
+      if (expiresAt !== null) {
+        body.expires_at = expiresAt;
+      }
+      const created = unwrap(await apiClient.POST("/api/v1/tokens", { body }));
       setCreatedSecret(created.secret);
       setStep("reveal");
       void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
     } catch (caught) {
-      setCreateProblem(asProblem(caught));
+      const problemError = asProblem(caught);
+      setCreateProblem(problemError);
+      if (problemError.code === "not_found" && selectedOwner !== "") {
+        void refreshMe();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
+      }
     } finally {
       setCreating(false);
     }
@@ -154,6 +170,12 @@ export function TokensPage(): React.JSX.Element | null {
   const tokens: Token[] = tokensQuery.data?.tokens ?? [];
   const loadedAt = tokensQuery.data?.loadedAt ?? 0;
   const tokensProblem = tokensQuery.isError ? asProblem(tokensQuery.error) : null;
+  const selectedOwner = teams.some(({ team }) => team.id === owner) ? owner : "";
+  const duplicateNames = new Set(
+    teams
+      .map(({ team }) => team.name)
+      .filter((teamName, index, names) => names.indexOf(teamName) !== names.lastIndexOf(teamName)),
+  );
 
   return (
     <section className="flex flex-col gap-[var(--space-6)]">
@@ -196,11 +218,14 @@ export function TokensPage(): React.JSX.Element | null {
           data-scroll-region=""
           className="border-line bg-surface w-full max-w-full min-w-0 overflow-x-auto rounded-[var(--radius-md)] border"
         >
-          <table className="w-full min-w-[560px] border-collapse text-left">
+          <table className="w-full min-w-[640px] border-collapse text-left">
             <thead>
               <tr className="border-line border-b">
                 <th scope="col" className="eyebrow text-ink-faint px-4 py-2 font-normal">
                   {t("tokens.columns_name")}
+                </th>
+                <th scope="col" className="eyebrow text-ink-faint px-4 py-2 font-normal">
+                  {t("tokens.columns_owner")}
                 </th>
                 <th scope="col" className="eyebrow text-ink-faint px-4 py-2 font-normal">
                   {t("tokens.columns_token")}
@@ -224,6 +249,13 @@ export function TokensPage(): React.JSX.Element | null {
                   <tr key={token.id}>
                     <td className="px-4 py-3">
                       <span className="body-strong text-ink wrap-anywhere">{token.name}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {token.team_name !== null && token.team_name !== undefined ? (
+                        <span className="body text-ink wrap-anywhere">{token.team_name}</span>
+                      ) : (
+                        <span className="body text-ink-muted">{t("tokens.owner_personal")}</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className="label-mono text-ink-muted">{token.prefix}••••</span>
@@ -294,6 +326,19 @@ export function TokensPage(): React.JSX.Element | null {
                   onChange={(event) => setName(event.target.value)}
                   autoComplete="off"
                 />
+                <SelectField
+                  label={t("tokens.owner_label")}
+                  htmlFor="token-owner"
+                  value={selectedOwner}
+                  onChange={(event) => setOwner(event.target.value)}
+                >
+                  <option value="">{t("tokens.owner_personal")}</option>
+                  {teams.map(({ team }) => (
+                    <option key={team.id} value={team.id}>
+                      {formatTeamOption(team, duplicateNames)}
+                    </option>
+                  ))}
+                </SelectField>
                 <SelectField
                   label={t("tokens.expiry_label")}
                   htmlFor="token-expiry"

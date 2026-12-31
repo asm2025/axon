@@ -1,6 +1,7 @@
 {
   "errors": {
     "bad_request": "The request could not be read. Check what was sent and try again.",
+    "header_not_allowed": "That header cannot be used with this credential.",
     "unauthenticated": "Your session is not valid. Sign in again.",
     "account_pending": "Your account is waiting for approval.",
     "account_disabled": "Your account has been disabled. Ask an administrator to re-enable it.",
@@ -85,6 +86,7 @@
     "description": "Gateway tokens are accepted only on the /v1/* front doors.",
     "create": "Create token",
     "columns_name": "Name",
+    "columns_owner": "Owner",
     "columns_token": "Token",
     "columns_expires": "Expires",
     "columns_last_used": "Last used",
@@ -94,8 +96,10 @@
     "loading": "Loading tokens…",
     "empty": "No gateway tokens yet.",
     "create_title": "Create token",
-    "create_description": "Give the token a name and choose when it expires.",
+    "create_description": "Choose an owner, give the token a name, and choose when it expires.",
     "name_label": "Name",
+    "owner_label": "Owner",
+    "owner_personal": "Personal",
     "name_placeholder": "ci-runner",
     "name_help": "1 to 100 characters.",
     "name_error": "Enter a name of 1 to 100 characters.",

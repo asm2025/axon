@@ -176,6 +176,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
       setRenameOpen(false);
       void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
       void queryClient.invalidateQueries({ queryKey: queryKeys.teamDetail(teamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
       void refreshMe();
     } catch (caught) {
       setRenameProblem(asProblem(caught));
@@ -302,6 +303,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
           setConfirm(null);
           void navigate("/teams");
           void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
           void refreshMe();
           break;
         }
@@ -325,6 +327,7 @@ export function TeamDetailPage(): React.JSX.Element | null {
           setConfirm(null);
           void navigate("/teams");
           void queryClient.invalidateQueries({ queryKey: queryKeys.teams });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.tokens });
           void refreshMe();
           break;
         }

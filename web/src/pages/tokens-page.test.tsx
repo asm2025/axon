@@ -11,6 +11,8 @@ import {
   meHandler,
   problem,
   problemResponse,
+  sampleTeam,
+  sampleTeamMembership,
   sampleToken,
 } from "@/test/msw/handlers";
 import { server } from "@/test/msw/server";
@@ -314,5 +316,168 @@ describe("Tokens page", () => {
     await user.click(revokeButtons[1] as HTMLElement);
     const next = await screen.findByRole("alertdialog");
     expect(within(next).getByRole("button", { name: "Revoke" })).toBeEnabled();
+  });
+
+  it("tokens_list_shows_personal_and_team_owners", async () => {
+    server.use(
+      meHandler(activeMemberMe()),
+      tokensResponse([
+        sampleToken({ id: "tok-personal", name: "laptop", team_id: null, team_name: null }),
+        sampleToken({
+          id: "tok-team",
+          name: "ci",
+          team_id: "01950000-0000-7000-8000-000000000011",
+          team_name: "Core platform",
+        }),
+      ]),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/tokens"] });
+    await screen.findByRole("heading", { name: "Tokens" });
+    expect(await screen.findByRole("columnheader", { name: "Owner" })).toBeInTheDocument();
+    const personalRow = screen.getByText("laptop").closest("tr");
+    const teamRow = screen.getByText("ci").closest("tr");
+    expect(personalRow).not.toBeNull();
+    expect(teamRow).not.toBeNull();
+    if (personalRow === null || teamRow === null) {
+      throw new Error("Token rows are missing.");
+    }
+    expect(within(personalRow).getByText("Personal")).toBeInTheDocument();
+    expect(within(teamRow).getByText("Core platform")).toBeInTheDocument();
+  });
+
+  it("create_token_defaults_to_personal_and_submits_selected_team", async () => {
+    const coreA = sampleTeamMembership({
+      team: sampleTeam({ id: "01950000-0000-7000-8000-000000000011", name: "Core" }),
+    });
+    const coreB = sampleTeamMembership({
+      team: sampleTeam({ id: "01950000-0000-7000-8000-000000000022", name: "Core" }),
+    });
+    const platform = sampleTeamMembership({
+      team: sampleTeam({ id: "01950000-0000-7000-8000-000000000033", name: "Platform" }),
+    });
+    const posts: Record<string, unknown>[] = [];
+    const secret = `axk_${"t".repeat(43)}`;
+    server.use(
+      meHandler({ ...activeMemberMe(), teams: [coreA, coreB, platform] }),
+      tokensResponse([]),
+      http.post(`${API_ORIGIN}/api/v1/tokens`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        posts.push(body);
+        const teamId = typeof body.team_id === "string" ? body.team_id : null;
+        return HttpResponse.json(
+          {
+            token: sampleToken({
+              id: `tok-${posts.length}`,
+              name: "ci",
+              team_id: teamId,
+              team_name: teamId === coreA.team.id ? "Core" : null,
+            }),
+            secret,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/tokens"] });
+    await screen.findByRole("heading", { name: "Tokens" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog");
+    const owner = within(dialog).getByLabelText("Owner") as HTMLSelectElement;
+    expect(owner).toHaveValue("");
+    const optionLabels = within(owner)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(optionLabels).toContain("Personal");
+    expect(optionLabels).toContain("00000011 · Core");
+    expect(optionLabels).toContain("00000022 · Core");
+    expect(optionLabels).toContain("Platform");
+    await user.type(within(dialog).getByLabelText("Name"), "ci");
+    await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).not.toHaveProperty("team_id");
+    expect(await within(dialog).findByText(secret)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    const secondDialog = await screen.findByRole("dialog");
+    expect(within(secondDialog).getByLabelText("Owner")).toHaveValue("");
+    await user.type(within(secondDialog).getByLabelText("Name"), "team-ci");
+    await user.selectOptions(within(secondDialog).getByLabelText("Owner"), coreA.team.id);
+    await user.click(within(secondDialog).getByRole("button", { name: "Create token" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]?.team_id).toBe(coreA.team.id);
+    expect(await within(secondDialog).findByText(secret)).toBeInTheDocument();
+    await user.click(within(secondDialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    const thirdDialog = await screen.findByRole("dialog");
+    expect(within(thirdDialog).getByLabelText("Owner")).toHaveValue("");
+  });
+
+  it("create_token_refreshes_me_when_selected_team_returns_404", async () => {
+    const team = sampleTeamMembership({
+      team: sampleTeam({ id: "01950000-0000-7000-8000-000000000044", name: "Gone team" }),
+    });
+    const meWithTeam = { ...activeMemberMe(), teams: [team] };
+    let meCalls = 0;
+    let tokenGets = 0;
+    const posts: Record<string, unknown>[] = [];
+    server.use(
+      http.get(`${API_ORIGIN}/api/v1/me`, () => {
+        meCalls += 1;
+        return HttpResponse.json(meCalls === 1 ? meWithTeam : activeMemberMe());
+      }),
+      http.get(`${API_ORIGIN}/api/v1/tokens`, () => {
+        tokenGets += 1;
+        return HttpResponse.json(
+          tokenGets === 1
+            ? [
+                sampleToken({
+                  id: "tok-gone",
+                  name: "gone-team-token",
+                  team_id: team.team.id,
+                  team_name: team.team.name,
+                }),
+              ]
+            : [],
+        );
+      }),
+      http.post(`${API_ORIGIN}/api/v1/tokens`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        posts.push(body);
+        if (body.team_id !== undefined) {
+          return problemResponse(problem("not_found", 404, "req-team-gone"), 404);
+        }
+        return HttpResponse.json(
+          {
+            token: sampleToken({ id: "tok-personal", name: "team-ci" }),
+            secret: `axk_${"p".repeat(43)}`,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderApp({ userManager: makeManager(), initialEntries: ["/tokens"] });
+    await screen.findByRole("heading", { name: "Tokens" });
+    expect(await screen.findByText("gone-team-token")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "team-ci");
+    await user.selectOptions(within(dialog).getByLabelText("Owner"), team.team.id);
+    await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("not_found");
+    await waitFor(() => expect(meCalls).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(tokenGets).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(within(dialog).getByLabelText("Owner")).toHaveValue(""));
+    await waitFor(() => expect(screen.queryByText("gone-team-token")).not.toBeInTheDocument());
+
+    await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).not.toHaveProperty("team_id");
   });
 });
