@@ -2,12 +2,13 @@
 
 use std::time::{Duration, SystemTime};
 
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use tracing::warn;
 
 use crate::client::{build, request_span};
 use crate::error::{retry_after, status_class};
 use crate::redact::prepare;
+use crate::stream::deadline_after;
 use crate::{ErrorClass, HttpClient, HttpError, Method, RequestBuilder, Response, redact_url};
 
 /// How often `HttpClient::send_with_retry` sends a request, and how long it waits in between.
@@ -71,7 +72,7 @@ impl HttpClient {
                 .flatten();
             let deadline = request
                 .timeout()
-                .map(|timeout| tokio::time::Instant::now() + *timeout);
+                .map(|timeout| deadline_after(Instant::now(), *timeout));
             let Some(copy) = copy else {
                 return self.execute(request, &span, attempt, deadline).await;
             };

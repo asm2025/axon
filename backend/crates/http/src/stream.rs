@@ -11,6 +11,16 @@ use crate::body::{decode_json, encoding_of, next_raw_chunk};
 use crate::redact::RedactedUrl;
 use crate::{HttpError, Response, SseStream, StatusCode, Url, header, redact_url, retry_after};
 
+/// Stands in for a time limit too long to add to an `Instant`; far enough to never pass.
+const FAR_FUTURE: Duration = Duration::from_hours(30 * 365 * 24);
+
+/// The end of `limit`, counted from `start`.
+pub(crate) fn deadline_after(start: Instant, limit: Duration) -> Instant {
+    start
+        .checked_add(limit)
+        .unwrap_or_else(|| start + FAR_FUTURE)
+}
+
 /// Time limits of a call with streamed timeouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CallTimeouts {
@@ -185,10 +195,10 @@ impl BodyStream {
             return Some(Err(self.timeout()));
         }
         let wait_limit = if self.started {
-            self.idle.map(|idle| now + idle)
+            self.idle.map(|idle| deadline_after(now, idle))
         } else {
             self.first_chunk_deadline
-                .or_else(|| self.idle.map(|idle| now + idle))
+                .or_else(|| self.idle.map(|idle| deadline_after(now, idle)))
         };
         let deadline = match (wait_limit, self.total_deadline) {
             (Some(wait), Some(total)) => Some(wait.min(total)),
@@ -483,6 +493,44 @@ mod tests {
             "{chunk:?}"
         );
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn huge_call_timeouts_are_no_limits() {
+        let url = raw_server(|mut stream| async move {
+            read_request(&mut stream).await;
+            stream.write_all(chunked_header()).await.unwrap();
+            stream.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            write_chunk(&mut stream, b"first").await;
+            stream.write_all(b"0\r\n\r\n").await.unwrap();
+        })
+        .await;
+        let client = test_client().unwrap();
+        // The short `idle` must not replace a `first_byte` too long to compute a deadline from.
+        let timeouts = CallTimeouts {
+            first_byte: Some(Duration::MAX),
+            idle: Some(Duration::from_millis(150)),
+            total: Some(Duration::MAX),
+        };
+        let request = client.request(Method::GET, url);
+        let response = client.send_with_timeouts(request, timeouts).await.unwrap();
+        assert_eq!(response.read_bytes(16).await.unwrap(), b"first");
+
+        let url = raw_server(|mut stream| async move {
+            read_request(&mut stream).await;
+            stream.write_all(chunked_header()).await.unwrap();
+            write_chunk(&mut stream, b"first").await;
+            stream.write_all(b"0\r\n\r\n").await.unwrap();
+        })
+        .await;
+        let timeouts = CallTimeouts {
+            idle: Some(Duration::MAX),
+            ..Default::default()
+        };
+        let request = client.request(Method::GET, url);
+        let response = client.send_with_timeouts(request, timeouts).await.unwrap();
+        assert_eq!(response.read_bytes(16).await.unwrap(), b"first");
     }
 
     #[tokio::test]

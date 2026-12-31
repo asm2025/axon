@@ -744,6 +744,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_client_refuses_credentials_and_a_fragment_in_the_url() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let port = server.address().port();
+        let options = test_options().with_address_policy(host_policy(&["127.0.0.1"]));
+        let client = HttpClient::new(&options).unwrap();
+        for (text, expected) in [
+            (
+                format!("http://user:SENTINEL@127.0.0.1:{port}/"),
+                AddressRefusal::CredentialsNotAllowed,
+            ),
+            (
+                format!("http://SENTINEL@127.0.0.1:{port}/"),
+                AddressRefusal::CredentialsNotAllowed,
+            ),
+            (
+                format!("http://127.0.0.1:{port}/#SENTINEL"),
+                AddressRefusal::FragmentNotAllowed,
+            ),
+        ] {
+            let request = || client.request(Method::GET, parse_url(&text));
+            let errors = [
+                client.send(request()).await.unwrap_err(),
+                client
+                    .send_with_retry(request(), &crate::RetryPolicy::default())
+                    .await
+                    .unwrap_err(),
+                client
+                    .send_with_timeouts(request(), crate::CallTimeouts::default())
+                    .await
+                    .unwrap_err(),
+            ];
+            for error in errors {
+                assert!(
+                    matches!(error, HttpError::AddressRefused { reason, .. } if reason == expected),
+                    "{error:?}"
+                );
+                let rendered = format!("{error} {error:?}");
+                assert!(!rendered.contains("SENTINEL"), "{rendered}");
+            }
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn http_is_allowed_only_when_written_host_is_permitted() {
         for entries in [&["10.0.0.0/8"][..], &["10.0.0.5"][..]] {
             let policy = host_policy(entries);

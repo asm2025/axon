@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::address::{AddressPolicy, Lookup, PolicyResolver};
 use crate::rate_limit::{HostRateLimiter, SlotTimeout};
 use crate::redact::prepare;
+use crate::stream::deadline_after;
 use crate::{
     BodyStream, BuildError, CallTimeouts, HttpError, HttpOptions, Method, Request, RequestBuilder,
     Response, StreamResponse, Url, redact_url, redirect, tls,
@@ -84,6 +85,11 @@ impl HttpClient {
     /// Starts a request to `url`.
     #[must_use = "a request does nothing until it is sent"]
     pub fn request(&self, method: Method, url: Url) -> RequestBuilder {
+        if self.address_policy.is_some() {
+            // `Client::request` moves credentials from the URL into a header, where the address
+            // rule could not see them. `from_parts` keeps them in the URL for `execute` to refuse.
+            return RequestBuilder::from_parts(self.client.clone(), Request::new(method, url));
+        }
         self.client.request(method, url)
     }
 
@@ -99,7 +105,9 @@ impl HttpClient {
         self.apply_default_timeout(&mut request);
         let request_id = prepare(&mut request);
         let span = request_span(&request, &request_id);
-        let deadline = request.timeout().map(|timeout| Instant::now() + *timeout);
+        let deadline = request
+            .timeout()
+            .map(|timeout| deadline_after(Instant::now(), *timeout));
         self.execute(request, &span, 1, deadline).await
     }
 
@@ -125,9 +133,11 @@ impl HttpClient {
         *request.timeout_mut() = None;
         let request_id = prepare(&mut request);
         let span = request_span(&request, &request_id);
-        let started = tokio::time::Instant::now();
-        let first_chunk_deadline = timeouts.first_byte.map(|first| started + first);
-        let total_deadline = timeouts.total.map(|total| started + total);
+        let started = Instant::now();
+        let first_chunk_deadline = timeouts
+            .first_byte
+            .map(|first| deadline_after(started, first));
+        let total_deadline = timeouts.total.map(|total| deadline_after(started, total));
         let deadline = match (first_chunk_deadline, total_deadline) {
             (Some(first), Some(total)) => Some(first.min(total)),
             (first, total) => first.or(total),

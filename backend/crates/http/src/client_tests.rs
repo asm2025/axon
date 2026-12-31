@@ -724,3 +724,16 @@ async fn body_limit_variants_accept_larger_and_reject_smaller_caps() {
     assert_eq!(error.class(), ErrorClass::Permanent);
     assert_names_only_the_redacted_url(&error);
 }
+
+#[tokio::test]
+async fn a_huge_request_timeout_is_no_limit() {
+    let server = MockServer::start().await;
+    mount(&server, "/", ResponseTemplate::new(200)).await;
+    let mut options = test_options();
+    options.request_timeout = Duration::MAX;
+    let client = HttpClient::new(&options).unwrap();
+    let response = get(&client, url(&server, "/")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = get_with_retry(&client, url(&server, "/")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}

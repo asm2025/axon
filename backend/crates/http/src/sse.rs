@@ -130,6 +130,7 @@ impl SseParser {
         self.event_bytes = 0;
     }
 
+    /// The id of the last event a blank line ended; the id of an unfinished event is not kept.
     #[must_use]
     pub fn last_event_id(&self) -> Option<&str> {
         self.last_event_id.as_deref()
@@ -179,6 +180,7 @@ impl SseParser {
                     "data" => {
                         if self.has_data {
                             self.data.push('\n');
+                            self.event_bytes = self.event_bytes.saturating_add(1);
                         }
                         self.data.push_str(value);
                         self.has_data = true;
@@ -186,7 +188,6 @@ impl SseParser {
                     }
                     "id" => {
                         if !value.contains('\0') {
-                            self.last_event_id = (!value.is_empty()).then(|| value.to_owned());
                             self.event_id = Some(value.to_owned());
                             self.event_bytes = self.event_bytes.saturating_add(value.len());
                         }
@@ -212,6 +213,9 @@ impl SseParser {
     }
 
     fn dispatch(&mut self, events: &mut VecDeque<SseEvent>) {
+        if let Some(id) = &self.event_id {
+            self.last_event_id = (!id.is_empty()).then(|| id.clone());
+        }
         let event = SseEvent {
             event: self.event_type.take(),
             data: std::mem::take(&mut self.data),
@@ -236,6 +240,8 @@ pub struct SseStream {
     body: BodyStream,
     parser: SseParser,
     events: VecDeque<SseEvent>,
+    /// The last event id as of the last event handed out, while `events` holds later ones.
+    delivered_event_id: Option<String>,
     failed: Option<HttpError>,
     done: bool,
 }
@@ -247,19 +253,28 @@ impl SseStream {
             body,
             parser: SseParser::new(max_event_bytes),
             events: VecDeque::new(),
+            delivered_event_id: None,
             failed: None,
             done: false,
         }
     }
 
+    /// The id to resume the stream from: it never names an event `next_event` has not returned.
     #[must_use]
     pub fn last_event_id(&self) -> Option<&str> {
-        self.parser.last_event_id()
+        if self.events.is_empty() {
+            self.parser.last_event_id()
+        } else {
+            self.delivered_event_id.as_deref()
+        }
     }
 
     pub async fn next_event(&mut self) -> Option<Result<SseEvent, HttpError>> {
         loop {
             if let Some(event) = self.events.pop_front() {
+                if let Some(id) = &event.id {
+                    self.delivered_event_id = (!id.is_empty()).then(|| id.clone());
+                }
                 return Some(Ok(event));
             }
             if let Some(error) = self.failed.take() {
@@ -271,6 +286,7 @@ impl SseStream {
             }
             match self.body.next_chunk().await {
                 Some(Ok(chunk)) => {
+                    self.delivered_event_id = self.parser.last_event_id().map(str::to_owned);
                     if let Err(SseError::EventTooLarge { limit }) =
                         self.parser.push(&chunk, &mut self.events)
                     {
@@ -483,7 +499,60 @@ mod tests {
         assert_eq!(one_shot_events, byte_events);
     }
 
+    #[test]
+    fn empty_data_lines_count_toward_the_cap() {
+        let limit = 16;
+        // The 12 newlines joined so far and the 4 bytes of the last `data` line fit exactly.
+        let (events, result, _) = events_of(&b"data\n".repeat(limit - 2), limit);
+        assert_eq!(result, Ok(()));
+        assert!(events.is_empty(), "{events:?}");
+        for field in ["data\n", "data:\n"] {
+            let mut bytes = field.repeat(limit + 2);
+            bytes.push('\n');
+            let (events, result, _) = events_of(bytes.as_bytes(), limit);
+            assert_eq!(result, Err(SseError::EventTooLarge { limit }), "{field:?}");
+            assert!(events.is_empty(), "{events:?}");
+        }
+    }
+
+    #[test]
+    fn an_undispatched_event_leaves_the_last_event_id() {
+        let (events, result, last_event_id) =
+            events_of(b"id: 7\ndata: a\n\nid: 8\ndata: partial\n", 1024);
+        assert_eq!(result, Ok(()));
+        assert_eq!(events.len(), 1);
+        assert_eq!(last_event_id.as_deref(), Some("7"));
+
+        // A blank line commits the id, also without data.
+        let (events, _, last_event_id) = events_of(b"id: 9\n\n", 1024);
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(last_event_id.as_deref(), Some("9"));
+    }
+
+    /// The bytes the parser holds, counted from its buffers and not from its own counter.
+    fn held_bytes(parser: &SseParser) -> usize {
+        parser.line.len()
+            + parser.data.len()
+            + parser.event_type.as_ref().map_or(0, String::len)
+            + parser.event_id.as_ref().map_or(0, String::len)
+    }
+
     proptest! {
+        #[test]
+        fn prop_field_lines_never_pass_the_cap(
+            lines in prop::collection::vec("(data|event|id|retry|:)(: ?[a-z]{0,6})?", 0..64),
+        ) {
+            let max = 16;
+            let mut parser = SseParser::new(max);
+            let mut events = VecDeque::new();
+            for line in lines {
+                if parser.push(format!("{line}\n").as_bytes(), &mut events).is_err() {
+                    return Ok(());
+                }
+                prop_assert!(held_bytes(&parser) <= max);
+            }
+        }
+
         #[test]
         fn prop_arbitrary_splits_and_bytes_never_panic(bytes: Vec<u8>, splits: Vec<usize>) {
             let max = 64;
@@ -496,12 +565,12 @@ mod tests {
                 if result.is_err() {
                     return Ok(());
                 }
-                prop_assert!(parser.buffered_bytes() <= max);
+                prop_assert!(held_bytes(&parser) <= max);
                 start = end;
             }
             let result = parser.push(&bytes[start..], &mut events);
             if result.is_ok() {
-                prop_assert!(parser.buffered_bytes() <= max);
+                prop_assert!(held_bytes(&parser) <= max);
             }
         }
 
@@ -673,5 +742,28 @@ mod tests {
         assert_eq!(stream.next_event().await.unwrap().unwrap().data, "first");
         let error = stream.next_event().await.unwrap().unwrap_err();
         assert!(matches!(error, HttpError::Timeout { .. }), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn the_last_event_id_of_a_stream_is_that_of_a_delivered_event() {
+        let body = b"id: 7\ndata: a\n\nid: 8\ndata: b\n\ndata: c\n\nid: 9\n\nid: 10\ndata: partial";
+        let url = raw_server(move |mut stream| async move {
+            read_request(&mut stream).await;
+            write_response(&mut stream, body).await;
+        })
+        .await;
+        let client = test_client().unwrap();
+        let response = client
+            .send_with_timeouts(client.request(Method::GET, url), CallTimeouts::default())
+            .await
+            .unwrap();
+        let mut stream = response.into_sse(1024);
+        assert_eq!(stream.last_event_id(), None);
+        for (data, id) in [("a", "7"), ("b", "8"), ("c", "9")] {
+            assert_eq!(stream.next_event().await.unwrap().unwrap().data, data);
+            assert_eq!(stream.last_event_id(), Some(id), "{data}");
+        }
+        assert!(stream.next_event().await.is_none());
+        assert_eq!(stream.last_event_id(), Some("9"));
     }
 }
