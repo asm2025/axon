@@ -73,6 +73,40 @@ CREATE TABLE gateway_tokens (
 CREATE INDEX ON gateway_tokens (user_id);
 CREATE INDEX ON gateway_tokens (team_id, user_id);
 
+CREATE TABLE providers (
+    id text PRIMARY KEY CHECK (id <> ''),
+    enabled boolean NOT NULL,
+    experimental boolean NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE provider_credentials (
+    id uuid PRIMARY KEY,
+    owner_id uuid NOT NULL REFERENCES owners ON DELETE CASCADE,
+    provider_id text NOT NULL REFERENCES providers (id),
+    label text NOT NULL CHECK (char_length(label) BETWEEN 1 AND 100),
+    secret bytea CHECK (secret IS NULL OR octet_length(secret) > 0),
+    config jsonb NOT NULL DEFAULT '{}',
+    hint text,
+    status text NOT NULL CHECK (status IN ('valid', 'auth_failed', 'unchecked')),
+    is_default boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
+    checked_at timestamptz,
+    rotated_at timestamptz,
+    notice_accepted_at timestamptz,
+    created_by uuid NOT NULL REFERENCES users,
+    updated_by uuid NOT NULL REFERENCES users,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (id, owner_id, provider_id)
+);
+CREATE UNIQUE INDEX provider_credentials_one_default
+    ON provider_credentials (owner_id, provider_id) WHERE is_default;
+CREATE INDEX ON provider_credentials (owner_id, provider_id);
+CREATE INDEX ON provider_credentials (created_by);
+CREATE INDEX ON provider_credentials (updated_by);
+
 -- No foreign keys: the history outlives the users and teams it names.
 CREATE TABLE audit_log (
     id uuid PRIMARY KEY,
@@ -95,7 +129,12 @@ CREATE TABLE audit_log (
         'team_member_joined',
         'team_member_removed',
         'team_member_left',
-        'team_role_changed'
+        'team_role_changed',
+        'provider_key_created',
+        'provider_key_rotated',
+        'provider_key_deleted',
+        'provider_enabled',
+        'provider_disabled'
     )),
     actor_id uuid NOT NULL,
     subject_user_id uuid,

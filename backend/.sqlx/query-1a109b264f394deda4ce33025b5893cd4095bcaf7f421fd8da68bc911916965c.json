@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE provider_credentials SET is_default = true, updated_at = now()\n             WHERE id = (\n                 SELECT id FROM provider_credentials\n                 WHERE owner_id = $1 AND provider_id = $2\n                 ORDER BY created_at ASC, id ASC\n                 LIMIT 1\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1a109b264f394deda4ce33025b5893cd4095bcaf7f421fd8da68bc911916965c"
+}

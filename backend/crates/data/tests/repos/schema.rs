@@ -6,6 +6,7 @@ use axon_core::{GatewayTokenId, SystemIdGenerator, UserRole, UserStatus};
 use axon_data::{DataError, TOMBSTONE_ISSUER, TOMBSTONE_USER_ID};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{PgPool, SqlSafeStr};
+use uuid::Uuid;
 
 use crate::support::{self, everything_said};
 
@@ -25,6 +26,7 @@ const FIXTURE: &str = "
     INSERT INTO gateway_tokens (id, user_id, name, prefix, hash)
         VALUES ('00000000-0000-7000-8000-000000000005', '00000000-0000-7000-8000-000000000001',
                 'token', repeat('a', 12), decode(repeat('00', 32), 'hex'));
+    INSERT INTO providers (id, enabled, experimental) VALUES ('groq', true, false);
 ";
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -99,6 +101,38 @@ async fn checks_refuse_bad_values(pool: PgPool) {
              VALUES ('00000000-0000-7000-8000-000000000008', 'user_promoted',
                      '00000000-0000-7000-8000-000000000001')",
             "audit_log_kind_check",
+        ),
+        (
+            "INSERT INTO providers (id, enabled, experimental) VALUES ('', true, false)",
+            "providers_id_check",
+        ),
+        (
+            "INSERT INTO provider_credentials
+                 (id, owner_id, provider_id, label, status, created_by, updated_by)
+             VALUES ('00000000-0000-7000-8000-000000000010',
+                     '00000000-0000-7000-8000-000000000001', 'groq', '', 'unchecked',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001')",
+            "provider_credentials_label_check",
+        ),
+        (
+            "INSERT INTO provider_credentials
+                 (id, owner_id, provider_id, label, status, created_by, updated_by)
+             VALUES ('00000000-0000-7000-8000-000000000011',
+                     '00000000-0000-7000-8000-000000000001', 'groq', 'Key', 'expired',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001')",
+            "provider_credentials_status_check",
+        ),
+        (
+            "INSERT INTO provider_credentials
+                 (id, owner_id, provider_id, label, secret, status, created_by, updated_by)
+             VALUES ('00000000-0000-7000-8000-000000000012',
+                     '00000000-0000-7000-8000-000000000001', 'groq', 'Key',
+                     decode('', 'hex'), 'unchecked',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001')",
+            "provider_credentials_secret_check",
         ),
     ];
 
@@ -304,4 +338,86 @@ async fn team_token_fk_enforces_membership_and_cascades_on_member_and_team_delet
     .await
     .unwrap();
     assert_eq!(left, (0, 1));
+}
+
+async fn insert_provider_credential(
+    pool: &PgPool,
+    id: Uuid,
+    owner: Uuid,
+    created_by: Uuid,
+    provider: &str,
+    is_default: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO provider_credentials
+             (id, owner_id, provider_id, label, status, is_default, created_by, updated_by)
+         VALUES ($1, $2, $3, 'Key', 'unchecked', $4, $5, $5)",
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(provider)
+    .bind(is_default)
+    .bind(created_by)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn provider_credentials_enforces_one_default_and_composite_unique(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let bob = support::user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    sqlx::raw_sql(
+        "INSERT INTO providers (id, enabled, experimental)
+         VALUES ('groq', true, false), ('gemini', true, false);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ada_owner = ada.id.as_uuid();
+    let bob_owner = bob.id.as_uuid();
+    let team_owner = team.id.as_uuid();
+    let actor = ada.id.as_uuid();
+
+    // The first default per owner and provider is allowed.
+    insert_provider_credential(&pool, Uuid::from_u128(10), ada_owner, actor, "groq", true)
+        .await
+        .unwrap();
+    // A second default for the same owner and provider is refused.
+    let refused =
+        insert_provider_credential(&pool, Uuid::from_u128(11), ada_owner, actor, "groq", true)
+            .await
+            .unwrap_err();
+    let error = refused.as_database_error().unwrap();
+    assert_eq!(error.code().as_deref(), Some("23505"));
+    assert_eq!(error.constraint(), Some("provider_credentials_one_default"));
+
+    // Any number of non-default keys fit.
+    for id in [12, 13, 14] {
+        insert_provider_credential(&pool, Uuid::from_u128(id), ada_owner, actor, "groq", false)
+            .await
+            .unwrap();
+    }
+    // Another owner and another provider each have their own default.
+    insert_provider_credential(&pool, Uuid::from_u128(15), bob_owner, actor, "groq", true)
+        .await
+        .unwrap();
+    insert_provider_credential(&pool, Uuid::from_u128(16), team_owner, actor, "groq", true)
+        .await
+        .unwrap();
+    insert_provider_credential(&pool, Uuid::from_u128(17), ada_owner, actor, "gemini", true)
+        .await
+        .unwrap();
+
+    let definition: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conrelid = 'provider_credentials'::regclass
+             AND contype = 'u'
+             AND conname = 'provider_credentials_id_owner_id_provider_id_key'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(definition, "UNIQUE (id, owner_id, provider_id)");
 }

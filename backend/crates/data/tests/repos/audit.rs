@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use axon_core::{
-    AuditEventId, AuditKind, GatewayTokenId, SequentialIdGenerator, SystemIdGenerator, TeamId,
-    TeamInviteId, TeamRole, UserId, UserRole, UserStatus,
+    AuditEventId, AuditKind, GatewayTokenId, ProviderCredentialId, SequentialIdGenerator,
+    SystemIdGenerator, TeamId, TeamInviteId, TeamRole, UserId, UserRole, UserStatus,
 };
 use axon_data::audit::{AuditEvent, AuditFilter, AuditLog, AuditRecord};
 use axon_data::{DataError, Pagination, ResultSet, users};
@@ -92,7 +92,7 @@ async fn found(pool: &PgPool, filter: AuditFilter) -> (Vec<AuditEventId>, u64) {
 /// One event of each kind, with the columns it is to fill.
 #[expect(
     clippy::too_many_lines,
-    reason = "a flat table with an entry for each of the 18 events"
+    reason = "a flat table with an entry for each of the 23 events"
 )]
 fn every_event() -> Vec<Columns> {
     let actor = user_id();
@@ -100,6 +100,7 @@ fn every_event() -> Vec<Columns> {
     let team = team_id();
     let invite = TeamInviteId::generate(&SystemIdGenerator);
     let token = GatewayTokenId::generate(&SystemIdGenerator);
+    let key = ProviderCredentialId::generate(&SystemIdGenerator);
     let columns = |event, kind, actor, user, team, subject, details| Columns {
         event,
         kind,
@@ -269,13 +270,79 @@ fn every_event() -> Vec<Columns> {
             None,
             json!({"from": "owner", "to": "member"}),
         ),
+        columns(
+            AuditEvent::ProviderKeyCreated {
+                actor,
+                team: Some(team),
+                key,
+                provider_id: "groq".to_owned(),
+            },
+            AuditKind::ProviderKeyCreated,
+            actor,
+            None,
+            Some(team),
+            Some(key.as_uuid()),
+            json!({"provider": "groq"}),
+        ),
+        columns(
+            AuditEvent::ProviderKeyRotated {
+                actor: user,
+                team: None,
+                key,
+                provider_id: "groq".to_owned(),
+            },
+            AuditKind::ProviderKeyRotated,
+            user,
+            Some(user),
+            None,
+            Some(key.as_uuid()),
+            json!({"provider": "groq"}),
+        ),
+        columns(
+            AuditEvent::ProviderKeyDeleted {
+                actor,
+                team: Some(team),
+                key,
+                provider_id: "gemini".to_owned(),
+            },
+            AuditKind::ProviderKeyDeleted,
+            actor,
+            None,
+            Some(team),
+            Some(key.as_uuid()),
+            json!({"provider": "gemini"}),
+        ),
+        columns(
+            AuditEvent::ProviderEnabled {
+                actor,
+                provider_id: "groq".to_owned(),
+            },
+            AuditKind::ProviderEnabled,
+            actor,
+            None,
+            None,
+            None,
+            json!({"provider": "groq"}),
+        ),
+        columns(
+            AuditEvent::ProviderDisabled {
+                actor,
+                provider_id: "gemini".to_owned(),
+            },
+            AuditKind::ProviderDisabled,
+            actor,
+            None,
+            None,
+            None,
+            json!({"provider": "gemini"}),
+        ),
     ]
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn every_event_maps_to_its_columns(pool: PgPool) {
     let events = every_event();
-    assert_eq!(events.len(), 18);
+    assert_eq!(events.len(), 23);
     let log = log();
     let ids = SequentialIdGenerator::new();
 
@@ -289,9 +356,9 @@ async fn every_event_maps_to_its_columns(pool: PgPool) {
 
     let page = list(&pool, &AuditFilter::default(), 1, 100).await.unwrap();
 
-    assert_eq!(page.total, 18);
+    assert_eq!(page.total, 23);
     // `zip` below would hide a short page.
-    assert_eq!(page.data.len(), 18);
+    assert_eq!(page.data.len(), 23);
     // The newest comes first.
     let expected: Vec<_> = events
         .into_iter()
@@ -310,6 +377,59 @@ async fn every_event_maps_to_its_columns(pool: PgPool) {
         })
         .collect();
     assert_eq!(page.data, expected);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn key_and_provider_events_carry_only_ids_and_the_provider(pool: PgPool) {
+    let log = log();
+    let actor = user_id();
+    let team = team_id();
+    let key = ProviderCredentialId::generate(&SystemIdGenerator);
+    let events = [
+        AuditEvent::ProviderKeyCreated {
+            actor,
+            team: None,
+            key,
+            provider_id: "groq".to_owned(),
+        },
+        AuditEvent::ProviderKeyRotated {
+            actor,
+            team: Some(team),
+            key,
+            provider_id: "groq".to_owned(),
+        },
+        AuditEvent::ProviderKeyDeleted {
+            actor,
+            team: None,
+            key,
+            provider_id: "gemini".to_owned(),
+        },
+        AuditEvent::ProviderEnabled {
+            actor,
+            provider_id: "groq".to_owned(),
+        },
+        AuditEvent::ProviderDisabled {
+            actor,
+            provider_id: "gemini".to_owned(),
+        },
+    ];
+    for event in &events {
+        record(&pool, &log, event).await;
+    }
+
+    let page = list(&pool, &AuditFilter::default(), 1, 100).await.unwrap();
+    assert_eq!(page.total, 5);
+    for record in &page.data {
+        let details = record.details.as_object().unwrap();
+        assert_eq!(
+            details.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["provider"],
+            "only the provider id is recorded"
+        );
+        for forbidden in ["label", "hint", "secret"] {
+            assert!(!details.contains_key(forbidden), "{forbidden}");
+        }
+    }
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

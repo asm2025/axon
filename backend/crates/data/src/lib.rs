@@ -34,10 +34,12 @@
 //!   dropped afterwards. Contract 03's `db prepare` does all of this.
 
 pub mod audit;
+pub mod credentials;
 mod error;
 pub mod invites;
 mod page;
 mod pool;
+pub mod providers;
 pub mod teams;
 pub mod tokens;
 pub mod user_changes;

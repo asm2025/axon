@@ -326,11 +326,11 @@ async fn announced(
     Ok(user)
 }
 
-/// Deletes a user with its `owners` row, and so its memberships and tokens, and announces it. The
-/// invites it made that are open at `now` are revoked first and returned, each with its team, in no
-/// particular order, for the caller to record. Every invite it created or redeemed points at the
-/// tombstone from then on. `None` when there is no such user, and for the tombstone and the local
-/// user, which stay.
+/// Deletes a user with its `owners` row, and so its memberships and personal tokens and provider
+/// keys, and announces it. The invites it made that are open at `now` are revoked first and
+/// returned, each with its team, in no particular order, for the caller to record. Every invite it
+/// created or redeemed and every provider key it created or updated points at the tombstone from
+/// then on. `None` when there is no such user, and for the tombstone and the local user, which stay.
 ///
 /// Takes the locks of [`teams::lock_for_member`]. The caller takes them itself before it checks with
 /// [`teams::sole_owned_by`] that no team loses its only active owner.
@@ -372,11 +372,52 @@ pub async fn delete(
     )
     .execute(&mut **tx)
     .await?;
+    sqlx::query!(
+        "SELECT id FROM provider_credentials
+         WHERE created_by = $1 OR updated_by = $1
+         ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE provider_credentials SET created_by = $2 WHERE created_by = $1",
+        id.as_uuid(),
+        TOMBSTONE_USER_ID.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE provider_credentials SET updated_by = $2 WHERE updated_by = $1",
+        id.as_uuid(),
+        TOMBSTONE_USER_ID.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
     sqlx::query!("DELETE FROM owners WHERE id = $1", id.as_uuid())
         .execute(&mut **tx)
         .await?;
     notify_user_changed(tx, id).await?;
     Ok(Some(revoked))
+}
+
+/// Locks the user `id` until `tx` ends, waiting for whoever holds it. No one else updates or
+/// deletes the row meanwhile, while rows that only refer to the user, such as a token or a provider
+/// key, can still be added. `false` when there is no such user. Take it after teams and before any
+/// other row (see "Transactions and locks" in the crate documentation).
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn lock(tx: &mut PgTransaction<'_>, id: UserId) -> Result<bool, DataError> {
+    // Not `FOR UPDATE`, which would also hold up every row that only refers to the user.
+    let found = sqlx::query!(
+        "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
+        id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(found.is_some())
 }
 
 /// Takes [`ADMIN_LOCK_KEY`] until `tx` ends, waiting for whoever holds it.

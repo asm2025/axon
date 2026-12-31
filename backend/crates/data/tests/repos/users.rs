@@ -4,8 +4,8 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axon_core::{
-    GatewayTokenId, IdGenerator, SystemIdGenerator, TeamId, TeamInviteId, TeamRole, UserId,
-    UserRole, UserStatus,
+    GatewayTokenId, IdGenerator, ProviderCredentialId, SystemIdGenerator, TeamId, TeamInviteId,
+    TeamRole, UserId, UserRole, UserStatus,
 };
 use axon_data::tokens::{self, NewToken, TokenInsert};
 use axon_data::users::{self, Profile, UserFilter, UserRow};
@@ -64,6 +64,27 @@ async fn delete(pool: &PgPool, id: UserId) -> Option<Vec<(TeamInviteId, TeamId)>
     let revoked = users::delete(&mut tx, id, now()).await.unwrap();
     tx.commit().await.unwrap();
     revoked
+}
+
+async fn insert_provider_key(
+    pool: &PgPool,
+    id: ProviderCredentialId,
+    owner: Uuid,
+    created_by: Uuid,
+    updated_by: Uuid,
+) {
+    sqlx::query(
+        "INSERT INTO provider_credentials
+             (id, owner_id, provider_id, label, status, created_by, updated_by)
+         VALUES ($1, $2, 'groq', 'Key', 'unchecked', $3, $4)",
+    )
+    .bind(id.as_uuid())
+    .bind(owner)
+    .bind(created_by)
+    .bind(updated_by)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -156,6 +177,27 @@ async fn get_for_update_locks_the_row(pool: PgPool) {
         .and_then(sqlx::error::DatabaseError::code);
     // `lock_not_available`.
     assert_eq!(code.as_deref(), Some("55P03"));
+    tx.rollback().await.unwrap();
+    lock_at_once().fetch_one(&pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn lock_reports_missing_users_and_holds_the_row(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let lock_at_once = || {
+        sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE NOWAIT").bind(ada.id.as_uuid())
+    };
+    let mut tx = pool.begin().await.unwrap();
+
+    assert!(!users::lock(&mut tx, id()).await.unwrap());
+    assert!(users::lock(&mut tx, ada.id).await.unwrap());
+
+    let refused = lock_at_once().fetch_one(&pool).await.unwrap_err();
+    let code = refused
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code);
+    assert_eq!(code.as_deref(), Some("55P03"));
+
     tx.rollback().await.unwrap();
     lock_at_once().fetch_one(&pool).await.unwrap();
 }
@@ -305,6 +347,75 @@ async fn delete_reassigns_invites_and_cascades(pool: PgPool) {
     assert_eq!(delete(&pool, local.id).await, None);
     assert!(get(&pool, TOMBSTONE_USER_ID).await.is_some());
     assert!(get(&pool, local.id).await.is_some());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deleting_user_cascades_personal_keys_and_tombstones_team_keys(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let bob = support::user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
+    let team = support::team(&pool, "Team", bob.id).await;
+    sqlx::query("INSERT INTO providers (id, enabled, experimental) VALUES ('groq', true, false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let personal = ProviderCredentialId::generate(&SystemIdGenerator);
+    let team_created_by_ada = ProviderCredentialId::generate(&SystemIdGenerator);
+    let team_updated_by_ada = ProviderCredentialId::generate(&SystemIdGenerator);
+    insert_provider_key(
+        &pool,
+        personal,
+        ada.id.as_uuid(),
+        ada.id.as_uuid(),
+        ada.id.as_uuid(),
+    )
+    .await;
+    insert_provider_key(
+        &pool,
+        team_created_by_ada,
+        team.id.as_uuid(),
+        ada.id.as_uuid(),
+        bob.id.as_uuid(),
+    )
+    .await;
+    insert_provider_key(
+        &pool,
+        team_updated_by_ada,
+        team.id.as_uuid(),
+        bob.id.as_uuid(),
+        ada.id.as_uuid(),
+    )
+    .await;
+
+    assert_eq!(delete(&pool, ada.id).await, Some(vec![]));
+
+    let personal_left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM provider_credentials WHERE id = $1")
+            .bind(personal.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(personal_left, 0, "the personal key cascaded with its owner");
+
+    let tombstone = TOMBSTONE_USER_ID.as_uuid();
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT created_by, updated_by FROM provider_credentials WHERE id = $1")
+            .bind(team_created_by_ada.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [(tombstone, bob.id.as_uuid())]);
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT created_by, updated_by FROM provider_credentials WHERE id = $1")
+            .bind(team_updated_by_ada.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [(bob.id.as_uuid(), tombstone)]);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM provider_credentials")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(total, 2, "the team's keys stay");
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

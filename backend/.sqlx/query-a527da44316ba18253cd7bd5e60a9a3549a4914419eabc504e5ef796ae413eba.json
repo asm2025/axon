@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO providers (id, enabled, experimental)\n             VALUES ($1, NOT $2, $2)\n             ON CONFLICT (id) DO UPDATE SET\n                 experimental = EXCLUDED.experimental,\n                 updated_at = CASE\n                     WHEN providers.experimental IS DISTINCT FROM EXCLUDED.experimental\n                     THEN now()\n                     ELSE providers.updated_at\n                 END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a527da44316ba18253cd7bd5e60a9a3549a4914419eabc504e5ef796ae413eba"
+}

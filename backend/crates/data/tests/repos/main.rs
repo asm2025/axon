@@ -7,7 +7,9 @@
 )]
 
 mod audit;
+mod credentials;
 mod invites;
+mod providers;
 mod schema;
 mod support;
 mod teams;

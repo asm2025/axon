@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use axon_core::{
-    AuditEventId, AuditKind, GatewayTokenId, IdGenerator, TeamId, TeamInviteId, TeamRole, UserId,
-    UserRole, UserStatus,
+    AuditEventId, AuditKind, GatewayTokenId, IdGenerator, ProviderCredentialId, TeamId,
+    TeamInviteId, TeamRole, UserId, UserRole, UserStatus,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -16,8 +16,9 @@ use crate::page_bounds;
 use crate::{DataError, Pagination, ResultSet};
 
 /// Something to record. An event holds ids and enums only, so no secret and no free text fits in
-/// it. The actor is `actor`, and `user` where there is no `actor`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// it. The provider's id always comes from the credential or provider row, never from the request.
+/// The actor is `actor`, and `user` where there is no `actor`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditEvent {
     UserProvisioned {
         user: UserId,
@@ -102,6 +103,32 @@ pub enum AuditEvent {
         from: TeamRole,
         to: TeamRole,
     },
+    ProviderKeyCreated {
+        actor: UserId,
+        team: Option<TeamId>,
+        key: ProviderCredentialId,
+        provider_id: String,
+    },
+    ProviderKeyRotated {
+        actor: UserId,
+        team: Option<TeamId>,
+        key: ProviderCredentialId,
+        provider_id: String,
+    },
+    ProviderKeyDeleted {
+        actor: UserId,
+        team: Option<TeamId>,
+        key: ProviderCredentialId,
+        provider_id: String,
+    },
+    ProviderEnabled {
+        actor: UserId,
+        provider_id: String,
+    },
+    ProviderDisabled {
+        actor: UserId,
+        provider_id: String,
+    },
 }
 
 /// The columns an event fills, besides its kind.
@@ -140,6 +167,40 @@ fn change(from: &str, to: &str) -> Value {
     json!({"from": from, "to": to})
 }
 
+/// The columns of a provider toggle event: the provider is named only in the details.
+fn provider_columns(actor: UserId, provider_id: &str) -> Columns {
+    Columns {
+        actor,
+        user: None,
+        team: None,
+        subject: None,
+        details: json!({"provider": provider_id}),
+    }
+}
+
+/// The columns of a provider key event: the key is the subject, and the event is about the team
+/// or, for a personal key, the actor.
+fn provider_key_columns(
+    actor: UserId,
+    team: Option<TeamId>,
+    key: ProviderCredentialId,
+    provider_id: &str,
+) -> Columns {
+    let mut columns = match team {
+        Some(team) => Columns::on_team(actor, team),
+        None => Columns {
+            actor,
+            user: Some(actor),
+            team: None,
+            subject: None,
+            details: json!({}),
+        },
+    };
+    columns.subject = Some(key.as_uuid());
+    columns.details = json!({"provider": provider_id});
+    columns
+}
+
 impl AuditEvent {
     /// Which kind of event this is.
     #[must_use]
@@ -163,20 +224,25 @@ impl AuditEvent {
             Self::TeamMemberRemoved { .. } => AuditKind::TeamMemberRemoved,
             Self::TeamMemberLeft { .. } => AuditKind::TeamMemberLeft,
             Self::TeamRoleChanged { .. } => AuditKind::TeamRoleChanged,
+            Self::ProviderKeyCreated { .. } => AuditKind::ProviderKeyCreated,
+            Self::ProviderKeyRotated { .. } => AuditKind::ProviderKeyRotated,
+            Self::ProviderKeyDeleted { .. } => AuditKind::ProviderKeyDeleted,
+            Self::ProviderEnabled { .. } => AuditKind::ProviderEnabled,
+            Self::ProviderDisabled { .. } => AuditKind::ProviderDisabled,
         }
     }
 
     fn columns(&self) -> Columns {
-        match *self {
+        match self {
             Self::UserProvisioned { user, status } => Columns {
                 details: json!({"status": status.as_str()}),
-                ..Columns::on_user(user, user)
+                ..Columns::on_user(*user, *user)
             },
-            Self::BootstrapAdminGranted { user } => Columns::on_user(user, user),
+            Self::BootstrapAdminGranted { user } => Columns::on_user(*user, *user),
             Self::UserApproved { actor, user }
             | Self::UserDisabled { actor, user }
             | Self::UserEnabled { actor, user }
-            | Self::UserDeleted { actor, user } => Columns::on_user(actor, user),
+            | Self::UserDeleted { actor, user } => Columns::on_user(*actor, *user),
             Self::RoleChanged {
                 actor,
                 user,
@@ -184,12 +250,12 @@ impl AuditEvent {
                 to,
             } => Columns {
                 details: change(from.as_str(), to.as_str()),
-                ..Columns::on_user(actor, user)
+                ..Columns::on_user(*actor, *user)
             },
             Self::GatewayTokenCreated { user, team, token } => Columns {
                 subject: Some(token.as_uuid()),
-                team,
-                ..Columns::on_user(user, user)
+                team: *team,
+                ..Columns::on_user(*user, *user)
             },
             Self::GatewayTokenRevoked {
                 actor,
@@ -198,12 +264,12 @@ impl AuditEvent {
                 token,
             } => Columns {
                 subject: Some(token.as_uuid()),
-                team,
-                ..Columns::on_user(actor, user)
+                team: *team,
+                ..Columns::on_user(*actor, *user)
             },
             Self::TeamCreated { actor, team }
             | Self::TeamRenamed { actor, team }
-            | Self::TeamDeleted { actor, team } => Columns::on_team(actor, team),
+            | Self::TeamDeleted { actor, team } => Columns::on_team(*actor, *team),
             Self::TeamInviteCreated {
                 actor,
                 team,
@@ -215,20 +281,20 @@ impl AuditEvent {
                 invite,
             } => Columns {
                 subject: Some(invite.as_uuid()),
-                ..Columns::on_team(actor, team)
+                ..Columns::on_team(*actor, *team)
             },
             Self::TeamMemberJoined { user, team, invite } => Columns {
-                user: Some(user),
+                user: Some(*user),
                 subject: Some(invite.as_uuid()),
-                ..Columns::on_team(user, team)
+                ..Columns::on_team(*user, *team)
             },
             Self::TeamMemberRemoved { actor, team, user } => Columns {
-                user: Some(user),
-                ..Columns::on_team(actor, team)
+                user: Some(*user),
+                ..Columns::on_team(*actor, *team)
             },
             Self::TeamMemberLeft { user, team } => Columns {
-                user: Some(user),
-                ..Columns::on_team(user, team)
+                user: Some(*user),
+                ..Columns::on_team(*user, *team)
             },
             Self::TeamRoleChanged {
                 actor,
@@ -237,10 +303,32 @@ impl AuditEvent {
                 from,
                 to,
             } => Columns {
-                user: Some(user),
+                user: Some(*user),
                 details: change(from.as_str(), to.as_str()),
-                ..Columns::on_team(actor, team)
+                ..Columns::on_team(*actor, *team)
             },
+            Self::ProviderKeyCreated {
+                actor,
+                team,
+                key,
+                provider_id,
+            }
+            | Self::ProviderKeyRotated {
+                actor,
+                team,
+                key,
+                provider_id,
+            }
+            | Self::ProviderKeyDeleted {
+                actor,
+                team,
+                key,
+                provider_id,
+            } => provider_key_columns(*actor, *team, *key, provider_id),
+            Self::ProviderEnabled { actor, provider_id }
+            | Self::ProviderDisabled { actor, provider_id } => {
+                provider_columns(*actor, provider_id)
+            }
         }
     }
 }
@@ -254,7 +342,7 @@ pub struct AuditRecord {
     pub actor_id: UserId,
     pub subject_user_id: Option<UserId>,
     pub subject_team_id: Option<TeamId>,
-    /// The token or the invite the event is about.
+    /// The token, the invite, or the provider key the event is about.
     pub subject_id: Option<Uuid>,
     pub details: Value,
 }

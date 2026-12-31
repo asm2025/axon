@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE provider_credentials SET secret = $3\n         WHERE id = $1 AND secret = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b1ce18337c8482e7d0401e8f4cd508a7c6d138c9e9c264d2acf33dfc33dc9abf"
+}

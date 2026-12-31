@@ -7,7 +7,7 @@ use sqlx::{PgConnection, PgTransaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::DataError;
+use crate::{DataError, users};
 
 /// A token, without its hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,14 +107,7 @@ pub async fn insert_capped(
     cap: i64,
     now: OffsetDateTime,
 ) -> Result<TokenInsert, DataError> {
-    // Not `FOR UPDATE`, which would also hold up every row that only refers to the user.
-    let user = sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
-        token.user_id.as_uuid()
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    if user.is_none() {
+    if !users::lock(tx, token.user_id).await? {
         return Ok(TokenInsert::NoSuchUser);
     }
     // A statement of its own, after the lock: it sees what the previous holder committed.
