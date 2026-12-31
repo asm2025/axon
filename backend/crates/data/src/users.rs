@@ -356,6 +356,15 @@ pub async fn delete(
     if found.is_none() {
         return Ok(None);
     }
+    // In id order, as `teams::delete` takes them: a team the user has left is not locked here.
+    sqlx::query!(
+        "SELECT id FROM team_invites
+         WHERE created_by = $1 OR redeemed_by = $1
+         ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     // Under the lock, so that no invite of this user can be committed after this and stay open.
     let revoked = invites::revoke_open_by_creator(tx, id, None, now).await?;
     sqlx::query!(

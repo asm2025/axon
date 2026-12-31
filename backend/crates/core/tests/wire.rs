@@ -230,7 +230,10 @@ fn provider_key() -> ProviderKey {
         label: "local".into(),
         has_secret: true,
         hint: Some("abcd...wxyz".into()),
-        config: BTreeMap::from([("base_url".into(), "https://example.test/secret-path".into())]),
+        config: Some(BTreeMap::from([(
+            "base_url".into(),
+            "https://example.test/secret-path".into(),
+        )])),
         status: KeyStatus::Valid,
         is_default: true,
         checked_at: Some(at(9)),

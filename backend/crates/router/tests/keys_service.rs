@@ -1280,7 +1280,12 @@ async fn a_key_changed_during_its_check_is_not_overwritten(pool: PgPool) {
         updated.config.get("base_url").map(String::as_str),
         Some("https://moved.example.test/v1")
     );
-    let result = handle.await.unwrap();
+    custom_fake.release_gate();
+    // Well under `KEY_CHECK_TIMEOUT`: the released gate ends the check, not its time limit.
+    let result = tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(matches!(result, Err(RouterError::Conflict)), "{result:?}");
     let stored = keys.get(scope, id).await.unwrap();
     assert_eq!(
@@ -1309,11 +1314,51 @@ async fn a_key_changed_during_its_check_is_not_overwritten(pool: PgPool) {
     assert_eq!(rotated.revision, second_revision + 1);
     custom_fake.set_check_behavior(CheckBehavior::AuthFailed);
     custom_fake.release_gate();
-    let result = handle.await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(matches!(result, Err(RouterError::Conflict)), "{result:?}");
     let stored = keys.get(scope, second_id).await.unwrap();
     assert_eq!(stored.status, KeyStatus::Valid);
     assert_eq!(stored.revision, second_revision + 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_older_check_does_not_overwrite_a_newer_one(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let alice = insert_user(&pool, "alice", UserRole::Member, UserStatus::Active).await;
+    let scope = OwnerScope::personal(actor(&alice));
+    let keys = shared.keys(&pool, &registry, v1(), AddressPolicy::default());
+    let good = secret("sk-overlap-1234567890abcdef");
+    let id = create_key(&keys, scope, "groq", "main", Some(&good), &BTreeMap::new())
+        .await
+        .unwrap()
+        .id;
+
+    shared.clock.advance(time::Duration::seconds(10));
+    groq.set_check_behavior(CheckBehavior::Gate);
+    let older_keys = keys.clone();
+    let older = tokio::spawn(async move { older_keys.check(scope, id).await });
+    groq.wait_until_gate().await;
+
+    shared.clock.advance(time::Duration::seconds(10));
+    let newer = keys.check(scope, id).await.unwrap();
+    assert_eq!(newer.status, KeyStatus::Valid);
+    assert_eq!(newer.checked_at, Some(t0() + time::Duration::seconds(20)));
+
+    shared.clock.advance(time::Duration::seconds(10));
+    groq.set_check_behavior(CheckBehavior::AuthFailed);
+    groq.release_gate();
+    let result = tokio::time::timeout(Duration::from_secs(5), older)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(RouterError::Conflict)), "{result:?}");
+    assert_eq!(keys.get(scope, id).await.unwrap(), newer);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

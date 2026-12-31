@@ -152,13 +152,29 @@ pub async fn rename(
     Ok(record.map(TeamRow::from))
 }
 
-/// Deletes a team with its `owners` row, and so its memberships and invites. `false` when there is
-/// no such team.
+/// Deletes a team with its `owners` row, and so its memberships, invites and provider keys. `false`
+/// when there is no such team. The caller holds the team ([`lock`]).
+///
+/// The invites and then the keys are locked in id order first. The deletion of a user who has left
+/// the team writes the same rows without holding the team, and the cascade would take them in any
+/// order, so the two could deadlock.
 ///
 /// # Errors
 ///
 /// [`DataError::Query`] when the database refuses.
 pub async fn delete(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, DataError> {
+    sqlx::query!(
+        "SELECT id FROM team_invites WHERE team_id = $1 ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "SELECT id FROM provider_credentials WHERE owner_id = $1 ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     let done = sqlx::query!(
         "DELETE FROM owners WHERE id = $1 AND kind = 'team'",
         id.as_uuid()

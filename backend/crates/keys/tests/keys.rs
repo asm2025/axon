@@ -16,7 +16,7 @@ use axon_core::{
 use axon_crypto::{CryptoError, Keyring, Sealed};
 use axon_data::TOMBSTONE_USER_ID;
 use axon_data::audit::AuditLog;
-use axon_data::credentials::{self, CredentialRow};
+use axon_data::credentials::{self, CheckResult, CredentialRow};
 use axon_data::teams::{self, TeamRow};
 use axon_data::users::{self, NewUser, Profile, UserRow};
 use axon_http::testkit::capture_logs;
@@ -499,9 +499,12 @@ async fn writes_after_a_check_conflict_when_the_revision_moved(pool: PgPool) {
             .set_status(
                 scope,
                 key.id,
-                revision,
-                KeyStatus::AuthFailed,
-                checked + time::Duration::seconds(1),
+                &CheckResult {
+                    expected_revision: revision,
+                    previous_checked_at: key.checked_at,
+                    status: KeyStatus::AuthFailed,
+                    checked_at: checked + time::Duration::seconds(1),
+                },
             )
             .await,
         Err(KeysError::Conflict)
@@ -563,9 +566,12 @@ async fn writes_after_a_check_conflict_when_the_revision_moved(pool: PgPool) {
             .set_status(
                 scope,
                 key.id,
-                revision,
-                KeyStatus::AuthFailed,
-                checked + time::Duration::seconds(2),
+                &CheckResult {
+                    expected_revision: revision,
+                    previous_checked_at: key.checked_at,
+                    status: KeyStatus::AuthFailed,
+                    checked_at: checked + time::Duration::seconds(2),
+                },
             )
             .await,
         Err(KeysError::Conflict)

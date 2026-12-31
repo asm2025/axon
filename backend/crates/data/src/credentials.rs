@@ -17,7 +17,8 @@ const STATUS: &str = "provider_credentials.status";
 /// The column of a key's config, as [`DataError::Decode`] names it.
 const CONFIG: &str = "provider_credentials.config";
 
-/// A provider key, without its secret.
+/// A provider key, without its secret. Its `Debug` shows neither the hint nor a config value, only
+/// the config names: a base URL can carry a token in its path.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CredentialRow {
     pub id: ProviderCredentialId,
@@ -48,7 +49,7 @@ impl fmt::Debug for CredentialRow {
             .field("provider_id", &self.provider_id)
             .field("label", &self.label)
             .field("has_secret", &self.has_secret)
-            .field("config", &self.config)
+            .field("config", &self.config.keys().collect::<Vec<_>>())
             .field("hint", &self.hint.as_deref().map(|_| "[REDACTED]"))
             .field("status", &self.status)
             .field("is_default", &self.is_default)
@@ -110,6 +111,18 @@ pub struct CredentialPatch<'a> {
     pub actor: UserId,
 }
 
+/// The result of a check of a stored key, with what the key held when the check started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckResult {
+    /// The revision that was checked.
+    pub expected_revision: i64,
+    /// The `checked_at` read with it.
+    pub previous_checked_at: Option<OffsetDateTime>,
+    pub status: KeyStatus,
+    /// When the check started.
+    pub checked_at: OffsetDateTime,
+}
+
 /// What a write that names a key by id did.
 #[expect(
     clippy::large_enum_variant,
@@ -119,6 +132,7 @@ pub struct CredentialPatch<'a> {
 pub enum UpdateOutcome {
     Updated(CredentialRow),
     NotFound,
+    /// The key has another revision than expected or, for [`set_status`], a newer check.
     RevisionMoved,
 }
 
@@ -576,8 +590,11 @@ pub async fn rotate(
     }
 }
 
-/// Writes the result of a check, when the revision is still `expected_revision`. The revision
-/// stays as it is.
+/// Writes the result of a check, when the revision is still the one that was checked and no check
+/// that started later has been written meanwhile. The revision stays as it is.
+///
+/// A `checked_at` that has not changed since it was read never refuses the write, so a clock that
+/// was ahead cannot block later checks.
 ///
 /// # Errors
 ///
@@ -586,9 +603,7 @@ pub async fn set_status(
     tx: &mut PgTransaction<'_>,
     owner: OwnerId,
     id: ProviderCredentialId,
-    expected_revision: i64,
-    status: KeyStatus,
-    checked_at: OffsetDateTime,
+    check: &CheckResult,
     actor: UserId,
 ) -> Result<UpdateOutcome, DataError> {
     let record = sqlx::query_as!(
@@ -599,16 +614,19 @@ pub async fn set_status(
                updated_by = $5,
                updated_at = now()
            WHERE owner_id = $1 AND id = $2 AND revision = $6
+               AND (checked_at IS NULL OR checked_at <= $4
+                    OR checked_at IS NOT DISTINCT FROM $7)
            RETURNING id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                created_at, updated_at"#,
         owner.as_uuid(),
         id.as_uuid(),
-        status.as_str(),
-        checked_at,
+        check.status.as_str(),
+        check.checked_at,
         actor.as_uuid(),
-        expected_revision
+        check.expected_revision,
+        check.previous_checked_at
     )
     .fetch_optional(&mut **tx)
     .await?;

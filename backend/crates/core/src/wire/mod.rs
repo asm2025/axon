@@ -16,7 +16,8 @@ mod tokens;
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize, Serializer};
 
 pub use account::{
     AuditEvent, AuditPage, AuditQuery, AuthConfig, DeleteMeRequest, Me, OidcConfig, User,
@@ -38,28 +39,47 @@ pub use teams::{
 };
 pub use tokens::{CreateTokenRequest, CreatedToken, Token};
 
-/// A secret sent as a plain string on the wire: the one-time value of a gateway token or an invite
-/// code. Its `Debug` never prints the value, so a logged request or response cannot leak it.
+/// A secret sent as a plain string on the wire: the one-time value of a gateway token, an invite
+/// code or a provider key. Its `Debug` never prints the value, so a logged request or response
+/// cannot leak it, and its memory is zeroized when it is dropped.
 // It compares with `PartialEq` only because the response types that hold it derive `PartialEq`;
 // never use that comparison to authenticate (it is not constant time). A plain comment, not a doc
 // line, which would end up in the OpenAPI description of `Secret`.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(transparent)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "openapi", schema(value_type = String))]
-pub struct Secret(String);
+pub struct Secret(SecretString);
 
 impl Secret {
     /// Wraps the secret text.
     #[must_use]
-    pub const fn new(value: String) -> Self {
-        Self(value)
+    pub fn new(value: String) -> Self {
+        Self(SecretString::from(value))
     }
 
     /// The secret text. Call it only where the value must leave the process.
     #[must_use]
     pub fn expose(&self) -> &str {
-        &self.0
+        self.0.expose_secret()
+    }
+
+    /// The secret, moved out without a copy of its text.
+    #[must_use]
+    pub fn into_inner(self) -> SecretString {
+        self.0
+    }
+}
+
+impl PartialEq for Secret {
+    fn eq(&self, other: &Self) -> bool {
+        self.expose() == other.expose()
+    }
+}
+
+impl Serialize for Secret {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.expose())
     }
 }
 

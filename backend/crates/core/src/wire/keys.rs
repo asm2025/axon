@@ -24,9 +24,9 @@ pub struct ProviderKey {
     /// The first and last characters of the secret, when it is long enough to show them.
     #[serde(default)]
     pub hint: Option<String>,
-    /// The non-secret fields of the key.
+    /// The non-secret fields of the key; `null` for a team member who is not an owner.
     #[serde(default)]
-    pub config: BTreeMap<String, String>,
+    pub config: Option<BTreeMap<String, String>>,
     /// Whether the provider accepted the key.
     pub status: KeyStatus,
     /// Whether the key is the default for its owner and provider.
@@ -59,7 +59,13 @@ impl fmt::Debug for ProviderKey {
             .field("label", &self.label)
             .field("has_secret", &self.has_secret)
             .field("hint", &self.hint.as_deref().map(|_| "[REDACTED]"))
-            .field("config", &self.config.keys().collect::<Vec<_>>())
+            .field(
+                "config",
+                &self
+                    .config
+                    .as_ref()
+                    .map(|config| config.keys().collect::<Vec<_>>()),
+            )
             .field("status", &self.status)
             .field("is_default", &self.is_default)
             .field("checked_at", &self.checked_at)

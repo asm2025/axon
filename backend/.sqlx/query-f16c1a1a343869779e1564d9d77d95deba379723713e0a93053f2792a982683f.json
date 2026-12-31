@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE provider_credentials SET\n               status = $3,\n               checked_at = $4,\n               updated_by = $5,\n               updated_at = now()\n           WHERE owner_id = $1 AND id = $2 AND revision = $6\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               created_at, updated_at",
+  "query": "UPDATE provider_credentials SET\n               status = $3,\n               checked_at = $4,\n               updated_by = $5,\n               updated_at = now()\n           WHERE owner_id = $1 AND id = $2 AND revision = $6\n               AND (checked_at IS NULL OR checked_at <= $4\n                    OR checked_at IS NOT DISTINCT FROM $7)\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -193,7 +193,8 @@
         "Text",
         "Timestamptz",
         "Uuid",
-        "Int8"
+        "Int8",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -216,5 +217,5 @@
       false
     ]
   },
-  "hash": "4619df3809a0cf5964b6f39825cc5f965e50e529f2fc7ce8e80bfb96c3c8504f"
+  "hash": "f16c1a1a343869779e1564d9d77d95deba379723713e0a93053f2792a982683f"
 }

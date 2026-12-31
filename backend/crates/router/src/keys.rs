@@ -8,7 +8,7 @@ use std::time::Duration;
 use axon_config::AddressPolicy;
 use axon_core::{Clock, KeyStatus, OwnerScope, ProviderCredentialId, clean_name};
 use axon_data::DataError;
-use axon_data::credentials::CredentialRow;
+use axon_data::credentials::{CheckResult, CredentialRow};
 use axon_data::providers;
 use axon_keys::{CreateStoredKey, KeyStore, OpenedKey, UpdateStoredKey};
 use secrecy::{ExposeSecret, SecretString};
@@ -325,7 +325,8 @@ impl ProviderKeys {
     /// # Errors
     ///
     /// [`RouterError::Validation`] when the provider is unavailable, [`RouterError::Conflict`] when
-    /// the key changed since it was read, and as [`KeyStore::open`].
+    /// the key changed since it was read or a check that started later was saved, and as
+    /// [`KeyStore::open`].
     #[instrument(skip_all)]
     pub async fn check(
         &self,
@@ -343,13 +344,16 @@ impl ProviderKeys {
             secret,
             config: opened_row.config.clone(),
         };
+        // The start, not the end: of two overlapping checks, the one that started last counts.
+        let checked_at = self.clock.now();
         let result = self.run_check(&provider, &credential).await;
-        let status = check_route_status(&result);
-        let now = self.clock.now();
-        let stored = self
-            .keys
-            .set_status(scope, id, opened_row.revision, status, now)
-            .await?;
+        let check = CheckResult {
+            expected_revision: opened_row.revision,
+            previous_checked_at: opened_row.checked_at,
+            status: check_route_status(&result),
+            checked_at,
+        };
+        let stored = self.keys.set_status(scope, id, &check).await?;
         Ok(stored)
     }
 

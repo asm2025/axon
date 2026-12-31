@@ -975,6 +975,48 @@ async fn custom_key_url_ssrf_and_secret_rules(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn only_team_owners_see_the_config_of_a_team_key(pool: PgPool) {
+    let app = start(pool, options()).await;
+    let (_, owner_jwt) = active_user(&app, "alice").await;
+    let (bob, member_jwt) = active_user(&app, "bob").await;
+    let team = create_team(&app, &owner_jwt, "Core").await;
+    add_member(&app, team, bob.id, TeamRole::Member).await;
+    let base = format!("/api/v1/teams/{team}/keys");
+    let url = "https://proxy.example.com/PATH_TOKEN/v1";
+    let created = call_as(
+        &app,
+        Method::POST,
+        &base,
+        &owner_jwt,
+        Some(json!({
+            "provider_id": "custom",
+            "label": "Proxy",
+            "config": { "base_url": url }
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{:?}", created.body);
+    assert_eq!(created.body["config"]["base_url"], url);
+    let item = format!("{base}/{}", id_of(&created));
+
+    let listed = call_as(&app, Method::GET, &base, &owner_jwt, None).await;
+    assert_eq!(listed.body[0]["config"]["base_url"], url);
+    let got = call_as(&app, Method::GET, &item, &owner_jwt, None).await;
+    assert_eq!(got.body["config"]["base_url"], url);
+
+    for path in [&base, &item] {
+        let seen = call_as(&app, Method::GET, path, &member_jwt, None).await;
+        assert_eq!(seen.status, 200, "{path}: {:?}", seen.body);
+        let key = seen.body.get(0).unwrap_or(&seen.body);
+        assert_eq!(key["label"], "Proxy", "{path}");
+        assert_eq!(key["provider_id"], "custom", "{path}");
+        assert_eq!(key["status"], "valid", "{path}");
+        assert_eq!(key.get("config"), Some(&Value::Null), "{path}: {key}");
+        assert!(!seen.body.to_string().contains("PATH_TOKEN"), "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn notice_and_personal_only_provider_rules(pool: PgPool) {
     let app = start(pool, options()).await;
     let (_, jwt) = active_user(&app, "alice").await;

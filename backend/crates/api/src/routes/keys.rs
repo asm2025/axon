@@ -2,36 +2,31 @@
 //!
 //! The personal routes work on the caller's own keys ([`Scope`]); the team routes work on a team's
 //! keys after the caller's membership and role were checked ([`TeamScope`]). Any member reads a
-//! team's keys; only an owner writes them.
+//! team's keys, without their non-secret fields; only an owner sees those and writes the keys.
 
 use axon_core::wire::{
     CreateKeyRequest, Problem, ProviderKey, RotateKeyRequest, Secret, UpdateKeyRequest,
 };
-use axon_core::{OwnerScope, ProviderCredentialId, TeamId};
+use axon_core::{OwnerScope, ProviderCredentialId, TeamId, TeamRole};
+use axon_data::credentials::CredentialRow;
 use axon_router::{CreateKeyInput, UpdateKeyInput};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use secrecy::SecretString;
 
 use crate::auth::{Scope, TeamMemberRole, TeamOwner, TeamScope};
-use crate::convert::provider_key;
+use crate::convert::{provider_key, provider_key_for_member};
 use crate::error::ApiError;
 use crate::input::{ApiJson, ApiPath};
 use crate::routes::problems;
 use crate::state::ApiState;
-
-/// The wire secret as the sealed store takes it.
-fn secret_string(secret: &Secret) -> SecretString {
-    SecretString::from(secret.expose().to_owned())
-}
 
 async fn create_key(
     state: &ApiState,
     scope: OwnerScope,
     request: CreateKeyRequest,
 ) -> Result<(StatusCode, Json<ProviderKey>), ApiError> {
-    let secret = request.secret.as_ref().map(secret_string);
+    let secret = request.secret.map(Secret::into_inner);
     let row = state
         .parts()
         .provider_keys
@@ -49,21 +44,34 @@ async fn create_key(
     Ok((StatusCode::CREATED, Json(provider_key(&row))))
 }
 
+/// How a reader sees a stored key.
+type View = fn(&CredentialRow) -> ProviderKey;
+
+/// What a team member with `role` sees of the team's keys.
+fn team_view(role: TeamRole) -> View {
+    match role {
+        TeamRole::Owner => provider_key,
+        TeamRole::Member => provider_key_for_member,
+    }
+}
+
 async fn list_keys(
     state: &ApiState,
     scope: OwnerScope,
+    view: View,
 ) -> Result<Json<Vec<ProviderKey>>, ApiError> {
     let rows = state.parts().provider_keys.list(scope).await?;
-    Ok(Json(rows.iter().map(provider_key).collect()))
+    Ok(Json(rows.iter().map(view).collect()))
 }
 
 async fn get_key(
     state: &ApiState,
     scope: OwnerScope,
     id: ProviderCredentialId,
+    view: View,
 ) -> Result<Json<ProviderKey>, ApiError> {
     let row = state.parts().provider_keys.get(scope, id).await?;
-    Ok(Json(provider_key(&row)))
+    Ok(Json(view(&row)))
 }
 
 async fn update_key(
@@ -72,7 +80,7 @@ async fn update_key(
     id: ProviderCredentialId,
     request: UpdateKeyRequest,
 ) -> Result<Json<ProviderKey>, ApiError> {
-    let secret = request.secret.as_ref().map(secret_string);
+    let secret = request.secret.map(Secret::into_inner);
     let row = state
         .parts()
         .provider_keys
@@ -105,7 +113,7 @@ async fn rotate_key(
     id: ProviderCredentialId,
     request: RotateKeyRequest,
 ) -> Result<Json<ProviderKey>, ApiError> {
-    let secret = secret_string(&request.secret);
+    let secret = request.secret.into_inner();
     let row = state
         .parts()
         .provider_keys
@@ -146,7 +154,7 @@ pub(crate) async fn list_personal_keys(
     State(state): State<ApiState>,
     Scope(scope): Scope,
 ) -> Result<Json<Vec<ProviderKey>>, ApiError> {
-    list_keys(&state, scope).await
+    list_keys(&state, scope, provider_key).await
 }
 
 /// Creates a personal provider key, after checking it against its provider.
@@ -223,7 +231,7 @@ pub(crate) async fn get_personal_key(
     Scope(scope): Scope,
     ApiPath(key_id): ApiPath<ProviderCredentialId>,
 ) -> Result<Json<ProviderKey>, ApiError> {
-    get_key(&state, scope, key_id).await
+    get_key(&state, scope, key_id, provider_key).await
 }
 
 /// Changes a personal provider key; a field left out stays as it is.
@@ -408,7 +416,7 @@ pub(crate) async fn rotate_personal_key(
         ),
         (
             status = 409,
-            description = "The key changed since it was read (`conflict`).",
+            description = "The key changed since it was read, or a check that started later was saved (`conflict`).",
             body = Problem,
             content_type = "application/problem+json"
         ),
@@ -466,7 +474,7 @@ pub(crate) async fn list_team_keys(
     State(state): State<ApiState>,
     team: TeamScope<TeamMemberRole>,
 ) -> Result<Json<Vec<ProviderKey>>, ApiError> {
-    list_keys(&state, team.0).await
+    list_keys(&state, team.0, team_view(team.1)).await
 }
 
 /// Creates a key of a team, after checking it against its provider. Owners only.
@@ -518,7 +526,7 @@ pub(crate) async fn create_team_key(
     create_key(&state, team.0, request).await
 }
 
-/// A provider key of a team. Any member reads it.
+/// A provider key of a team. Any member reads it; only an owner sees its non-secret fields.
 #[utoipa::path(
     get,
     path = "/teams/{id}/keys/{key_id}",
@@ -558,7 +566,7 @@ pub(crate) async fn get_team_key(
     team: TeamScope<TeamMemberRole>,
     ApiPath((_team, key_id)): ApiPath<(TeamId, ProviderCredentialId)>,
 ) -> Result<Json<ProviderKey>, ApiError> {
-    get_key(&state, team.0, key_id).await
+    get_key(&state, team.0, key_id, team_view(team.1)).await
 }
 
 /// Changes a provider key of a team; a field left out stays as it is. Owners only.
@@ -755,7 +763,7 @@ pub(crate) async fn rotate_team_key(
         ),
         (
             status = 409,
-            description = "The key changed since it was read (`conflict`).",
+            description = "The key changed since it was read, or a check that started later was saved (`conflict`).",
             body = Problem,
             content_type = "application/problem+json"
         ),

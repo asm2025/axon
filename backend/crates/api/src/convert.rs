@@ -130,7 +130,8 @@ pub(crate) fn token(row: &TokenRow) -> wire::Token {
     }
 }
 
-/// A provider key as the API shows it: no secret, only its hint when it has one.
+/// A provider key as the API shows it to those who manage it: no secret, only its hint when it has
+/// one.
 pub(crate) fn provider_key(row: &CredentialRow) -> wire::ProviderKey {
     wire::ProviderKey {
         id: row.id,
@@ -138,7 +139,7 @@ pub(crate) fn provider_key(row: &CredentialRow) -> wire::ProviderKey {
         label: row.label.clone(),
         has_secret: row.has_secret,
         hint: row.hint.clone(),
-        config: row.config.clone(),
+        config: Some(row.config.clone()),
         status: row.status.into(),
         is_default: row.is_default,
         checked_at: row.checked_at,
@@ -147,6 +148,15 @@ pub(crate) fn provider_key(row: &CredentialRow) -> wire::ProviderKey {
         route_names: row.route_names.clone(),
         created_at: row.created_at,
         updated_at: row.updated_at,
+    }
+}
+
+/// A team's provider key as a member who is not an owner sees it: without the non-secret fields. A
+/// base URL can carry a token in its path.
+pub(crate) fn provider_key_for_member(row: &CredentialRow) -> wire::ProviderKey {
+    wire::ProviderKey {
+        config: None,
+        ..provider_key(row)
     }
 }
 

@@ -430,7 +430,12 @@ async fn secrets_rewrap_rotates_all_keys_in_batches_and_preserves_concurrent_rot
     let second = (task.run)().await.unwrap();
     assert_eq!(
         second.counts,
-        vec![("rewrapped", 0), ("failed", 0), ("remaining", 0)]
+        vec![
+            ("rewrapped", 0),
+            ("failed", 0),
+            ("remaining", 0),
+            ("key_version", 2)
+        ]
     );
 
     // Every sealed value opens with only the new master key, and the rotated key keeps its new
@@ -483,7 +488,10 @@ async fn two_workers_run_secrets_rewrap_idempotently(pool: PgPool) {
     sleep(Duration::from_millis(25)).await;
     let second = second.spawn(stop.clone());
     timeout(Duration::from_secs(5), async {
-        while !logs.text().contains("rewrapped=3 failed=0 remaining=0") {
+        while !logs
+            .text()
+            .contains("rewrapped=3 failed=0 remaining=0 key_version=2")
+        {
             sleep(Duration::from_millis(10)).await;
         }
     })
@@ -503,7 +511,12 @@ async fn two_workers_run_secrets_rewrap_idempotently(pool: PgPool) {
     let after = (probe.run)().await.unwrap();
     assert_eq!(
         after.counts,
-        vec![("rewrapped", 0), ("failed", 0), ("remaining", 0)]
+        vec![
+            ("rewrapped", 0),
+            ("failed", 0),
+            ("remaining", 0),
+            ("key_version", 2)
+        ]
     );
     let v2_store = store(&pool, Arc::new(keyring(&[K2])));
     for (id, secret) in &secrets {
@@ -534,7 +547,10 @@ async fn secrets_rewrap_logs_only_counts(pool: PgPool) {
     let stop = CancellationToken::new();
     let handle = worker.spawn(stop.clone());
     timeout(Duration::from_secs(5), async {
-        while !logs.text().contains("rewrapped=1 failed=0 remaining=0") {
+        while !logs
+            .text()
+            .contains("rewrapped=1 failed=0 remaining=0 key_version=2")
+        {
             sleep(Duration::from_millis(10)).await;
         }
     })
@@ -545,7 +561,10 @@ async fn secrets_rewrap_logs_only_counts(pool: PgPool) {
 
     let text = logs.text();
     assert!(text.contains("secrets_rewrap"), "{text}");
-    assert!(text.contains("rewrapped=1 failed=0 remaining=0"), "{text}");
+    assert!(
+        text.contains("rewrapped=1 failed=0 remaining=0 key_version=2"),
+        "{text}"
+    );
     assert!(!text.contains(SENTINEL), "{text}");
     assert!(!text.contains(&hint), "{text}");
 }

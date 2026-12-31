@@ -228,6 +228,8 @@ Dependencies point strictly downward; each concern has a single owner.
 | `axon-crypto` | Versioned AES-256-GCM envelope encryption for stored secrets.                                                                           |
 | `axon-data`   | PostgreSQL 18 pool, migrations, repositories, and `AuditLog`.                                                                           |
 | `axon-auth`   | OIDC JWT/JWKS verification, `axk_` gateway tokens, `api_key` mode, teams.                                                               |
+| `axon-keys`   | Sealed provider keys: storage, hints, default keys, and the master-key re-wrap.                                                         |
+| `axon-router` | `Provider` trait, provider registry, key checks, and the admin provider switches.                                                       |
 | `axon-api`    | Axum HTTP surface, RFC 9457 `problem+json`, rate limiting, `utoipa` OpenAPI.                                                            |
 | `axon-server` | Server composition root (`api`, `worker`, or `all` process roles).                                                                      |
 | `axon-client` | Shared typed API client, sign-in flows, and token storage contract.                                                                     |

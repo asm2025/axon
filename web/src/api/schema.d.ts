@@ -415,7 +415,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A provider key of a team. Any member reads it. */
+        /** A provider key of a team. Any member reads it; only an owner sees its non-secret fields. */
         get: operations["get_team_key"];
         put?: never;
         post?: never;
@@ -860,10 +860,10 @@ export interface components {
              * @description When the key was last checked.
              */
             checked_at?: string | null;
-            /** @description The non-secret fields of the key. */
+            /** @description The non-secret fields of the key; `null` for a team member who is not an owner. */
             config?: {
                 [key: string]: string;
-            };
+            } | null;
             /**
              * Format: date-time
              * @description When the key was created.
@@ -912,8 +912,9 @@ export interface components {
             secret: components["schemas"]["Secret"];
         };
         /**
-         * @description A secret sent as a plain string on the wire: the one-time value of a gateway token or an invite
-         *     code. Its `Debug` never prints the value, so a logged request or response cannot leak it.
+         * @description A secret sent as a plain string on the wire: the one-time value of a gateway token, an invite
+         *     code or a provider key. Its `Debug` never prints the value, so a logged request or response
+         *     cannot leak it, and its memory is zeroized when it is dropped.
          */
         Secret: string;
         /** @description Changes the role of a team member. */
@@ -2844,7 +2845,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The key changed since it was read (`conflict`). */
+            /** @description The key changed since it was read, or a check that started later was saved (`conflict`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4400,7 +4401,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The key changed since it was read (`conflict`). */
+            /** @description The key changed since it was read, or a check that started later was saved (`conflict`). */
             409: {
                 headers: {
                     [name: string]: unknown;

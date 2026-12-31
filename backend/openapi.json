@@ -2256,7 +2256,7 @@
             }
           },
           "409": {
-            "description": "The key changed since it was read (`conflict`).",
+            "description": "The key changed since it was read, or a check that started later was saved (`conflict`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3812,7 +3812,7 @@
         "tags": [
           "keys"
         ],
-        "summary": "A provider key of a team. Any member reads it.",
+        "summary": "A provider key of a team. Any member reads it; only an owner sees its non-secret fields.",
         "operationId": "get_team_key",
         "parameters": [
           {
@@ -4252,7 +4252,7 @@
             }
           },
           "409": {
-            "description": "The key changed since it was read (`conflict`).",
+            "description": "The key changed since it was read, or a check that started later was saved (`conflict`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5844,8 +5844,11 @@
             "description": "When the key was last checked."
           },
           "config": {
-            "type": "object",
-            "description": "The non-secret fields of the key.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The non-secret fields of the key; `null` for a team member who is not an owner.",
             "additionalProperties": {
               "type": "string"
             },
@@ -5947,7 +5950,7 @@
       },
       "Secret": {
         "type": "string",
-        "description": "A secret sent as a plain string on the wire: the one-time value of a gateway token or an invite\ncode. Its `Debug` never prints the value, so a logged request or response cannot leak it."
+        "description": "A secret sent as a plain string on the wire: the one-time value of a gateway token, an invite\ncode or a provider key. Its `Debug` never prints the value, so a logged request or response\ncannot leak it, and its memory is zeroized when it is dropped."
       },
       "SetMemberRoleRequest": {
         "type": "object",

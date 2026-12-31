@@ -6,7 +6,8 @@ use axon_core::{
     KeyStatus, OwnerId, ProviderCredentialId, SystemIdGenerator, UserId, UserRole, UserStatus,
 };
 use axon_data::credentials::{
-    self, CredentialPatch, CredentialRow, NewCredential, SealedCredentialRow, UpdateOutcome,
+    self, CheckResult, CredentialPatch, CredentialRow, NewCredential, SealedCredentialRow,
+    UpdateOutcome,
 };
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -183,17 +184,15 @@ async fn set_status(
     actor: UserId,
 ) -> UpdateOutcome {
     let mut tx = pool.begin().await.unwrap();
-    let outcome = credentials::set_status(
-        &mut tx,
-        owner,
-        id,
+    let check = CheckResult {
         expected_revision,
+        previous_checked_at: None,
         status,
         checked_at,
-        actor,
-    )
-    .await
-    .unwrap();
+    };
+    let outcome = credentials::set_status(&mut tx, owner, id, &check, actor)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     outcome
 }
@@ -800,6 +799,56 @@ async fn revision_rises_for_secret_or_config_and_stays_otherwise(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn set_status_keeps_the_check_that_started_last(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let owner = OwnerId::from(ada.id);
+    provider(&pool, "groq").await;
+    let id = generated_id();
+    insert_key(
+        &pool,
+        id,
+        owner,
+        "groq",
+        "key",
+        None,
+        &BTreeMap::new(),
+        None,
+        ada.id,
+    )
+    .await;
+    let write = async |previous: Option<i64>, started: i64, status: KeyStatus| {
+        let check = CheckResult {
+            expected_revision: 1,
+            previous_checked_at: previous.map(at),
+            status,
+            checked_at: at(started),
+        };
+        let mut tx = pool.begin().await.unwrap();
+        let outcome = credentials::set_status(&mut tx, owner, id, &check, ada.id)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        outcome
+    };
+
+    // An older check that ends first does not hold back a newer one that read the same key.
+    updated(write(None, 10, KeyStatus::AuthFailed).await);
+    updated(write(None, 20, KeyStatus::Valid).await);
+    // An older one that ends later is refused.
+    assert_eq!(
+        write(None, 15, KeyStatus::AuthFailed).await,
+        UpdateOutcome::RevisionMoved
+    );
+    let row = get(&pool, owner, id).await.unwrap();
+    assert_eq!(row.status, KeyStatus::Valid);
+    assert_eq!(row.checked_at, Some(at(20)));
+    // A stored time ahead of this clock, unchanged since it was read, does not block the write.
+    let row = updated(write(Some(20), 12, KeyStatus::Unchecked).await);
+    assert_eq!(row.status, KeyStatus::Unchecked);
+    assert_eq!(row.checked_at, Some(at(12)));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn delete_and_promote_default_promotes_the_oldest_remaining_key(pool: PgPool) {
     let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
     provider(&pool, "groq").await;
@@ -1035,7 +1084,7 @@ async fn debug_redacts_hint_and_secret(pool: PgPool) {
         provider_id: "groq".to_owned(),
         label: "label".to_owned(),
         has_secret: true,
-        config: BTreeMap::new(),
+        config: config(&[("base_url", "https://proxy.test/SENTINEL_CONFIG_VALUE")]),
         hint: Some("SENTINEL_HINT_VALUE".to_owned()),
         status: KeyStatus::Valid,
         is_default: true,
@@ -1054,6 +1103,8 @@ async fn debug_redacts_hint_and_secret(pool: PgPool) {
     assert!(debug.contains("CredentialRow"));
     assert!(debug.contains("label"));
     assert!(!debug.contains("SENTINEL_HINT_VALUE"), "{debug}");
+    assert!(!debug.contains("SENTINEL_CONFIG_VALUE"), "{debug}");
+    assert!(debug.contains("base_url"), "{debug}");
     assert!(debug.contains("[REDACTED]"), "{debug}");
 
     let secret = b"SENTINEL_SECRET_VALUE".to_vec();

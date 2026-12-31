@@ -10,7 +10,8 @@
 //! 1. the admin advisory lock ([`users::lock_admins`]);
 //! 2. team rows, in id order ([`teams::lock_for_member`], [`teams::lock`]);
 //! 3. the user row;
-//! 4. other rows.
+//! 4. other rows. A transaction that takes several takes `team_invites` rows before
+//!    `provider_credentials` rows, each in id order.
 //!
 //! # Rules for later contracts
 //!

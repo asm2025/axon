@@ -134,7 +134,9 @@ impl NeededTeamRole for TeamMemberRole {
 /// at least the role `R`. Non-members get 404 `not_found`, so the answer does not say whether the
 /// team exists, and members without the role 403 `forbidden`. A user who is not active is refused
 /// before the membership is read.
-pub struct TeamScope<R: NeededTeamRole>(pub OwnerScope, PhantomData<R>);
+///
+/// The second field is the role the caller holds, which can be above `R`.
+pub struct TeamScope<R: NeededTeamRole>(pub OwnerScope, pub TeamRole, PhantomData<R>);
 
 impl<R: NeededTeamRole> FromRequestParts<ApiState> for TeamScope<R> {
     type Rejection = ApiError;
@@ -167,7 +169,7 @@ impl<R: NeededTeamRole> FromRequestParts<ApiState> for TeamScope<R> {
                     reason = "the membership and the role were checked just above"
                 )]
                 let scope = OwnerScope::team(principal.actor(), team);
-                Ok(Self(scope, PhantomData))
+                Ok(Self(scope, role, PhantomData))
             }
             Some(_) => Err(ApiError::new(ErrorCode::Forbidden)),
         }

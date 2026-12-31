@@ -7,7 +7,7 @@ use axon_core::{SystemIdGenerator, TeamId, TeamRole, UserId, UserRole, UserStatu
 use axon_data::teams::{self, MemberRow, Membership, OwnerlessMember, OwnerlessTeam, TeamRow};
 use axon_data::users::{self, UserRow};
 use axon_data::{Pagination, ResultSet, TOMBSTONE_USER_ID, invites};
-use sqlx::{PgPool, PgTransaction};
+use sqlx::{Acquire as _, PgPool, PgTransaction};
 use time::OffsetDateTime;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -762,4 +762,123 @@ async fn the_local_user_counts_only_when_included(pool: PgPool) {
     assert!(add(&pool, own.id, local.id, TeamRole::Member).await);
     assert!(!owned_by_local(&pool, own.id).await);
     assert!(!returns_to_local(&pool, own.id, ada.id).await);
+}
+
+/// Locks the row `id` of `table` in `tx` without waiting. `false` when another transaction holds it.
+async fn lock_now(tx: &mut PgTransaction<'_>, table: &str, id: Uuid) -> bool {
+    let mut attempt = tx.begin().await.unwrap();
+    let locked = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM {table} WHERE id = $1 FOR UPDATE NOWAIT"
+    )))
+    .bind(id)
+    .execute(&mut *attempt)
+    .await
+    .is_ok();
+    if locked {
+        attempt.commit().await.unwrap();
+    } else {
+        attempt.rollback().await.unwrap();
+    }
+    locked
+}
+
+/// Two provider keys of `team` that `creator` made, the lower id first. The one with the higher id
+/// is stored first and has the provider that sorts first, so only a lock in id order takes the lower
+/// one before it.
+async fn two_keys(pool: &PgPool, team: TeamId, creator: UserId) -> [Uuid; 2] {
+    sqlx::query(
+        "INSERT INTO providers (id, enabled, experimental)
+         VALUES ('a', true, false), ('z', true, false)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    for (id, provider) in [(high, "a"), (low, "z")] {
+        sqlx::query(
+            "INSERT INTO provider_credentials
+                 (id, owner_id, provider_id, label, status, created_by, updated_by)
+             VALUES ($1, $2, $3, 'Key', 'unchecked', $4, $4)",
+        )
+        .bind(id)
+        .bind(team.as_uuid())
+        .bind(provider)
+        .bind(creator.as_uuid())
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    [low, high]
+}
+
+/// Two invites into `team` that `creator` made, the lower id first and stored last.
+async fn two_invites(pool: &PgPool, team: TeamId, creator: UserId) -> [Uuid; 2] {
+    let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    for (code, id) in [(2, high), (1, low)] {
+        let invite = support::invite(pool, team, creator, code, expiry()).await;
+        sqlx::query("UPDATE team_invites SET id = $2 WHERE id = $1")
+            .bind(invite.id.as_uuid())
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    [low, high]
+}
+
+/// A deletion of a team and one of a user who has left it share no team or user lock, so both must
+/// take the invites and then the provider keys in id order, or they deadlock.
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deletions_lock_invites_and_then_keys_in_id_order(pool: PgPool) {
+    let ada = active(&pool, "ada").await;
+    let bob = active(&pool, "bob").await;
+    let team = support::team(&pool, "Team", ada.id).await;
+    assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
+    let invites = two_invites(&pool, team.id, ada.id).await;
+    let keys = two_keys(&pool, team.id, ada.id).await;
+    assert!(remove(&pool, team.id, ada.id).await);
+    let steps = [
+        ("team_invites", invites[0]),
+        ("team_invites", invites[1]),
+        ("provider_credentials", keys[0]),
+        ("provider_credentials", keys[1]),
+    ];
+
+    for deletes_team in [true, false] {
+        // While a holder has step `held`, the deletion waits there and holds no later step.
+        for held in 0..steps.len() {
+            let mut holder = pool.begin().await.unwrap();
+            let (table, id) = steps[held];
+            assert!(lock_now(&mut holder, table, id).await);
+            let mut deleting = pool.begin().await.unwrap();
+            {
+                let mut waiting = pin!(async {
+                    if deletes_team {
+                        teams::delete(&mut deleting, team.id).await.map(|_| ())
+                    } else {
+                        users::delete(&mut deleting, ada.id, now())
+                            .await
+                            .map(|_| ())
+                    }
+                });
+                let early = timeout(Duration::from_millis(200), &mut waiting).await;
+                assert!(
+                    early.is_err(),
+                    "team {deletes_team}: no wait at {table} {id}"
+                );
+                for (table, id) in &steps[held + 1..] {
+                    assert!(
+                        lock_now(&mut holder, table, *id).await,
+                        "team {deletes_team}: held {table} {id} while waiting at step {held}"
+                    );
+                }
+                holder.rollback().await.unwrap();
+                timeout(Duration::from_secs(5), waiting)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+            deleting.rollback().await.unwrap();
+        }
+    }
 }

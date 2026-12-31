@@ -9,7 +9,9 @@ use axon_core::{
 };
 use axon_crypto::{Aad, CryptoError, Keyring, Sealed};
 use axon_data::audit::{AuditEvent, AuditLog};
-use axon_data::credentials::{self, CredentialPatch, CredentialRow, NewCredential, UpdateOutcome};
+use axon_data::credentials::{
+    self, CheckResult, CredentialPatch, CredentialRow, NewCredential, UpdateOutcome,
+};
 use axon_data::{DataError, teams, users};
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use sqlx::{PgPool, PgTransaction};
@@ -348,11 +350,12 @@ impl KeyStore {
     }
 
     /// Writes the result of a check of the key `id` of the scope's owner, when its revision is
-    /// still `expected_revision`. No audit event is recorded.
+    /// still the one that was checked and no later check was written meanwhile. No audit event is
+    /// recorded.
     ///
     /// # Errors
     ///
-    /// [`KeysError::Conflict`] when the revision moved, [`KeysError::NotFound`] when the owner has
+    /// [`KeysError::Conflict`] when the revision moved or a later check was written, [`KeysError::NotFound`] when the owner has
     /// no such key, and as [`KeyStore::create`] for an actor that may not write or for a database
     /// failure.
     #[instrument(skip_all)]
@@ -360,25 +363,13 @@ impl KeyStore {
         &self,
         scope: OwnerScope,
         id: ProviderCredentialId,
-        expected_revision: i64,
-        status: KeyStatus,
-        checked_at: OffsetDateTime,
+        check: &CheckResult,
     ) -> Result<CredentialRow, KeysError> {
         let actor = scope.actor().user_id();
         let mut tx = self.pool.begin().await.map_err(DataError::from)?;
         lock_and_authorize(&mut tx, scope).await?;
-        let row = outcome(
-            credentials::set_status(
-                &mut tx,
-                scope.owner(),
-                id,
-                expected_revision,
-                status,
-                checked_at,
-                actor,
-            )
-            .await?,
-        )?;
+        let row =
+            outcome(credentials::set_status(&mut tx, scope.owner(), id, check, actor).await?)?;
         tx.commit().await.map_err(DataError::from)?;
         Ok(row)
     }
