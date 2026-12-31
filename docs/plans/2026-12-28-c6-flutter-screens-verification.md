@@ -102,3 +102,47 @@ stack, and real device or screen-reader sessions. They are the human exit checks
 - **Live Android.** Reinstalled the regular development debug APK after the smoke test.
   Sign in opened the Zitadel email form in a Chrome Custom Tab. The authenticated flows
   on both platforms, real invite handoff and screen reader checks remain open.
+
+## Partial retest (2026-12-31, 148dbac)
+
+All 139 regular Flutter tests passed. The separate visual test produced 66 fixture captures.
+At 360 px, Invite, Pending, Team Detail, Users and Tokens showed readable actions without
+horizontal clipping. The development API refused connections on 44410 and doctor reported
+the G2 migration mismatch. The authenticated Windows and Android flows, live invite handoff,
+dialog theme changes and audible screen reader checks remain open.
+
+## Live retest after the reset (2026-12-31, 148dbac)
+
+- **Windows.** The unmodified smoke test passed. Two temporary integration tests
+  signed the admin in through Chrome and the real Rust bridge. The first verified
+  personal and team token creation, both owner labels in both themes, and that
+  tapping outside the reveal kept it open and Done removed the displayed secret.
+  The second created and renamed a team, checked the one-time invite URL against
+  the development web origin, tried Escape and a barrier tap, closed with Done,
+  revoked the invite and deleted the team by typing its name. It also checked
+  Escape on a token reveal, the masked prefix after Done, the revoke confirmation
+  and the success notice. The temporary teams and tokens were cleaned up.
+- **Separate browser coverage.** In Chrome the member reached Pending, the admin
+  approved them and Check status opened Home. The admin joined the member's team
+  by invite, created a team token and left. The token disappeared and its audit
+  event identified the admin as actor and subject. These steps still need native
+  coverage. The member is now approved.
+- **Still open on Windows.** Native approval and joining, role and membership
+  changes, ownerless recovery, throwaway profile deletion, the system clipboard,
+  window-close behavior, and audible Narrator output including C5 item 5.
+- **Android smoke passed on retry.** On API 35 `axon-c5`, the setup script verified
+  the hosts entry and user CA. The first smoke run, the first temporary token test
+  and the regular APK all reported a bootstrap network error while Android system
+  services repeatedly stopped responding. The emulator could reach TCP 44410 and
+  its CA fingerprint matched Windows. Retry in the regular app opened Sign in.
+  The unmodified smoke test then passed at 360 dp without an API key in 40 seconds.
+  The cause of the intermittent error was not isolated.
+- **Authenticated Android.** The temporary Flutter test reached the shell after
+  admin sign-in through a Chrome Custom Tab at 360 dp. It created personal and team
+  tokens, checked both owners against the API, verified both reveal dialogs stayed
+  open after an outside tap and removed their selectable secrets on Done, and found
+  both owner labels in light and dark modes. It checked a minimum height of 44 dp
+  on the create buttons. The test revoked its tokens, deleted its temporary team,
+  restored the theme and called sign-out. The full approval, team and account
+  flows, real invite handoff, live theme changes inside dialogs, broader target
+  inspection and TalkBack speech remain open.

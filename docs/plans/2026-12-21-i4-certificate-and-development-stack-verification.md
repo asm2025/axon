@@ -57,3 +57,20 @@ All 16 development doctor checks passed. Invoke-RestMethod and Schannel curl wit
 configuration contained the expected issuer and admin email, with no scopes override.
 LocalMachine Root held one matching CA. This is an existing, unelevated installation.
 Fresh setup, the first password change, repeated trust and elevated CA replacement remain open.
+
+## Retest (2026-12-31, 148dbac)
+
+Development doctor passed 15 of 16 checks. Only the migration checksum differed after G2.
+Invoke-RestMethod and Schannel curl with `--ssl-revoke-best-effort` returned the expected
+issuer without a CA override. The local issuer and admin email matched, with no scopes
+override. LocalMachine Root held one matching CA. This existing, unelevated installation
+leaves fresh setup, initial password change, repeated trust and CA replacement open.
+
+## After the development reset (2026-12-31, 148dbac)
+
+All 16 development doctor checks passed, including migration 1. Invoke-RestMethod and
+Schannel curl with `--ssl-revoke-best-effort` returned the expected issuer. The local
+issuer and admin email matched, with no scopes override. LocalMachine Root contained
+one matching CA. Both seeded users signed in through Chrome. This existing Windows
+session was unelevated. Fresh setup, the first password change, repeated trust and
+forced CA replacement remain open.
