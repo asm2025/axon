@@ -587,6 +587,12 @@ abstract class AppLocalizations {
   /// **'Name'**
   String get tokensColumnsName;
 
+  /// No description provided for @tokensColumnsOwner.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get tokensColumnsOwner;
+
   /// No description provided for @tokensColumnsToken.
   ///
   /// In en, this message translates to:
@@ -644,7 +650,7 @@ abstract class AppLocalizations {
   /// No description provided for @tokensCreateDescription.
   ///
   /// In en, this message translates to:
-  /// **'Give the token a name and choose when it expires.'**
+  /// **'Choose an owner, give the token a name, and choose when it expires.'**
   String get tokensCreateDescription;
 
   /// No description provided for @tokensNameLabel.
@@ -652,6 +658,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Name'**
   String get tokensNameLabel;
+
+  /// No description provided for @tokensOwnerLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get tokensOwnerLabel;
+
+  /// No description provided for @tokensOwnerPersonal.
+  ///
+  /// In en, this message translates to:
+  /// **'Personal'**
+  String get tokensOwnerPersonal;
 
   /// No description provided for @tokensNamePlaceholder.
   ///

@@ -198,8 +198,9 @@ class RustAxonBridge implements AxonBridge {
   @override
   Future<BridgeCreatedToken> createToken({
     required String name,
+    String? teamId,
     String? expiresAt,
-  }) => _active.createToken(name: name, expiresAt: expiresAt);
+  }) => _active.createToken(name: name, teamId: teamId, expiresAt: expiresAt);
 
   @override
   Future<void> revokeToken(String id) => _active.revokeToken(id: id);

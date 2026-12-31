@@ -62,12 +62,16 @@ BridgeToken _syntheticToken({
   required String id,
   required String name,
   required String prefix,
+  String? teamId,
+  String? teamName,
   String? expiresAt,
   String? lastUsedAt,
 }) => BridgeToken(
   id: id,
   name: name,
   prefix: prefix,
+  teamId: teamId,
+  teamName: teamName,
   expiresAt: expiresAt,
   lastUsedAt: lastUsedAt,
   createdAt: '2026-01-01T00:00:00Z',
@@ -317,6 +321,14 @@ Map<String, ({FakeAxonBridge bridge, String? route})> _scenarios() {
         prefix: 'axk_localdev',
         expiresAt: '2027-06-01T12:00:00Z',
         lastUsedAt: '2026-12-28T09:30:00Z',
+      ),
+      _syntheticToken(
+        id: 'tok-4',
+        name: 'team-runner',
+        prefix: 'axk_team0000',
+        teamId: 'team-core',
+        teamName: 'Core platform team',
+        lastUsedAt: '2026-12-28T10:15:00Z',
       ),
     ];
 

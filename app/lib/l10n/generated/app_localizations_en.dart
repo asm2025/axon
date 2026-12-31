@@ -283,6 +283,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tokensColumnsName => 'Name';
 
   @override
+  String get tokensColumnsOwner => 'Owner';
+
+  @override
   String get tokensColumnsToken => 'Token';
 
   @override
@@ -311,10 +314,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tokensCreateDescription =>
-      'Give the token a name and choose when it expires.';
+      'Choose an owner, give the token a name, and choose when it expires.';
 
   @override
   String get tokensNameLabel => 'Name';
+
+  @override
+  String get tokensOwnerLabel => 'Owner';
+
+  @override
+  String get tokensOwnerPersonal => 'Personal';
 
   @override
   String get tokensNamePlaceholder => 'ci-runner';

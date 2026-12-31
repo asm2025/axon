@@ -64,6 +64,7 @@ abstract class AxonBridge {
   Future<List<BridgeToken>> tokens();
   Future<BridgeCreatedToken> createToken({
     required String name,
+    String? teamId,
     String? expiresAt,
   });
   Future<void> revokeToken(String id);

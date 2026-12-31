@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../auth/auth_controller.dart';
+import '../../auth/auth_state.dart';
 import '../../bridge/api/types.dart';
 import '../../bridge/error.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -43,6 +45,12 @@ bool _isExpired(BridgeToken token, DateTime loadedAt) {
   final parsed = DateTime.tryParse(raw);
   if (parsed == null) return false;
   return !parsed.toUtc().isAfter(loadedAt.toUtc());
+}
+
+String _teamOptionLabel(BridgeTeam team, Set<String> duplicateNames) {
+  if (!duplicateNames.contains(team.name)) return team.name;
+  final id = team.id;
+  return '${id.substring(math.max(0, id.length - 8))} · ${team.name}';
 }
 
 class TokensScreen extends ConsumerWidget {
@@ -186,7 +194,7 @@ class _TokenTable extends StatelessWidget {
     final colors = context.axonTokens;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = math.max(constraints.maxWidth, 640.0);
+        final width = math.max(constraints.maxWidth, 760.0);
         return AxonSurfacePanel(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -207,6 +215,10 @@ class _TokenTable extends StatelessWidget {
                         Expanded(
                           flex: 3,
                           child: AxonEyebrow(l10n.tokensColumnsName),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: AxonEyebrow(l10n.tokensColumnsOwner),
                         ),
                         Expanded(
                           flex: 3,
@@ -288,6 +300,16 @@ class _TokenRow extends StatelessWidget {
               token.name,
               key: ValueKey('token-name-${token.id}'),
               style: AxonTypography.bodyStrong.copyWith(color: colors.ink),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              token.teamName ?? l10n.tokensOwnerPersonal,
+              key: ValueKey('token-owner-${token.id}'),
+              style: AxonTypography.body.copyWith(
+                color: token.teamName != null ? colors.ink : colors.inkMuted,
+              ),
             ),
           ),
           Expanded(
@@ -416,7 +438,7 @@ class _TokenListItem extends StatelessWidget {
     final metricStyle = tabularNumbers(AxonTypography.metric)
         .copyWith(color: colors.inkMuted);
 
-    Widget meta(String label, String value) => Padding(
+    Widget meta(String label, String value, {TextStyle? style}) => Padding(
       padding: const EdgeInsets.only(top: AxonSpacing.space1),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -424,7 +446,11 @@ class _TokenListItem extends StatelessWidget {
           Expanded(child: AxonEyebrow(label)),
           const SizedBox(width: AxonSpacing.space2),
           Flexible(
-            child: Text(value, textAlign: TextAlign.right, style: metricStyle),
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: style ?? metricStyle,
+            ),
           ),
         ],
       ),
@@ -460,6 +486,13 @@ class _TokenListItem extends StatelessWidget {
             style: AxonTypography.labelMono.copyWith(color: colors.inkMuted),
           ),
           meta(
+            l10n.tokensColumnsOwner,
+            token.teamName ?? l10n.tokensOwnerPersonal,
+            style: AxonTypography.body.copyWith(
+              color: token.teamName != null ? colors.ink : colors.inkMuted,
+            ),
+          ),
+          meta(
             l10n.tokensColumnsExpires,
             expiresAt == null ? l10n.commonNever : formatDateTime(expiresAt),
           ),
@@ -492,6 +525,7 @@ class _CreateTokenDialog extends ConsumerStatefulWidget {
 
 class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
   final _nameController = TextEditingController();
+  String? _teamId;
   _TokenExpiry _expiry = _TokenExpiry.never;
   DateTime? _customExpiry;
   String? _nameError;
@@ -533,6 +567,14 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
       );
       _customExpiryError = null;
     });
+  }
+
+  String? _selectedTeamId(List<BridgeTeamMembership> teams) {
+    final teamId = _teamId;
+    if (teamId == null) return null;
+    return teams.any((membership) => membership.team.id == teamId)
+        ? teamId
+        : null;
   }
 
   String? _expiresAtFor(AppLocalizations l10n, DateTime now) {
@@ -581,10 +623,19 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
     });
     final controller = ref.read(authControllerProvider.notifier);
     final gen = controller.sessionGeneration;
+    final authState = ref.read(authControllerProvider);
+    final teams = authState is AuthAuthenticated
+        ? authState.me.teams
+        : const <BridgeTeamMembership>[];
+    final teamId = _selectedTeamId(teams);
     try {
       final created = await ref
           .read(bridgeProvider)
-          .createToken(name: _nameController.text.trim(), expiresAt: expiresAt);
+          .createToken(
+            name: _nameController.text.trim(),
+            teamId: teamId,
+            expiresAt: expiresAt,
+          );
       if (!mounted || !controller.isCurrentSession(gen)) return;
       ref.invalidate(tokensProvider);
       setState(() {
@@ -599,6 +650,10 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
       if (api == null) {
         Navigator.of(context).maybePop();
         return;
+      }
+      if (teamId != null && api.code == ErrorCode.notFound) {
+        unawaited(controller.refreshMe());
+        ref.invalidate(tokensProvider);
       }
       setState(() {
         _creating = false;
@@ -656,6 +711,15 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
       );
     }
 
+    final authState = ref.watch(authControllerProvider);
+    final teams = authState is AuthAuthenticated
+        ? authState.me.teams
+        : const <BridgeTeamMembership>[];
+    final selectedTeamId = _selectedTeamId(teams);
+    final names = teams.map((membership) => membership.team.name).toList();
+    final duplicateNames = names
+        .where((name) => names.indexOf(name) != names.lastIndexOf(name))
+        .toSet();
     final errorStyle = AxonTypography.caption.copyWith(color: colors.danger);
     return AxonDialog(
       title: l10n.tokensCreateTitle,
@@ -682,6 +746,45 @@ class _CreateTokenDialogState extends ConsumerState<_CreateTokenDialog> {
             placeholder: l10n.tokensNamePlaceholder,
             helper: l10n.tokensNameHelp,
             error: _nameError,
+          ),
+          const SizedBox(height: AxonSpacing.space4),
+          Text(
+            l10n.tokensOwnerLabel,
+            style: AxonTypography.bodyStrong.copyWith(color: colors.ink),
+          ),
+          const SizedBox(height: AxonSpacing.space2),
+          Wrap(
+            spacing: AxonSpacing.space2,
+            runSpacing: AxonSpacing.space2,
+            children: [
+              AxonButton(
+                label: l10n.tokensOwnerPersonal,
+                variant: selectedTeamId == null
+                    ? AxonButtonVariant.secondary
+                    : AxonButtonVariant.ghost,
+                small: true,
+                selected: selectedTeamId == null,
+                onPressed: _creating
+                    ? null
+                    : () => setState(() {
+                        _teamId = null;
+                      }),
+              ),
+              for (final membership in teams)
+                AxonButton(
+                  label: _teamOptionLabel(membership.team, duplicateNames),
+                  variant: selectedTeamId == membership.team.id
+                      ? AxonButtonVariant.secondary
+                      : AxonButtonVariant.ghost,
+                  small: true,
+                  selected: selectedTeamId == membership.team.id,
+                  onPressed: _creating
+                      ? null
+                      : () => setState(() {
+                          _teamId = membership.team.id;
+                        }),
+                ),
+            ],
           ),
           const SizedBox(height: AxonSpacing.space4),
           Text(

@@ -129,6 +129,7 @@ class FakeAxonBridge implements AxonBridge {
   Completer<void>? createTokenGate;
   Future<BridgeCreatedToken> Function({
     required String name,
+    String? teamId,
     String? expiresAt,
   })?
   createTokenHandler;
@@ -440,13 +441,18 @@ class FakeAxonBridge implements AxonBridge {
   @override
   Future<BridgeCreatedToken> createToken({
     required String name,
+    String? teamId,
     String? expiresAt,
   }) async {
-    calls.add('createToken:$name:${expiresAt ?? ''}');
+    calls.add('createToken:$name:${teamId ?? ''}:${expiresAt ?? ''}');
     await createTokenGate?.future;
     if (createTokenError != null) throw createTokenError!;
     if (createTokenHandler != null) {
-      return createTokenHandler!(name: name, expiresAt: expiresAt);
+      return createTokenHandler!(
+        name: name,
+        teamId: teamId,
+        expiresAt: expiresAt,
+      );
     }
     return createdTokenValue;
   }

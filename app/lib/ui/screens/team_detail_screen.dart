@@ -12,6 +12,7 @@ import '../../bridge/error.dart';
 import '../../l10n/l10n.dart';
 import '../../providers/session_fetch.dart';
 import '../../providers/teams_provider.dart';
+import '../../providers/tokens_provider.dart';
 import '../../services/axon_bridge.dart';
 import '../../utils/format.dart';
 import '../../utils/invite.dart';
@@ -181,6 +182,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     );
     if (!done || !mounted) return;
     ref.invalidate(teamsProvider);
+    ref.invalidate(tokensProvider);
     _refreshMe();
     context.go('/teams');
   }
@@ -213,6 +215,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     );
     if (!done || !mounted) return;
     ref.invalidate(teamsProvider);
+    ref.invalidate(tokensProvider);
     _refreshMe();
     context.go('/teams');
   }
@@ -226,6 +229,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     if (done != true || !mounted) return;
     ref.invalidate(teamsProvider);
     ref.invalidate(teamDetailProvider(widget.teamId));
+    ref.invalidate(tokensProvider);
     _refreshMe();
   }
 

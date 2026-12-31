@@ -26,12 +26,16 @@ BridgeToken _token({
   String id = 't1',
   String name = 'ci-runner',
   String prefix = 'axk_1234',
+  String? teamId,
+  String? teamName,
   String? expiresAt,
   String? lastUsedAt,
 }) => BridgeToken(
   id: id,
   name: name,
   prefix: prefix,
+  teamId: teamId,
+  teamName: teamName,
   expiresAt: expiresAt,
   lastUsedAt: lastUsedAt,
   createdAt: '2026-01-01T00:00:00Z',
@@ -283,9 +287,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final createCall = bridge.calls.firstWhere(
-      (c) => c.startsWith('createToken:ci-runner:'),
+      (c) => c.startsWith('createToken:ci-runner::'),
     );
-    final iso = createCall.substring('createToken:ci-runner:'.length);
+    final iso = createCall.substring('createToken:ci-runner::'.length);
     final expiresAt = DateTime.tryParse(iso);
     expect(expiresAt, isNotNull);
     expect(expiresAt!.toUtc().isAfter(before), isTrue);
@@ -485,4 +489,245 @@ void main() {
     expect(find.text('Shown once'), findsOneWidget);
     expect(find.textContaining('axk_1a2b3c4d_secret'), findsOneWidget);
   });
+
+  testWidgets('tokens_shows_personal_and_team_owners_in_table_and_phone_list', (
+    tester,
+  ) async {
+    final tokens = [
+      _token(
+        id: 't1',
+        name: 'laptop',
+        prefix: 'axk_personal',
+        teamId: null,
+        teamName: null,
+      ),
+      _token(
+        id: 't2',
+        name: 'ci',
+        prefix: 'axk_team',
+        teamId: 'team-core',
+        teamName: 'Core platform',
+      ),
+    ];
+    final tableBridge = _bridge()..tokensValue = tokens;
+    await pumpAxonApp(tester, tableBridge, size: const Size(1280, 800));
+    await _goTokens(tester);
+    expect(find.text('OWNER'), findsOneWidget);
+    final ownerHeaderLeft = tester.getTopLeft(find.text('OWNER')).dx;
+    final personalCell = find.byKey(const ValueKey('token-owner-t1'));
+    final teamCell = find.byKey(const ValueKey('token-owner-t2'));
+    expect(personalCell, findsOneWidget);
+    expect(teamCell, findsOneWidget);
+    expect(tester.widget<Text>(personalCell).data, 'Personal');
+    expect(tester.widget<Text>(teamCell).data, 'Core platform');
+    expect(tester.getTopLeft(personalCell).dx, closeTo(ownerHeaderLeft, 1));
+    expect(tester.getTopLeft(teamCell).dx, closeTo(ownerHeaderLeft, 1));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+
+    final handle = tester.ensureSemantics();
+    final phoneBridge = _bridge()..tokensValue = tokens;
+    await pumpAxonApp(
+      tester,
+      phoneBridge,
+      size: const Size(360, 800),
+      platform: TargetPlatform.android,
+    );
+    await _goTokens(tester);
+    expect(find.byKey(const ValueKey('tokens-list')), findsOneWidget);
+    expect(find.text('OWNER'), findsNWidgets(2));
+    expect(find.text('Personal'), findsOneWidget);
+    expect(find.text('Core platform'), findsOneWidget);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AxonApp)),
+    );
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      await container.read(themeControllerProvider.notifier).setMode(mode);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    }
+    handle.dispose();
+  });
+
+  testWidgets(
+    'tokens_create_defaults_to_personal_submits_selected_team_and_refreshes_on_404',
+    (tester) async {
+      const longName = 'Core platform team with a long shared name for phones';
+      final coreA = fakeTeam('01950000-0000-7000-8000-000000000011', longName);
+      final coreB = fakeTeam('01950000-0000-7000-8000-000000000022', longName);
+      final infra = fakeTeam('team-infra-00000000', 'Infra');
+      var currentTeams = [coreA, coreB, infra];
+      final bridge = _bridge()
+        ..meValue = null
+        ..meHandler = (() async =>
+            fakeMe(role: UserRole.member, teams: currentTeams))
+        ..tokensValue = [];
+      bridge.createTokenHandler =
+          ({required String name, String? teamId, String? expiresAt}) async {
+            if (teamId == coreA.team.id) {
+              currentTeams = [coreB, infra];
+              bridge.tokensValue = [];
+              throw const ApiError(
+                kind: ApiErrorKind.problem,
+                code: ErrorCode.notFound,
+                title: 'Not found',
+                status: 404,
+              );
+            }
+            return BridgeCreatedToken(
+              token: BridgeToken(
+                id: 'created-${bridge.calls.length}',
+                name: name,
+                prefix: 'axk_1234',
+                teamId: teamId,
+                teamName: teamId == infra.team.id ? 'Infra' : null,
+                createdAt: '2026-01-01T00:00:00Z',
+              ),
+              secret: 'axk_secret_$name',
+            );
+          };
+
+      final handle = tester.ensureSemantics();
+      bool selectedButton(String label) => find
+          .byWidgetPredicate(
+            (w) =>
+                w is Semantics &&
+                w.properties.label == label &&
+                w.properties.selected == true,
+          )
+          .evaluate()
+          .isNotEmpty;
+      Future<void> pumpUntil(bool Function() done) async {
+        for (var i = 0; i < 100 && !done(); i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await pumpAxonApp(tester, bridge);
+      await _goTokens(tester);
+      await _openCreate(tester);
+      final dialog = find.byType(AxonDialog);
+      expect(selectedButton('Personal'), isTrue);
+      expect(find.text('00000011 · $longName'), findsOneWidget);
+      expect(find.text('00000022 · $longName'), findsOneWidget);
+      expect(find.text('Infra'), findsOneWidget);
+
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        'personal-ci',
+      );
+      await tester.tap(_dialogButton('Create token'));
+      await tester.pumpAndSettle();
+      expect(bridge.calls, contains('createToken:personal-ci::'));
+      await tester.tap(_dialogButton('Done'));
+      await tester.pumpAndSettle();
+
+      await _openCreate(tester);
+      expect(selectedButton('Personal'), isTrue);
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        'infra-ci',
+      );
+      await tester.tap(
+        find.descendant(of: dialog, matching: find.text('Infra')),
+      );
+      await tester.pump();
+      expect(selectedButton('Infra'), isTrue);
+      expect(selectedButton('Personal'), isFalse);
+      await tester.tap(_dialogButton('Create token'));
+      await tester.pumpAndSettle();
+      expect(
+        bridge.calls,
+        contains('createToken:infra-ci:team-infra-00000000:'),
+      );
+      await tester.tap(_dialogButton('Done'));
+      await tester.pumpAndSettle();
+
+      await _openCreate(tester);
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        'core-ci',
+      );
+      await tester.tap(
+        find.descendant(
+          of: dialog,
+          matching: find.text('00000011 · $longName'),
+        ),
+      );
+      await tester.pump();
+      final meBefore = bridge.calls.where((c) => c == 'me').length;
+      final tokensBefore = bridge.calls.where((c) => c == 'tokens').length;
+      await tester.tap(_dialogButton('Create token'));
+      await pumpUntil(() => find.byType(ProblemAlert).evaluate().isNotEmpty);
+      expect(find.byType(ProblemAlert), findsOneWidget);
+      expect(
+        find.text('The item was not found. It may have been removed.'),
+        findsOneWidget,
+      );
+      await pumpUntil(
+        () =>
+            bridge.calls.where((c) => c == 'me').length > meBefore &&
+            bridge.calls.where((c) => c == 'tokens').length > tokensBefore,
+      );
+      expect(
+        bridge.calls.where((c) => c == 'me').length,
+        greaterThan(meBefore),
+      );
+      expect(
+        bridge.calls.where((c) => c == 'tokens').length,
+        greaterThan(tokensBefore),
+      );
+      await pumpUntil(() => selectedButton('Personal'));
+      expect(selectedButton('Personal'), isTrue);
+      expect(find.text('00000011 · $longName'), findsNothing);
+
+      await tester.tap(_dialogButton('Create token'));
+      await pumpUntil(
+        () =>
+            bridge.calls.where((c) => c == 'createToken:core-ci::').isNotEmpty,
+      );
+      expect(bridge.calls, contains('createToken:core-ci::'));
+      expect(
+        bridge.calls
+            .where((c) => c == 'createToken:core-ci:${coreA.team.id}:')
+            .length,
+        1,
+      );
+      handle.dispose();
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+
+      final phoneHandle = tester.ensureSemantics();
+      final phoneBridge = _bridge()
+        ..meValue = fakeMe(role: UserRole.member, teams: [coreA, coreB]);
+      await pumpAxonApp(
+        tester,
+        phoneBridge,
+        size: const Size(360, 800),
+        platform: TargetPlatform.android,
+      );
+      await _goTokens(tester);
+      await _openCreate(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('00000011 · $longName'), findsOneWidget);
+      expect(find.text('00000022 · $longName'), findsOneWidget);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AxonApp)),
+      );
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        await container.read(themeControllerProvider.notifier).setMode(mode);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      }
+      phoneHandle.dispose();
+    },
+  );
 }
