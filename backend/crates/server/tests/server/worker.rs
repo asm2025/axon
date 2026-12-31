@@ -1,16 +1,27 @@
 //! The worker and its tasks.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axon_core::{SequentialIdGenerator, SystemClock, SystemIdGenerator, UserId};
+use axon_core::{
+    Actor, Clock, IdGenerator, KeyStatus, OwnerScope, ProviderCredentialId, SequentialIdGenerator,
+    SystemClock, SystemIdGenerator, UserId, UserRole, UserStatus,
+};
+use axon_crypto::Keyring;
 use axon_data::audit::{AuditEvent, AuditLog};
+use axon_data::credentials::CredentialRow;
+use axon_data::users::{self, NewUser, Profile, UserRow};
 use axon_data::worker_tasks::{self, TaskOutcome};
+use axon_keys::{CreateStoredKey, KeyStore};
 use axon_server::audit_retention::audit_retention;
+use axon_server::secrets_rewrap::{secrets_rewrap, secrets_rewrap_with_batch};
 use axon_server::worker::{TaskReport, TaskSpec, Worker};
+use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use time::OffsetDateTime;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -285,6 +296,254 @@ async fn abort_stops_a_running_tick(pool: PgPool) {
     handle.abort();
 
     assert!(is_set_soon(&dropped).await, "the tick was left running");
+}
+
+/// The base64 of 32 copies of `0x11`, a `v1` master key.
+const K1: &str = "v1:ERERERERERERERERERERERERERERERERERERERERERE=";
+/// The base64 of 32 copies of `0x22`, a `v2` master key.
+const K2: &str = "v2:IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=";
+
+fn keyring(entries: &[&str]) -> Keyring {
+    let secrets: Vec<SecretString> = entries
+        .iter()
+        .map(|entry| SecretString::from((*entry).to_owned()))
+        .collect();
+    Keyring::parse(&secrets).unwrap()
+}
+
+#[expect(clippy::disallowed_methods, reason = "tests build actors directly")]
+fn actor(user: &UserRow) -> Actor {
+    Actor::new(user.id, user.role)
+}
+
+fn store(pool: &PgPool, keyring: Keyring) -> KeyStore {
+    let ids: Arc<dyn IdGenerator> = Arc::new(SystemIdGenerator);
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let audit = Arc::new(AuditLog::new(Arc::clone(&ids)));
+    KeyStore::new(pool.clone(), Arc::new(keyring), ids, clock, audit)
+}
+
+async fn provider(pool: &PgPool, id: &str) {
+    sqlx::query("INSERT INTO providers (id, enabled, experimental) VALUES ($1, true, false)")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn active_user(pool: &PgPool, name: &str) -> UserRow {
+    let user = NewUser {
+        id: UserId::generate(&SystemIdGenerator),
+        issuer: "https://issuer.test".to_owned(),
+        subject: name.to_owned(),
+        profile: Profile {
+            email: Some(format!("{name}@example.test")),
+            email_verified: false,
+            display_name: name.to_owned(),
+        },
+        role: UserRole::Member,
+        status: UserStatus::Active,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    let row = users::insert(&mut tx, &user).await.unwrap().unwrap();
+    tx.commit().await.unwrap();
+    row
+}
+
+async fn create_key(
+    store: &KeyStore,
+    scope: OwnerScope,
+    provider_id: &str,
+    label: &str,
+    secret: Option<&SecretString>,
+) -> CredentialRow {
+    let config = BTreeMap::new();
+    let input = CreateStoredKey {
+        provider_id,
+        label,
+        secret,
+        config: &config,
+        status: KeyStatus::Unchecked,
+        checked_at: None,
+        notice_accepted_at: None,
+    };
+    store.create(scope, &input).await.unwrap()
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn secrets_rewrap_rotates_all_keys_in_batches_and_preserves_concurrent_rotate(pool: PgPool) {
+    provider(&pool, "groq").await;
+    let alice = active_user(&pool, "alice").await;
+    let scope = OwnerScope::personal(actor(&alice));
+    let v1_store = store(&pool, keyring(&[K1]));
+    let mut secrets: BTreeMap<ProviderCredentialId, SecretString> = BTreeMap::new();
+    for n in 0..5 {
+        let secret = SecretString::from(format!("sk-key-{n}-1234567890abcdef"));
+        let row = create_key(&v1_store, scope, "groq", &format!("key-{n}"), Some(&secret)).await;
+        secrets.insert(row.id, secret);
+    }
+    let keyless = create_key(&v1_store, scope, "groq", "keyless", None).await;
+    assert!(!keyless.has_secret);
+
+    let target_id = *secrets.keys().next().unwrap();
+    let target = v1_store.get(scope, target_id).await.unwrap();
+    let rotated_secret = SecretString::from("sk-rotated-concurrently-1234567890");
+    let v2_v1_store = store(&pool, keyring(&[K2, K1]));
+    let task = secrets_rewrap_with_batch(
+        pool.clone(),
+        Arc::new(keyring(&[K2, K1])),
+        Duration::from_secs(3600),
+        2,
+    );
+    assert_eq!(task.name, "secrets_rewrap");
+
+    let (report, rotated) = tokio::join!(
+        (task.run)(),
+        v2_v1_store.rotate(
+            scope,
+            target_id,
+            target.revision,
+            &rotated_secret,
+            KeyStatus::Valid,
+            Some(OffsetDateTime::now_utc()),
+        )
+    );
+    let report = report.unwrap();
+    let rotated = rotated.unwrap();
+    assert_eq!(report.counts[1], ("failed", 0));
+    assert_eq!(report.counts[2], ("remaining", 0));
+    let rewrapped = report.counts[0];
+    assert_eq!(rewrapped.0, "rewrapped");
+    assert!(
+        (4..=5).contains(&rewrapped.1),
+        "{} keys rewrapped",
+        rewrapped.1
+    );
+    assert_eq!(rotated.id, target_id);
+    assert_eq!(rotated.revision, target.revision + 1);
+
+    // Nothing stale is left for the next tick.
+    let second = (task.run)().await.unwrap();
+    assert_eq!(
+        second.counts,
+        vec![("rewrapped", 0), ("failed", 0), ("remaining", 0)]
+    );
+
+    // Every sealed value opens with only the new master key, and the rotated key keeps its new
+    // plaintext.
+    let v2_store = store(&pool, keyring(&[K2]));
+    for (id, original) in &secrets {
+        let opened = v2_store.open(scope, *id).await.unwrap();
+        let expected = if *id == target_id {
+            &rotated_secret
+        } else {
+            original
+        };
+        assert_eq!(
+            opened.secret.unwrap().expose_secret(),
+            expected.expose_secret()
+        );
+    }
+    assert!(
+        v2_store
+            .open(scope, keyless.id)
+            .await
+            .unwrap()
+            .secret
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn two_workers_run_secrets_rewrap_idempotently(pool: PgPool) {
+    provider(&pool, "groq").await;
+    let alice = active_user(&pool, "alice").await;
+    let scope = OwnerScope::personal(actor(&alice));
+    let v1_store = store(&pool, keyring(&[K1]));
+    let mut secrets = Vec::new();
+    for n in 0..3 {
+        let secret = SecretString::from(format!("sk-idem-{n}-1234567890abcdef"));
+        let row = create_key(&v1_store, scope, "groq", &format!("key-{n}"), Some(&secret)).await;
+        secrets.push((row.id, secret));
+    }
+
+    let (logs, _guard) = capture_logs();
+    let task = secrets_rewrap(pool.clone(), Arc::new(keyring(&[K2, K1])), INTERVAL);
+    let probe = task.clone();
+    let first = Worker::new(pool.clone(), vec![task.clone()], POLL);
+    let second = Worker::new(pool.clone(), vec![task], POLL);
+    first.register().await.unwrap();
+    second.register().await.unwrap();
+    let stop = CancellationToken::new();
+    let first = first.spawn(stop.clone());
+    sleep(Duration::from_millis(25)).await;
+    let second = second.spawn(stop.clone());
+    timeout(Duration::from_secs(5), async {
+        while !logs.text().contains("rewrapped=3 failed=0 remaining=0") {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.cancel();
+    first.join().await;
+    second.join().await;
+
+    let text = logs.text();
+    assert!(!text.contains("WARN"), "{text}");
+    assert!(!text.contains("ERROR"), "{text}");
+    assert_eq!(
+        last_outcome(&pool, "secrets_rewrap").await,
+        Some(TaskOutcome::Succeeded)
+    );
+    let after = (probe.run)().await.unwrap();
+    assert_eq!(
+        after.counts,
+        vec![("rewrapped", 0), ("failed", 0), ("remaining", 0)]
+    );
+    let v2_store = store(&pool, keyring(&[K2]));
+    for (id, secret) in &secrets {
+        let opened = v2_store.open(scope, *id).await.unwrap();
+        assert_eq!(
+            opened.secret.unwrap().expose_secret(),
+            secret.expose_secret()
+        );
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn secrets_rewrap_logs_only_counts(pool: PgPool) {
+    const SENTINEL: &str = "sk_REWRAP_SENTINEL_SECRET_VALUE";
+    provider(&pool, "groq").await;
+    let alice = active_user(&pool, "alice").await;
+    let scope = OwnerScope::personal(actor(&alice));
+    let v1_store = store(&pool, keyring(&[K1]));
+    let secret = SecretString::from(SENTINEL);
+    let created = create_key(&v1_store, scope, "groq", "sentinel", Some(&secret)).await;
+    let hint = created.hint.clone().unwrap();
+    assert_eq!(hint, "sk_R...ALUE");
+
+    let (logs, _guard) = capture_logs();
+    let task = secrets_rewrap(pool.clone(), Arc::new(keyring(&[K2, K1])), INTERVAL);
+    let worker = Worker::new(pool.clone(), vec![task], POLL);
+    worker.register().await.unwrap();
+    let stop = CancellationToken::new();
+    let handle = worker.spawn(stop.clone());
+    timeout(Duration::from_secs(5), async {
+        while !logs.text().contains("rewrapped=1 failed=0 remaining=0") {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.cancel();
+    handle.join().await;
+
+    let text = logs.text();
+    assert!(text.contains("secrets_rewrap"), "{text}");
+    assert!(text.contains("rewrapped=1 failed=0 remaining=0"), "{text}");
+    assert!(!text.contains(SENTINEL), "{text}");
+    assert!(!text.contains(&hint), "{text}");
 }
 
 fn probe() {

@@ -16,6 +16,7 @@ axon-core.workspace = true
 axon-crypto.workspace = true
 axon-data.workspace = true
 axon-http.workspace = true
+axon-keys.workspace = true
 axon-router.workspace = true
 axum.workspace = true
 axum-server.workspace = true
@@ -32,7 +33,9 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "json", "ansi
 [dev-dependencies]
 axon-auth = { workspace = true, features = ["testkit"] }
 axon-http = { workspace = true, features = ["testkit"] }
+axon-router = { workspace = true, features = ["testkit"] }
 rcgen.workspace = true
+secrecy.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tracing-log.workspace = true

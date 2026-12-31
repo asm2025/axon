@@ -14,16 +14,19 @@
 //!
 //! # What [`start`] wires
 //!
-//! The bootstrap check (`startup_admin_check`) runs first, for every role. Then:
+//! `crypto.keys` is parsed and the bootstrap check (`startup_admin_check`) runs first, for every
+//! role; a malformed master key fails the boot for all of them. The registered providers are then
+//! synced into the `providers` table. Then:
 //!
 //! - `api`: the principal cache, in `oidc` mode the verifier and discovery (the identity provider
 //!   is not waited for: a background task loads its keys, and until it has, access tokens answer
 //!   503 and `/ready` is not ready), the authenticator, the user-change listener, the router of
 //!   `axon-api`, the once-a-minute pruning of its rate limiters, and the listener on
 //!   `server.api_bind`.
-//! - `worker`: the `audit_retention` task and any `extra_tasks`, the `/health` and `/ready`
-//!   listener on `server.worker_bind` (database ping only), and one polling loop per task. The
-//!   schedule is the `worker_tasks` table, so each interval runs once however many workers run.
+//! - `worker`: the `audit_retention` and `secrets_rewrap` tasks and any `extra_tasks`, the
+//!   `/health` and `/ready` listener on `server.worker_bind` (database ping only), and one
+//!   polling loop per task. The schedule is the `worker_tasks` table, so each interval runs once
+//!   however many workers run.
 //!
 //! Both listeners are bound before `start` returns, so a port in use fails the boot. With
 //! `server.tls.enabled` they serve TLS 1.2 and 1.3 (ALPN `h2`, `http/1.1`) from the configured
@@ -60,6 +63,7 @@ mod healthcheck;
 mod listen;
 mod logging;
 mod role;
+pub mod secrets_rewrap;
 mod task;
 pub mod worker;
 
@@ -67,7 +71,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::Duration;
 
-pub use boot::{Running, ServerConfig, serve, start};
+pub use boot::{Running, ServerConfig, serve, start, start_with_registry};
 pub use healthcheck::{check_health, healthcheck};
 pub use logging::{init_tracing, install_panic_hook};
 pub use role::{Role, RoleError};

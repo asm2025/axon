@@ -17,7 +17,7 @@ use axon_data::audit::AuditLog;
 use axon_data::user_changes::UserChanges;
 use axon_data::{connect, migrate};
 use axon_http::HttpClient;
-use axon_router::ProviderRegistry;
+use axon_router::{AdminProviders, ProviderRegistry};
 use axum_server::tls_rustls::RustlsConfig;
 use sqlx::PgPool;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -28,6 +28,7 @@ use crate::audit_retention::audit_retention;
 use crate::listen::{Lifecycle, Listener, tls_config};
 use crate::logging::{init_tracing, install_panic_hook};
 use crate::role::Role;
+use crate::secrets_rewrap::secrets_rewrap;
 use crate::task::Task;
 use crate::worker::{TaskSpec, Worker, WorkerHandle};
 
@@ -162,23 +163,45 @@ struct Parts {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     audit: Arc<AuditLog>,
+    keyring: Arc<Keyring>,
+    registry: Arc<ProviderRegistry>,
     tls: Option<RustlsConfig>,
 }
 
 /// Builds the services and starts the role's listeners, worker and background tasks, as `axon-auth`'s
 /// crate doc says ("What F6 wires at boot"). `pool` is migrated; `extra_tasks` join the worker's.
+/// The providers are those this build compiled in: [`start`] passes an empty
+/// [`ProviderRegistry`].
 ///
-/// The bootstrap check (`startup_admin_check`) runs for every role, `worker` included: the spec
-/// asks for it once at boot, with no role qualifier.
+/// `crypto.keys` is parsed and the bootstrap check (`startup_admin_check`) runs for every role,
+/// `worker` included: the spec asks for the check once at boot, with no role qualifier. Every
+/// registered provider is then synced into the `providers` table, so the admin toggles and the
+/// workers see the set this build carries.
 ///
 /// # Errors
 ///
-/// When the bootstrap check refuses this deployment, a TLS file or an address is unusable, or a
-/// service cannot start. What was started before the failure is stopped. An identity provider
-/// that cannot be reached is not one of them: its keys load in the background.
+/// When `crypto.keys` is not valid, the bootstrap check refuses this deployment, the provider sync
+/// fails, a TLS file or an address is unusable, or a service cannot start. What was started before
+/// the failure is stopped. An identity provider that cannot be reached is not one of them: its
+/// keys load in the background.
 pub async fn start(
     config: ServerConfig,
     pool: PgPool,
+    extra_tasks: Vec<TaskSpec>,
+) -> anyhow::Result<Running> {
+    start_with_registry(config, pool, Arc::new(ProviderRegistry::new()), extra_tasks).await
+}
+
+/// As [`start`], with `registry` as the providers this build compiled in: they are synced into
+/// the `providers` table at startup and served by the admin provider routes.
+///
+/// # Errors
+///
+/// As [`start`].
+pub async fn start_with_registry(
+    config: ServerConfig,
+    pool: PgPool,
+    registry: Arc<ProviderRegistry>,
     extra_tasks: Vec<TaskSpec>,
 ) -> anyhow::Result<Running> {
     let ServerConfig {
@@ -186,6 +209,8 @@ pub async fn start(
         settings,
         role,
     } = config;
+    let keyring =
+        Arc::new(Keyring::from_settings(&settings.crypto).context("crypto.keys is not valid")?);
     let settings = Arc::new(settings);
     startup_admin_check(&pool, &settings.auth, environment)
         .await
@@ -197,15 +222,22 @@ pub async fn start(
         .then(|| tls_config(&settings.server.tls))
         .transpose()?;
     let ids: Arc<dyn IdGenerator> = Arc::new(SystemIdGenerator);
+    let audit = Arc::new(AuditLog::new(Arc::clone(&ids)));
     let parts = Parts {
         environment,
         pool: pool.clone(),
         clock: Arc::new(SystemClock),
-        audit: Arc::new(AuditLog::new(Arc::clone(&ids))),
+        audit: Arc::clone(&audit),
         ids,
+        keyring,
+        registry,
         tls,
         settings: Arc::clone(&settings),
     };
+    AdminProviders::new(pool.clone(), Arc::clone(&parts.registry), audit)
+        .sync()
+        .await
+        .context("cannot sync the registered providers")?;
     // From here the guards of what is started drop with `running` when a step fails.
     let (lifecycle, failures) = Lifecycle::new();
     let mut running = Running {
@@ -276,17 +308,14 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         AuthMode::ApiKey => None,
     };
 
-    let keyring =
-        Arc::new(Keyring::from_settings(&settings.crypto).context("crypto.keys is not valid")?);
-    let registry = Arc::new(ProviderRegistry::new());
     let mut api_parts = ApiParts::start(
         Arc::clone(settings),
         parts.environment,
         ctx,
         Arc::clone(&cache),
         oidc,
-        keyring,
-        registry,
+        Arc::clone(&parts.keyring),
+        Arc::clone(&parts.registry),
     )
     .await
     .context("cannot start authentication")?;
@@ -321,13 +350,20 @@ async fn start_worker(
     extra_tasks: Vec<TaskSpec>,
 ) -> anyhow::Result<()> {
     let settings = &parts.settings;
-    let mut tasks = vec![audit_retention(
-        parts.pool.clone(),
-        Arc::clone(&parts.audit),
-        Arc::clone(&parts.clock),
-        settings.audit.retention,
-        settings.worker.audit_retention,
-    )];
+    let mut tasks = vec![
+        audit_retention(
+            parts.pool.clone(),
+            Arc::clone(&parts.audit),
+            Arc::clone(&parts.clock),
+            settings.audit.retention,
+            settings.worker.audit_retention,
+        ),
+        secrets_rewrap(
+            parts.pool.clone(),
+            Arc::clone(&parts.keyring),
+            settings.worker.secrets_rewrap,
+        ),
+    ];
     tasks.extend(extra_tasks);
 
     let listener = Listener::serve(

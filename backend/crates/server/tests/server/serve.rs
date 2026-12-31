@@ -6,15 +6,18 @@ use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 use axon_auth::testkit::LOCAL_KEY;
 use axon_config::{AuthMode, Environment};
-use axon_data::worker_tasks;
+use axon_data::{providers, worker_tasks};
 use axon_http::testkit::{test_client, test_options};
 use axon_http::{HttpClient, Method, StatusCode, Url};
-use axon_server::{Role, Running, ServerConfig, check_health, start};
+use axon_router::ProviderRegistry;
+use axon_router::testkit::{FakeProvider, api_key, optional_secret_with_notice};
+use axon_server::{Role, Running, ServerConfig, check_health, start, start_with_registry};
 use axum::http::Version;
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
@@ -83,6 +86,7 @@ async fn role_all_serves_both_ports(pool: PgPool) {
         "the server serves the testkit routes: run `cargo test -p axon-server` alone"
     );
     assert!(has_task_row(&pool, "audit_retention").await);
+    assert!(has_task_row(&pool, "secrets_rewrap").await);
 
     running.shutdown().await;
 }
@@ -98,6 +102,7 @@ async fn role_api_runs_no_worker(pool: PgPool) {
     let ready = get(&client, &url(running.api_addr(), "/ready"), None).await;
     assert_eq!(ready.status, StatusCode::OK);
     assert!(!has_task_row(&pool, "audit_retention").await);
+    assert!(!has_task_row(&pool, "secrets_rewrap").await);
 
     running.shutdown().await;
 }
@@ -120,6 +125,76 @@ async fn role_worker_serves_no_api(pool: PgPool) {
     .await;
     assert_eq!(api_route.status, StatusCode::NOT_FOUND);
     assert!(has_task_row(&pool, "audit_retention").await);
+    assert!(has_task_row(&pool, "secrets_rewrap").await);
+
+    running.shutdown().await;
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn invalid_crypto_keys_fails_the_boot(pool: PgPool) {
+    const SENTINEL: &str = "v1:SENTINEL_SECRET_KEY_MATERIAL_XYZ";
+
+    for role in [Role::All, Role::Api, Role::Worker] {
+        let settings = settings(AuthMode::ApiKey, &[("AXON__CRYPTO__KEYS", SENTINEL)]);
+        let error = start(config(role, settings), pool.clone(), Vec::new())
+            .await
+            .err()
+            .unwrap();
+        let text = format!("{error:#}");
+        assert!(text.contains("crypto.keys"), "{role}: {text}");
+        assert!(!text.contains("SENTINEL"), "{role}: {text}");
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn startup_syncs_registered_providers_and_serves_admin_providers(pool: PgPool) {
+    let mut registry = ProviderRegistry::new();
+    registry
+        .register(Arc::new(FakeProvider::new(api_key())))
+        .unwrap();
+    registry
+        .register(Arc::new(FakeProvider::new(optional_secret_with_notice())))
+        .unwrap();
+    let registry = Arc::new(registry);
+    let running = start_with_registry(
+        config(Role::All, settings(AuthMode::ApiKey, &[])),
+        pool.clone(),
+        registry,
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+
+    // Startup sync wrote the registered providers to the table: new rows start enabled unless
+    // experimental.
+    let mut connection = pool.acquire().await.unwrap();
+    let rows = providers::list(&mut connection).await.unwrap();
+    let row = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("no providers row for {id}"))
+    };
+    assert!(row("groq").enabled);
+    assert!(!row("groq").experimental);
+    assert!(!row("aihorde").enabled);
+    assert!(row("aihorde").experimental);
+
+    let client = test_client().unwrap();
+    let listed = get(
+        &client,
+        &url(running.api_addr(), "/api/v1/admin/providers"),
+        Some(LOCAL_KEY),
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+    let items = listed.body.as_array().unwrap();
+    assert_eq!(items.len(), 2, "{:?}", listed.body);
+    assert_eq!(items[0]["id"], "aihorde");
+    assert_eq!(items[0]["enabled"], false);
+    assert_eq!(items[0]["experimental"], true);
+    assert_eq!(items[1]["id"], "groq");
+    assert_eq!(items[1]["enabled"], true);
+    assert_eq!(items[1]["experimental"], false);
 
     running.shutdown().await;
 }
