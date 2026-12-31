@@ -148,9 +148,24 @@ WantedBy=multi-user.target
 
 `TimeoutStopSec=40` stays above `server.shutdown_timeout` (default `30s`), so in-flight requests and worker ticks drain before systemd kills the process.
 
+The web client is a static site. Serve it from its own origin, the one in `server.web_url`:
+
+1. Build it from the repository root with `./js.sh install` and `./js.sh build`, and copy the contents of `web/dist/` to the web root.
+2. Replace the copied `config.json`, which holds development values, with this deployment's:
+
+   ```json
+   { "API_BASE_URL": "https://api.example.com", "ENV": "production" }
+   ```
+
+   `API_BASE_URL` is the value of `server.public_url`, and `ENV` is `qa` or `production`.
+
+3. For nginx, start from `docker/web/web.conf.template`, included inside the `http` block. Replace `@AXON_WEB_CONNECT_SRC@` with `'self'`, the API's origin and, when it differs, the identity provider's origin, separated by spaces. Set `root` to the web root and `listen` to `127.0.0.1:8082`, which the web site under [Reverse proxy](#reverse-proxy) expects.
+
+Another web server must do what that template does: answer an unknown path with `index.html`, but a missing file under `/assets/` and a missing `/config.json` with `404`; cache only `/assets/` as immutable; and send the same `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` headers.
+
 ## Backups
 
-`./db.sh backup <env>` writes a custom-format dump to `!ref/backups/axon-<env>-<UTC>.dump`. Move it off-host to encrypted storage and delete the local dump when done; a backup is unencrypted user data (see [Database backups](security.md#database-backups)). A backup is useless without the `crypto.keys` that sealed its stored values, so keep the vault with it.
+`./db.sh backup <env>` writes a custom-format dump to `!ref/backups/axon-<env>-<UTC>.dump`. Move it off-host to encrypted storage and delete the local dump when done; a backup is unencrypted user data (see [Database backups](security.md#database-backups)). A backup is useless without the `crypto.keys` that sealed its stored values, so keep the vault with it. A key version that sealed values in a kept backup must stay available as long as that backup does.
 
 To restore, stop every writer first, then restore in one transaction and start the stack again:
 
@@ -160,19 +175,33 @@ docker stop axon-api axon-worker axon-web
 ./compose.sh up <env>
 ```
 
-A backup made against `ADMIN_DATABASE_URL` has no local service checks: stop remote writers yourself, and `restore` asks you to type `<host>/<database>` to confirm.
+A backup made against `ADMIN_DATABASE_URL` has no local service checks: stop remote writers yourself, and `restore` asks you to type `<host>/<database>` to confirm. Use the login of the role that owns the `axon` database, because the restored objects belong to the login that restores them. Without Compose, stop and start the `axon` service instead of the containers. The scripts refuse a loopback host in `ADMIN_DATABASE_URL`; for a Postgres on the same host, use its own `pg_dump --format=custom` and `pg_restore --single-transaction --exit-on-error --clean --if-exists --no-owner`.
 
 ## Upgrades
 
 1. Make a backup (see [Backups](#backups)) and keep it until the upgrade is verified.
 2. Build or pin the new images.
-3. Run `./compose.sh up <env>`.
+3. Run `./compose.sh up <env>`. Without Compose, install the new binary and web files, and restart the `axon` service.
 
 Every role runs the embedded migrations at startup under one Postgres advisory lock, so concurrent API and worker starts are safe. Releases expand, then contract: a process of the previous release that is already running keeps working on the new schema. It cannot start again there: `MIGRATOR` keeps sqlx's `ignore_missing: false`, so a binary that lacks an applied migration stops with `VersionMissing`.
 
-A rollback is therefore: stop the app services, check that the backup made before the upgrade is there, run `./db.sh drop <env> --no-stop`, restore that backup with `./db.sh restore <env> <backup>`, restore the old images, and run `./compose.sh up <env>`. In production, restore the old pin of `AXON_SERVER_IMAGE` and `AXON_WEB_IMAGE`. In qa, the mutable `axon-server:qa` and `axon-web:qa` tags are overwritten by every `build qa`, so check out the old commit and run `./compose.sh build qa`, or retag a preserved copy, before `up qa`. `db restore` leaves objects that are not in the dump, so without `db drop` the new release's tables would stay. What was written since that backup is lost.
+With the bundled Postgres, a rollback is therefore: stop the app services, check that the backup made before the upgrade is there, run `./db.sh drop <env> --no-stop`, restore that backup with `./db.sh restore <env> <backup>`, restore the old images, and run `./compose.sh up <env>`. In production, restore the old pin of `AXON_SERVER_IMAGE` and `AXON_WEB_IMAGE`. In qa, the mutable `axon-server:qa` and `axon-web:qa` tags are overwritten by every `build qa`, so check out the old commit and run `./compose.sh build qa`, or retag a preserved copy, before `up qa`. `db restore` leaves objects that are not in the dump, so without `db drop` the new release's tables would stay. What was written since that backup is lost.
 
-Until the first `v*` tag the schema file is edited in place instead: a checksum mismatch stops the start, and the fix is `./db.sh drop <env>` in development or `./db.sh drop <env> --no-stop` after stopping the services in qa and production, which deletes all data.
+`db drop` works only on the bundled Postgres and refuses to run while `ADMIN_DATABASE_URL` is set. To roll back with a managed Postgres:
+
+1. Stop every axon process that uses the database.
+2. Check that the backup made before the upgrade is there.
+3. Connect to the `axon` database as the role that owns it, for example with `./db.sh psql <env>` and `ADMIN_DATABASE_URL`, and empty it. This deletes all data in the schema:
+
+   ```sql
+   DROP SCHEMA public CASCADE;
+   CREATE SCHEMA public;
+   ```
+
+4. Restore the backup with the same login (see [Backups](#backups)).
+5. Install the previous binary and web files, and start the service.
+
+Until the first `v*` tag the schema file is edited in place instead: a checksum mismatch stops the start, and the fix is `./db.sh drop <env>` in development or `./db.sh drop <env> --no-stop` after stopping the services in qa and production, which deletes all data. On a managed Postgres, do steps 1 and 3 above instead, then start the service.
 
 ## Rotating secrets
 
@@ -182,7 +211,7 @@ Until the first `v*` tag the schema file is edited in place instead: a checksum 
   3. Pack the vault: `./vault.sh pack`.
   4. Restart the stack: `./compose.sh up <env>`.
 
-  Keep every older version until the re-wrap task has re-sealed the stored values. This server has no such task yet, so never remove a version now: removing one early makes its values unreadable for good.
+  Keep every older version until the re-wrap task has re-sealed the stored values. This server has no such task yet, so never remove a version now: removing one early makes its values unreadable for good. Backups made before the rotation need the old version too.
 
 - **Database password:**
   1. Change the password in Postgres first, because Postgres ignores a new `POSTGRES_PASSWORD` on a volume that is already initialized. Run `./db.sh psql <env>` and `\password postgres`.

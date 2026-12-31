@@ -14,7 +14,7 @@
 
 Every open `docs/plans/*-deferred.md` and `*-verification*.md` was scanned on 2026-12-29:
 
-- **Pulled in:** [`2026-12-20-f8-hardening-deferred.md`](2026-12-20-f8-hardening-deferred.md) (*"`axon-http`: a body limit per call for provider responses"*). Trigger is the first plan of Contract 05. Resolved by Task 1 (`read_bytes_limit`, `read_text_limit`, `read_json_limit`, and `BodyStream`, keeping the 1 MiB default for `read_bytes`, `read_text`, and `read_json`) and marked done (`git mv` to `-done.md`) in Task 8.
+- **Pulled in:** [`2026-12-20-f8-hardening-deferred-done.md`](2026-12-20-f8-hardening-deferred-done.md) (*"`axon-http`: a body limit per call for provider responses"*). Trigger is the first plan of Contract 05. Resolved by Task 1 (`read_bytes_limit`, `read_text_limit`, `read_json_limit`, and `BodyStream`, keeping the 1 MiB default for `read_bytes`, `read_text`, and `read_json`) and marked done (`git mv` to `-done.md`) in Task 8.
 - **Not G1:**
   - `i8-deferred` (*"Master key rotation text"*) waits for G3 (`secrets_rewrap`); *"Rollback without a restore"* waits for the first release.
   - `c2a-deferred` (*"Reach the development stack from a phone"*) waits for the user or a plan needing a real phone.

@@ -44,6 +44,20 @@ scripts_md_covers_every_command() {
   t_eq "" "$misses" "docs/scripts.md covers every command"
 }
 
+scripts_md_has_no_stale_command() {
+  local name cmd section commands misses=""
+  for name in $SCRIPTS; do
+    section=$(script_section "$name")
+    commands=$(help_commands "$name")
+    for cmd in $(printf '%s\n' "$section" | sed -n 's/^| `\([^` ]*\).*/\1/p'); do
+      if ! printf '%s\n' "$commands" | grep -qxF -- "$cmd"; then
+        misses="${misses}${name}: row '$cmd'"$'\n'
+      fi
+    done
+  done
+  t_eq "" "$misses" "docs/scripts.md has no row for a missing command"
+}
+
 scripts_md_covers_every_flag() {
   local name flag section misses=""
   for name in $SCRIPTS; do
@@ -96,6 +110,26 @@ EOF_FILES
   t_eq "" "$misses" "relative links resolve"
 }
 
+# Finishing a companion file renames it, which breaks the links of its sibling plans. Links with a
+# folder are left out: plans quote text for files that live elsewhere.
+plan_sibling_links_resolve() {
+  local hit file target misses=""
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    file=${hit%%:*}
+    target=${hit#*:](}
+    target=${target%)}
+    target=${target%%#*}
+    target=${target//%20/ }
+    if [ ! -e "$REPO/docs/plans/$target" ]; then
+      misses="${misses}${file}: ${target}"$'\n'
+    fi
+  done <<EOF_HITS
+$(cd "$REPO/docs/plans" && grep -oHE '\]\([^)/#:]+\.md(#[^)]*)?\)' *.md)
+EOF_HITS
+  t_eq "" "$misses" "links between plans resolve"
+}
+
 agent_guides_have_claude_pointers() {
   local file content misses=""
   for file in AGENTS.md web/AGENTS.md app/AGENTS.md CLAUDE.md web/CLAUDE.md app/CLAUDE.md; do
@@ -134,8 +168,10 @@ every_script_is_covered() {
 }
 
 t_case scripts_md_covers_every_command scripts_md_covers_every_command
+t_case scripts_md_has_no_stale_command scripts_md_has_no_stale_command
 t_case scripts_md_covers_every_flag scripts_md_covers_every_flag
 t_case relative_links_resolve relative_links_resolve
+t_case plan_sibling_links_resolve plan_sibling_links_resolve
 t_case agent_guides_have_claude_pointers agent_guides_have_claude_pointers
 t_case every_script_is_covered every_script_is_covered
 t_done

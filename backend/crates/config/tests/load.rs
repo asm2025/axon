@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -12,6 +12,8 @@ use common::{
     assert_never_prints, base_vars, config_dir, copy_committed, deployed_vars, failure, issue_for,
     loaded, path_of, set, write,
 };
+use figment::Figment;
+use figment::providers::{Format, Toml};
 use secrecy::ExposeSecret;
 use tempfile::TempDir;
 
@@ -663,10 +665,11 @@ fn deploy_env_examples_are_complete() {
     }
 }
 
-/// Adds the variable of every setting under `value`: a table is a level, anything else a setting.
-fn variables(value: &serde_json::Value, name: &str, into: &mut BTreeSet<String>) {
-    match value.as_object() {
-        Some(table) => {
+/// Adds the variable and the value of every setting under `value`: a table is a level, anything
+/// else a setting.
+fn variables(value: &serde_json::Value, name: &str, into: &mut BTreeMap<String, String>) {
+    match value {
+        serde_json::Value::Object(table) => {
             for (key, value) in table {
                 variables(
                     value,
@@ -675,41 +678,61 @@ fn variables(value: &serde_json::Value, name: &str, into: &mut BTreeSet<String>)
                 );
             }
         }
-        None => {
-            into.insert(name.to_owned());
+        value => {
+            into.insert(name.to_owned(), spelled(value));
         }
     }
 }
 
+/// A value as `docs/configuration.md` writes it in the Default column.
+fn spelled(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(list) if !list.is_empty() => {
+            list.iter().map(spelled).collect::<Vec<_>>().join(", ")
+        }
+        other => other.to_string(),
+    }
+}
+
 #[test]
-fn configuration_md_lists_every_setting() {
+fn configuration_md_lists_every_setting_and_default() {
     let settings = loaded(&base_vars(&config_dir())).settings;
-    let mut expected = BTreeSet::new();
+    let mut expected = BTreeMap::new();
     variables(&settings.redacted(), "AXON", &mut expected);
+    let default_toml = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/default.toml");
+    let default_toml: serde_json::Value = Figment::from(Toml::file_exact(default_toml))
+        .extract()
+        .unwrap();
+    let mut defaults = BTreeMap::new();
+    variables(&default_toml, "AXON", &mut defaults);
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../docs/configuration.md"
     );
     let text = fs::read_to_string(path).unwrap();
-    // The key and the variable are the first two cells of a row.
-    let rows: Vec<(String, String)> = text
+    // The key, the variable and the default are the first three cells of a row.
+    let rows: Vec<(String, String, String)> = text
         .lines()
         .filter_map(|line| {
             let mut cells = line
                 .strip_prefix('|')?
                 .split('|')
                 .map(|cell| cell.trim().trim_matches('`'));
-            let (key, variable) = (cells.next()?, cells.next()?);
+            let (key, variable, default) = (cells.next()?, cells.next()?, cells.next()?);
             variable
                 .starts_with("AXON__")
-                .then(|| (key.to_owned(), variable.to_owned()))
+                .then(|| (key.to_owned(), variable.to_owned(), default.to_owned()))
         })
         .collect();
-    for (key, variable) in &rows {
+    for (key, variable, default) in &rows {
         let spelled = format!("AXON__{}", key.replace('.', "__").to_ascii_uppercase());
         assert_eq!(&spelled, variable, "the row of {key}");
+        let expected = defaults.get(variable).map_or("none", String::as_str);
+        assert_eq!(default, expected, "the default of {key}");
     }
-    let documented: BTreeSet<String> = rows.into_iter().map(|(_, variable)| variable).collect();
+    let documented: BTreeSet<String> = rows.into_iter().map(|(_, variable, _)| variable).collect();
+    let expected: BTreeSet<String> = expected.into_keys().collect();
     assert_eq!(documented, expected);
 }

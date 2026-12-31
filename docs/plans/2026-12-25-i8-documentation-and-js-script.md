@@ -95,7 +95,7 @@ Tried on 2026-12-25 at `5b01b10`, on Windows:
 | `audit`       | `pnpm audit --audit-level high`, the level CI uses                                                                 |
 | `outdated`    | `pnpm outdated`                                                                                                    |
 
-- [ ] **Step 1: Write `tests/scripts/test_js.sh`**, with the `twin` runner and the existing `pnpm` fake, modeled on `test_compose.sh`. `seed_web` creates `$SEED/web/package.json`. `print-cwd.sh` prints `cwd=<basename of $PWD>`; use it through `AXON_FAKE_REAL_PNPM`.
+- [x] **Step 1: Write `tests/scripts/test_js.sh`**, with the `twin` runner and the existing `pnpm` fake, modeled on `test_compose.sh`. `seed_web` creates `$SEED/web/package.json`. `print-cwd.sh` prints `cwd=<basename of $PWD>`; use it through `AXON_FAKE_REAL_PNPM`.
 
 | Case                                   | Setup                                                                   | Expected in both halves                                                                    |
 | -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -111,9 +111,9 @@ Tried on 2026-12-25 at `5b01b10`, on Windows:
 | `no_web_client`                        | no `web/package.json`; every command                                    | exit 1, `error: web/package.json not found; this checkout has no web client`, no tool call |
 | `missing_pnpm`                         | `PATH` from `twin_sysbin` without `pnpm` (as `test_common.sh:633` does) | exit 1, stderr starts `error: pnpm not found: install it`                                  |
 
-- [ ] **Step 2: Run it.** `bash tests/scripts/run.sh test_js.sh`. Expected: `FAIL test_js.sh`, since `js.sh` does not exist.
+- [x] **Step 2: Run it.** `bash tests/scripts/run.sh test_js.sh`. Expected: `FAIL test_js.sh`, since `js.sh` does not exist.
 
-- [ ] **Step 3: Write both halves**
+- [x] **Step 3: Write both halves**
 
 Structure and naming follow `compose.{sh,ps1}` (`js_*` functions; `Verb-Js*` functions). Decisions:
 
@@ -124,9 +124,9 @@ Structure and naming follow `compose.{sh,ps1}` (`js_*` functions; `Verb-Js*` fun
 - No command takes an option or a second argument. The `OPTIONS` section holds the line `none`.
 - `clean` prints `removed web/<name>` for each folder it removes.
 
-- [ ] **Step 4: Point `doctor` at `js`.** The `web-packages` fix becomes `./js.sh install` in `doctor.sh` and `./js.ps1 install` in `doctor.ps1`. The Linux install hint for `pnpm` (`doctor.sh:189`, `doctor.ps1:182`) becomes `npm install -g pnpm`, because Node ships no Corepack since v25. In `test_doctor_stack.sh:707` the pattern becomes `fix: \./js\.(sh|ps1) install`.
+- [x] **Step 4: Point `doctor` at `js`.** The `web-packages` fix becomes `./js.sh install` in `doctor.sh` and `./js.ps1 install` in `doctor.ps1`. The Linux install hint for `pnpm` (`doctor.sh:189`, `doctor.ps1:182`) becomes `npm install -g pnpm`, because Node ships no Corepack since v25. In `test_doctor_stack.sh:707` the pattern becomes `fix: \./js\.(sh|ps1) install`.
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 ```bash
 git update-index --add --chmod=+x js.sh tests/scripts/test_js.sh tests/scripts/fixtures/print-cwd.sh
@@ -137,9 +137,9 @@ bash tests/scripts/run.sh test_bash32.sh
 
 Run the three at the same time. Expected: `1 passed, 0 skipped, 0 failed` from each.
 
-- [ ] **Step 6: Update the contracts.** 03: a `### js details` section after `db` details with the command table, the exit-code rule, the five folders and the five `package.json` script names. 04, Toolchain and stack: `web/package.json` defines those five scripts, and `test` runs once and never watches (`vitest run`).
+- [x] **Step 6: Update the contracts.** 03: a `### js details` section after `db` details with the command table, the exit-code rule, the five folders and the five `package.json` script names. 04, Toolchain and stack: `web/package.json` defines those five scripts, and `test` runs once and never watches (`vitest run`).
 
-- [ ] **Step 7: Commit** `feat(scripts): add the js script for the web packages`
+- [x] **Step 7: Commit** `feat(scripts): add the js script for the web packages`
 
 ### Task 2: `docs/configuration.md`
 
@@ -153,7 +153,7 @@ Run the three at the same time. Expected: `1 passed, 0 skipped, 0 failed` from e
 - Consumes: `base_vars`, `config_dir`, `loaded` from `tests/common`, and `Settings::redacted()`, which serializes every setting, unset ones as `null`.
 - Produces: `docs/configuration.md`, linked from Tasks 3, 4 and 5. Each setting is a table row whose first cell is the key and second cell the variable, both in backticks: ``| `log.level` | `AXON__LOG__LEVEL` | `info` | … |``.
 
-- [ ] **Step 1: Write the failing test** in `load.rs`
+- [x] **Step 1: Write the failing test** in `load.rs`
 
 ```rust
 /// Adds the variable of every setting under `value`: a table is a level, anything else a setting.
@@ -210,9 +210,9 @@ fn configuration_md_lists_every_setting() {
 
 Import `std::collections::BTreeSet`. Cells are trimmed because the repository's Markdown tables are padded to align.
 
-- [ ] **Step 2: Run it.** In `backend/`: `cargo test -p axon-config --test load configuration_md`. Expected: FAIL, the file cannot be read.
+- [x] **Step 2: Run it.** In `backend/`: `cargo test -p axon-config --test load configuration_md`. Expected: FAIL, the file cannot be read.
 
-- [ ] **Step 3: Write `docs/configuration.md`**, in this order:
+- [x] **Step 3: Write `docs/configuration.md`**, in this order:
 
 1. **Process variables:** `AXON_ENV`, `AXON_ROLE`, `AXON_CONFIG_DIR`, `AXON_SECRETS_FILE`: values, default, and that a release build refuses to start without `AXON_ENV`.
 2. **Layers:** the six of contract 02, lowest first; `local.toml` in development only.
@@ -222,9 +222,9 @@ Import `std::collections::BTreeSet`. Cells are trimmed because the repository's 
 6. **Web container:** `AXON_WEB_ENV`, `AXON_WEB_API_BASE_URL`, `AXON_WEB_IDP_ORIGIN`, from `docker/web/30-axon-web.sh`.
 7. **Where to set them:** development (`local.toml`, the vault), Compose (`docker/.env` for the settings the overlays pass, the vault for secrets), without Compose (`deploy/env/<env>.env`). Invalid configuration stops the start with the key and the layer it came from; the effective configuration is logged with secrets redacted. Under Compose, `docker/.env` only fills the `${VAR}` references of the compose files, so list the `AXON__…` variables that `x-axon-server-env` in the qa and production overlays takes from it, and say that any other one (`AXON__LOG__LEVEL`, `AXON__RATE_LIMIT__…`) is silently ignored there and needs a line in the overlay.
 
-- [ ] **Step 4: Run the test**, then `cargo fmt`, `cargo fmt --check` and `cargo clippy -p axon-config --all-targets -- -D warnings`. Expected: PASS and no output. Then prove the guard: rename one variable in the document, see the test fail and name it, and restore it.
+- [x] **Step 4: Run the test**, then `cargo fmt`, `cargo fmt --check` and `cargo clippy -p axon-config --all-targets -- -D warnings`. Expected: PASS and no output. Then prove the guard: rename one variable in the document, see the test fail and name it, and restore it.
 
-- [ ] **Step 5: Commit** `docs: document every setting and guard the list with a test`
+- [x] **Step 5: Commit** `docs: document every setting and guard the list with a test`
 
 ### Task 3: `docs/scripts.md`, the scripts skill and the documentation test
 
@@ -237,7 +237,7 @@ Import `std::collections::BTreeSet`. Cells are trimmed because the repository's 
 - Consumes: the six scripts' `help` output; `docs/configuration.md`.
 - Produces: `docs/scripts.md` with one section per script, headed ``## `<name>` ``, whose command rows start with ``| `<command>``. Every script's help already names this file under `MORE`.
 
-- [ ] **Step 1: Write `tests/scripts/test_docs.sh`**, sourcing `lib.sh`. It only reads, so it needs no sandbox and no `twin`.
+- [x] **Step 1: Write `tests/scripts/test_docs.sh`**, sourcing `lib.sh`. It only reads, so it needs no sandbox and no `twin`.
 
 | Case                              | Asserts                                                                                                                                                                                                                                           |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -248,9 +248,9 @@ Import `std::collections::BTreeSet`. Cells are trimmed because the repository's 
 
 Collect all misses of a case into one message, as `test_bash32.sh` does. A command line in the help starts with exactly two spaces; its first word is the command.
 
-- [ ] **Step 2: Run it.** `bash tests/scripts/run.sh test_docs.sh`. Expected: FAIL naming `docs/scripts.md`.
+- [x] **Step 2: Run it.** `bash tests/scripts/run.sh test_docs.sh`. Expected: FAIL naming `docs/scripts.md`.
 
-- [ ] **Step 3: Write `docs/scripts.md`**
+- [x] **Step 3: Write `docs/scripts.md`**
 
 - **Conventions:** the twins and flag spellings, exit codes, running from any folder, no secret on screen or on a command line, and what asks for confirmation.
 - **First run:** the README's order in one line each, linking there instead of repeating it.
@@ -261,11 +261,11 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
   - Firefox: on Windows and macOS, `security.enterprise_roots.enabled` in `about:config` makes it read the system store. On Linux, add the CA to the profile: `certutil -d "sql:<profile folder>" -A -t "C,," -n "Axon Development CA" -i docker/shared/nginx/certs/axon-dev-ca.crt`; profiles are under `~/.mozilla/firefox/` where that folder exists, under `~/.config/mozilla/firefox/` for new profiles since Firefox 147, and for the snap under `~/snap/firefox/common/.mozilla/firefox/`.
 - **Tests:** `bash tests/scripts/run.sh`, a name filter, `AXON_TEST_JOBS`, `AXON_TEST_SHARD`.
 
-- [ ] **Step 4: Write the skill.** Front matter: `name: scripts`, and a `description` that triggers on running, stopping, building or inspecting the stack, the database, the vault, certificates, machine checks or web packages in this repository. Under 80 lines of body: which script owns what, the one-line form of each common command, and these rules, each with its reason: never type `docker compose -f`; one environment per host, because container names are shared; ask the user before `down --volumes`, `db drop` or `db restore`; never print vault values; use `db test` and `db prepare` instead of setting `DATABASE_URL`; use `pnpm exec vitest run <path>` in `web/` for a scoped test, because `js check` runs the whole gate. Name the compose files and the `axon-` naming, and link `docs/scripts.md` for the rest.
+- [x] **Step 4: Write the skill.** Front matter: `name: scripts`, and a `description` that triggers on running, stopping, building or inspecting the stack, the database, the vault, certificates, machine checks or web packages in this repository. Under 80 lines of body: which script owns what, the one-line form of each common command, and these rules, each with its reason: never type `docker compose -f`; one environment per host, because container names are shared; ask the user before `down --volumes`, `db drop` or `db restore`; never print vault values; use `db test` and `db prepare` instead of setting `DATABASE_URL`; use `pnpm exec vitest run <path>` in `web/` for a scoped test, because `js check` runs the whole gate. Name the compose files and the `axon-` naming, and link `docs/scripts.md` for the rest.
 
-- [ ] **Step 5: Run the test.** `bash tests/scripts/run.sh test_docs.sh` and `bash tests/scripts/run.sh test_bash32.sh`. Expected: `1 passed, 0 skipped, 0 failed` from each. `git status --short .claude` shows the skill, so no ignore rule hides it.
+- [x] **Step 5: Run the test.** `bash tests/scripts/run.sh test_docs.sh` and `bash tests/scripts/run.sh test_bash32.sh`. Expected: `1 passed, 0 skipped, 0 failed` from each. `git status --short .claude` shows the skill, so no ignore rule hides it.
 
-- [ ] **Step 6: Commit** `docs: document the operator scripts and add the scripts skill`
+- [x] **Step 6: Commit** `docs: document the operator scripts and add the scripts skill`
 
 ### Task 4: `docs/deployment.md` and `docs/security.md`
 
@@ -277,7 +277,7 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
 
 - Consumes: `docker/docker-compose.{yml,qa.yml,production.yml}`, `docker/.env.example`, `deploy/env/*.example`, `docs/configuration.md`, `docs/scripts.md`.
 
-- [ ] **Step 1: Complete `docs/deployment.md`.** Replace its opening paragraph, keep the three existing sections' facts, and use this order:
+- [x] **Step 1: Complete `docs/deployment.md`.** Replace its opening paragraph, keep the three existing sections' facts, and use this order:
 
 1. **What runs:** `axon-postgres`, `axon-api`, `axon-worker`, `axon-web`; loopback ports 8080 and 8082; no database port, no TLS, no identity provider; one environment per host.
 2. **Prepare the host:** Docker with Compose, 7-Zip, the repository checkout; unpack the vault (it unpacks every environment, so link the accepted risk in `security.md`); copy `docker/.env.example` to `docker/.env`; `./doctor.sh check <env>`.
@@ -307,13 +307,13 @@ Collect all misses of a case into one message, as `test_bash32.sh` does. A comma
     - **Database password:** Postgres ignores a new `POSTGRES_PASSWORD` on an existing volume, so first change it with `\password postgres` in `db psql <env>`, then in `postgres.env` and `axon.env`, pack, `compose up`.
     - **Local key** and **vault password** (`vault pack --new-password`; committed archives stay readable with the old one).
 
-- [ ] **Step 2: Extend `docs/security.md`** with three short entries under Credentials, and change nothing else:
+- [x] **Step 2: Extend `docs/security.md`** with three short entries under Credentials, and change nothing else:
 
 - **Vault:** AES-256 with encrypted names; a leaked value is rotated by changing the value; a leaked password exposes every committed version, so rotate every secret, then `pack --new-password`.
 - **Database backups:** unencrypted user data with owner-only permissions; delete them when done.
 - **Development CA:** its private key in `docker/shared/nginx/certs/` can sign a certificate for any host that a machine trusting it will accept. Each machine makes its own; never share or reuse the key, and remove the CA from the trust store when the machine stops being used for development.
 
-- [ ] **Step 3: Check every claim against its source.** For each command, variable, port, path and service name in the file, find it in the compose files, `docker/.env.example`, the scripts' help or the code, and fix what does not match. Then run:
+- [x] **Step 3: Check every claim against its source.** For each command, variable, port, path and service name in the file, find it in the compose files, `docker/.env.example`, the scripts' help or the code, and fix what does not match. Then run:
 
 ```bash
 bash tests/scripts/run.sh test_docs.sh
@@ -322,7 +322,7 @@ bash docker/ci/check.sh
 
 Expected: both pass.
 
-- [ ] **Step 4: Commit** `docs: complete the deployment and security guides`
+- [x] **Step 4: Commit** `docs: complete the deployment and security guides`
 
 ### Task 5: README, agent guide, companion files and the exit
 
@@ -332,7 +332,7 @@ Expected: both pass.
 - Rename: `docs/plans/2026-12-21-i4-certificate-and-development-stack-deferred.md`
 - Create: this plan's `-deferred.md`, `-verification.md` and `-verification-deferred.md`
 
-- [ ] **Step 1: Update `README.md`**
+- [x] **Step 1: Update `README.md`**
 
 - After Prerequisites: check the tools first with `AXON_DOCTOR_ONLY=tools ./doctor.sh check` (PowerShell: `$env:AXON_DOCTOR_ONLY = 'tools'` first, then remove it); each `FAIL` row prints its install command.
 - Step 6: no row may be `FAIL`; `WARN` or `SKIP` for `pnpm`, `flutter` and `web-packages` is fine on a machine that does not build those clients.
@@ -340,11 +340,11 @@ Expected: both pass.
 - Documentation: rows for `docs/scripts.md` and `docs/configuration.md`; the `docs/deployment.md` row now covers qa and production, identity providers, backups, upgrades and key rotation.
 - Confirm the hosts entry and both seed accounts match `i4-verification` and `docker/zitadel/steps.yaml`.
 
-- [ ] **Step 2: Update `AGENTS.md`.** Replace the "arrive with contract 03 phases" opening of Operator scripts with the six scripts as they are, add `js` with its commands, and link `docs/scripts.md`. Move detail that `docs/scripts.md` now holds out of that paragraph; keep the rules an agent must not break (the `db` and `compose` guards, backups are unencrypted, nobody types the `-f` chain).
+- [x] **Step 2: Update `AGENTS.md`.** Replace the "arrive with contract 03 phases" opening of Operator scripts with the six scripts as they are, add `js` with its commands, and link `docs/scripts.md`. Move detail that `docs/scripts.md` now holds out of that paragraph; keep the rules an agent must not break (the `db` and `compose` guards, backups are unencrypted, nobody types the `-f` chain).
 
-- [ ] **Step 3: Update contract 03.** Shared library and tests: `test_docs.sh` and what it guards. Repository files: `docs/configuration.md` is guarded by a test in `axon-config`.
+- [x] **Step 3: Update contract 03.** Shared library and tests: `test_docs.sh` and what it guards. Repository files: `docs/configuration.md` is guarded by a test in `axon-config`.
 
-- [ ] **Step 4: Companion files**
+- [x] **Step 4: Companion files**
 
 - `i4-deferred`: mark both entries **Resolved** with this plan's task numbers, `git mv` it to `…-deferred-done.md`, and correct the links that `git grep -l` finds.
 - `i4-verification-deferred`: split "Linux and macOS trust" into a Linux entry (trigger: the first Linux developer machine) and a macOS entry (trigger: a macOS machine is available).
@@ -353,7 +353,7 @@ Expected: both pass.
 - `…-i8-…-verification.md`: **Follow the README on this Windows machine** (the I8 exit): `./doctor.ps1 check` shows no `FAIL` row, and with `cargo serve` running, `https://axongw.local:44410/ready` answers in the browser without a certificate warning. The hosts entry and the trusted CA are already in place. An agent cannot, because a person must confirm the README reads through and the browser trusts the page. It shares steps with `i4-verification`, so name that file. Trigger: I8 exit.
 - `…-i8-…-verification-deferred.md`: **Follow `docs/deployment.md` on a real host**, once per auth mode, and try the Keycloak loopback redirect with a path. Trigger: the user can deploy qa.
 
-- [ ] **Step 5: Walk through what a fresh clone can do.** Clone local `stage`, with the commits of this plan, into a new folder in the scratchpad and follow `README.md` there, without touching Docker:
+- [x] **Step 5: Walk through what a fresh clone can do.** Clone local `stage`, with the commits of this plan, into a new folder in the scratchpad and follow `README.md` there, without touching Docker:
 
 ```bash
 ./vault.sh init development --force
@@ -363,7 +363,7 @@ AXON_DOCTOR_ONLY=tools,vault,certificate ./doctor.sh check
 
 Expected: exit 0 and no `FAIL` row. Repeat the last two with the `.ps1` halves. Then read the README top to bottom in that clone and confirm that every path and command it names exists. Fix what does not, and delete the clone.
 
-- [ ] **Step 6: Final checks**, in parallel:
+- [x] **Step 6: Final checks**, in parallel:
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/repo:ro" -w /repo lycheeverse/lychee:0.24.2 --offline --include-fragments --no-progress README.md AGENTS.md CONTEXT.md 'docs/*.md' 'docs/contracts/*.md' '.claude/skills/scripts/SKILL.md'
@@ -374,9 +374,9 @@ bash tests/scripts/run.sh test_js.sh
 
 Expected: lychee reports `0 Errors`; every test passes (`test_d` selects the `db`, `docker_files`, `docs` and `doctor` files). If tag `0.24.2` does not exist, use the tag the registry lists for that version.
 
-- [ ] **Step 7: Commit** `docs: finish the README and record the I8 exit`
+- [x] **Step 7: Commit** `docs: finish the README and record the I8 exit`
 
-- [ ] **Step 8: Report** the open companion entries to the user, human checks apart from agent work. The commits are already on local `stage`, so there is nothing to merge. The `scripts` CI job runs `test_js.sh` and `test_docs.sh` on Linux and macOS for the first time after the user pushes `stage`; say so.
+- [x] **Step 8: Report** the open companion entries to the user, human checks apart from agent work. The commits are already on local `stage`, so there is nothing to merge. The `scripts` CI job runs `test_js.sh` and `test_docs.sh` on Linux and macOS for the first time after the user pushes `stage`; say so.
 
 ## Out of scope
 
