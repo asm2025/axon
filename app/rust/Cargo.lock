@@ -161,7 +161,10 @@ dependencies = [
  "axon-auth",
  "axon-config",
  "axon-core",
+ "axon-crypto",
  "axon-data",
+ "axon-keys",
+ "axon-router",
  "axum",
  "governor",
  "ipnet",
@@ -256,6 +259,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "axon-crypto"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axon-config",
+ "base64 0.23.1",
+ "secrecy",
+ "thiserror 2.0.24",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "axon-data"
 version = "0.1.0"
 dependencies = [
@@ -298,6 +314,38 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "axon-keys"
+version = "0.1.0"
+dependencies = [
+ "axon-core",
+ "axon-crypto",
+ "axon-data",
+ "secrecy",
+ "sqlx",
+ "thiserror 2.0.24",
+ "time",
+ "tracing",
+]
+
+[[package]]
+name = "axon-router"
+version = "0.1.0"
+dependencies = [
+ "axon-config",
+ "axon-core",
+ "axon-data",
+ "axon-keys",
+ "futures-core",
+ "secrecy",
+ "sqlx",
+ "thiserror 2.0.24",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

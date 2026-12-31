@@ -46,11 +46,19 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **credential (sealed)**: A provider API key or Kaggle credential stored in `provider_credentials` and sealed in Postgres with AES-GCM envelope encryption; in memory it is a `secrecy` type. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 
+**default key**: The key of an owner and provider that a call uses when the route step names none; the first key saved for the pair, changeable, and replaced by the oldest remaining key when deleted. ([05 Keys](docs/contracts/05.%20Gateway%20and%20providers.md#keys-axon-keys))
+
 **fallback**: The router moving to the next healthy, capable step of an alias's chain on 429, 5xx, timeout, a refused key, a missing model or an open circuit, never to another owner's key; streaming falls back only before the first chunk reaches the client. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **front door**: One of `/v1/chat/completions`, `/v1/responses` and `/v1/messages` (streaming and non-streaming), plus `/v1/models`, each a thin adapter over one normalized request and stream model in `axon-core`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
+**key hint**: The first and last four characters of a secret of at least 20 characters, shown to tell keys apart. ([05 Keys](docs/contracts/05.%20Gateway%20and%20providers.md#keys-axon-keys))
+
+**key status**: `valid`, `auth_failed` or `unchecked`; saving or rotating checks the key, and a key the provider refuses is set to `auth_failed` and skipped until rotated or checked again. ([05 Keys](docs/contracts/05.%20Gateway%20and%20providers.md#keys-axon-keys))
+
 **master key**: A versioned envelope key from `crypto.keys`, given as `v<N>:<base64 32 bytes>`; the highest version seals and every listed version opens. ([02 `axon-crypto`](docs/contracts/02.%20Foundation.md#axon-crypto))
+
+**re-wrap**: Moving a sealed value's data key to the newest master key in `crypto.keys` without opening the value, done in batches by the `secrets_rewrap` worker task. ([05 Rotating the master key](docs/contracts/05.%20Gateway%20and%20providers.md#rotating-the-master-key))
 
 **normalized model**: The request, stream and collected answer in `axon-core` that every front door and provider maps to and from. ([05 Gateway and providers](docs/contracts/05.%20Gateway%20and%20providers.md#the-normalized-model-axon-core))
 

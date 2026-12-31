@@ -1,6 +1,6 @@
 # Configuration
 
-Every setting, the variables that set it, and the rules that refuse a bad value. The contracts are [02. Foundation](contracts/02.%20Foundation.md) and [01. Vision and architecture](contracts/01.%20Vision%20and%20architecture.md).
+Every setting, the variables that set it, and the rules that refuse a bad value. The contracts are [01. Vision and architecture](contracts/01.%20Vision%20and%20architecture.md), [02. Foundation](contracts/02.%20Foundation.md) and [05. Gateway and providers](contracts/05.%20Gateway%20and%20providers.md).
 
 ## Process variables
 
