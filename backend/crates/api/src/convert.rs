@@ -12,6 +12,7 @@ use axon_data::teams::{MemberRow, Membership, OwnerlessTeam as OwnerlessTeamRow,
 use axon_data::tokens::TokenRow;
 use axon_data::users::{UserFilter, UserRow};
 use axon_router::AdminProviderView;
+use axon_router::{CatalogModelView, RouteStepView, RouteView};
 use url::Url;
 
 use crate::error::ApiError;
@@ -226,6 +227,46 @@ pub(crate) fn without_root_slash(url: &Url) -> String {
         text.strip_suffix('/').unwrap_or(text).to_owned()
     } else {
         text.to_owned()
+    }
+}
+
+/// What a catalog model can do, as the API shows it.
+pub(crate) fn model_capabilities(
+    capabilities: axon_core::gateway::ModelCapabilities,
+) -> wire::ModelCapabilities {
+    capabilities.into()
+}
+
+/// A catalog model.
+pub(crate) fn model(view: &CatalogModelView) -> wire::Model {
+    wire::Model {
+        provider_id: view.provider_id.clone(),
+        model_id: view.model_id.clone(),
+        display_name: view.display_name.clone(),
+        capabilities: view.capabilities.map(model_capabilities),
+    }
+}
+
+/// One step of a route.
+pub(crate) fn route_step(step: &RouteStepView) -> wire::RouteStep {
+    wire::RouteStep {
+        id: step.id,
+        position: step.position,
+        provider_id: step.provider_id.clone(),
+        model_id: step.model_id.clone(),
+        credential_id: step.credential_id,
+    }
+}
+
+/// A route: saved or built in.
+pub(crate) fn route(view: &RouteView) -> wire::Route {
+    wire::Route {
+        id: view.id,
+        alias: view.alias.clone(),
+        built_in: view.built_in,
+        steps: view.steps.iter().map(route_step).collect(),
+        created_at: view.created_at,
+        updated_at: view.updated_at,
     }
 }
 

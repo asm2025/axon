@@ -18,7 +18,7 @@ use axon_core::{SystemClock, SystemIdGenerator, TeamId, UserStatus};
 use axon_crypto::Keyring;
 use axon_data::audit::AuditLog;
 use axon_data::users::{self, UserRow};
-use axon_router::ProviderRegistry;
+use axon_router::{Catalog, ProviderRegistry};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
@@ -105,6 +105,7 @@ pub async fn parts(pool: PgPool, keys_loaded: bool) -> ApiParts {
         Some((verifier, discovery)),
         keyring,
         registry,
+        Arc::new(Catalog::compiled().unwrap()),
     )
     .await
     .unwrap();

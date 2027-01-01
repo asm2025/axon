@@ -96,7 +96,7 @@ fn openapi_has_no_unknown_values() {
 }
 
 /// The operations of contract 02's endpoint table.
-const OPERATIONS: [(&str, &str); 45] = [
+const OPERATIONS: [(&str, &str); 58] = [
     ("get", "/api/v1/auth/config"),
     ("get", "/api/v1/me"),
     ("delete", "/api/v1/me"),
@@ -118,6 +118,19 @@ const OPERATIONS: [(&str, &str); 45] = [
     ("delete", "/api/v1/keys/{key_id}"),
     ("post", "/api/v1/keys/{key_id}/rotate"),
     ("post", "/api/v1/keys/{key_id}/check"),
+    ("get", "/api/v1/routes"),
+    ("post", "/api/v1/routes"),
+    ("get", "/api/v1/routes/{route_id}"),
+    ("patch", "/api/v1/routes/{route_id}"),
+    ("delete", "/api/v1/routes/{route_id}"),
+    ("get", "/api/v1/teams/{id}/routes"),
+    ("post", "/api/v1/teams/{id}/routes"),
+    ("get", "/api/v1/teams/{id}/routes/{route_id}"),
+    ("patch", "/api/v1/teams/{id}/routes/{route_id}"),
+    ("delete", "/api/v1/teams/{id}/routes/{route_id}"),
+    ("get", "/api/v1/models"),
+    ("get", "/api/v1/keys/{key_id}/models"),
+    ("get", "/api/v1/teams/{id}/keys/{key_id}/models"),
     ("get", "/api/v1/tokens"),
     ("post", "/api/v1/tokens"),
     ("delete", "/api/v1/tokens/{id}"),
@@ -160,8 +173,8 @@ fn the_spec_lists_every_operation() {
         .collect();
     assert_eq!(
         expected.len(),
-        45,
-        "43 under /api/v1 and the two probes: a duplicate in the list above"
+        58,
+        "56 under /api/v1 and the two probes: a duplicate in the list above"
     );
     assert_eq!(listed, expected);
 }

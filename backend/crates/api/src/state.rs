@@ -11,7 +11,10 @@ use axon_config::{AddressPolicy, Environment, Settings};
 use axon_core::wire::ErrorCode;
 use axon_crypto::Keyring;
 use axon_keys::KeyStore;
-use axon_router::{AdminProviders, ProviderKeys, ProviderRegistry};
+use axon_router::{
+    AdminProviders, Catalog, CircuitBreaker, GatewayRouter, ModelCatalog, ProviderKeys,
+    ProviderRegistry, RateLimitTracker, Routes, RoutingOptions,
+};
 use axum::extract::FromRef;
 use sqlx::{Connection as _, PgPool};
 use tokio::sync::Mutex;
@@ -39,6 +42,12 @@ pub struct ApiParts {
     pub provider_keys: ProviderKeys,
     /// The admin view of the registered providers.
     pub admin_providers: AdminProviders,
+    /// The saved routes and built-in aliases of personal and team owners.
+    pub routes: Routes,
+    /// The model catalog service and per-key model cache.
+    pub models: ModelCatalog,
+    /// The gateway routing engine.
+    pub gateway_router: GatewayRouter,
     /// The verifier of access tokens: `Some` in `oidc` mode.
     pub verifier: Option<Arc<OidcVerifier>>,
     /// The identity provider's discovery document: `Some` in `oidc` mode.
@@ -60,6 +69,10 @@ impl ApiParts {
     /// # Errors
     ///
     /// What [`Authenticator::start`] refuses: `oidc` mode without a verifier or an issuer.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the services the server builds at startup are passed in directly"
+    )]
     pub async fn start(
         settings: Arc<Settings>,
         environment: Environment,
@@ -68,6 +81,7 @@ impl ApiParts {
         oidc: Option<(Arc<OidcVerifier>, Arc<OidcDiscovery>)>,
         keyring: Arc<Keyring>,
         registry: Arc<ProviderRegistry>,
+        catalog: Arc<Catalog>,
     ) -> Result<Self, AuthError> {
         let authenticator = Authenticator::start(ctx.clone(), cache, oidc.clone()).await?;
         let (verifier, discovery) = oidc.unzip();
@@ -81,11 +95,37 @@ impl ApiParts {
         );
         let address_policy = AddressPolicy::new(settings.gateway.allowed_private_hosts.clone());
         let provider_keys = ProviderKeys::new(
-            store,
+            store.clone(),
             Arc::clone(&registry),
             pool.clone(),
             ctx.clock.clone(),
             address_policy,
+        );
+        let models = ModelCatalog::new(
+            pool.clone(),
+            Arc::clone(&registry),
+            store.clone(),
+            ctx.clock.clone(),
+        );
+        let circuits = CircuitBreaker::new(ctx.clock.clone());
+        let limits = RateLimitTracker::new(ctx.clock.clone());
+        let routes = Routes::new(
+            pool.clone(),
+            store.clone(),
+            Arc::clone(&registry),
+            ctx.ids.clone(),
+            Arc::clone(&catalog),
+        );
+        let options = RoutingOptions::from_settings(&settings.gateway, &settings.providers);
+        let gateway_router = GatewayRouter::new(
+            pool.clone(),
+            store,
+            Arc::clone(&registry),
+            Arc::clone(&catalog),
+            models.clone(),
+            circuits,
+            limits,
+            options,
         );
         let admin_providers = AdminProviders::new(pool.clone(), registry, ctx.audit.clone());
         Ok(Self {
@@ -98,6 +138,9 @@ impl ApiParts {
             tokens: Tokens::new(ctx),
             provider_keys,
             admin_providers,
+            routes,
+            models,
+            gateway_router,
             verifier,
             discovery,
             listener: None,

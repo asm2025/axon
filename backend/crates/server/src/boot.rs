@@ -17,7 +17,7 @@ use axon_data::audit::AuditLog;
 use axon_data::user_changes::UserChanges;
 use axon_data::{connect, migrate};
 use axon_http::HttpClient;
-use axon_router::{AdminProviders, ProviderRegistry};
+use axon_router::{AdminProviders, Catalog, ProviderRegistry};
 use axum_server::tls_rustls::RustlsConfig;
 use sqlx::PgPool;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -165,6 +165,7 @@ struct Parts {
     audit: Arc<AuditLog>,
     keyring: Arc<Keyring>,
     registry: Arc<ProviderRegistry>,
+    catalog: Arc<Catalog>,
     tls: Option<RustlsConfig>,
 }
 
@@ -223,6 +224,15 @@ pub async fn start_with_registry(
         .transpose()?;
     let ids: Arc<dyn IdGenerator> = Arc::new(SystemIdGenerator);
     let audit = Arc::new(AuditLog::new(Arc::clone(&ids)));
+    let catalog = Arc::new(Catalog::compiled().context("the compiled model catalog is not valid")?);
+    for id in settings.providers.keys() {
+        if registry.get(id).is_none() {
+            warn!(
+                provider_id = %id,
+                "providers.<id> names a provider this build does not register"
+            );
+        }
+    }
     let parts = Parts {
         environment,
         pool: pool.clone(),
@@ -231,6 +241,7 @@ pub async fn start_with_registry(
         ids,
         keyring,
         registry,
+        catalog,
         tls,
         settings: Arc::clone(&settings),
     };
@@ -238,6 +249,11 @@ pub async fn start_with_registry(
         .sync()
         .await
         .context("cannot sync the registered providers")?;
+    parts
+        .catalog
+        .sync(&pool)
+        .await
+        .context("cannot sync the model catalog")?;
     // From here the guards of what is started drop with `running` when a step fails.
     let (lifecycle, failures) = Lifecycle::new();
     let mut running = Running {
@@ -316,6 +332,7 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
         oidc,
         Arc::clone(&parts.keyring),
         Arc::clone(&parts.registry),
+        Arc::clone(&parts.catalog),
     )
     .await
     .context("cannot start authentication")?;

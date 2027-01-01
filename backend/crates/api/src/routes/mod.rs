@@ -13,7 +13,13 @@ pub(crate) mod health;
 pub(crate) mod invites;
 pub(crate) mod keys;
 pub(crate) mod me;
+pub(crate) mod models;
 pub(crate) mod problems;
+#[expect(
+    clippy::module_inception,
+    reason = "the route endpoints live in their own module beside the others"
+)]
+pub(crate) mod routes;
 pub(crate) mod teams;
 pub(crate) mod tokens;
 
@@ -78,6 +84,24 @@ pub(crate) fn authenticated() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(keys::rotate_team_key))
         .routes(routes!(keys::check_team_key))
+        .routes(routes!(
+            routes::list_personal_routes,
+            routes::create_personal_route
+        ))
+        .routes(routes!(
+            routes::get_personal_route,
+            routes::update_personal_route,
+            routes::delete_personal_route
+        ))
+        .routes(routes!(routes::list_team_routes, routes::create_team_route))
+        .routes(routes!(
+            routes::get_team_route,
+            routes::update_team_route,
+            routes::delete_team_route
+        ))
+        .routes(routes!(models::list_models))
+        .routes(routes!(models::list_personal_key_models))
+        .routes(routes!(models::list_team_key_models))
         .routes(routes!(teams::set_member_role, teams::remove_member))
 }
 

@@ -26,7 +26,7 @@ use axon_crypto::Keyring;
 use axon_data::DataError;
 use axon_data::audit::AuditLog;
 use axon_data::user_changes::UserChanges;
-use axon_router::{ProviderRegistry, RouterError};
+use axon_router::{Catalog, ProviderRegistry, RouterError};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
@@ -92,6 +92,8 @@ pub enum TestkitError {
     Keyring,
     #[error("the providers cannot be synced")]
     Providers(#[from] RouterError),
+    #[error("the model catalog is not valid")]
+    Catalog,
 }
 
 /// What a test chooses about the API it starts.
@@ -114,6 +116,8 @@ pub struct TestOptions {
     pub registry: Option<Arc<ProviderRegistry>>,
     /// `gateway.allowed_private_hosts`: hosts the address rule permits for custom keys.
     pub allowed_private_hosts: Vec<AllowedHost>,
+    /// The catalog the test API syncs and serves; `None` uses the compiled catalog.
+    pub catalog: Option<Arc<Catalog>>,
 }
 
 impl Default for TestOptions {
@@ -139,6 +143,7 @@ impl Default for TestOptions {
             ready_ttl: Duration::ZERO,
             registry: None,
             allowed_private_hosts: Vec::new(),
+            catalog: None,
         }
     }
 }
@@ -159,6 +164,7 @@ impl fmt::Debug for TestOptions {
             .field("ready_ttl", &self.ready_ttl)
             .field("registry", &self.registry.as_ref().map(|_| "<registry>"))
             .field("allowed_private_hosts", &self.allowed_private_hosts)
+            .field("catalog", &self.catalog.as_ref().map(|_| "<catalog>"))
             .finish()
     }
 }
@@ -213,6 +219,11 @@ impl TestApp {
             .registry
             .clone()
             .unwrap_or_else(|| Arc::new(ProviderRegistry::new()));
+        let catalog = match options.catalog.clone() {
+            Some(catalog) => catalog,
+            None => Arc::new(Catalog::compiled().map_err(|_| TestkitError::Catalog)?),
+        };
+        catalog.sync(&pool).await.map_err(TestkitError::Providers)?;
 
         let clock = Arc::new(ManualClock::new(t0()));
         let ids = Arc::new(SystemIdGenerator);
@@ -248,6 +259,7 @@ impl TestApp {
             oidc,
             keyring,
             registry,
+            catalog,
         )
         .await?;
         let changes = UserChanges::listen(&pool)

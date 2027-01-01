@@ -587,3 +587,51 @@ async fn the_api_sees_the_peer_address(pool: PgPool) {
 
     running.shutdown().await;
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn startup_syncs_compiled_catalog_without_downgrading_newer_rows(pool: PgPool) {
+    use axon_core::gateway::ModelCapabilities;
+    use axon_data::models::{self, CatalogModelInput};
+    use time::{Date, Month};
+
+    let newer_date = Date::from_calendar_date(2099, Month::January, 1).unwrap();
+    let capabilities = ModelCapabilities::default();
+    let mut tx = pool.begin().await.unwrap();
+    models::lock_catalog(&mut tx).await.unwrap();
+    models::replace_compiled(
+        &mut tx,
+        &[CatalogModelInput {
+            provider_id: "groq",
+            model_id: "newer",
+            display_name: Some("Newer"),
+            capabilities: &capabilities,
+            source_date: newer_date,
+        }],
+        newer_date,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let running = up(&pool, Role::All, AuthMode::ApiKey).await;
+    let mut connection = pool.acquire().await.unwrap();
+    assert_eq!(
+        models::max_source_date(&mut connection).await.unwrap(),
+        Some(newer_date)
+    );
+    let row = models::get(&mut connection, "groq", "newer")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.source_date, newer_date);
+    assert_eq!(row.display_name.as_deref(), Some("Newer"));
+    assert!(
+        models::get(&mut connection, "abacus", "route-llm")
+            .await
+            .unwrap()
+            .is_some(),
+        "the overrides apply on top of the newer rows"
+    );
+    drop(connection);
+    running.shutdown().await;
+}
