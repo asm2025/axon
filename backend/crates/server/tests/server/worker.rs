@@ -366,6 +366,7 @@ async fn create_key(
         status: KeyStatus::Unchecked,
         checked_at: None,
         notice_accepted_at: None,
+        settings: &axon_core::gateway::KeySettings::default(),
     };
     store.create(scope, &input).await.unwrap()
 }

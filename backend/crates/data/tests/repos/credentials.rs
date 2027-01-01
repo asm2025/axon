@@ -64,6 +64,7 @@ async fn insert_key(
         label,
         secret,
         config,
+        settings: &axon_core::gateway::KeySettings::default(),
         hint,
         status: KeyStatus::Unchecked,
         checked_at: None,
@@ -115,6 +116,7 @@ fn patch<'a>(actor: UserId) -> CredentialPatch<'a> {
         label: None,
         is_default: None,
         config: None,
+        settings: None,
         secret: None,
         hint: None,
         status: None,
@@ -1085,6 +1087,7 @@ async fn debug_redacts_hint_and_secret(pool: PgPool) {
         label: "label".to_owned(),
         has_secret: true,
         config: config(&[("base_url", "https://proxy.test/SENTINEL_CONFIG_VALUE")]),
+        settings: axon_core::gateway::KeySettings::default(),
         hint: Some("SENTINEL_HINT_VALUE".to_owned()),
         status: KeyStatus::Valid,
         is_default: true,
@@ -1132,4 +1135,107 @@ async fn debug_redacts_hint_and_secret(pool: PgPool) {
     let debug = format!("{keyless:?}");
     assert!(debug.contains("hint: None"), "{debug}");
     assert!(debug.contains("secret: None"), "{debug}");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn credential_settings_round_trip_ignore_unknown_and_keep_revision(pool: PgPool) {
+    use axon_core::gateway::{EffortMap, EffortValue, KeySettings, ModelSettings};
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    sqlx::query("INSERT INTO providers (id, enabled, experimental) VALUES ('groq', true, false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let owner = OwnerId::from(ada.id);
+    let ids = axon_core::SystemIdGenerator;
+    let id = ProviderCredentialId::generate(&ids);
+    let config = BTreeMap::new();
+    let settings = KeySettings {
+        reasoning_efforts: Some(EffortMap(BTreeMap::from([("high".to_owned(), None)]))),
+        models: BTreeMap::from([(
+            "m".to_owned(),
+            ModelSettings {
+                reasoning_efforts: Some(EffortMap(BTreeMap::from([(
+                    "low".to_owned(),
+                    Some(EffortValue::Number(4096.into())),
+                )]))),
+            },
+        )]),
+    };
+    let new = NewCredential {
+        id,
+        owner_id: owner,
+        provider_id: "groq",
+        label: "k",
+        secret: Some(&[1, 2, 3]),
+        config: &config,
+        settings: &settings,
+        hint: None,
+        status: KeyStatus::Unchecked,
+        checked_at: None,
+        notice_accepted_at: None,
+        actor: ada.id,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    let inserted = credentials::insert(&mut tx, &new).await.unwrap();
+    assert_eq!(inserted.settings, settings);
+    let sealed = credentials::get_sealed_for_owner(&mut tx, owner, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sealed.row.settings, settings);
+
+    // Updating the settings alone leaves the revision as it is.
+    let change = CredentialPatch {
+        label: None,
+        is_default: None,
+        config: None,
+        settings: Some(&KeySettings::default()),
+        secret: None,
+        hint: None,
+        status: None,
+        checked_at: None,
+        rotated_at: None,
+        expected_revision: None,
+        actor: ada.id,
+    };
+    let updated = credentials::update(&mut tx, owner, id, &change)
+        .await
+        .unwrap();
+    let UpdateOutcome::Updated(updated) = updated else {
+        panic!("expected updated");
+    };
+    assert_eq!(updated.revision, inserted.revision);
+    assert!(updated.settings.is_empty());
+
+    // An unknown field in the stored JSON is ignored.
+    sqlx::query(
+        "UPDATE provider_credentials SET settings = '{\"unknown\":true,\"reasoning_efforts\":{\"low\":null}}' WHERE id = $1",
+    )
+    .bind(id.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let read = credentials::get_for_owner(&mut tx, owner, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        read.settings
+            .reasoning_efforts
+            .as_ref()
+            .unwrap()
+            .contains_key("low")
+    );
+
+    // A stored value that is not an object is refused by the database.
+    let refused = sqlx::query("UPDATE provider_credentials SET settings = '[]' WHERE id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.as_database_error().unwrap().constraint(),
+        Some("provider_credentials_settings_check")
+    );
+    tx.rollback().await.unwrap();
 }

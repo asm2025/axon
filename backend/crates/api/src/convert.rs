@@ -141,6 +141,7 @@ pub(crate) fn provider_key(row: &CredentialRow) -> wire::ProviderKey {
         has_secret: row.has_secret,
         hint: row.hint.clone(),
         config: Some(row.config.clone()),
+        settings: Some(row.settings.clone().into()),
         status: row.status.into(),
         is_default: row.is_default,
         checked_at: row.checked_at,
@@ -157,6 +158,7 @@ pub(crate) fn provider_key(row: &CredentialRow) -> wire::ProviderKey {
 pub(crate) fn provider_key_for_member(row: &CredentialRow) -> wire::ProviderKey {
     wire::ProviderKey {
         config: None,
+        settings: None,
         ..provider_key(row)
     }
 }

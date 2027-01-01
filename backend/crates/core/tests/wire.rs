@@ -239,6 +239,7 @@ fn model_types_round_trip_and_unknown_capabilities_are_null() {
         tools: Some(false),
         json_schema: None,
         reasoning: Some(true),
+        reasoning_efforts: None,
         context_window: Some(128_000),
         max_output_tokens: Some(8_192),
     };
@@ -432,6 +433,7 @@ fn provider_key() -> ProviderKey {
             "base_url".into(),
             "https://example.test/secret-path".into(),
         )])),
+        settings: None,
         status: KeyStatus::Valid,
         is_default: true,
         checked_at: Some(at(9)),
@@ -488,6 +490,7 @@ fn create_key_request_debug_hides_secret_and_config_values() {
             ),
             ("account_id".into(), "account-SENTINEL".into()),
         ]),
+        settings: None,
         accept_notice: false,
     };
     let debug = format!("{request:?}");
@@ -521,6 +524,7 @@ fn update_key_request_debug_hides_secret_and_config_values() {
             "https://user:pw-SENTINEL@model.example".into(),
         )])),
         secret: Some(Secret::new("sk-SECRET-value".into())),
+        settings: None,
     };
     let debug = format!("{request:?}");
     assert!(!debug.contains("SECRET"), "{debug}");
@@ -673,6 +677,7 @@ fn key_schemas_are_present_and_omit_unknown() {
         "has_secret",
         "hint",
         "config",
+        "settings",
         "status",
         "is_default",
         "checked_at",
@@ -695,4 +700,86 @@ fn key_schemas_are_present_and_omit_unknown() {
             "missing {field} in {admin}"
         );
     }
+}
+
+#[test]
+fn key_settings_round_trip_validate_and_redact() {
+    use axon_core::gateway::{EffortValue, KeySettings as GatewayKeySettings};
+    use axon_core::wire::{KeySettings, ModelSettings};
+    let json = serde_json::json!({
+        "reasoning_efforts": { "low": null, "high": null },
+        "models": {
+            "qwen3-32b": { "reasoning_efforts": { "none": false, "high": 8192, "ultra": null } }
+        }
+    });
+    let settings: KeySettings = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&settings).unwrap(), json);
+    assert_eq!(settings.reasoning_efforts.as_ref().unwrap()["low"], None);
+    assert_eq!(
+        settings.models["qwen3-32b"]
+            .reasoning_efforts
+            .as_ref()
+            .unwrap()["high"],
+        Some(EffortValue::Number(8192.into()))
+    );
+
+    // Unknown fields, objects and arrays as values are refused.
+    for bad in [
+        serde_json::json!({"unknown": true}),
+        serde_json::json!({"reasoning_efforts": {"low": {"x": 1}}}),
+        serde_json::json!({"reasoning_efforts": {"low": [1]}}),
+    ] {
+        assert!(serde_json::from_value::<KeySettings>(bad).is_err());
+    }
+    // An owner's own level name is accepted.
+    let own: KeySettings =
+        serde_json::from_value(serde_json::json!({"reasoning_efforts": {"ultra": null}})).unwrap();
+    assert!(own.reasoning_efforts.unwrap().contains_key("ultra"));
+
+    // The two key requests can leave settings out.
+    let create: CreateKeyRequest =
+        serde_json::from_str(r#"{"provider_id":"groq","label":"k"}"#).unwrap();
+    assert!(create.settings.is_none());
+    let update: UpdateKeyRequest = serde_json::from_str("{}").unwrap();
+    assert!(update.settings.is_none());
+
+    // Debug shows no value.
+    let debug = format!("{settings:?}");
+    assert!(!debug.contains("8192"), "{debug}");
+    let key = provider_key();
+    let mut key = key;
+    key.settings = Some(KeySettings {
+        reasoning_efforts: Some(BTreeMap::from([(
+            "high".into(),
+            Some(EffortValue::Text("SECRET_SETTING".into())),
+        )])),
+        models: BTreeMap::from([(
+            "m".into(),
+            ModelSettings {
+                reasoning_efforts: None,
+            },
+        )]),
+    });
+    let debug = format!("{key:?}");
+    assert!(!debug.contains("SECRET_SETTING"), "{debug}");
+    let _ = GatewayKeySettings::default();
+
+    // The catalog's levels round-trip through capabilities.
+    let caps = ModelCapabilities {
+        reasoning_efforts: Some(vec!["low".into(), "high".into()]),
+        ..ModelCapabilities::default()
+    };
+    let back: axon_core::gateway::ModelCapabilities = caps.clone().into();
+    let back_wire: ModelCapabilities = back.into();
+    assert_eq!(
+        back_wire.reasoning_efforts,
+        Some(vec!["low".into(), "high".into()])
+    );
+}
+
+#[test]
+fn key_settings_wire_model_settings_accepts_own_model_ids() {
+    let settings: axon_core::wire::ModelSettings =
+        serde_json::from_str(r#"{"reasoning_efforts":{"ultra":null}}"#).unwrap();
+    assert!(settings.reasoning_efforts.unwrap().contains_key("ultra"));
 }

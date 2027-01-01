@@ -16,8 +16,8 @@ pub use capabilities::{
 };
 pub use content::{Content, JsonContent};
 pub use effort::{
-    EffortChoice, EffortValue, ReasoningEffort, ReasoningEfforts, RequestedEffort,
-    valid_effort_name,
+    EffortChoice, EffortMap, EffortValue, KeySettings, ModelSettings, ReasoningEffort,
+    ReasoningEfforts, RequestedEffort, valid_effort_name,
 };
 pub use request::*;
 pub use stream::*;

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use axon_core::gateway::KeySettings;
 use axon_core::{KeyStatus, OwnerId, ProviderCredentialId, UserId};
 use serde_json::Value;
 use sqlx::{PgConnection, PgTransaction};
@@ -16,6 +17,8 @@ use crate::error::stored;
 const STATUS: &str = "provider_credentials.status";
 /// The column of a key's config, as [`DataError::Decode`] names it.
 const CONFIG: &str = "provider_credentials.config";
+/// The column of a key's settings, as [`DataError::Decode`] names it.
+const SETTINGS: &str = "provider_credentials.settings";
 
 /// A provider key, without its secret. Its `Debug` shows neither the hint nor a config value, only
 /// the config names: a base URL can carry a token in its path.
@@ -27,6 +30,7 @@ pub struct CredentialRow {
     pub label: String,
     pub has_secret: bool,
     pub config: BTreeMap<String, String>,
+    pub settings: KeySettings,
     pub hint: Option<String>,
     pub status: KeyStatus,
     pub is_default: bool,
@@ -50,6 +54,7 @@ impl fmt::Debug for CredentialRow {
             .field("label", &self.label)
             .field("has_secret", &self.has_secret)
             .field("config", &self.config.keys().collect::<Vec<_>>())
+            .field("settings", &self.settings)
             .field("hint", &self.hint.as_deref().map(|_| "[REDACTED]"))
             .field("status", &self.status)
             .field("is_default", &self.is_default)
@@ -90,6 +95,7 @@ pub struct NewCredential<'a> {
     pub label: &'a str,
     pub secret: Option<&'a [u8]>,
     pub config: &'a BTreeMap<String, String>,
+    pub settings: &'a KeySettings,
     pub hint: Option<&'a str>,
     pub status: KeyStatus,
     pub checked_at: Option<OffsetDateTime>,
@@ -102,6 +108,7 @@ pub struct CredentialPatch<'a> {
     pub label: Option<&'a str>,
     pub is_default: Option<bool>,
     pub config: Option<&'a BTreeMap<String, String>>,
+    pub settings: Option<&'a KeySettings>,
     pub secret: Option<&'a [u8]>,
     pub hint: Option<Option<&'a str>>,
     pub status: Option<KeyStatus>,
@@ -144,6 +151,7 @@ struct Record {
     label: String,
     has_secret: bool,
     config: Value,
+    settings: Value,
     hint: Option<String>,
     status: String,
     is_default: bool,
@@ -166,6 +174,7 @@ struct SealedRecord {
     label: String,
     has_secret: bool,
     config: Value,
+    settings: Value,
     hint: Option<String>,
     status: String,
     is_default: bool,
@@ -192,6 +201,7 @@ impl TryFrom<Record> for CredentialRow {
             label: record.label,
             has_secret: record.has_secret,
             config: config_map(record.config)?,
+            settings: settings_value(record.settings)?,
             hint: record.hint,
             status: stored(&record.status, STATUS)?,
             is_default: record.is_default,
@@ -219,6 +229,7 @@ impl TryFrom<SealedRecord> for SealedCredentialRow {
             label: record.label,
             has_secret: record.has_secret,
             config: record.config,
+            settings: record.settings,
             hint: record.hint,
             status: record.status,
             is_default: record.is_default,
@@ -252,6 +263,16 @@ fn config_json(config: &BTreeMap<String, String>) -> Value {
 /// Reads a key's non-secret fields from JSONB.
 fn config_map(value: Value) -> Result<BTreeMap<String, String>, DataError> {
     serde_json::from_value(value).map_err(|_| DataError::Decode { column: CONFIG })
+}
+
+/// The JSONB form of a key's settings.
+fn settings_json(settings: &KeySettings) -> Result<Value, DataError> {
+    serde_json::to_value(settings).map_err(|_| DataError::Decode { column: SETTINGS })
+}
+
+/// Reads a key's settings from JSONB, ignoring unknown fields.
+fn settings_value(value: Value) -> Result<KeySettings, DataError> {
+    serde_json::from_value(value).map_err(|_| DataError::Decode { column: SETTINGS })
 }
 
 /// Locks every key of `owner` for `provider_id`, in id order, until `tx` ends. A write that can
@@ -292,7 +313,7 @@ pub async fn list_for_owner(
     let records = sqlx::query_as!(
         Record,
         r#"SELECT id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -322,7 +343,7 @@ pub async fn get_for_owner(
     let record = sqlx::query_as!(
         Record,
         r#"SELECT id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -352,7 +373,7 @@ pub async fn get_sealed_for_owner(
     let record = sqlx::query_as!(
         SealedRecord,
         r#"SELECT id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -384,10 +405,10 @@ pub async fn insert(
     let record = sqlx::query_as!(
         Record,
         r#"INSERT INTO provider_credentials
-               (id, owner_id, provider_id, label, secret, config, hint, status,
+               (id, owner_id, provider_id, label, secret, config, settings, hint, status,
                 is_default, checked_at, notice_accepted_at, created_by, updated_by)
            VALUES (
-               $1, $2, $3, $4, $5, $6, $7, $8,
+               $1, $2, $3, $4, $5, $6, $12, $7, $8,
                NOT EXISTS (
                    SELECT 1 FROM provider_credentials
                    WHERE owner_id = $2 AND provider_id = $3
@@ -395,7 +416,7 @@ pub async fn insert(
                $9, $10, $11, $11
            )
            RETURNING id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -412,7 +433,8 @@ pub async fn insert(
         new.status.as_str(),
         new.checked_at,
         new.notice_accepted_at,
-        new.actor.as_uuid()
+        new.actor.as_uuid(),
+        settings_json(new.settings)?
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -508,12 +530,17 @@ pub async fn update(
         None => (false, None),
     };
     let status = patch.status.map(KeyStatus::as_str);
+    let (settings_set, settings_value) = match patch.settings {
+        Some(settings) => (true, Some(settings_json(settings)?)),
+        None => (false, None),
+    };
     let record = sqlx::query_as!(
         Record,
         r#"UPDATE provider_credentials SET
                label = COALESCE($3, label),
                is_default = COALESCE($4, is_default),
                config = CASE WHEN $5 THEN $6 ELSE config END,
+               settings = CASE WHEN $17 THEN $18 ELSE settings END,
                secret = CASE WHEN $7 THEN $8 ELSE secret END,
                hint = CASE WHEN $9 THEN $10 ELSE hint END,
                status = COALESCE($11, status),
@@ -525,7 +552,7 @@ pub async fn update(
            WHERE owner_id = $1 AND id = $2
                AND ($16::bigint IS NULL OR revision = $16)
            RETURNING id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -547,7 +574,9 @@ pub async fn update(
         checked_value,
         patch.rotated_at,
         patch.actor.as_uuid(),
-        patch.expected_revision
+        patch.expected_revision,
+        settings_set,
+        settings_value
     )
     .fetch_optional(&mut **tx)
     .await?;
@@ -592,7 +621,7 @@ pub async fn rotate(
                updated_at = now()
            WHERE owner_id = $1 AND id = $2 AND revision = $9
            RETURNING id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -644,7 +673,7 @@ pub async fn set_status(
                AND (checked_at IS NULL OR checked_at <= $4
                     OR checked_at IS NOT DISTINCT FROM $7)
            RETURNING id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -719,7 +748,7 @@ pub async fn delete_and_promote_default(
         Record,
         r#"DELETE FROM provider_credentials WHERE owner_id = $1 AND id = $2
            RETURNING id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id
@@ -842,7 +871,7 @@ pub async fn get_default_for_owner(
     let record = sqlx::query_as!(
         Record,
         r#"SELECT id, owner_id, provider_id, label,
-               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               secret IS NOT NULL AS "has_secret!", config, settings, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
                COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
                    JOIN routes r ON r.id = rs.route_id

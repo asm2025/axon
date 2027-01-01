@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs\n                   JOIN routes r ON r.id = rs.route_id\n                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),\n                   ARRAY[]::text[]) AS \"route_names!\",\n               created_at, updated_at\n           FROM provider_credentials\n           WHERE owner_id = $1 AND id = $2",
+  "query": "SELECT id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, settings, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs\n                   JOIN routes r ON r.id = rs.route_id\n                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),\n                   ARRAY[]::text[]) AS \"route_names!\",\n               created_at, updated_at\n           FROM provider_credentials\n           WHERE owner_id = $1 AND provider_id = $2 AND is_default",
   "describe": {
     "columns": [
       {
@@ -66,6 +66,17 @@
       },
       {
         "ordinal": 6,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "provider_credentials",
+            "name": "settings"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "hint",
         "type_info": "Text",
         "origin": {
@@ -76,7 +87,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -87,7 +98,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "is_default",
         "type_info": "Bool",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "revision",
         "type_info": "Int8",
         "origin": {
@@ -109,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "checked_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -120,7 +131,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "rotated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -131,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "notice_accepted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -142,7 +153,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "created_by",
         "type_info": "Uuid",
         "origin": {
@@ -153,7 +164,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "updated_by",
         "type_info": "Uuid",
         "origin": {
@@ -164,13 +175,13 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "route_names!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -181,7 +192,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -195,7 +206,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Text"
       ]
     },
     "nullable": [
@@ -204,6 +215,7 @@
       false,
       false,
       null,
+      false,
       false,
       true,
       false,
@@ -219,5 +231,5 @@
       false
     ]
   },
-  "hash": "fb33022c726611a328b0fbe794f0f285cf94e24adc846eeded48ebc6ff1e7b9b"
+  "hash": "37c87563dcd3c176af9c436138e67a236d8feda30e7c1786b61e66723bcc0825"
 }

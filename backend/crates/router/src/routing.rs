@@ -729,11 +729,13 @@ impl GatewayRouter {
                 missing: None,
             }));
         }
+        let mut dictionary: Option<axon_core::gateway::EffortMap> = None;
         let (credential, credential_id, revision, key_identity, permit) = if let Some(row) = key_row
         {
             let opened = self.keys.open(scope, row.id).await;
             match finish_open(opened, permit) {
                 OpenStep::Opened(opened, permit) => {
+                    dictionary = opened.row.settings.efforts_for(&step.model_id).cloned();
                     let credential = OpenedCredential {
                         secret: opened.secret,
                         config: opened.row.config.clone(),
@@ -779,6 +781,7 @@ impl GatewayRouter {
             concrete,
             descriptor.capabilities.any_effort_value,
             model_caps,
+            dictionary.as_ref(),
         )?;
         Ok(Prepared::Ready(PreparedStep {
             provider,
@@ -1355,10 +1358,23 @@ fn choose_effort(
     concrete: bool,
     any_effort_value: bool,
     capabilities: Option<ModelCapabilities>,
+    dictionary: Option<&axon_core::gateway::EffortMap>,
 ) -> Result<EffortChoice, RouteError> {
     let Some(requested) = requested else {
         return Ok(EffortChoice::Unset);
     };
+    if let Some(dictionary) = dictionary {
+        if let Some(value) = dictionary.resolve(requested) {
+            return Ok(EffortChoice::Value(value));
+        }
+        return match requested {
+            RequestedEffort::Other(value) if any_effort_value => {
+                Ok(EffortChoice::Value(value.clone()))
+            }
+            RequestedEffort::Other(_) if concrete => Err(RouteError::InvalidEffort),
+            RequestedEffort::Level(_) | RequestedEffort::Other(_) => Ok(EffortChoice::Dropped),
+        };
+    }
     let levels = match capabilities {
         Some(capabilities) if capabilities.reasoning == Some(false) => {
             Some(ReasoningEfforts::EMPTY)

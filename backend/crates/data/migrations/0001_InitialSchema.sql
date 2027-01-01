@@ -88,6 +88,7 @@ CREATE TABLE provider_credentials (
     label text NOT NULL CHECK (char_length(label) BETWEEN 1 AND 100),
     secret bytea CHECK (secret IS NULL OR octet_length(secret) > 0),
     config jsonb NOT NULL DEFAULT '{}',
+    settings jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(settings) = 'object'),
     hint text,
     status text NOT NULL CHECK (status IN ('valid', 'auth_failed', 'unchecked')),
     is_default boolean NOT NULL DEFAULT false,

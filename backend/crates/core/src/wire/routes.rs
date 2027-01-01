@@ -25,6 +25,10 @@ pub struct ModelCapabilities {
     /// Whether the model reasons; `null` when unknown.
     #[serde(default)]
     pub reasoning: Option<bool>,
+    /// The reasoning effort levels the model takes, in order; `null` when unknown, empty when it
+    /// takes no level.
+    #[serde(default)]
+    pub reasoning_efforts: Option<Vec<String>>,
     /// The most input tokens the model accepts; `null` when unknown.
     #[serde(default)]
     pub context_window: Option<u32>,
@@ -41,7 +45,7 @@ impl From<gateway::ModelCapabilities> for ModelCapabilities {
             tools,
             json_schema,
             reasoning,
-            reasoning_efforts: _,
+            reasoning_efforts,
             context_window,
             max_output_tokens,
         } = value;
@@ -51,6 +55,12 @@ impl From<gateway::ModelCapabilities> for ModelCapabilities {
             tools,
             json_schema,
             reasoning,
+            reasoning_efforts: reasoning_efforts.map(|efforts| {
+                efforts
+                    .iter()
+                    .map(|level| level.as_str().to_owned())
+                    .collect()
+            }),
             context_window,
             max_output_tokens,
         }
@@ -65,6 +75,7 @@ impl From<ModelCapabilities> for gateway::ModelCapabilities {
             tools,
             json_schema,
             reasoning,
+            reasoning_efforts,
             context_window,
             max_output_tokens,
         } = value;
@@ -74,7 +85,12 @@ impl From<ModelCapabilities> for gateway::ModelCapabilities {
             tools,
             json_schema,
             reasoning,
-            reasoning_efforts: None,
+            reasoning_efforts: reasoning_efforts.as_ref().map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|level| crate::gateway::ReasoningEffort::parse(level))
+                    .collect()
+            }),
             context_window,
             max_output_tokens,
         }

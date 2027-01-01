@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 
 use super::{KeyStatus, Secret};
 use crate::ProviderCredentialId;
+use crate::gateway::EffortValue;
 
 /// A provider key, without its secret.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -27,6 +28,9 @@ pub struct ProviderKey {
     /// The non-secret fields of the key; `null` for a team member who is not an owner.
     #[serde(default)]
     pub config: Option<BTreeMap<String, String>>,
+    /// The settings of the key; `null` for a team member who is not an owner.
+    #[serde(default)]
+    pub settings: Option<KeySettings>,
     /// Whether the provider accepted the key.
     pub status: KeyStatus,
     /// Whether the key is the default for its owner and provider.
@@ -66,6 +70,7 @@ impl fmt::Debug for ProviderKey {
                     .as_ref()
                     .map(|config| config.keys().collect::<Vec<_>>()),
             )
+            .field("settings", &self.settings)
             .field("status", &self.status)
             .field("is_default", &self.is_default)
             .field("checked_at", &self.checked_at)
@@ -92,6 +97,9 @@ pub struct CreateKeyRequest {
     /// The non-secret fields of the key.
     #[serde(default)]
     pub config: BTreeMap<String, String>,
+    /// The settings of the key.
+    #[serde(default)]
+    pub settings: Option<KeySettings>,
     /// Whether the owner accepted the provider's notice.
     #[serde(default)]
     pub accept_notice: bool,
@@ -104,6 +112,7 @@ impl fmt::Debug for CreateKeyRequest {
             .field("label", &self.label)
             .field("secret", &self.secret)
             .field("config", &self.config.keys().collect::<Vec<_>>())
+            .field("settings", &self.settings)
             .field("accept_notice", &self.accept_notice)
             .finish()
     }
@@ -125,6 +134,9 @@ pub struct UpdateKeyRequest {
     /// The new secret, only alongside a new base URL of a `custom` key.
     #[serde(default)]
     pub secret: Option<Secret>,
+    /// The settings of the key, replacing the stored ones; `{}` clears them.
+    #[serde(default)]
+    pub settings: Option<KeySettings>,
 }
 
 impl fmt::Debug for UpdateKeyRequest {
@@ -140,7 +152,77 @@ impl fmt::Debug for UpdateKeyRequest {
                     .map(|config| config.keys().collect::<Vec<_>>()),
             )
             .field("secret", &self.secret)
+            .field("settings", &self.settings)
             .finish()
+    }
+}
+
+/// The settings of a key as the API sees them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct KeySettings {
+    /// The effort levels defined for every model of the provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub reasoning_efforts: Option<BTreeMap<String, Option<EffortValue>>>,
+    /// Per-model settings, keyed by model id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, ModelSettings>,
+}
+
+/// The settings of one model on a key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ModelSettings {
+    /// The effort levels defined for this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub reasoning_efforts: Option<BTreeMap<String, Option<EffortValue>>>,
+}
+
+impl From<KeySettings> for crate::gateway::KeySettings {
+    fn from(value: KeySettings) -> Self {
+        Self {
+            reasoning_efforts: value
+                .reasoning_efforts
+                .map(|map| crate::gateway::EffortMap(map.into_iter().collect())),
+            models: value
+                .models
+                .into_iter()
+                .map(|(id, settings)| {
+                    (
+                        id,
+                        crate::gateway::ModelSettings {
+                            reasoning_efforts: settings
+                                .reasoning_efforts
+                                .map(|map| crate::gateway::EffortMap(map.into_iter().collect())),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<crate::gateway::KeySettings> for KeySettings {
+    fn from(value: crate::gateway::KeySettings) -> Self {
+        Self {
+            reasoning_efforts: value.reasoning_efforts.map(|map| map.0),
+            models: value
+                .models
+                .into_iter()
+                .map(|(id, settings)| {
+                    (
+                        id,
+                        ModelSettings {
+                            reasoning_efforts: settings.reasoning_efforts.map(|map| map.0),
+                        },
+                    )
+                })
+                .collect(),
+        }
     }
 }
 

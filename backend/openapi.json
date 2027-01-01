@@ -6816,6 +6816,17 @@
                 "type": "null"
               }
             ]
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeySettings",
+                "description": "The settings of the key."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -7082,6 +7093,27 @@
           }
         }
       },
+      "KeySettings": {
+        "type": "object",
+        "description": "The settings of a key as the API sees them.",
+        "properties": {
+          "models": {
+            "type": "object",
+            "description": "Per-model settings, keyed by model id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelSettings"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "reasoning_efforts": {
+            "type": "object",
+            "description": "The effort levels defined for every model of the provider."
+          }
+        },
+        "additionalProperties": false
+      },
       "KeyStatus": {
         "type": "string",
         "description": "Whether a provider key was accepted by its provider.",
@@ -7211,6 +7243,16 @@
             ],
             "description": "Whether the model reasons; `null` when unknown."
           },
+          "reasoning_efforts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasoning effort levels the model takes, in order; `null` when unknown, empty when it\ntakes no level."
+          },
           "tools": {
             "type": [
               "boolean",
@@ -7226,6 +7268,17 @@
             "description": "Whether the model accepts images; `null` when unknown."
           }
         }
+      },
+      "ModelSettings": {
+        "type": "object",
+        "description": "The settings of one model on a key.",
+        "properties": {
+          "reasoning_efforts": {
+            "type": "object",
+            "description": "The effort levels defined for this model."
+          }
+        },
+        "additionalProperties": false
       },
       "OidcConfig": {
         "type": "object",
@@ -7571,6 +7624,17 @@
               "type": "string"
             },
             "description": "The names of the routes that use the key."
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeySettings",
+                "description": "The settings of the key; `null` for a team member who is not an owner."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/KeyStatus",
@@ -8015,6 +8079,17 @@
               {
                 "$ref": "#/components/schemas/Secret",
                 "description": "The new secret, only alongside a new base URL of a `custom` key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeySettings",
+                "description": "The settings of the key, replacing the stored ones; `{}` clears them."
               },
               {
                 "type": "null"

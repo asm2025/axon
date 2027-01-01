@@ -27,6 +27,7 @@ async fn create_key(
     request: CreateKeyRequest,
 ) -> Result<(StatusCode, Json<ProviderKey>), ApiError> {
     let secret = request.secret.map(Secret::into_inner);
+    let settings = request.settings.map(Into::into);
     let row = state
         .parts()
         .provider_keys
@@ -37,6 +38,7 @@ async fn create_key(
                 label: &request.label,
                 secret: secret.as_ref(),
                 config: &request.config,
+                settings: settings.as_ref(),
                 accept_notice: request.accept_notice,
             },
         )
@@ -81,6 +83,7 @@ async fn update_key(
     request: UpdateKeyRequest,
 ) -> Result<Json<ProviderKey>, ApiError> {
     let secret = request.secret.map(Secret::into_inner);
+    let settings = request.settings.map(Into::into);
     let row = state
         .parts()
         .provider_keys
@@ -91,6 +94,7 @@ async fn update_key(
                 label: request.label.as_deref(),
                 is_default: request.is_default,
                 config: request.config.as_ref(),
+                settings: settings.as_ref(),
                 secret: secret.as_ref(),
             },
         )

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axon_config::AddressPolicy;
-use axon_core::{Clock, KeyStatus, OwnerScope, ProviderCredentialId, clean_name};
+use axon_core::gateway::{EffortMap, EffortValue, KeySettings, ModelSettings, valid_effort_name};
+use axon_core::{Clock, KeyStatus, OwnerScope, ProviderCredentialId, clean_model_id, clean_name};
 use axon_data::DataError;
 use axon_data::credentials::{CheckResult, CredentialRow};
 use axon_data::providers;
@@ -51,6 +52,8 @@ pub struct CreateKeyInput<'a> {
     pub secret: Option<&'a SecretString>,
     /// The non-secret fields.
     pub config: &'a BTreeMap<String, String>,
+    /// The settings of the key.
+    pub settings: Option<&'a KeySettings>,
     /// Whether the owner accepted the provider's notice.
     pub accept_notice: bool,
 }
@@ -63,6 +66,8 @@ pub struct UpdateKeyInput<'a> {
     pub is_default: Option<bool>,
     /// The non-secret fields, replacing the stored ones.
     pub config: Option<&'a BTreeMap<String, String>>,
+    /// The settings of the key, replacing the stored ones; `{}` clears them.
+    pub settings: Option<&'a KeySettings>,
     /// A new secret, only alongside a change that requires one.
     pub secret: Option<&'a SecretString>,
 }
@@ -143,6 +148,11 @@ impl ProviderKeys {
         input: &CreateKeyInput<'_>,
     ) -> Result<CredentialRow, RouterError> {
         let label = clean_name(input.label)?;
+        let settings = input
+            .settings
+            .map(validate_settings)
+            .transpose()?
+            .unwrap_or_default();
         let (provider, descriptor) = self.available_provider(input.provider_id).await?;
         ensure_scope_allows(scope, &descriptor)?;
         if descriptor.key_fields.is_empty() {
@@ -171,6 +181,7 @@ impl ProviderKeys {
                     label,
                     secret: secret.as_ref(),
                     config: &config,
+                    settings: &settings,
                     status,
                     checked_at,
                     notice_accepted_at,
@@ -197,11 +208,13 @@ impl ProviderKeys {
         if input.label.is_none()
             && input.is_default.is_none()
             && input.config.is_none()
+            && input.settings.is_none()
             && input.secret.is_none()
         {
             return Err(RouterError::Validation(PATCH_EMPTY));
         }
         let label = input.label.map(clean_name).transpose()?;
+        let settings = input.settings.map(validate_settings).transpose()?;
         let row = self.keys.get(scope, id).await?;
         let provider_plan = if input.config.is_none() && input.secret.is_none() {
             None
@@ -258,10 +271,15 @@ impl ProviderKeys {
             }
             None => (None, None, None, None),
         };
+        let settings = settings.filter(|settings| *settings != row.settings);
         let is_default = input
             .is_default
             .filter(|enabled| *enabled != row.is_default);
-        if label.is_none() && is_default.is_none() && sent_config.is_none() && new_secret.is_none()
+        if label.is_none()
+            && is_default.is_none()
+            && sent_config.is_none()
+            && new_secret.is_none()
+            && settings.is_none()
         {
             return Ok(row);
         }
@@ -276,6 +294,7 @@ impl ProviderKeys {
                     label,
                     is_default,
                     config: sent_config.as_ref(),
+                    settings: settings.as_ref(),
                     secret: new_secret.as_ref(),
                     status,
                     checked_at,
@@ -416,6 +435,81 @@ fn ensure_scope_allows(
     } else {
         Ok(())
     }
+}
+
+/// Validates and normalizes the settings of a key: names and value texts are trimmed, bounds are
+/// enforced, and unknown shapes are refused with fixed text that never quotes a value.
+fn validate_settings(settings: &KeySettings) -> Result<KeySettings, RouterError> {
+    if settings.models.len() > 200 {
+        return Err(RouterError::Validation(
+            "a key can define settings for at most 200 models",
+        ));
+    }
+    let mut models = BTreeMap::new();
+    for (model_id, model) in &settings.models {
+        let model_id = clean_model_id(model_id)?;
+        if models.contains_key(model_id) {
+            return Err(RouterError::Validation(
+                "a model id in the key settings appears twice",
+            ));
+        }
+        models.insert(
+            model_id.to_owned(),
+            ModelSettings {
+                reasoning_efforts: model
+                    .reasoning_efforts
+                    .as_ref()
+                    .map(validate_effort_map)
+                    .transpose()?,
+            },
+        );
+    }
+    Ok(KeySettings {
+        reasoning_efforts: settings
+            .reasoning_efforts
+            .as_ref()
+            .map(validate_effort_map)
+            .transpose()?,
+        models,
+    })
+}
+
+fn validate_effort_map(map: &EffortMap) -> Result<EffortMap, RouterError> {
+    if map.len() > 32 {
+        return Err(RouterError::Validation(
+            "a reasoning effort dictionary takes at most 32 levels",
+        ));
+    }
+    let mut out = BTreeMap::new();
+    for (name, value) in map.iter() {
+        let trimmed = name.trim();
+        if !valid_effort_name(trimmed) || trimmed.chars().count() > 64 {
+            return Err(RouterError::Validation(
+                "a reasoning effort level name is not valid",
+            ));
+        }
+        if out.contains_key(trimmed) {
+            return Err(RouterError::Validation(
+                "a reasoning effort level name appears twice",
+            ));
+        }
+        let value = match value {
+            Some(EffortValue::Text(text)) => {
+                let trimmed = text.trim();
+                if !valid_effort_name(trimmed) || trimmed.chars().count() > 64 {
+                    return Err(RouterError::Validation(
+                        "a reasoning effort value is not valid",
+                    ));
+                }
+                Some(EffortValue::Text(trimmed.to_owned()))
+            }
+            Some(EffortValue::Number(number)) => Some(EffortValue::Number(number.clone())),
+            Some(EffortValue::Bool(value)) => Some(EffortValue::Bool(*value)),
+            None => None,
+        };
+        out.insert(trimmed.to_owned(), value);
+    }
+    Ok(EffortMap(out))
 }
 
 /// What a patch sends after validation and the guard checks.

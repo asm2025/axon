@@ -177,6 +177,7 @@ async fn create_store_key(
                 status: KeyStatus::Valid,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await
@@ -1041,6 +1042,7 @@ async fn list_for_gateway_returns_owner_aliases_and_usable_provider_models(pool:
                 status: KeyStatus::Valid,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await

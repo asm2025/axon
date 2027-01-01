@@ -149,6 +149,7 @@ fn empty_update<'a>() -> UpdateKeyInput<'a> {
         is_default: None,
         config: None,
         secret: None,
+        settings: None,
     }
 }
 
@@ -256,6 +257,7 @@ async fn create_key_with_notice(
         secret,
         config,
         accept_notice,
+        settings: None,
     };
     keys.create(scope, &input).await
 }
@@ -524,6 +526,7 @@ async fn create_and_rotate_handle_refused_unreachable_notice_disabled_and_person
                 status: KeyStatus::Unchecked,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await
@@ -1023,6 +1026,7 @@ async fn delete_succeeds_even_when_provider_disabled_or_unregistered(pool: PgPoo
                 status: KeyStatus::Unchecked,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await
@@ -1500,4 +1504,223 @@ fn provider_errors_and_opened_credentials_redact_secrets_and_messages() {
     for text in [display, debug] {
         assert!(!text.contains("SENTINEL_PROVIDER_MESSAGE_TEXT"));
     }
+}
+
+fn key_settings(json: serde_json::Value) -> axon_core::gateway::KeySettings {
+    serde_json::from_value(json).unwrap()
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn settings_change_without_a_check_or_a_new_revision(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let alice = insert_user(&pool, "alice", UserRole::Member, UserStatus::Active).await;
+    let scope = OwnerScope::personal(actor(&alice));
+    let keys = shared.keys(&pool, &registry, v1(), AddressPolicy::default());
+    let cfg = BTreeMap::new();
+    let good = secret("sk-valid-1234567890abcdef");
+    let row = create_key(&keys, scope, "groq", "k", Some(&good), &cfg)
+        .await
+        .unwrap();
+    let checks = groq.check_calls();
+
+    let settings = key_settings(serde_json::json!({
+        "reasoning_efforts": {" high ": null},
+        "models": {"m": {"reasoning_efforts": {"low": 4096}}}
+    }));
+    let updated = keys
+        .update(
+            scope,
+            row.id,
+            &UpdateKeyInput {
+                label: None,
+                is_default: None,
+                config: None,
+                settings: Some(&settings),
+                secret: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.revision, row.revision);
+    assert_eq!(updated.status, row.status);
+    assert_eq!(groq.check_calls(), checks, "settings run no check");
+    assert!(
+        updated
+            .settings
+            .reasoning_efforts
+            .as_ref()
+            .unwrap()
+            .contains_key("high")
+    );
+    assert_eq!(
+        updated.settings.models["m"]
+            .reasoning_efforts
+            .as_ref()
+            .unwrap()["low"],
+        Some(axon_core::gateway::EffortValue::Number(4096.into()))
+    );
+
+    // Equal settings write nothing.
+    let same = keys
+        .update(
+            scope,
+            row.id,
+            &UpdateKeyInput {
+                label: None,
+                is_default: None,
+                config: None,
+                settings: Some(&updated.settings),
+                secret: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(same.updated_at, updated.updated_at);
+
+    // The provider being disabled does not block a settings change.
+    sqlx::query("UPDATE providers SET enabled = false WHERE id = 'groq'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cleared = keys
+        .update(
+            scope,
+            row.id,
+            &UpdateKeyInput {
+                label: None,
+                is_default: None,
+                config: None,
+                settings: Some(&axon_core::gateway::KeySettings::default()),
+                secret: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(cleared.settings.is_empty());
+
+    // An auth_failed key keeps its status.
+    sqlx::query("UPDATE providers SET enabled = true WHERE id = 'groq'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE provider_credentials SET status = 'auth_failed' WHERE id = $1")
+        .bind(row.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let failed = keys
+        .update(
+            scope,
+            row.id,
+            &UpdateKeyInput {
+                label: None,
+                is_default: None,
+                config: None,
+                settings: Some(&settings),
+                secret: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(failed.status, KeyStatus::AuthFailed);
+    assert_eq!(failed.revision, row.revision);
+
+    // The earlier revision still rotates the secret, since settings did not raise it.
+    let rotated = keys
+        .rotate(scope, row.id, &secret("sk-new-1234567890abcdefgh"))
+        .await
+        .unwrap();
+    assert_eq!(rotated.revision, row.revision + 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn settings_are_validated(pool: PgPool) {
+    let shared = Shared::new();
+    let custom_fake = fake(custom());
+    let registry = registry_of(vec![Arc::clone(&custom_fake)]);
+    enable_provider(&pool, "custom").await;
+    let alice = insert_user(&pool, "alice", UserRole::Member, UserStatus::Active).await;
+    let scope = OwnerScope::personal(actor(&alice));
+    let keys = shared.keys(&pool, &registry, v1(), AddressPolicy::default());
+    let cfg = BTreeMap::from([("base_url".to_owned(), "https://example.test/v1".to_owned())]);
+    let row = create_key(
+        &keys,
+        scope,
+        "custom",
+        "c",
+        Some(&secret("k-1234567890abcdefgh")),
+        &cfg,
+    )
+    .await
+    .unwrap();
+    let patch = |settings: &axon_core::gateway::KeySettings| {
+        let keys = &keys;
+        let settings = settings.clone();
+        async move {
+            keys.update(
+                scope,
+                row.id,
+                &UpdateKeyInput {
+                    label: None,
+                    is_default: None,
+                    config: None,
+                    settings: Some(&settings),
+                    secret: None,
+                },
+            )
+            .await
+        }
+    };
+    // An own level name is accepted on any provider with a key.
+    assert!(
+        patch(&key_settings(
+            serde_json::json!({"reasoning_efforts": {"ultra": null}})
+        ))
+        .await
+        .is_ok()
+    );
+    // Duplicate names after trimming.
+    assert!(matches!(
+        patch(&key_settings(
+            serde_json::json!({"reasoning_efforts": {"high": null, " high": null}})
+        ))
+        .await,
+        Err(RouterError::Validation(_))
+    ));
+    // More than 32 levels.
+    let many: serde_json::Map<String, serde_json::Value> = (0..33)
+        .map(|i| (format!("l{i}"), serde_json::Value::Null))
+        .collect();
+    assert!(matches!(
+        patch(&key_settings(
+            serde_json::json!({"reasoning_efforts": many})
+        ))
+        .await,
+        Err(RouterError::Validation(_))
+    ));
+    // More than 200 models.
+    let models: serde_json::Map<String, serde_json::Value> = (0..201)
+        .map(|i| (format!("m{i}"), serde_json::json!({})))
+        .collect();
+    assert!(matches!(
+        patch(&key_settings(serde_json::json!({"models": models}))).await,
+        Err(RouterError::Validation(_))
+    ));
+    // A text value outside the effort-name bounds.
+    assert!(matches!(
+        patch(&key_settings(
+            serde_json::json!({"reasoning_efforts": {"high": ""}})
+        ))
+        .await,
+        Err(RouterError::Validation(_))
+    ));
+    // A model id over 200 characters.
+    let long = "m".repeat(201);
+    assert!(matches!(
+        patch(&key_settings(serde_json::json!({"models": {long: {}}}))).await,
+        Err(RouterError::Validation(_))
+    ));
 }

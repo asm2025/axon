@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use axon_core::gateway::KeySettings;
 use axon_core::{
     Clock, IdGenerator, KeyStatus, OwnerScope, ProviderCredentialId, TeamId, TeamRole, UserStatus,
 };
@@ -51,6 +52,8 @@ pub struct CreateStoredKey<'a> {
     pub secret: Option<&'a SecretString>,
     /// The non-secret fields.
     pub config: &'a BTreeMap<String, String>,
+    /// The settings of the key.
+    pub settings: &'a KeySettings,
     /// The result of the check that saved the key.
     pub status: KeyStatus,
     /// When the check ran, if it did.
@@ -68,6 +71,8 @@ pub struct UpdateStoredKey<'a> {
     pub is_default: Option<bool>,
     /// The non-secret fields, replacing the stored ones.
     pub config: Option<&'a BTreeMap<String, String>>,
+    /// The settings of the key, replacing the stored ones.
+    pub settings: Option<&'a KeySettings>,
     /// A new secret, which is sealed and written as a rotation.
     pub secret: Option<&'a SecretString>,
     /// The new status.
@@ -261,6 +266,7 @@ impl KeyStore {
             label: input.label,
             secret: sealed.as_deref(),
             config: input.config,
+            settings: input.settings,
             hint: hint.as_deref(),
             status: input.status,
             checked_at: input.checked_at,
@@ -324,6 +330,7 @@ impl KeyStore {
             label: patch.label,
             is_default: patch.is_default,
             config: patch.config,
+            settings: patch.settings,
             secret: sealed.as_deref(),
             hint: patch.secret.map(|_| hint.as_deref()),
             status: patch.status,

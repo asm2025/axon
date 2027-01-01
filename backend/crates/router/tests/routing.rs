@@ -231,6 +231,7 @@ async fn create_key(
                 status,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await
@@ -3213,6 +3214,7 @@ async fn a_rejected_message_never_holds_the_key_of_the_call(pool: PgPool) {
                 status: KeyStatus::Valid,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await
@@ -3538,6 +3540,7 @@ async fn an_unknown_effort_value_reaches_custom_only(pool: PgPool) {
                 status: KeyStatus::Valid,
                 checked_at: None,
                 notice_accepted_at: None,
+                settings: &axon_core::gateway::KeySettings::default(),
             },
         )
         .await
@@ -3601,5 +3604,187 @@ async fn an_unknown_effort_value_reaches_custom_only(pool: PgPool) {
     assert_eq!(
         custom.recorded_calls().last().unwrap().effort,
         EffortChoice::Value(EffortValue::Text("ultra".into()))
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn key_settings_choose_the_value_of_each_step(pool: PgPool) {
+    let shared = Shared::new();
+    let custom = fake(axon_router::testkit::custom());
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&custom), Arc::clone(&groq)]);
+    enable_provider(&pool, "custom").await;
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    let key_secret = SecretString::from("k".to_owned());
+    let config = BTreeMap::from([("base_url".to_owned(), "https://example.test".to_owned())]);
+    let custom_key = store
+        .create(
+            scope,
+            &CreateStoredKey {
+                provider_id: "custom",
+                label: "c",
+                secret: Some(&key_secret),
+                config: &config,
+                settings: &axon_core::gateway::KeySettings::default(),
+                status: KeyStatus::Valid,
+                checked_at: None,
+                notice_accepted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+
+    let settings: axon_core::gateway::KeySettings = serde_json::from_value(serde_json::json!({
+        "reasoning_efforts": {"high": "provider-high", "low": 11},
+        "models": {
+            "m": {"reasoning_efforts": {"high": 8192, "low": true, "ultra": "ultra-value"}}
+        }
+    }))
+    .unwrap();
+    store
+        .update(
+            scope,
+            custom_key.id,
+            &axon_keys::UpdateStoredKey {
+                label: None,
+                is_default: None,
+                config: None,
+                settings: Some(&settings),
+                secret: None,
+                status: None,
+                checked_at: None,
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // The model dictionary wins: exact name, own name, and an undefined standard level chosen by the rules.
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("custom/m"), "hi"),
+                RequestedEffort::Level(ReasoningEffort::High),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Number(8192.into()))
+    );
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("custom/m"), "hi"),
+                RequestedEffort::Level(ReasoningEffort::Medium),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Number(8192.into()))
+    );
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("custom/m"), "hi"),
+                RequestedEffort::Other(EffortValue::Text("ultra".into())),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Text("ultra-value".into()))
+    );
+
+    // Another model uses the provider dictionary; none does not define it and stays dropped.
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("custom/other"), "hi"),
+                RequestedEffort::Level(ReasoningEffort::High),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Text("provider-high".into()))
+    );
+
+    // A value unknown to axon reaches custom as it came, is InvalidEffort on groq's concrete model,
+    // and dropped on groq's alias step.
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("custom/other"), "hi"),
+                RequestedEffort::Other(EffortValue::Bool(true)),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Bool(true))
+    );
+    let progress = axon_router::RouteProgress::default();
+    assert!(matches!(
+        router
+            .route_recorded(
+                scope,
+                &with_effort(
+                    with_text(request("groq/m"), "hi"),
+                    RequestedEffort::Other(EffortValue::Bool(true))
+                ),
+                &progress
+            )
+            .await,
+        Err(RouteError::InvalidEffort)
+    ));
+    assert_eq!(progress.steps_tried(), 0);
+    saved_route(
+        &pool,
+        scope.owner(),
+        "mixed",
+        &[("groq", "m"), ("custom", "other")],
+        ada.id,
+    )
+    .await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+        status: Some(500),
+        retry_after: None,
+    }));
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("mixed"), "hi"),
+                RequestedEffort::Other(EffortValue::Bool(true)),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        groq.recorded_calls().last().unwrap().effort,
+        EffortChoice::Dropped
     );
 }

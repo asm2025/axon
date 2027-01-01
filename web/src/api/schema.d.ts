@@ -775,6 +775,7 @@ export interface components {
             /** @description The id of the provider. */
             provider_id: string;
             secret?: components["schemas"]["Secret"] | null;
+            settings?: components["schemas"]["KeySettings"] | null;
         };
         /** @description Creates a route. */
         CreateRouteRequest: {
@@ -876,6 +877,15 @@ export interface components {
             /** @description The name of that team. */
             team_name: string;
         };
+        /** @description The settings of a key as the API sees them. */
+        KeySettings: {
+            /** @description Per-model settings, keyed by model id. */
+            models?: {
+                [key: string]: components["schemas"]["ModelSettings"];
+            };
+            /** @description The effort levels defined for every model of the provider. */
+            reasoning_efforts?: Record<string, never>;
+        };
         /**
          * @description Whether a provider key was accepted by its provider.
          * @enum {string}
@@ -923,10 +933,20 @@ export interface components {
             max_output_tokens?: number | null;
             /** @description Whether the model reasons; `null` when unknown. */
             reasoning?: boolean | null;
+            /**
+             * @description The reasoning effort levels the model takes, in order; `null` when unknown, empty when it
+             *     takes no level.
+             */
+            reasoning_efforts?: string[] | null;
             /** @description Whether the model accepts function and freeform tools; `null` when unknown. */
             tools?: boolean | null;
             /** @description Whether the model accepts images; `null` when unknown. */
             vision?: boolean | null;
+        };
+        /** @description The settings of one model on a key. */
+        ModelSettings: {
+            /** @description The effort levels defined for this model. */
+            reasoning_efforts?: Record<string, never>;
         };
         /** @description The identity provider settings a client needs. */
         OidcConfig: {
@@ -1078,6 +1098,7 @@ export interface components {
             rotated_at?: string | null;
             /** @description The names of the routes that use the key. */
             route_names?: string[];
+            settings?: components["schemas"]["KeySettings"] | null;
             /** @description Whether the provider accepted the key. */
             status: components["schemas"]["KeyStatus"];
             /**
@@ -1267,6 +1288,7 @@ export interface components {
             /** @description The new name. */
             label?: string | null;
             secret?: components["schemas"]["Secret"] | null;
+            settings?: components["schemas"]["KeySettings"] | null;
         };
         /** @description Changes a route; a field left out stays as it is. */
         UpdateRouteRequest: {

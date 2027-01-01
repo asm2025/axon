@@ -1,7 +1,9 @@
 //! Reasoning effort levels, the effort levels a model takes, provider effort values, and the
 //! effort a router chooses for one step.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::str::FromStr;
 
 use serde::de::{self, Visitor};
@@ -281,4 +283,100 @@ pub enum EffortChoice {
     Dropped,
     /// The model's levels are unknown; the provider decides with its own table.
     Unknown(ReasoningEffort),
+}
+
+/// The effort levels a key defines for a provider or one model: level name to value. A `None`
+/// value sends the name itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EffortMap(pub BTreeMap<String, Option<EffortValue>>);
+
+impl Deref for EffortMap {
+    type Target = BTreeMap<String, Option<EffortValue>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for EffortMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl EffortMap {
+    /// The value to send for `requested`: the entry of that name, else the one that the four
+    /// rules choose among the standard levels the map defines. An entry without a value sends its
+    /// name.
+    #[must_use]
+    pub fn resolve(&self, requested: &RequestedEffort) -> Option<EffortValue> {
+        match requested {
+            RequestedEffort::Level(level) => {
+                if let Some(value) = self.0.get(level.as_str()) {
+                    return Some(
+                        value
+                            .clone()
+                            .unwrap_or_else(|| EffortValue::Text(level.as_str().to_owned())),
+                    );
+                }
+                let defined: ReasoningEfforts = self
+                    .0
+                    .keys()
+                    .filter_map(|name| ReasoningEffort::parse(name))
+                    .collect();
+                let chosen = defined.choose(*level)?;
+                Some(
+                    self.0
+                        .get(chosen.as_str())
+                        .cloned()
+                        .flatten()
+                        .unwrap_or_else(|| EffortValue::Text(chosen.as_str().to_owned())),
+                )
+            }
+            RequestedEffort::Other(EffortValue::Text(name)) => self.0.get(name).map(|value| {
+                value
+                    .clone()
+                    .unwrap_or_else(|| EffortValue::Text(name.clone()))
+            }),
+            RequestedEffort::Other(_) => None,
+        }
+    }
+}
+
+/// The settings of one model on a key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSettings {
+    /// The effort levels defined for this model.
+    #[serde(default)]
+    pub reasoning_efforts: Option<EffortMap>,
+}
+
+/// The settings an owner can give a provider key. They are no credential: a change records no
+/// audit event, raises no revision and asks no provider.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeySettings {
+    /// The effort levels defined for every model of the provider.
+    #[serde(default)]
+    pub reasoning_efforts: Option<EffortMap>,
+    /// Per-model settings, keyed by model id.
+    #[serde(default)]
+    pub models: BTreeMap<String, ModelSettings>,
+}
+
+impl KeySettings {
+    /// Whether no setting is present.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reasoning_efforts.is_none() && self.models.is_empty()
+    }
+
+    /// The dictionary in effect for `model_id`: the model's, else the provider's.
+    #[must_use]
+    pub fn efforts_for(&self, model_id: &str) -> Option<&EffortMap> {
+        self.models
+            .get(model_id)
+            .and_then(|model| model.reasoning_efforts.as_ref())
+            .or(self.reasoning_efforts.as_ref())
+    }
 }

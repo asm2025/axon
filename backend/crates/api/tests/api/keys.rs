@@ -1054,3 +1054,123 @@ async fn notice_and_personal_only_provider_rules(pool: PgPool) {
     let allowed = create_personal_key(&app, &jwt, "kaggle", "Personal T4", SECRET_A).await;
     assert_eq!(allowed.status, 201, "{:?}", allowed.body);
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn personal_and_team_key_settings_round_trip_and_refuse_bad_input(pool: PgPool) {
+    let app = start(pool, options()).await;
+    let (alice, alice_jwt) = active_user(&app, "alice").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
+    enable_provider(&app, "groq").await;
+    let created = call_as(
+        &app,
+        Method::POST,
+        "/api/v1/keys",
+        &alice_jwt,
+        Some(json!({
+            "provider_id": "groq",
+            "label": "with settings",
+            "secret": SECRET_A,
+            "settings": {"reasoning_efforts": {"high": null, "low": 4096}}
+        })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(
+        created.body["settings"]["reasoning_efforts"]["high"],
+        Value::Null
+    );
+    assert_eq!(created.body["settings"]["reasoning_efforts"]["low"], 4096);
+    let id = id_of(&created);
+    let item = format!("/api/v1/keys/{id}");
+    let got = call_as(&app, Method::GET, &item, &alice_jwt, None).await;
+    assert_eq!(got.body["settings"], created.body["settings"]);
+
+    // PATCH replaces the whole object, and {} clears it.
+    let patched = call_as(
+        &app,
+        Method::PATCH,
+        &item,
+        &alice_jwt,
+        Some(json!({"settings": {"models": {"m": {"reasoning_efforts": {"ultra": "max-value"}}}}})),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    assert_eq!(
+        patched.body["settings"]["models"]["m"]["reasoning_efforts"]["ultra"],
+        "max-value"
+    );
+    assert!(patched.body["settings"].get("reasoning_efforts").is_none());
+    let cleared = call_as(
+        &app,
+        Method::PATCH,
+        &item,
+        &alice_jwt,
+        Some(json!({"settings": {}})),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.body);
+    assert_eq!(cleared.body["settings"], json!({}));
+
+    // A bad setting is 422 validation_failed and never quotes the value.
+    let bad = call_as(
+        &app,
+        Method::PATCH,
+        &item,
+        &alice_jwt,
+        Some(json!({"settings": {"reasoning_efforts": {"high": "SENTINEL_BAD_VALUE_LONG_".to_owned() + &"x".repeat(80)}}})),
+    )
+    .await;
+    assert_eq!(
+        bad.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        bad.body
+    );
+    assert_eq!(bad.body["code"], "validation_failed");
+    assert!(!bad.body.to_string().contains("SENTINEL"), "{:?}", bad.body);
+    let wrong_type = call_as(
+        &app,
+        Method::PATCH,
+        &item,
+        &alice_jwt,
+        Some(json!({"settings": {"unknown_field": true}})),
+    )
+    .await;
+    assert_eq!(wrong_type.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong_type.body["code"], "validation_failed");
+
+    // A team member who is not an owner sees null settings.
+    let team = create_team(&app, &alice_jwt, "eng").await;
+    add_member(&app, team, bob.id, TeamRole::Member).await;
+    let team_key = create_team_key(&app, &alice_jwt, team, "groq", "team", SECRET_B).await;
+    assert_eq!(team_key.status, StatusCode::CREATED, "{:?}", team_key.body);
+    let team_id = id_of(&team_key);
+    let owner_seen = call_as(
+        &app,
+        Method::GET,
+        &format!("/api/v1/teams/{team}/keys/{team_id}"),
+        &alice_jwt,
+        None,
+    )
+    .await;
+    assert!(
+        owner_seen.body["settings"].is_object(),
+        "{:?}",
+        owner_seen.body
+    );
+    let member_seen = call_as(
+        &app,
+        Method::GET,
+        &format!("/api/v1/teams/{team}/keys/{team_id}"),
+        &bob_jwt,
+        None,
+    )
+    .await;
+    assert_eq!(member_seen.status, StatusCode::OK);
+    assert!(
+        member_seen.body["settings"].is_null(),
+        "{:?}",
+        member_seen.body
+    );
+    let _ = alice;
+}

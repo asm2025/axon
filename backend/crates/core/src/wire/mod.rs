@@ -28,8 +28,8 @@ pub use enums::{
     AuditKind, AuthMode, ErrorCode, KeyStatus, TeamRole, UnknownValue, UserRole, UserStatus,
 };
 pub use keys::{
-    AdminProvider, CreateKeyRequest, ProviderKey, RotateKeyRequest, UpdateAdminProviderRequest,
-    UpdateKeyRequest,
+    AdminProvider, CreateKeyRequest, KeySettings, ModelSettings, ProviderKey, RotateKeyRequest,
+    UpdateAdminProviderRequest, UpdateKeyRequest,
 };
 pub use problem::{Health, Problem, ProblemAttempt};
 pub use routes::{
