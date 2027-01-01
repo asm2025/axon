@@ -106,6 +106,48 @@ fn gateway_and_worker_defaults() {
 }
 
 #[test]
+fn gateway_time_limits_and_provider_overrides() {
+    let dir = config_dir();
+    let settings = loaded(&base_vars(&dir)).settings;
+    assert_eq!(settings.gateway.first_byte_timeout, Duration::from_mins(1));
+    assert_eq!(
+        settings.gateway.first_answer_timeout,
+        Duration::from_mins(4)
+    );
+    assert_eq!(settings.gateway.idle_timeout, Duration::from_mins(2));
+    assert_eq!(settings.gateway.total_timeout, Duration::from_mins(15));
+    assert!(settings.providers.is_empty());
+
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__GATEWAY__FIRST_BYTE_TIMEOUT", "30s");
+    set(&mut vars, "AXON__GATEWAY__FIRST_ANSWER_TIMEOUT", "2m");
+    set(&mut vars, "AXON__GATEWAY__IDLE_TIMEOUT", "45s");
+    set(&mut vars, "AXON__GATEWAY__TOTAL_TIMEOUT", "10m");
+    set(
+        &mut vars,
+        "AXON__PROVIDERS__GROQ__FIRST_BYTE_TIMEOUT",
+        "90s",
+    );
+    let settings = loaded(&vars).settings;
+    assert_eq!(settings.gateway.first_byte_timeout, Duration::from_secs(30));
+    assert_eq!(
+        settings.gateway.first_answer_timeout,
+        Duration::from_mins(2)
+    );
+    assert_eq!(settings.gateway.idle_timeout, Duration::from_secs(45));
+    assert_eq!(settings.gateway.total_timeout, Duration::from_mins(10));
+    assert_eq!(settings.providers.len(), 1);
+    assert_eq!(
+        settings.providers["groq"].first_byte_timeout,
+        Some(Duration::from_secs(90))
+    );
+
+    write(&dir, "local.toml", "[providers.groq]\n");
+    let settings = loaded(&base_vars(&dir)).settings;
+    assert_eq!(settings.providers["groq"].first_byte_timeout, None);
+}
+
+#[test]
 fn allowed_private_hosts_parse_as_a_list() {
     let dir = config_dir();
     let mut vars = base_vars(&dir);

@@ -65,6 +65,10 @@ extra_ca_files = []
 [gateway]
 allowed_private_hosts = []
 use_system_proxy = false
+first_byte_timeout = "60s"
+first_answer_timeout = "4m"
+idle_timeout = "2m"
+total_timeout = "15m"
 
 [worker]
 audit_retention = "1d"

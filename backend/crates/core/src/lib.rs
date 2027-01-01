@@ -14,5 +14,5 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use id_generator::{IdGenerator, SequentialIdGenerator, SystemIdGenerator};
 pub use identity::*;
 pub use ids::*;
-pub use names::{NameError, clean_name};
+pub use names::{NameError, clean_alias, clean_model_id, clean_name};
 pub use scope::OwnerScope;

@@ -16,6 +16,6 @@ pub use load::{LoadedConfig, load};
 pub use settings::{
     AuditSettings, AuthMode, AuthSettings, BootstrapSettings, ClaimNames, ConfigPath, CorsSettings,
     CryptoSettings, DatabaseSettings, GatewaySettings, HttpSettings, JwtAlgorithm, LogFormat,
-    LogSettings, OidcSettings, RateLimit, RateLimitSettings, ServerSettings, Settings, TlsSettings,
-    UserinfoMode, WorkerSettings,
+    LogSettings, OidcSettings, ProviderSettings, RateLimit, RateLimitSettings, ServerSettings,
+    Settings, TlsSettings, UserinfoMode, WorkerSettings,
 };

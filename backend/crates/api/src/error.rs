@@ -21,6 +21,9 @@ use axum::response::{IntoResponse, Response};
 /// anything below it runs.
 pub(crate) const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
+/// The header that tells a client whether it may retry the same request.
+const SHOULD_RETRY: HeaderName = HeaderName::from_static("x-should-retry");
+
 const PROBLEM_JSON: &str = "application/problem+json";
 
 /// What a client that got a 401 is told about the scheme it should have used.
@@ -173,6 +176,9 @@ impl ApiError {
         if let Some(seconds) = self.retry_after_seconds() {
             headers.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
         }
+        if self.code == ErrorCode::ProviderAuthFailed {
+            headers.insert(SHOULD_RETRY, HeaderValue::from_static("false"));
+        }
         response
     }
 
@@ -318,6 +324,9 @@ const fn describe(code: ErrorCode) -> (StatusCode, &'static str) {
         ErrorCode::RateLimited => (S::TOO_MANY_REQUESTS, "Too many requests"),
         ErrorCode::ServiceUnavailable => (S::SERVICE_UNAVAILABLE, "Service unavailable"),
         ErrorCode::RequestTimeout => (S::GATEWAY_TIMEOUT, "Request timeout"),
+        ErrorCode::ProviderAuthFailed => (S::BAD_GATEWAY, "Provider authentication failed"),
+        ErrorCode::ProviderFailed => (S::BAD_GATEWAY, "Provider request failed"),
+        ErrorCode::ProviderTimeout => (S::GATEWAY_TIMEOUT, "Provider timeout"),
         ErrorCode::Internal | ErrorCode::Unknown => (S::INTERNAL_SERVER_ERROR, "Internal error"),
     }
 }
@@ -490,6 +499,42 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["code"], "validation_failed");
         assert_eq!(body["detail"], "a fixed reason");
+    }
+
+    #[tokio::test]
+    async fn provider_error_codes_have_their_status_and_code() {
+        for (code, status, name, should_retry) in [
+            (
+                ErrorCode::ProviderAuthFailed,
+                502,
+                "provider_auth_failed",
+                Some("false"),
+            ),
+            (ErrorCode::ProviderFailed, 502, "provider_failed", None),
+            (ErrorCode::ProviderTimeout, 504, "provider_timeout", None),
+        ] {
+            let (got, headers, body) = seen(ApiError::new(code)).await;
+            assert_eq!(got.as_u16(), status, "{name}");
+            assert_eq!(body["code"], name);
+            assert_eq!(
+                headers
+                    .get(SHOULD_RETRY)
+                    .map(|value| value.to_str().unwrap()),
+                should_retry,
+                "{name}"
+            );
+            // `normalize` renders the error again and keeps the header.
+            let (headers, body) = call(failing(ApiError::new(code)), Some("req-1")).await;
+            assert_eq!(body["code"], name);
+            assert_eq!(body["request_id"], "req-1");
+            assert_eq!(
+                headers
+                    .get(SHOULD_RETRY)
+                    .map(|value| value.to_str().unwrap()),
+                should_retry,
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]

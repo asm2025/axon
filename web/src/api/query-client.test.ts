@@ -21,6 +21,10 @@ describe("query retry policy", () => {
     expect(shouldRetryQuery(0, problem(408, "request_timeout"))).toBe(true);
     expect(shouldRetryQuery(0, problem(500, "internal"))).toBe(true);
     expect(shouldRetryQuery(0, problem(503, "service_unavailable"))).toBe(true);
+    expect(shouldRetryQuery(0, problem(502, "provider_failed"))).toBe(true);
+    expect(shouldRetryQuery(0, problem(504, "provider_timeout"))).toBe(true);
+
+    expect(shouldRetryQuery(0, problem(502, "provider_auth_failed"))).toBe(false);
 
     expect(shouldRetryQuery(0, problem(400, "bad_request"))).toBe(false);
     expect(shouldRetryQuery(0, problem(401, "unauthenticated"))).toBe(false);

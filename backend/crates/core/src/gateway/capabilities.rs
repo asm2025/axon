@@ -7,20 +7,32 @@ use super::{
     ToolDefinition, ToolResultContent, WireFormat,
 };
 
-/// What a catalog model can do.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the capability flags are independent booleans"
-)]
+/// What a catalog model can do. A flag that is `None` is unknown, not missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ModelCapabilities {
-    pub vision: bool,
-    pub documents: bool,
-    pub tools: bool,
-    pub json_schema: bool,
-    pub reasoning: bool,
+    pub vision: Option<bool>,
+    pub documents: Option<bool>,
+    pub tools: Option<bool>,
+    pub json_schema: Option<bool>,
+    pub reasoning: Option<bool>,
     pub context_window: Option<u32>,
     pub max_output_tokens: Option<u32>,
+}
+
+impl ModelCapabilities {
+    /// Each field of `self` when known, else that of `other`.
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            vision: self.vision.or(other.vision),
+            documents: self.documents.or(other.documents),
+            tools: self.tools.or(other.tools),
+            json_schema: self.json_schema.or(other.json_schema),
+            reasoning: self.reasoning.or(other.reasoning),
+            context_window: self.context_window.or(other.context_window),
+            max_output_tokens: self.max_output_tokens.or(other.max_output_tokens),
+        }
+    }
 }
 
 /// What a provider can do.
@@ -255,19 +267,19 @@ pub fn missing_capabilities(
         missing.insert(MissingCapability::RemoteMedia);
     }
     if let Some(model) = model {
-        if required.vision && !model.vision {
+        if required.vision && model.vision == Some(false) {
             missing.insert(MissingCapability::Vision);
         }
-        if required.documents && !model.documents {
+        if required.documents && model.documents == Some(false) {
             missing.insert(MissingCapability::Documents);
         }
-        if required.tools && !model.tools {
+        if required.tools && model.tools == Some(false) {
             missing.insert(MissingCapability::Tools);
         }
-        if required.json_schema && !model.json_schema {
+        if required.json_schema && model.json_schema == Some(false) {
             missing.insert(MissingCapability::JsonSchema);
         }
-        if required.reasoning && !model.reasoning {
+        if required.reasoning && model.reasoning == Some(false) {
             missing.insert(MissingCapability::Reasoning);
         }
     }

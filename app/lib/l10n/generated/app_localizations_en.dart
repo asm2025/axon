@@ -92,6 +92,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorsRequestTimeout => 'The request took too long. Try again.';
 
   @override
+  String get errorsProviderAuthFailed =>
+      'The provider refused this key. Check the key and try again.';
+
+  @override
+  String get errorsProviderFailed => 'The provider request failed. Try again.';
+
+  @override
+  String get errorsProviderTimeout => 'The provider took too long. Try again.';
+
+  @override
   String get errorsNetworkError =>
       'axon could not be reached. Check your connection and try again.';
 

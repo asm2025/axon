@@ -239,5 +239,11 @@ wire_enum! {
         ServiceUnavailable,
         /// 504: the request took longer than the timeout.
         RequestTimeout,
+        /// 502: the provider refused the key.
+        ProviderAuthFailed,
+        /// 502: the provider request failed.
+        ProviderFailed,
+        /// 504: the provider took too long.
+        ProviderTimeout,
     }
 }

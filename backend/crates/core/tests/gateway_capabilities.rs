@@ -103,11 +103,11 @@ fn hosted(name: &str) -> ToolDefinition {
 
 fn model_capable() -> ModelCapabilities {
     ModelCapabilities {
-        vision: true,
-        documents: true,
-        tools: true,
-        json_schema: true,
-        reasoning: true,
+        vision: Some(true),
+        documents: Some(true),
+        tools: Some(true),
+        json_schema: Some(true),
+        reasoning: Some(true),
         context_window: Some(128_000),
         max_output_tokens: Some(8_192),
     }
@@ -363,27 +363,27 @@ fn known_model_reports_exact_missing_capability_wire_names() {
     let provider = provider_capable();
     let cases: [FlagCase; 5] = [
         (
-            |model| model.vision = false,
+            |model| model.vision = Some(false),
             MissingCapability::Vision,
             "vision",
         ),
         (
-            |model| model.documents = false,
+            |model| model.documents = Some(false),
             MissingCapability::Documents,
             "documents",
         ),
         (
-            |model| model.tools = false,
+            |model| model.tools = Some(false),
             MissingCapability::Tools,
             "tools",
         ),
         (
-            |model| model.json_schema = false,
+            |model| model.json_schema = Some(false),
             MissingCapability::JsonSchema,
             "json_schema",
         ),
         (
-            |model| model.reasoning = false,
+            |model| model.reasoning = Some(false),
             MissingCapability::Reasoning,
             "reasoning",
         ),
@@ -444,4 +444,93 @@ fn every_missing_capability_is_reported() {
     assert_eq!(estimate_tokens(""), 0);
     assert_eq!(estimate_tokens("abcd"), 1);
     assert_eq!(estimate_tokens("abcde"), 2);
+}
+
+#[test]
+fn unknown_flags_are_not_missing() {
+    let mut req = request();
+    req.messages = vec![Message {
+        role: MessageRole::User,
+        parts: vec![
+            image(MediaSource::Url {
+                url: Content::new("https://img.example/a.png"),
+            }),
+            document(MediaSource::Base64 {
+                media_type: "application/pdf".into(),
+                data: Content::new("AAAA"),
+            }),
+        ],
+    }];
+    req.tools = vec![function_tool(), hosted("web_search")];
+    req.response_format = ResponseFormat::JsonSchema {
+        name: "answer".into(),
+        description: None,
+        schema: JsonContent::new(json!({})),
+        strict: None,
+    };
+    req.reasoning = Some(ReasoningSettings {
+        effort: None,
+        budget_tokens: None,
+        required: true,
+    });
+    let required = req.required_capabilities();
+    let provider = ProviderCapabilities {
+        remote_media: false,
+        hosted_tools: BTreeSet::new(),
+        freeform_tools: true,
+        tool_namespaces: true,
+        mid_conversation_instructions: true,
+        native_format: None,
+    };
+    let unknown = ModelCapabilities::default();
+    assert_eq!(unknown.vision, None);
+    assert_eq!(unknown.documents, None);
+    assert_eq!(unknown.tools, None);
+    assert_eq!(unknown.json_schema, None);
+    assert_eq!(unknown.reasoning, None);
+    assert_eq!(unknown.context_window, None);
+    assert_eq!(unknown.max_output_tokens, None);
+    let missing = missing_capabilities(&required, Some(&unknown), &provider);
+    assert_eq!(
+        missing,
+        BTreeSet::from([
+            MissingCapability::HostedTool("web_search".into()),
+            MissingCapability::RemoteMedia,
+        ])
+    );
+}
+
+#[test]
+fn known_capabilities_win_field_by_field() {
+    let base = ModelCapabilities {
+        vision: Some(false),
+        documents: None,
+        tools: Some(true),
+        json_schema: None,
+        reasoning: Some(false),
+        context_window: Some(1_000),
+        max_output_tokens: None,
+    };
+    let fallback = ModelCapabilities {
+        vision: Some(true),
+        documents: Some(true),
+        tools: Some(false),
+        json_schema: Some(true),
+        reasoning: Some(true),
+        context_window: Some(2_000),
+        max_output_tokens: Some(500),
+    };
+    let merged = base.or(fallback);
+    assert_eq!(
+        merged,
+        ModelCapabilities {
+            vision: Some(false),
+            documents: Some(true),
+            tools: Some(true),
+            json_schema: Some(true),
+            reasoning: Some(false),
+            context_window: Some(1_000),
+            max_output_tokens: Some(500),
+        }
+    );
 }

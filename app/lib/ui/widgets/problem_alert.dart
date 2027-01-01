@@ -43,6 +43,9 @@ String errorCodeText(
     ErrorCode.internal => l10n.errorsInternal,
     ErrorCode.serviceUnavailable => l10n.errorsServiceUnavailable,
     ErrorCode.requestTimeout => l10n.errorsRequestTimeout,
+    ErrorCode.providerAuthFailed => l10n.errorsProviderAuthFailed,
+    ErrorCode.providerFailed => l10n.errorsProviderFailed,
+    ErrorCode.providerTimeout => l10n.errorsProviderTimeout,
     ErrorCode.unknown => l10n.errorsUnknown,
     null => l10n.errorsUnknown,
   };

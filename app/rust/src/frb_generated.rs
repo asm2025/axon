@@ -3285,7 +3285,10 @@ impl SseDecode for crate::api::types::ErrorCode {
             19 => crate::api::types::ErrorCode::Internal,
             20 => crate::api::types::ErrorCode::ServiceUnavailable,
             21 => crate::api::types::ErrorCode::RequestTimeout,
-            22 => crate::api::types::ErrorCode::Unknown,
+            22 => crate::api::types::ErrorCode::ProviderAuthFailed,
+            23 => crate::api::types::ErrorCode::ProviderFailed,
+            24 => crate::api::types::ErrorCode::ProviderTimeout,
+            25 => crate::api::types::ErrorCode::Unknown,
             _ => unreachable!("Invalid variant for ErrorCode: {}", inner),
         };
     }
@@ -4327,7 +4330,10 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::types::ErrorCode> 
             crate::api::types::ErrorCode::Internal => 19.into_dart(),
             crate::api::types::ErrorCode::ServiceUnavailable => 20.into_dart(),
             crate::api::types::ErrorCode::RequestTimeout => 21.into_dart(),
-            crate::api::types::ErrorCode::Unknown => 22.into_dart(),
+            crate::api::types::ErrorCode::ProviderAuthFailed => 22.into_dart(),
+            crate::api::types::ErrorCode::ProviderFailed => 23.into_dart(),
+            crate::api::types::ErrorCode::ProviderTimeout => 24.into_dart(),
+            crate::api::types::ErrorCode::Unknown => 25.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4771,7 +4777,10 @@ impl SseEncode for crate::api::types::ErrorCode {
                 crate::api::types::ErrorCode::Internal => 19,
                 crate::api::types::ErrorCode::ServiceUnavailable => 20,
                 crate::api::types::ErrorCode::RequestTimeout => 21,
-                crate::api::types::ErrorCode::Unknown => 22,
+                crate::api::types::ErrorCode::ProviderAuthFailed => 22,
+                crate::api::types::ErrorCode::ProviderFailed => 23,
+                crate::api::types::ErrorCode::ProviderTimeout => 24,
+                crate::api::types::ErrorCode::Unknown => 25,
                 _ => {
                     unimplemented!("");
                 }

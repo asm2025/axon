@@ -1,6 +1,7 @@
 //! The settings tree. Its defaults live in `backend/config/default.toml`, so no field has one in
 //! code beyond an absent list being empty and an absent optional URL being `None`.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -30,6 +31,9 @@ pub struct Settings {
     pub rate_limit: RateLimitSettings,
     pub http: HttpSettings,
     pub gateway: GatewaySettings,
+    /// Per-provider overrides, keyed by provider id.
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderSettings>,
     pub worker: WorkerSettings,
     pub log: LogSettings,
 }
@@ -301,6 +305,27 @@ pub struct GatewaySettings {
     /// Whether provider clients use the system proxy.
     #[serde(default)]
     pub use_system_proxy: bool,
+    /// How long a step may wait for its first content.
+    #[serde(with = "crate::duration")]
+    pub first_byte_timeout: Duration,
+    /// How long a call may take to get an answer from a step.
+    #[serde(with = "crate::duration")]
+    pub first_answer_timeout: Duration,
+    /// The longest wait between two events after the first content.
+    #[serde(with = "crate::duration")]
+    pub idle_timeout: Duration,
+    /// How long a whole call may run.
+    #[serde(with = "crate::duration")]
+    pub total_timeout: Duration,
+}
+
+/// The settings of one provider.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderSettings {
+    /// How long a step of this provider may wait for its first content.
+    #[serde(default, with = "crate::duration::option")]
+    pub first_byte_timeout: Option<Duration>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

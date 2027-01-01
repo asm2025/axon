@@ -124,5 +124,8 @@ export function isTransientProblem(problem: ApiProblemError): boolean {
   if (problem.code === "network_error") {
     return true;
   }
+  if (problem.code === "provider_auth_failed") {
+    return false;
+  }
   return problem.status === 408 || problem.status === 429 || problem.status >= 500;
 }

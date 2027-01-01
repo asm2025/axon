@@ -11,6 +11,7 @@ mod account;
 mod enums;
 mod keys;
 mod problem;
+mod routes;
 mod teams;
 mod tokens;
 
@@ -31,6 +32,10 @@ pub use keys::{
     UpdateKeyRequest,
 };
 pub use problem::{Health, Problem};
+pub use routes::{
+    CreateRouteRequest, Model, ModelCapabilities, Route, RouteStep, RouteStepInput,
+    UpdateRouteRequest,
+};
 pub use teams::{
     CreateInviteRequest, CreateTeamRequest, CreatedInvite, DeleteTeamRequest, Invite,
     InviteCodeRequest, InvitePreview, MakeTeamOwnerRequest, OwnerlessTeam, OwnerlessTeamMember,

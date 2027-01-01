@@ -812,6 +812,9 @@ enum ErrorCode {
   internal,
   serviceUnavailable,
   requestTimeout,
+  providerAuthFailed,
+  providerFailed,
+  providerTimeout,
   unknown,
 }
 

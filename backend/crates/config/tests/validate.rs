@@ -730,6 +730,80 @@ fn provider_http_options_use_the_address_rule_and_system_proxy_setting() {
 }
 
 #[test]
+fn gateway_time_limits_must_be_positive() {
+    let dir = config_dir();
+    for (variable, key) in [
+        (
+            "AXON__GATEWAY__FIRST_BYTE_TIMEOUT",
+            "gateway.first_byte_timeout",
+        ),
+        (
+            "AXON__GATEWAY__FIRST_ANSWER_TIMEOUT",
+            "gateway.first_answer_timeout",
+        ),
+        ("AXON__GATEWAY__IDLE_TIMEOUT", "gateway.idle_timeout"),
+        ("AXON__GATEWAY__TOTAL_TIMEOUT", "gateway.total_timeout"),
+        (
+            "AXON__PROVIDERS__GROQ__FIRST_BYTE_TIMEOUT",
+            "providers.groq.first_byte_timeout",
+        ),
+    ] {
+        let mut vars = base_vars(&dir);
+        set(&mut vars, variable, "0s");
+        let found = issues(&failure(&vars));
+        let issue = found
+            .iter()
+            .find(|issue| issue.key == key)
+            .unwrap_or_else(|| panic!("no issue for {key} in {found:?}"));
+        assert_eq!(issue.message, "must be greater than 0s", "{variable}");
+    }
+}
+
+#[test]
+fn gateway_time_limits_must_be_ordered() {
+    let dir = config_dir();
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__GATEWAY__FIRST_ANSWER_TIMEOUT", "10s");
+    let (issue, _) = issue_for(&vars, "gateway.first_byte_timeout");
+    assert!(
+        issue.message.contains("first_answer_timeout"),
+        "{}",
+        issue.message
+    );
+
+    let mut vars = base_vars(&dir);
+    set(&mut vars, "AXON__GATEWAY__TOTAL_TIMEOUT", "100s");
+    let (issue, _) = issue_for(&vars, "gateway.first_answer_timeout");
+    assert!(issue.message.contains("total_timeout"), "{}", issue.message);
+
+    // A provider's own limit is checked against the gateway's answer limit under its exact key.
+    let mut vars = base_vars(&dir);
+    set(
+        &mut vars,
+        "AXON__PROVIDERS__GROQ__FIRST_BYTE_TIMEOUT",
+        "90s",
+    );
+    set(
+        &mut vars,
+        "AXON__PROVIDERS__GEMINI__FIRST_BYTE_TIMEOUT",
+        "300s",
+    );
+    let found = issues(&failure(&vars));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].key, "providers.gemini.first_byte_timeout");
+    assert_eq!(
+        found[0].layer,
+        "environment variable AXON__PROVIDERS__GEMINI__FIRST_BYTE_TIMEOUT"
+    );
+    assert!(
+        found[0].message.contains("first_answer_timeout"),
+        "{}",
+        found[0].message
+    );
+    assert!(!found[0].layer.contains("GROQ"), "{}", found[0].layer);
+}
+
+#[test]
 fn secrets_rewrap_interval_must_not_be_zero() {
     let dir = config_dir();
     let mut vars = base_vars(&dir);

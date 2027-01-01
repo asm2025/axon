@@ -227,6 +227,24 @@ abstract class AppLocalizations {
   /// **'The request took too long. Try again.'**
   String get errorsRequestTimeout;
 
+  /// No description provided for @errorsProviderAuthFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The provider refused this key. Check the key and try again.'**
+  String get errorsProviderAuthFailed;
+
+  /// No description provided for @errorsProviderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The provider request failed. Try again.'**
+  String get errorsProviderFailed;
+
+  /// No description provided for @errorsProviderTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The provider took too long. Try again.'**
+  String get errorsProviderTimeout;
+
   /// No description provided for @errorsNetworkError.
   ///
   /// In en, this message translates to:

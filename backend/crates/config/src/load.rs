@@ -89,7 +89,7 @@ pub fn load(
     })?;
     let issues: Vec<ConfigIssue> = validate(&settings, environment, &mut warnings)
         .into_iter()
-        .map(|(key, message)| broken_rule(&figment, key, message))
+        .map(|(key, message)| broken_rule(&figment, &key, message))
         .collect();
     if !issues.is_empty() {
         return Err(ConfigError::Invalid(issues));

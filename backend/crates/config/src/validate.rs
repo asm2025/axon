@@ -1,6 +1,7 @@
 //! The rules the merged settings must meet. Every rule runs, so one start names every fault. A
 //! message is fixed text and at most a path: it never repeats a value that could hold a secret.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use axon_http::redact_url;
@@ -17,7 +18,7 @@ const MIN_JWKS_REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 const MIN_MAX_CONNECTIONS: u32 = 3;
 
 /// What is wrong: the key and the message.
-pub(crate) type Fault = (&'static str, String);
+pub(crate) type Fault = (Cow<'static, str>, String);
 
 /// The faults of `settings` in `environment`. What is worth a warning goes into `warnings`.
 pub(crate) fn validate(
@@ -35,6 +36,7 @@ pub(crate) fn validate(
         ));
     }
     http_urls(settings, &mut faults);
+    gateway(settings, &mut faults);
     if settings.worker.secrets_rewrap.is_zero() {
         faults.push(fault("worker.secrets_rewrap", "must be greater than 0s"));
     }
@@ -62,8 +64,50 @@ pub(crate) fn validate(
     faults
 }
 
-fn fault(key: &'static str, message: impl Into<String>) -> Fault {
-    (key, message.into())
+fn fault(key: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Fault {
+    (key.into(), message.into())
+}
+
+/// The time limits of the gateway and each provider's own first-byte limit.
+fn gateway(settings: &Settings, faults: &mut Vec<Fault>) {
+    let gateway = &settings.gateway;
+    for (key, duration) in [
+        ("gateway.first_byte_timeout", gateway.first_byte_timeout),
+        ("gateway.first_answer_timeout", gateway.first_answer_timeout),
+        ("gateway.idle_timeout", gateway.idle_timeout),
+        ("gateway.total_timeout", gateway.total_timeout),
+    ] {
+        if duration.is_zero() {
+            faults.push(fault(key, "must be greater than 0s"));
+        }
+    }
+    if gateway.first_byte_timeout > gateway.first_answer_timeout {
+        faults.push(fault(
+            "gateway.first_byte_timeout",
+            "must not be greater than gateway.first_answer_timeout",
+        ));
+    }
+    if gateway.first_answer_timeout > gateway.total_timeout {
+        faults.push(fault(
+            "gateway.first_answer_timeout",
+            "must not be greater than gateway.total_timeout",
+        ));
+    }
+    for (id, provider) in &settings.providers {
+        let Some(limit) = provider.first_byte_timeout else {
+            continue;
+        };
+        let key = format!("providers.{id}.first_byte_timeout");
+        if limit.is_zero() {
+            faults.push(fault(key.clone(), "must be greater than 0s"));
+        }
+        if limit > gateway.first_answer_timeout {
+            faults.push(fault(
+                key,
+                "must not be greater than gateway.first_answer_timeout",
+            ));
+        }
+    }
 }
 
 fn database(url: &Url, faults: &mut Vec<Fault>) {

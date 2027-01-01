@@ -10,11 +10,14 @@ use std::fmt::Debug;
 use std::str::FromStr;
 
 use axon_core::wire::{
-    self, AdminProvider, AuditKind, AuthMode, CreateKeyRequest, CreatedToken, ErrorCode, KeyStatus,
-    ProviderKey, RotateKeyRequest, Secret, Token, UnknownValue, UpdateAdminProviderRequest,
-    UpdateKeyRequest, User, UserRole, UserStatus,
+    self, AdminProvider, AuditKind, AuthMode, CreateKeyRequest, CreateRouteRequest, CreatedToken,
+    ErrorCode, KeyStatus, Model, ModelCapabilities, ProviderKey, RotateKeyRequest, Route,
+    RouteStep, RouteStepInput, Secret, Token, UnknownValue, UpdateAdminProviderRequest,
+    UpdateKeyRequest, UpdateRouteRequest, User, UserRole, UserStatus,
 };
-use axon_core::{GatewayTokenId, ProviderCredentialId, SequentialIdGenerator, UserId};
+use axon_core::{
+    GatewayTokenId, ProviderCredentialId, RouteId, RouteStepId, SequentialIdGenerator, UserId,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::{Date, Month, OffsetDateTime};
@@ -140,10 +143,132 @@ fn known_values_round_trip() {
         ErrorCode::Internal,
         ErrorCode::ServiceUnavailable,
         ErrorCode::RequestTimeout,
+        ErrorCode::ProviderAuthFailed,
+        ErrorCode::ProviderFailed,
+        ErrorCode::ProviderTimeout,
     ]);
     assert_eq!(spelled(&UserRole::Admin), "\"admin\"");
     assert_eq!(spelled(&AuthMode::ApiKey), "\"api_key\"");
     assert_eq!(spelled(&ErrorCode::LastTeamOwner), "\"last_team_owner\"");
+    assert_eq!(
+        spelled(&ErrorCode::ProviderAuthFailed),
+        "\"provider_auth_failed\""
+    );
+    assert_eq!(spelled(&ErrorCode::ProviderFailed), "\"provider_failed\"");
+    assert_eq!(spelled(&ErrorCode::ProviderTimeout), "\"provider_timeout\"");
+}
+
+#[test]
+fn model_types_round_trip_and_unknown_capabilities_are_null() {
+    let capabilities = ModelCapabilities {
+        vision: Some(true),
+        documents: None,
+        tools: Some(false),
+        json_schema: None,
+        reasoning: Some(true),
+        context_window: Some(128_000),
+        max_output_tokens: Some(8_192),
+    };
+    let json = serde_json::to_value(&capabilities).unwrap();
+    assert!(json["documents"].is_null(), "{json}");
+    assert!(json["json_schema"].is_null(), "{json}");
+    assert_eq!(
+        serde_json::from_value::<ModelCapabilities>(json).unwrap(),
+        capabilities
+    );
+
+    let model = Model {
+        provider_id: "groq".into(),
+        model_id: "llama-3.3-70b-versatile".into(),
+        display_name: Some("Llama 3.3".into()),
+        capabilities: Some(capabilities),
+    };
+    let json = serde_json::to_string(&model).unwrap();
+    assert_eq!(serde_json::from_str::<Model>(&json).unwrap(), model);
+
+    let minimal: Model = serde_json::from_str(r#"{"provider_id":"groq","model_id":"m"}"#).unwrap();
+    assert_eq!(minimal.display_name, None);
+    assert_eq!(minimal.capabilities, None);
+}
+
+#[test]
+fn route_types_round_trip_saved_and_built_in() {
+    let ids = SequentialIdGenerator::new();
+    let route_id = RouteId::generate(&ids);
+    let step_id = RouteStepId::generate(&ids);
+    let credential_id = ProviderCredentialId::generate(&ids);
+    let saved = Route {
+        id: Some(route_id),
+        alias: "fast".into(),
+        built_in: false,
+        steps: vec![RouteStep {
+            id: Some(step_id),
+            position: 0,
+            provider_id: "groq".into(),
+            model_id: "m".into(),
+            credential_id: Some(credential_id),
+        }],
+        created_at: Some(at(10)),
+        updated_at: Some(at(11)),
+    };
+    let json = serde_json::to_string(&saved).unwrap();
+    assert_eq!(serde_json::from_str::<Route>(&json).unwrap(), saved);
+
+    let built_in = Route {
+        id: None,
+        alias: "auto".into(),
+        built_in: true,
+        steps: vec![RouteStep {
+            id: None,
+            position: 0,
+            provider_id: "groq".into(),
+            model_id: "m".into(),
+            credential_id: None,
+        }],
+        created_at: None,
+        updated_at: None,
+    };
+    let value = serde_json::to_value(&built_in).unwrap();
+    assert_eq!(value["id"], serde_json::Value::Null);
+    assert_eq!(value["created_at"], serde_json::Value::Null);
+    assert_eq!(value["updated_at"], serde_json::Value::Null);
+    assert_eq!(value["steps"][0]["id"], serde_json::Value::Null);
+    assert_eq!(value["steps"][0]["credential_id"], serde_json::Value::Null);
+    assert_eq!(serde_json::from_value::<Route>(value).unwrap(), built_in);
+
+    let create = CreateRouteRequest {
+        alias: "fast".into(),
+        steps: vec![RouteStepInput {
+            provider_id: "groq".into(),
+            model_id: "m".into(),
+            credential_id: Some(credential_id),
+        }],
+    };
+    let json = serde_json::to_string(&create).unwrap();
+    assert_eq!(
+        serde_json::from_str::<CreateRouteRequest>(&json).unwrap(),
+        create
+    );
+    let input: RouteStepInput =
+        serde_json::from_str(r#"{"provider_id":"groq","model_id":"m"}"#).unwrap();
+    assert_eq!(input.credential_id, None);
+
+    let update = UpdateRouteRequest {
+        alias: Some("faster".into()),
+        steps: Some(vec![RouteStepInput {
+            provider_id: "gemini".into(),
+            model_id: "m2".into(),
+            credential_id: None,
+        }]),
+    };
+    let json = serde_json::to_string(&update).unwrap();
+    assert_eq!(
+        serde_json::from_str::<UpdateRouteRequest>(&json).unwrap(),
+        update
+    );
+    let empty: UpdateRouteRequest = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty.alias, None);
+    assert_eq!(empty.steps, None);
 }
 
 #[test]

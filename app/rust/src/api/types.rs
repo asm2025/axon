@@ -67,6 +67,9 @@ pub enum _ErrorCode {
     Internal,
     ServiceUnavailable,
     RequestTimeout,
+    ProviderAuthFailed,
+    ProviderFailed,
+    ProviderTimeout,
     Unknown,
 }
 

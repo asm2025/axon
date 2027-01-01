@@ -81,6 +81,47 @@ fn group(number: u64, unit: &str) -> Option<Duration> {
     number.checked_mul(*seconds).map(Duration::from_secs)
 }
 
+/// An optional duration, for `#[serde(default, with = "crate::duration::option")]`.
+pub mod option {
+    use std::time::Duration;
+
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    use super::{INVALID, parse, serialize as write};
+
+    /// Writes `duration`, or `null` when it is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `duration` is not a whole number of milliseconds.
+    #[expect(
+        clippy::ref_option,
+        reason = "serde `with` passes a reference to the field"
+    )]
+    pub fn serialize<S: Serializer>(
+        duration: &Option<Duration>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match duration {
+            Some(duration) => write(duration, serializer),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    /// Reads a duration text, or `null` when it is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Fails, without repeating the text, when it is not a duration.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Duration>, D::Error> {
+        Option::<String>::deserialize(deserializer)?
+            .map(|text| parse(&text).ok_or_else(|| de::Error::custom(INVALID)))
+            .transpose()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -167,5 +208,25 @@ mod tests {
             assert_eq!(written(duration).unwrap(), expected);
         }
         written(Duration::from_micros(1_500)).unwrap_err();
+    }
+
+    #[test]
+    fn optional_durations_round_trip() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Wrapped {
+            #[serde(default, with = "crate::duration::option")]
+            wait: Option<Duration>,
+        }
+
+        let absent: Wrapped = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.wait, None);
+        let null: Wrapped = serde_json::from_str(r#"{"wait":null}"#).unwrap();
+        assert_eq!(null.wait, None);
+        assert_eq!(serde_json::to_string(&null).unwrap(), r#"{"wait":null}"#);
+        let some: Wrapped = serde_json::from_str(r#"{"wait":"90s"}"#).unwrap();
+        assert_eq!(some.wait, Some(Duration::from_secs(90)));
+        assert_eq!(serde_json::to_string(&some).unwrap(), r#"{"wait":"90s"}"#);
+        let bad = serde_json::from_str::<Wrapped>(r#"{"wait":"nope"}"#).unwrap_err();
+        assert!(bad.to_string().contains(MESSAGE), "{bad}");
     }
 }

@@ -5469,7 +5469,10 @@
           "rate_limited",
           "internal",
           "service_unavailable",
-          "request_timeout"
+          "request_timeout",
+          "provider_auth_failed",
+          "provider_failed",
+          "provider_timeout"
         ]
       },
       "GatewayTokenId": {

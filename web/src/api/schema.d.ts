@@ -695,7 +695,7 @@ export interface components {
          * @description The stable `code` of a problem document.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "header_not_allowed" | "unauthenticated" | "account_pending" | "account_disabled" | "forbidden" | "gateway_token_not_allowed" | "not_found" | "method_not_allowed" | "conflict" | "last_admin" | "last_team_owner" | "sole_team_owner" | "token_limit_reached" | "payload_too_large" | "unsupported_media_type" | "validation_failed" | "invite_invalid" | "rate_limited" | "internal" | "service_unavailable" | "request_timeout";
+        ErrorCode: "bad_request" | "header_not_allowed" | "unauthenticated" | "account_pending" | "account_disabled" | "forbidden" | "gateway_token_not_allowed" | "not_found" | "method_not_allowed" | "conflict" | "last_admin" | "last_team_owner" | "sole_team_owner" | "token_limit_reached" | "payload_too_large" | "unsupported_media_type" | "validation_failed" | "invite_invalid" | "rate_limited" | "internal" | "service_unavailable" | "request_timeout" | "provider_auth_failed" | "provider_failed" | "provider_timeout";
         /**
          * Format: uuid
          * @description The id of a gateway token.
