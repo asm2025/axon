@@ -21,7 +21,7 @@ const FAILURES_TO_OPEN: usize = 5;
 const OPEN_WAIT_SECONDS: i64 = 30;
 /// The longest wait of an open circuit.
 const MAX_OPEN_WAIT_SECONDS: i64 = 300;
-/// How long an open circuit nobody tries is kept.
+/// How long an open circuit nobody tries is kept, and one that has closed after its last failure.
 const STALE_OPEN_SECONDS: i64 = 300;
 /// The longest time a provider's rate limit blocks a key. A provider can report any wait, a broken
 /// one included; past this, one call finds out whether the limit still holds.
@@ -328,10 +328,10 @@ fn prune_expired(circuits: &mut CircuitMap, now: OffsetDateTime) {
     let stale_open = time::Duration::seconds(STALE_OPEN_SECONDS);
     circuits.retain(|_, circuit| match circuit.phase {
         // Kept for a while after it closed, to ignore the calls from before it opened.
-        Phase::Closed if circuit.failures.is_empty() => {
-            circuit.changed_after != 0 && now - circuit.last_failure <= stale_open
+        Phase::Closed if circuit.changed_after != 0 => now - circuit.last_failure <= stale_open,
+        Phase::Closed => {
+            !circuit.failures.is_empty() && now - circuit.last_failure <= failure_window
         }
-        Phase::Closed => now - circuit.last_failure <= failure_window,
         Phase::Open => now <= circuit.open_until + stale_open,
         Phase::HalfOpen => true,
     });

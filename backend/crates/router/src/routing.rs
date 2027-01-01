@@ -1383,6 +1383,9 @@ struct TimedStream {
     /// Whether `sleep` runs for the provider's next event. It starts when the provider has nothing
     /// ready, so the time a slow reader takes never counts as the provider's silence.
     waiting: bool,
+    /// Whether the answer finished or already reported its failure. A stream that ends before that
+    /// was cut off.
+    concluded: bool,
     ended: bool,
 }
 
@@ -1390,6 +1393,29 @@ impl TimedStream {
     fn time_out(&mut self) -> Poll<Option<Result<StreamEvent, ProviderError>>> {
         self.ended = true;
         Poll::Ready(Some(Err(ProviderError::Timeout)))
+    }
+
+    /// Passes on `item`. An answer that was cut off ends with an error, so it never looks complete.
+    fn pass(
+        &mut self,
+        item: Option<Result<StreamEvent, ProviderError>>,
+    ) -> Poll<Option<Result<StreamEvent, ProviderError>>> {
+        match &item {
+            Some(Ok(StreamEvent::Finish { .. } | StreamEvent::Error { .. }) | Err(_)) => {
+                self.concluded = true;
+            }
+            Some(Ok(_)) => {}
+            None => {
+                self.ended = true;
+                if !self.concluded {
+                    return Poll::Ready(Some(Err(ProviderError::Transient {
+                        status: None,
+                        retry_after: None,
+                    })));
+                }
+            }
+        }
+        Poll::Ready(item)
     }
 }
 
@@ -1402,7 +1428,7 @@ impl Stream for TimedStream {
             return Poll::Ready(None);
         }
         if let Some(event) = this.buffered.pop_front() {
-            return Poll::Ready(Some(Ok(event)));
+            return this.pass(Some(Ok(event)));
         }
         let now = Instant::now();
         if now >= this.total_deadline {
@@ -1411,8 +1437,7 @@ impl Stream for TimedStream {
         match Pin::new(&mut this.live).poll_next(cx) {
             Poll::Ready(item) => {
                 this.waiting = false;
-                this.ended = item.is_none();
-                Poll::Ready(item)
+                this.pass(item)
             }
             Poll::Pending => {
                 if !this.waiting {
@@ -1442,6 +1467,7 @@ fn wrap_live_stream(
         total_deadline,
         sleep: Box::pin(tokio::time::sleep_until(total_deadline)),
         waiting: false,
+        concluded: false,
         ended: false,
     })
 }
@@ -1790,6 +1816,73 @@ mod tests {
         .await;
         assert!(matches!(outcome, CollectedOutcome::Complete(_)));
         assert_eq!(now.elapsed(), TRAILING_USAGE_WAIT);
+    }
+
+    /// What is left of a live stream of `items` after its first content, "hi".
+    async fn after_first_content(
+        items: Vec<Result<StreamEvent, ProviderError>>,
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
+        let mut stream = wrap_live_stream(
+            vec![text_event("hi").unwrap()],
+            ProviderStream::new(VecStream::new(items)),
+            Duration::from_secs(10),
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(stream.next().await, Some(text_event("hi")));
+        let mut rest = Vec::new();
+        while let Some(item) = stream.next().await {
+            rest.push(item);
+        }
+        assert!(stream.next().await.is_none(), "the stream stays ended");
+        rest
+    }
+
+    #[tokio::test]
+    async fn streamed_answer_cut_off_before_its_finish_ends_with_one_error() {
+        assert_eq!(
+            after_first_content(vec![text_event("half an ans")]).await,
+            [
+                text_event("half an ans"),
+                Err(ProviderError::Transient {
+                    status: None,
+                    retry_after: None,
+                }),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn streamed_answer_that_finished_or_failed_gets_no_second_error() {
+        let usage = Ok(StreamEvent::Usage(axon_core::gateway::TokenUsage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            reasoning_tokens: None,
+            estimated: false,
+        }));
+        let reported = Ok(StreamEvent::Error {
+            code: "server_error".into(),
+            message: Content::new("internal"),
+        });
+        for items in [
+            vec![finish_event()],
+            vec![finish_event(), usage],
+            vec![reported],
+            vec![Err(ProviderError::Timeout)],
+        ] {
+            assert_eq!(after_first_content(items.clone()).await, items);
+        }
+
+        // The finish can be among the events held back before the stream was served.
+        let mut stream = wrap_live_stream(
+            vec![finish_event().unwrap()],
+            ProviderStream::empty(),
+            Duration::from_secs(10),
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert_eq!(stream.next().await, Some(finish_event()));
+        assert!(stream.next().await.is_none());
     }
 
     #[test]

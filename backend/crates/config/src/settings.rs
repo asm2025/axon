@@ -311,7 +311,7 @@ pub struct GatewaySettings {
     /// How long a call may take to get an answer from a step.
     #[serde(with = "crate::duration")]
     pub first_answer_timeout: Duration,
-    /// The longest wait between two events after the first content.
+    /// The longest wait for the provider's next event after the first content.
     #[serde(with = "crate::duration")]
     pub idle_timeout: Duration,
     /// How long a whole call may run.

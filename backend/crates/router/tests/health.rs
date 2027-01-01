@@ -467,6 +467,25 @@ fn failures_of_calls_that_outlive_their_circuit_entry_still_count() {
 }
 
 #[test]
+fn a_new_failure_does_not_let_calls_from_before_the_circuit_opened_count() {
+    let manual = ManualClock::new(t0());
+    let breaker = CircuitBreaker::new(Arc::new(manual.clone()));
+    let key = key_id(1);
+    let old: Vec<_> = (0..5).map(|_| breaker.admit(&key, "m").unwrap()).collect();
+    for _ in 0..5 {
+        fail(&breaker, &key, "m");
+    }
+    step(&manual, 30);
+    breaker.admit(&key, "m").unwrap().answered();
+    fail(&breaker, &key, "m");
+    step(&manual, 61);
+    for permit in old {
+        permit.transient_failure();
+    }
+    assert!(breaker.admit(&key, "m").is_ok());
+}
+
+#[test]
 fn a_rate_limit_never_blocks_a_key_for_more_than_a_day() {
     let manual = ManualClock::new(t0());
     let tracker = RateLimitTracker::new(Arc::new(manual.clone()));
