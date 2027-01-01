@@ -247,7 +247,7 @@ async fn seed_model(
     let efforts = capabilities.reasoning_efforts.map(|efforts| {
         efforts
             .iter()
-            .map(|level| level.as_str())
+            .map(ReasoningEffort::as_str)
             .collect::<Vec<_>>()
             .join(",")
     });
