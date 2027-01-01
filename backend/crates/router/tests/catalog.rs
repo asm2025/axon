@@ -334,6 +334,15 @@ fn validate_catalog_files_rejects_experimental_or_missing_alias_targets() {
     let unknown = [chain("auto", &steps), full_chain("coder")];
     assert!(validate_one(&models, &valid_overrides(), &unknown).is_err());
 
+    // A model id with spaces around it, which no provider would find.
+    let mut steps: Vec<(&str, &str)> = SUPPORTED_CATALOG_PROVIDERS
+        .iter()
+        .map(|p| (*p, "m"))
+        .collect();
+    steps.push(("groq", " m "));
+    let padded = [chain("auto", &steps), full_chain("coder")];
+    assert!(validate_one(&models, &valid_overrides(), &padded).is_err());
+
     // Duplicate override entries and a blank display name.
     let duplicate_overrides = "[[overrides]]\nprovider_id = \"groq\"\nmodel_id = \"m\"\nvision = false\n\n[[overrides]]\nprovider_id = \"groq\"\nmodel_id = \"m\"\ntools = true\n";
     assert!(validate_one(&models, duplicate_overrides, &valid).is_err());

@@ -925,3 +925,56 @@ async fn list_catalog_includes_enabled_ollama_and_degrades_when_ollama_fails(poo
     );
     assert_eq!(ollama.list_models_calls(), calls + 1);
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn concurrent_ollama_misses_share_one_listing(pool: PgPool) {
+    let shared = Shared::new();
+    let ollama = fake(keyless());
+    let registry = registry_of(vec![Arc::clone(&ollama)]);
+    enable_provider(&pool, "ollama").await;
+    let store = shared.store(&pool);
+    let catalog = ModelCatalog::new(pool.clone(), registry, store, shared.clock());
+
+    ollama.set_list_models_behavior(ListModelsBehavior::Gate);
+    let release = async {
+        ollama.wait_until_list_models_gate().await;
+        // Gives the other callers time to reach the running listing.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // A slow listing is as fresh as the moment it answered.
+        shared.clock.advance(time::Duration::minutes(4));
+        ollama.release_list_models_gate();
+    };
+    let (first, second, third, ()) = tokio::join!(
+        catalog.list_catalog(),
+        catalog.list_catalog(),
+        catalog.list_catalog(),
+        release
+    );
+    for listed in [first, second, third] {
+        listed.unwrap();
+    }
+    assert_eq!(ollama.list_models_calls(), 1);
+    shared.clock.advance(time::Duration::minutes(4));
+    catalog.list_catalog().await.unwrap();
+    assert_eq!(ollama.list_models_calls(), 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn canceled_ollama_listing_leaves_the_next_caller_free(pool: PgPool) {
+    let shared = Shared::new();
+    let ollama = fake(keyless());
+    let registry = registry_of(vec![Arc::clone(&ollama)]);
+    enable_provider(&pool, "ollama").await;
+    let store = shared.store(&pool);
+    let catalog = ModelCatalog::new(pool.clone(), registry, store, shared.clock());
+    ollama.set_list_models_behavior(ListModelsBehavior::Gate);
+    tokio::select! {
+        _ = catalog.list_catalog() => panic!("the listing is held"),
+        () = ollama.wait_until_list_models_gate() => {}
+    }
+    tokio::time::timeout(Duration::from_secs(5), catalog.list_catalog())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ollama.list_models_calls(), 2);
+}

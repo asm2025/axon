@@ -29,14 +29,16 @@ use crate::error::RouterError;
 use crate::health::{CallPermit, CircuitBreaker, KeyIdentity, RateLimitTracker};
 use crate::models::ModelCatalog;
 use crate::provider::{
-    BoxFuture, OpenedCredential, Provider, ProviderCall, ProviderDescriptor, ProviderError,
-    ProviderStream,
+    BoxFuture, OpenedCredential, Provider, ProviderCall, ProviderError, ProviderStream,
 };
 use crate::registry::ProviderRegistry;
 
 /// axon's own bound on the bytes of a collected answer or of the events held before the first
 /// content. Not a setting.
 pub const MAX_COLLECTED_BYTES: usize = 32 * 1024 * 1024;
+
+/// How long a collected answer waits after `Finish` for the usage and the end of the stream.
+const TRAILING_USAGE_WAIT: Duration = Duration::from_secs(2);
 
 /// Whether the owner has an active session of a provider, as Kaggle needs.
 pub trait SessionAvailability: Send + Sync {
@@ -323,7 +325,6 @@ struct SkipInfo {
 
 struct PreparedStep {
     provider: Arc<dyn Provider>,
-    descriptor: ProviderDescriptor,
     credential: OpenedCredential,
     credential_id: Option<ProviderCredentialId>,
     revision: Option<i64>,
@@ -331,10 +332,6 @@ struct PreparedStep {
     permit: CallPermit,
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the ready variant carries the opened step directly"
-)]
 enum Prepared {
     Skipped(SkipInfo),
     Ready(PreparedStep),
@@ -444,7 +441,7 @@ impl GatewayRouter {
         &self,
         scope: OwnerScope,
         model_name: &str,
-        provider_enabled: &BTreeMap<String, bool>,
+        enabled: &BTreeSet<String>,
     ) -> Result<Resolved, RouteError> {
         if let Some((provider_id, model_part)) = model_name.split_once('/') {
             if provider_id.is_empty() {
@@ -495,7 +492,7 @@ impl GatewayRouter {
             built_in
                 .steps
                 .iter()
-                .filter(|step| self.step_usable(scope, step, provider_enabled, &owner_providers))
+                .filter(|step| step.usable(&self.registry, scope, enabled, &owner_providers))
                 .map(|step| RouteStepSpec {
                     provider_id: step.provider_id.clone(),
                     model_id: step.model_id.clone(),
@@ -524,33 +521,6 @@ impl GatewayRouter {
         })
     }
 
-    fn step_usable(
-        &self,
-        scope: OwnerScope,
-        step: &crate::catalog::BuiltInStep,
-        provider_enabled: &BTreeMap<String, bool>,
-        owner_providers: &BTreeSet<String>,
-    ) -> bool {
-        let Some(provider) = self.registry.get(&step.provider_id) else {
-            return false;
-        };
-        let descriptor = provider.descriptor();
-        if descriptor.experimental {
-            return false;
-        }
-        if descriptor.personal_only && !scope.is_personal() {
-            return false;
-        }
-        if !provider_enabled
-            .get(&step.provider_id)
-            .copied()
-            .unwrap_or(false)
-        {
-            return false;
-        }
-        descriptor.key_fields.is_empty() || owner_providers.contains(&step.provider_id)
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "the skip table runs in one place, row by row"
@@ -561,7 +531,7 @@ impl GatewayRouter {
         step: &RouteStepSpec,
         required: &axon_core::gateway::RequiredCapabilities,
         concrete: bool,
-        provider_enabled: &BTreeMap<String, bool>,
+        enabled: &BTreeSet<String>,
     ) -> Result<Prepared, RouteError> {
         let Some(provider) = self.registry.get(&step.provider_id).cloned() else {
             return Ok(Prepared::Skipped(SkipInfo {
@@ -578,11 +548,7 @@ impl GatewayRouter {
                 missing: None,
             }));
         }
-        if !provider_enabled
-            .get(&step.provider_id)
-            .copied()
-            .unwrap_or(false)
-        {
+        if !enabled.contains(&step.provider_id) {
             return Ok(Prepared::Skipped(SkipInfo {
                 reason: AttemptReason::ProviderDisabled,
                 retry_after: None,
@@ -618,7 +584,10 @@ impl GatewayRouter {
                     missing: None,
                 }));
             }
-            let identity = KeyIdentity::Credential(row.id);
+            let identity = KeyIdentity::Credential {
+                id: row.id,
+                revision: row.revision,
+            };
             key_row = Some(row);
             identity
         };
@@ -688,9 +657,13 @@ impl GatewayRouter {
                     };
                     let revision = opened.row.revision;
                     let credential_id = Some(opened.row.id);
+                    // The key can have been rotated since its row was read.
+                    let key_identity = KeyIdentity::Credential {
+                        id: opened.row.id,
+                        revision,
+                    };
                     return Ok(Prepared::Ready(PreparedStep {
                         provider,
-                        descriptor,
                         credential,
                         credential_id,
                         revision: Some(revision),
@@ -719,7 +692,6 @@ impl GatewayRouter {
         };
         Ok(Prepared::Ready(PreparedStep {
             provider,
-            descriptor,
             credential,
             credential_id,
             revision,
@@ -755,13 +727,12 @@ impl GatewayRouter {
                 .await
                 .map_err(route_error_from_data)?
         };
-        let provider_enabled: BTreeMap<String, bool> = provider_rows
+        let enabled: BTreeSet<String> = provider_rows
             .into_iter()
-            .map(|row| (row.id, row.enabled))
+            .filter(|row| row.enabled)
+            .map(|row| row.id)
             .collect();
-        let resolved = self
-            .resolve(scope, &request.model, &provider_enabled)
-            .await?;
+        let resolved = self.resolve(scope, &request.model, &enabled).await?;
         let required = request.required_capabilities();
         let deadlines = Deadlines {
             search: start + self.options.first_answer_timeout,
@@ -783,7 +754,7 @@ impl GatewayRouter {
                 return Err(RouteError::ProviderTimeout);
             }
             let prepared = self
-                .prepare_step(scope, step, &required, resolved.concrete, &provider_enabled)
+                .prepare_step(scope, step, &required, resolved.concrete, &enabled)
                 .await?;
             let prepared = match prepared {
                 Prepared::Skipped(skip) => {
@@ -895,7 +866,6 @@ impl GatewayRouter {
     ) -> StepAttemptOutcome {
         let PreparedStep {
             provider,
-            descriptor: _descriptor,
             credential,
             credential_id,
             revision,
@@ -935,7 +905,6 @@ impl GatewayRouter {
                 return self
                     .settle_failure(
                         scope,
-                        step,
                         credential_id,
                         revision,
                         &key_identity,
@@ -1016,7 +985,6 @@ impl GatewayRouter {
             Err(WaitError::Provider(error)) => {
                 self.settle_failure(
                     scope,
-                    step,
                     credential_id,
                     revision,
                     key_identity,
@@ -1032,9 +1000,8 @@ impl GatewayRouter {
             }
             Ok((held, live)) => {
                 permit.answered();
-                let now = Instant::now();
                 let wrapped =
-                    wrap_live_stream(held, live, now, self.options.idle_timeout, deadlines.total);
+                    wrap_live_stream(held, live, self.options.idle_timeout, deadlines.total);
                 StepAttemptOutcome::Served(StepSuccess::Streamed {
                     provider_id: step.provider_id.clone(),
                     model_id: step.model_id.clone(),
@@ -1055,23 +1022,21 @@ impl GatewayRouter {
         credential_id: Option<ProviderCredentialId>,
         revision: Option<i64>,
         key_identity: &KeyIdentity,
-        permit: CallPermit,
+        mut permit: CallPermit,
         stream: ProviderStream,
         call_deadline: Instant,
         cut_by_search: bool,
         deadlines: &Deadlines,
     ) -> StepAttemptOutcome {
-        match collect_response(
-            stream,
-            call_deadline,
+        let limits = AnswerLimits {
+            first: call_deadline,
             cut_by_search,
-            deadlines.search,
-            deadlines.total,
-            self.options.idle_timeout,
-            self.options.max_collected_bytes,
-        )
-        .await
-        {
+            search: deadlines.search,
+            total: deadlines.total,
+            idle_timeout: self.options.idle_timeout,
+            max_bytes: self.options.max_collected_bytes,
+        };
+        match collect_response(stream, &limits, || permit.content_started()).await {
             CollectedOutcome::Complete(response) => {
                 permit.answered();
                 StepAttemptOutcome::Served(StepSuccess::Collected {
@@ -1090,7 +1055,6 @@ impl GatewayRouter {
             } => {
                 self.settle_failure(
                     scope,
-                    step,
                     credential_id,
                     revision,
                     key_identity,
@@ -1140,7 +1104,6 @@ impl GatewayRouter {
     async fn settle_failure(
         &self,
         scope: OwnerScope,
-        step: &RouteStepSpec,
         credential_id: Option<ProviderCredentialId>,
         revision: Option<i64>,
         key_identity: &KeyIdentity,
@@ -1148,7 +1111,6 @@ impl GatewayRouter {
         error: ProviderError,
         after_search: bool,
     ) -> StepAttemptOutcome {
-        let _ = step;
         match error {
             ProviderError::Transient {
                 status,
@@ -1203,6 +1165,8 @@ impl GatewayRouter {
                 permit.answered();
                 self.limits
                     .record_rate_limited(key_identity.clone(), retry_after, rate_limit);
+                // Without a `Retry-After` the window can still tell how long the limit holds.
+                let retry_after = retry_after.or_else(|| self.limits.wait_for(key_identity));
                 late_or_fallback(
                     FailedStep {
                         reason: AttemptReason::RateLimited,
@@ -1392,7 +1356,7 @@ async fn await_first_chunk(
     loop {
         match tokio::time::timeout_at(deadline, stream.next()).await {
             Err(_) => return Err(WaitError::Timeout),
-            Ok(None) => return Err(WaitError::StreamError),
+            Ok(None | Some(Ok(StreamEvent::Error { .. }))) => return Err(WaitError::StreamError),
             Ok(Some(Err(error))) => return Err(WaitError::Provider(error)),
             Ok(Some(Ok(event))) => {
                 let starts_content = event.is_content_start();
@@ -1414,16 +1378,18 @@ struct TimedStream {
     buffered: VecDeque<StreamEvent>,
     live: ProviderStream,
     idle_timeout: Duration,
-    last_activity: Instant,
     total_deadline: Instant,
-    sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    sleep: Pin<Box<tokio::time::Sleep>>,
+    /// Whether `sleep` runs for the provider's next event. It starts when the provider has nothing
+    /// ready, so the time a slow reader takes never counts as the provider's silence.
+    waiting: bool,
     ended: bool,
 }
 
 impl TimedStream {
-    fn arm(&mut self) {
-        let deadline = (self.last_activity + self.idle_timeout).min(self.total_deadline);
-        self.sleep = Some(Box::pin(tokio::time::sleep_until(deadline)));
+    fn time_out(&mut self) -> Poll<Option<Result<StreamEvent, ProviderError>>> {
+        self.ended = true;
+        Poll::Ready(Some(Err(ProviderError::Timeout)))
     }
 }
 
@@ -1436,30 +1402,28 @@ impl Stream for TimedStream {
             return Poll::Ready(None);
         }
         if let Some(event) = this.buffered.pop_front() {
-            this.last_activity = Instant::now();
-            this.arm();
             return Poll::Ready(Some(Ok(event)));
         }
-        if this.sleep.is_none() {
-            this.arm();
-        }
-        if let Some(sleep) = &mut this.sleep
-            && sleep.as_mut().poll(cx).is_ready()
-        {
-            this.ended = true;
-            this.sleep = None;
-            return Poll::Ready(Some(Err(ProviderError::Timeout)));
+        let now = Instant::now();
+        if now >= this.total_deadline {
+            return this.time_out();
         }
         match Pin::new(&mut this.live).poll_next(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(None) => {
-                this.ended = true;
-                Poll::Ready(None)
+            Poll::Ready(item) => {
+                this.waiting = false;
+                this.ended = item.is_none();
+                Poll::Ready(item)
             }
-            Poll::Ready(Some(item)) => {
-                this.last_activity = Instant::now();
-                this.arm();
-                Poll::Ready(Some(item))
+            Poll::Pending => {
+                if !this.waiting {
+                    let deadline = (now + this.idle_timeout).min(this.total_deadline);
+                    this.sleep.as_mut().reset(deadline);
+                    this.waiting = true;
+                }
+                if this.sleep.as_mut().poll(cx).is_ready() {
+                    return this.time_out();
+                }
+                Poll::Pending
             }
         }
     }
@@ -1468,7 +1432,6 @@ impl Stream for TimedStream {
 fn wrap_live_stream(
     buffered: Vec<StreamEvent>,
     live: ProviderStream,
-    now: Instant,
     idle_timeout: Duration,
     total_deadline: Instant,
 ) -> ProviderStream {
@@ -1476,68 +1439,78 @@ fn wrap_live_stream(
         buffered: buffered.into(),
         live,
         idle_timeout,
-        last_activity: now,
         total_deadline,
-        sleep: None,
+        sleep: Box::pin(tokio::time::sleep_until(total_deadline)),
+        waiting: false,
         ended: false,
     })
 }
 
-async fn collect_response(
-    mut stream: ProviderStream,
-    first_deadline: Instant,
+/// The limits of one collected answer.
+struct AnswerLimits {
+    /// When the first content must have arrived.
+    first: Instant,
+    /// Whether the search for a step, and not the step's own limit, set `first`.
     cut_by_search: bool,
-    search_deadline: Instant,
-    total_deadline: Instant,
+    search: Instant,
+    total: Instant,
     idle_timeout: Duration,
     max_bytes: usize,
+}
+
+/// Collects the whole answer, and calls `on_content` at its first content.
+async fn collect_response(
+    mut stream: ProviderStream,
+    limits: &AnswerLimits,
+    mut on_content: impl FnMut(),
 ) -> CollectedOutcome {
-    let mut collector = StreamCollector::new(max_bytes);
+    let mut collector = StreamCollector::new(limits.max_bytes);
     let mut started = false;
     loop {
         let now = Instant::now();
         let deadline = if started {
-            (now + idle_timeout).min(total_deadline)
+            (now + limits.idle_timeout).min(limits.total)
         } else {
-            first_deadline
+            limits.first
         };
         match tokio::time::timeout_at(deadline, stream.next()).await {
             Err(_) => {
                 let now = Instant::now();
                 if started {
-                    if now >= total_deadline {
+                    if now >= limits.total {
                         return CollectedOutcome::TotalTimeout;
                     }
                     return CollectedOutcome::IdleTimeout {
-                        after_search: now >= search_deadline,
+                        after_search: now >= limits.search,
                     };
                 }
-                return CollectedOutcome::FirstTimeout { cut_by_search };
+                return CollectedOutcome::FirstTimeout {
+                    cut_by_search: limits.cut_by_search,
+                };
             }
             Ok(None) => {
-                let after_search = started && Instant::now() >= search_deadline;
+                let after_search = started && Instant::now() >= limits.search;
                 return CollectedOutcome::StreamError { after_search };
             }
             Ok(Some(Err(error))) => {
-                let after_search = started && Instant::now() >= search_deadline;
+                let after_search = started && Instant::now() >= limits.search;
                 return CollectedOutcome::Provider {
                     error,
                     after_search,
                 };
             }
             Ok(Some(Ok(event))) => {
-                if matches!(event, StreamEvent::Error { .. }) {
-                    let after_search = started && Instant::now() >= search_deadline;
-                    return CollectedOutcome::StreamError { after_search };
-                }
                 let content_start = event.is_content_start();
                 let is_finish = matches!(event, StreamEvent::Finish { .. });
                 match collector.push(event) {
                     Ok(()) => {
-                        if content_start {
+                        if content_start && !started {
                             started = true;
+                            on_content();
                         }
                         if is_finish {
+                            let deadline = (Instant::now() + TRAILING_USAGE_WAIT).min(limits.total);
+                            collect_trailing_usage(&mut stream, &mut collector, deadline).await;
                             return match collector.finish() {
                                 Ok(response) => CollectedOutcome::Complete(response),
                                 Err(_) => CollectedOutcome::StreamError {
@@ -1552,7 +1525,7 @@ async fn collect_response(
                         | CollectError::UnknownToolCall { .. }
                         | CollectError::Incomplete,
                     ) => {
-                        let after_search = started && Instant::now() >= search_deadline;
+                        let after_search = started && Instant::now() >= limits.search;
                         return CollectedOutcome::StreamError { after_search };
                     }
                 }
@@ -1561,37 +1534,24 @@ async fn collect_response(
     }
 }
 
+/// Collects the usage that OpenAI-compatible services send after `Finish`. The answer is complete
+/// by then, so whatever else happens to the stream is ignored.
+async fn collect_trailing_usage(
+    stream: &mut ProviderStream,
+    collector: &mut StreamCollector,
+    deadline: Instant,
+) {
+    while Instant::now() < deadline
+        && let Ok(Some(Ok(event @ StreamEvent::Usage(_)))) =
+            tokio::time::timeout_at(deadline, stream.next()).await
+        && collector.push(event).is_ok()
+    {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axon_core::gateway::{Content, FinishReason, ToolCallStartKind};
-
-    fn request() -> GatewayRequest {
-        GatewayRequest {
-            model: "m".into(),
-            instructions: Vec::new(),
-            messages: Vec::new(),
-            tools: Vec::new(),
-            tool_choice: axon_core::gateway::ToolChoice::Auto,
-            parallel_tool_calls: None,
-            response_format: axon_core::gateway::ResponseFormat::Text,
-            sampling: axon_core::gateway::SamplingSettings {
-                temperature: None,
-                top_p: None,
-                top_k: None,
-                frequency_penalty: None,
-                presence_penalty: None,
-                stop: Vec::new(),
-                seed: None,
-            },
-            max_output_tokens: None,
-            reasoning: None,
-            stream: false,
-            include_usage: false,
-            source_format: None,
-            extra_fields: BTreeMap::new(),
-        }
-    }
 
     struct VecStream {
         items: VecDeque<Result<StreamEvent, ProviderError>>,
@@ -1697,12 +1657,15 @@ mod tests {
         });
         let outcome = collect_response(
             stream,
-            now + Duration::from_secs(10),
-            false,
-            now + Duration::from_secs(30),
-            now + Duration::from_secs(30),
-            Duration::from_secs(1),
-            1024,
+            &AnswerLimits {
+                first: now + Duration::from_secs(10),
+                cut_by_search: false,
+                search: now + Duration::from_secs(30),
+                total: now + Duration::from_secs(30),
+                idle_timeout: Duration::from_secs(1),
+                max_bytes: 1024,
+            },
+            || {},
         )
         .await;
         assert!(matches!(
@@ -1721,12 +1684,15 @@ mod tests {
         let stream = ProviderStream::new(VecStream::timed(items, Duration::from_millis(50)));
         let outcome = collect_response(
             stream,
-            now + Duration::from_secs(10),
-            false,
-            now + Duration::from_millis(100),
-            now + Duration::from_secs(30),
-            Duration::from_millis(100),
-            1_000_000,
+            &AnswerLimits {
+                first: now + Duration::from_secs(10),
+                cut_by_search: false,
+                search: now + Duration::from_millis(100),
+                total: now + Duration::from_secs(30),
+                idle_timeout: Duration::from_millis(100),
+                max_bytes: 1_000_000,
+            },
+            || {},
         )
         .await;
         assert!(matches!(outcome, CollectedOutcome::Complete(_)));
@@ -1739,12 +1705,15 @@ mod tests {
         let stream = ProviderStream::new(VecStream::timed(items, Duration::from_millis(50)));
         let outcome = collect_response(
             stream,
-            now + Duration::from_secs(10),
-            false,
-            now + Duration::from_secs(1),
-            now + Duration::from_millis(500),
-            Duration::from_millis(100),
-            1_000_000,
+            &AnswerLimits {
+                first: now + Duration::from_secs(10),
+                cut_by_search: false,
+                search: now + Duration::from_secs(1),
+                total: now + Duration::from_millis(500),
+                idle_timeout: Duration::from_millis(100),
+                max_bytes: 1_000_000,
+            },
+            || {},
         )
         .await;
         assert!(matches!(outcome, CollectedOutcome::TotalTimeout));
@@ -1759,7 +1728,6 @@ mod tests {
                 opaque: None,
             }],
             live,
-            Instant::now(),
             Duration::from_millis(100),
             Instant::now() + Duration::from_secs(10),
         );
@@ -1782,7 +1750,6 @@ mod tests {
                 opaque: None,
             }],
             live,
-            Instant::now(),
             Duration::from_millis(100),
             Instant::now() + Duration::from_millis(300),
         );
@@ -1802,17 +1769,39 @@ mod tests {
         assert_eq!(timeouts, 1);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn finished_answer_does_not_wait_for_a_silent_stream() {
+        let now = Instant::now();
+        let stream = ProviderStream::new(SilenceStream {
+            items: vec![text_event("hi"), finish_event()].into(),
+        });
+        let outcome = collect_response(
+            stream,
+            &AnswerLimits {
+                first: now + Duration::from_secs(10),
+                cut_by_search: false,
+                search: now + Duration::from_secs(30),
+                total: now + Duration::from_mins(15),
+                idle_timeout: Duration::from_mins(2),
+                max_bytes: 1024,
+            },
+            || {},
+        )
+        .await;
+        assert!(matches!(outcome, CollectedOutcome::Complete(_)));
+        assert_eq!(now.elapsed(), TRAILING_USAGE_WAIT);
+    }
+
     #[test]
     fn key_deleted_before_it_is_opened_is_no_key() {
         let manual = axon_core::ManualClock::new(
             time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
         );
         let breaker = CircuitBreaker::new(Arc::new(manual));
-        let key = KeyIdentity::Credential(
-            "00000000-0000-7000-8000-000000000001"
-                .parse::<ProviderCredentialId>()
-                .unwrap(),
-        );
+        let key = KeyIdentity::Credential {
+            id: "00000000-0000-7000-8000-000000000001".parse().unwrap(),
+            revision: 1,
+        };
         // Simulate a trial permit that is then skipped because the key was deleted.
         let permit = breaker.admit(&key, "m").unwrap();
         match finish_open(Err(KeysError::NotFound), permit) {
@@ -1821,7 +1810,6 @@ mod tests {
         }
         assert_eq!(breaker.entry_count(), 0);
         assert!(breaker.admit(&key, "m").is_ok());
-        let _ = request();
     }
 
     #[tokio::test]
@@ -1882,7 +1870,6 @@ mod tests {
             live.next().await,
             Some(Ok(StreamEvent::ToolCallStart { .. }))
         ));
-        let _ = request();
     }
 
     #[test]

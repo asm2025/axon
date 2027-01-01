@@ -143,16 +143,19 @@ async fn lock_step_credentials(
     if ids.is_empty() {
         return Ok(true);
     }
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+    let rows = sqlx::query!(
         "SELECT id, provider_id FROM provider_credentials
          WHERE owner_id = $1 AND id = ANY($2)
          ORDER BY id FOR KEY SHARE",
+        owner.as_uuid(),
+        &ids
     )
-    .bind(owner.as_uuid())
-    .bind(&ids)
     .fetch_all(&mut **tx)
     .await?;
-    let providers: HashMap<Uuid, String> = rows.into_iter().collect();
+    let providers: HashMap<Uuid, String> = rows
+        .into_iter()
+        .map(|row| (row.id, row.provider_id))
+        .collect();
     for step in steps {
         let Some(credential_id) = step.credential_id else {
             continue;

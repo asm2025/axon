@@ -132,6 +132,7 @@ pub struct ModelCatalog {
     clock: Arc<dyn Clock>,
     list_timeout: Duration,
     state: Arc<Mutex<State>>,
+    ollama_listing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ModelCatalog {
@@ -150,6 +151,7 @@ impl ModelCatalog {
             clock,
             list_timeout: KEY_CHECK_TIMEOUT,
             state: Arc::new(Mutex::new(State::default())),
+            ollama_listing: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -173,10 +175,8 @@ impl ModelCatalog {
         for view in self.database_models().await? {
             merged.insert((view.provider_id.clone(), view.model_id.clone()), view);
         }
-        if self.ollama_available().await?
-            && let Some(models) = self.ollama_models().await?
-        {
-            for model in models {
+        if self.ollama_available().await? {
+            for model in self.ollama_models().await {
                 let key = (model.provider_id.clone(), model.model_id.clone());
                 match merged.get_mut(&key) {
                     Some(existing) => {
@@ -358,24 +358,33 @@ impl ModelCatalog {
         Ok(row.is_some_and(|row| row.enabled))
     }
 
-    async fn ollama_models(&self) -> Result<Option<Vec<CatalogModelView>>, RouterError> {
+    /// The Ollama list held now, or `None` when Ollama must be asked. It is empty after a recent
+    /// failure without an earlier list.
+    fn held_ollama_models(&self) -> Option<Vec<CatalogModelView>> {
         let now = self.clock.now();
-        {
-            let state = lock(&self.state);
-            let ollama = &state.ollama;
-            if let Some(fetched_at) = ollama.fetched_at
-                && now < fetched_at + CACHE_TTL
-            {
-                return Ok(ollama.models.clone());
-            }
-            if let Some(failed_at) = ollama.failed_at
-                && now < failed_at + OLLAMA_FAILURE_HOLD
-            {
-                return Ok(ollama.models.clone());
-            }
+        let state = lock(&self.state);
+        let ollama = &state.ollama;
+        let fresh = ollama
+            .fetched_at
+            .is_some_and(|fetched_at| now < fetched_at + CACHE_TTL);
+        let failed = ollama
+            .failed_at
+            .is_some_and(|failed_at| now < failed_at + OLLAMA_FAILURE_HOLD);
+        (fresh || failed).then(|| ollama.models.clone().unwrap_or_default())
+    }
+
+    async fn ollama_models(&self) -> Vec<CatalogModelView> {
+        if let Some(held) = self.held_ollama_models() {
+            return held;
+        }
+        // One caller asks Ollama; the others wait and then read what it got, a failure included.
+        // A canceled caller frees the lock, and the next one asks.
+        let _listing = self.ollama_listing.lock().await;
+        if let Some(held) = self.held_ollama_models() {
+            return held;
         }
         let Some(provider) = self.registry.get(OLLAMA).cloned() else {
-            return Ok(None);
+            return Vec::new();
         };
         let credential = OpenedCredential {
             secret: None,
@@ -397,6 +406,7 @@ impl ModelCatalog {
                 Err(())
             }
         };
+        let now = self.clock.now();
         let mut state = lock(&self.state);
         if let Ok(models) = result {
             let views: Vec<CatalogModelView> = models
@@ -411,10 +421,10 @@ impl ModelCatalog {
             state.ollama.models = Some(views.clone());
             state.ollama.fetched_at = Some(now);
             state.ollama.failed_at = None;
-            Ok(Some(views))
+            views
         } else {
             state.ollama.failed_at = Some(now);
-            Ok(state.ollama.models.clone())
+            state.ollama.models.clone().unwrap_or_default()
         }
     }
 

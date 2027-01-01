@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axon_core::gateway::ModelCapabilities;
-use axon_core::{NameError, clean_alias, clean_model_id};
+use axon_core::{NameError, OwnerScope, clean_alias, clean_model_id};
 use axon_data::DataError;
 use axon_data::models::{self, CatalogModelInput, ModelOverrideInput};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use time::Date;
 
 use crate::RouterError;
+use crate::registry::ProviderRegistry;
 
 /// The providers that are experimental and never part of a built-in alias.
 pub const EXPERIMENTAL_PROVIDERS: &[&str] = &["aihorde", "kaggle"];
@@ -70,7 +71,7 @@ pub enum CatalogError {
         model_id: String,
         name: &'static str,
     },
-    /// Any other rule the files break. The message is fixed text.
+    /// Any other rule the files break.
     #[error("{0}")]
     Invalid(String),
 }
@@ -131,6 +132,28 @@ pub struct BuiltInAlias {
 pub struct BuiltInStep {
     pub provider_id: String,
     pub model_id: String,
+}
+
+impl BuiltInStep {
+    /// Whether `scope`'s owner can use the step: its provider is registered, enabled, not
+    /// experimental, allowed for the owner, and keyless or one of `owner_providers`, the providers
+    /// the owner holds a key of.
+    pub(crate) fn usable(
+        &self,
+        registry: &ProviderRegistry,
+        scope: OwnerScope,
+        enabled: &BTreeSet<String>,
+        owner_providers: &BTreeSet<String>,
+    ) -> bool {
+        let Some(provider) = registry.get(&self.provider_id) else {
+            return false;
+        };
+        let descriptor = provider.descriptor();
+        !descriptor.experimental
+            && (!descriptor.personal_only || scope.is_personal())
+            && enabled.contains(&self.provider_id)
+            && (descriptor.key_fields.is_empty() || owner_providers.contains(&self.provider_id))
+    }
 }
 
 #[derive(Deserialize)]
@@ -641,6 +664,12 @@ fn validate_alias_step(
     {
         return Err(CatalogError::Invalid(format!(
             "the alias {name} names a provider that cannot be built in: {}",
+            step.provider_id
+        )));
+    }
+    if model_id != step.model_id {
+        return Err(CatalogError::Invalid(format!(
+            "the alias {name} names {}/{model_id} with spaces around it",
             step.provider_id
         )));
     }

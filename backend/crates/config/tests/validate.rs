@@ -846,3 +846,29 @@ fn http_settings_map_to_options() {
         "probe/1"
     );
 }
+
+#[test]
+fn first_byte_limit_must_be_less_than_the_answer_limit() {
+    // With equal limits the search always ends first, so a hanging provider never counts a failure.
+    let dir = config_dir();
+    for (variable, value, key) in [
+        (
+            "AXON__GATEWAY__FIRST_BYTE_TIMEOUT",
+            "4m",
+            "gateway.first_byte_timeout",
+        ),
+        (
+            "AXON__PROVIDERS__GROQ__FIRST_BYTE_TIMEOUT",
+            "4m",
+            "providers.groq.first_byte_timeout",
+        ),
+    ] {
+        let mut vars = base_vars(&dir);
+        set(&mut vars, variable, value);
+        let (issue, _) = issue_for(&vars, key);
+        assert_eq!(
+            issue.message, "must be less than gateway.first_answer_timeout",
+            "{variable}"
+        );
+    }
+}

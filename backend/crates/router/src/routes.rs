@@ -14,7 +14,7 @@ use axon_keys::KeyStore;
 use sqlx::{PgPool, PgTransaction};
 use time::OffsetDateTime;
 
-use crate::catalog::{BuiltInStep, Catalog};
+use crate::catalog::Catalog;
 use crate::error::RouterError;
 use crate::registry::ProviderRegistry;
 
@@ -143,7 +143,7 @@ impl Routes {
             let steps = alias
                 .steps
                 .iter()
-                .filter(|step| self.step_usable(scope, step, &enabled, &owner_providers))
+                .filter(|step| step.usable(&self.registry, scope, &enabled, &owner_providers))
                 .enumerate()
                 .map(|(index, step)| RouteStepView {
                     id: None,
@@ -288,29 +288,6 @@ impl Routes {
         }
         tx.commit().await.map_err(DataError::from)?;
         Ok(())
-    }
-
-    fn step_usable(
-        &self,
-        scope: OwnerScope,
-        step: &BuiltInStep,
-        enabled: &BTreeSet<String>,
-        owner_providers: &BTreeSet<String>,
-    ) -> bool {
-        let Some(provider) = self.registry.get(&step.provider_id) else {
-            return false;
-        };
-        let descriptor = provider.descriptor();
-        if descriptor.experimental {
-            return false;
-        }
-        if descriptor.personal_only && !scope.is_personal() {
-            return false;
-        }
-        if !enabled.contains(&step.provider_id) {
-            return false;
-        }
-        descriptor.key_fields.is_empty() || owner_providers.contains(&step.provider_id)
     }
 
     fn validate_steps<'a>(

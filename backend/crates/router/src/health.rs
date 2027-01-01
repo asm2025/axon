@@ -23,14 +23,23 @@ const OPEN_WAIT_SECONDS: i64 = 30;
 const MAX_OPEN_WAIT_SECONDS: i64 = 300;
 /// How long an open circuit nobody tries is kept.
 const STALE_OPEN_SECONDS: i64 = 300;
+/// The longest time a provider's rate limit blocks a key. A provider can report any wait, a broken
+/// one included; past this, one call finds out whether the limit still holds.
+const MAX_BLOCK: time::Duration = time::Duration::hours(24);
 /// The wait reported to other callers while a trial runs.
 const TRIAL_WAIT: Duration = Duration::from_secs(1);
 
 /// Which key a circuit or a window belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum KeyIdentity {
-    /// A stored credential.
-    Credential(ProviderCredentialId),
+    /// A stored credential at one revision. A new secret or base URL raises the revision, so it
+    /// starts without the circuits and windows of the old one.
+    Credential {
+        /// The credential's id.
+        id: ProviderCredentialId,
+        /// The credential's revision.
+        revision: i64,
+    },
     /// A keyless provider used by an owner.
     Keyless {
         /// The owner of the call.
@@ -48,7 +57,9 @@ enum Phase {
 }
 
 struct Circuit {
-    generation: u64,
+    /// The last admission before the newest change of state. The results of that call and of older
+    /// ones are ignored.
+    changed_after: u64,
     phase: Phase,
     failures: Vec<OffsetDateTime>,
     open_until: OffsetDateTime,
@@ -56,10 +67,27 @@ struct Circuit {
     last_failure: OffsetDateTime,
 }
 
+type CircuitMap = HashMap<(KeyIdentity, String), Circuit>;
+
+#[derive(Default)]
+struct Circuits {
+    /// The number of the newest admission, over all circuits. It outlives the entries, so a call
+    /// keeps its place in the order when its circuit's entry expires.
+    admissions: u64,
+    entries: CircuitMap,
+}
+
+impl Circuits {
+    fn next_admission(&mut self) -> u64 {
+        self.admissions += 1;
+        self.admissions
+    }
+}
+
 struct CircuitInner {
     clock: Arc<dyn Clock>,
     max_entries: usize,
-    circuits: Mutex<HashMap<(KeyIdentity, String), Circuit>>,
+    circuits: Mutex<Circuits>,
 }
 
 /// Circuit breakers per key and model. A circuit opens after five transient failures in a row
@@ -84,7 +112,7 @@ impl CircuitBreaker {
             inner: Arc::new(CircuitInner {
                 clock,
                 max_entries,
-                circuits: Mutex::new(HashMap::new()),
+                circuits: Mutex::new(Circuits::default()),
             }),
         }
     }
@@ -97,32 +125,30 @@ impl CircuitBreaker {
     pub fn admit(&self, key: &KeyIdentity, model_id: &str) -> Result<CallPermit, Duration> {
         let now = self.inner.clock.now();
         let mut circuits = lock(&self.inner.circuits);
-        prune_expired(&mut circuits, now);
+        prune_expired(&mut circuits.entries, now);
         let map_key = (key.clone(), model_id.to_owned());
-        let (generation, trial) = match circuits.entry(map_key) {
-            std::collections::hash_map::Entry::Vacant(_) => (0, false),
-            std::collections::hash_map::Entry::Occupied(mut slot) => {
-                let circuit = slot.get_mut();
-                match circuit.phase {
-                    Phase::Closed => (circuit.generation, false),
-                    Phase::Open if now < circuit.open_until => {
-                        return Err(wait_until(circuit.open_until, now));
-                    }
-                    Phase::Open => {
-                        circuit.phase = Phase::HalfOpen;
-                        circuit.open_until = now;
-                        circuit.generation += 1;
-                        (circuit.generation, true)
-                    }
-                    Phase::HalfOpen => return Err(TRIAL_WAIT),
+        let changed_after = circuits.admissions;
+        let trial = match circuits.entries.get_mut(&map_key) {
+            None => false,
+            Some(circuit) => match circuit.phase {
+                Phase::Closed => false,
+                Phase::Open if now < circuit.open_until => {
+                    return Err(wait_until(circuit.open_until, now));
                 }
-            }
+                Phase::Open => {
+                    circuit.phase = Phase::HalfOpen;
+                    circuit.open_until = now;
+                    circuit.changed_after = changed_after;
+                    true
+                }
+                Phase::HalfOpen => return Err(TRIAL_WAIT),
+            },
         };
         Ok(CallPermit {
             breaker: self.clone(),
             key: key.clone(),
             model_id: model_id.to_owned(),
-            generation,
+            admission: circuits.next_admission(),
             trial,
             settled: false,
         })
@@ -131,90 +157,89 @@ impl CircuitBreaker {
     /// How many circuits are held. For tests and monitoring.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        lock(&self.inner.circuits).len()
+        lock(&self.inner.circuits).entries.len()
     }
 
-    fn on_answer(&self, key: &KeyIdentity, model_id: &str, generation: u64, trial: bool) {
+    /// Records an answer and gives a new admission number, for a call that goes on after it.
+    fn on_answer(&self, key: &KeyIdentity, model_id: &str, admission: u64, trial: bool) -> u64 {
         let now = self.inner.clock.now();
         let mut circuits = lock(&self.inner.circuits);
-        prune_expired(&mut circuits, now);
+        let changed_after = circuits.admissions;
         let map_key = (key.clone(), model_id.to_owned());
-        if let Some(circuit) = circuits.get_mut(&map_key)
-            && circuit.generation == generation
-            && (circuit.phase == Phase::Closed || (trial && circuit.phase == Phase::HalfOpen))
+        if let Some(circuit) = circuits.entries.get_mut(&map_key)
+            && admission > circuit.changed_after
         {
-            circuit.phase = Phase::Closed;
-            circuit.failures.clear();
-            circuit.generation += 1;
-            circuit.last_failure = now;
-        }
-        enforce_cap(&mut circuits, self.inner.max_entries);
-    }
-
-    fn on_failure(&self, key: &KeyIdentity, model_id: &str, generation: u64, trial: bool) {
-        let now = self.inner.clock.now();
-        let mut circuits = lock(&self.inner.circuits);
-        prune_expired(&mut circuits, now);
-        let map_key = (key.clone(), model_id.to_owned());
-        match circuits.entry(map_key) {
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                if generation != 0 {
-                    return;
+            match circuit.phase {
+                Phase::Closed => circuit.failures.clear(),
+                Phase::HalfOpen if trial => {
+                    circuit.phase = Phase::Closed;
+                    circuit.failures.clear();
+                    circuit.changed_after = changed_after;
+                    circuit.last_failure = now;
                 }
-                slot.insert(Circuit {
-                    generation: 0,
-                    phase: Phase::Closed,
-                    failures: vec![now],
-                    open_until: now,
-                    open_wait_seconds: OPEN_WAIT_SECONDS,
-                    last_failure: now,
-                });
-            }
-            std::collections::hash_map::Entry::Occupied(mut slot) => {
-                let circuit = slot.get_mut();
-                if circuit.generation != generation {
-                    return;
-                }
-                match (circuit.phase, trial) {
-                    (Phase::Closed, false) => {
-                        let window = time::Duration::seconds(FAILURE_WINDOW_SECONDS);
-                        circuit.failures.retain(|at| now - *at <= window);
-                        circuit.failures.push(now);
-                        circuit.last_failure = now;
-                        if circuit.failures.len() >= FAILURES_TO_OPEN {
-                            circuit.phase = Phase::Open;
-                            circuit.open_wait_seconds = OPEN_WAIT_SECONDS;
-                            circuit.open_until = now + time::Duration::seconds(OPEN_WAIT_SECONDS);
-                            circuit.generation += 1;
-                            circuit.failures.clear();
-                        }
-                    }
-                    (Phase::HalfOpen, true) => {
-                        let wait = (circuit.open_wait_seconds * 2).min(MAX_OPEN_WAIT_SECONDS);
-                        circuit.open_wait_seconds = wait;
-                        circuit.phase = Phase::Open;
-                        circuit.open_until = now + time::Duration::seconds(wait);
-                        circuit.generation += 1;
-                        circuit.last_failure = now;
-                    }
-                    _ => {}
-                }
+                Phase::Open | Phase::HalfOpen => {}
             }
         }
-        enforce_cap(&mut circuits, self.inner.max_entries);
+        prune_expired(&mut circuits.entries, now);
+        circuits.next_admission()
     }
 
-    fn on_trial_dropped(&self, key: &KeyIdentity, model_id: &str, generation: u64) {
+    fn on_failure(&self, key: &KeyIdentity, model_id: &str, admission: u64, trial: bool) {
         let now = self.inner.clock.now();
         let mut circuits = lock(&self.inner.circuits);
+        prune_expired(&mut circuits.entries, now);
+        let changed_after = circuits.admissions;
         let map_key = (key.clone(), model_id.to_owned());
-        if let Some(circuit) = circuits.get_mut(&map_key)
-            && circuit.generation == generation
+        let circuit = circuits.entries.entry(map_key).or_insert_with(|| Circuit {
+            changed_after: 0,
+            phase: Phase::Closed,
+            failures: Vec::new(),
+            open_until: now,
+            open_wait_seconds: OPEN_WAIT_SECONDS,
+            last_failure: now,
+        });
+        if admission <= circuit.changed_after {
+            return;
+        }
+        match circuit.phase {
+            Phase::Closed => {
+                let window = time::Duration::seconds(FAILURE_WINDOW_SECONDS);
+                circuit.failures.retain(|at| now - *at <= window);
+                circuit.failures.push(now);
+                circuit.last_failure = now;
+                if circuit.failures.len() >= FAILURES_TO_OPEN {
+                    circuit.phase = Phase::Open;
+                    circuit.open_wait_seconds = OPEN_WAIT_SECONDS;
+                    circuit.open_until = now + time::Duration::seconds(OPEN_WAIT_SECONDS);
+                    circuit.changed_after = changed_after;
+                    circuit.failures.clear();
+                }
+            }
+            Phase::HalfOpen if trial => {
+                let wait = (circuit.open_wait_seconds * 2).min(MAX_OPEN_WAIT_SECONDS);
+                circuit.open_wait_seconds = wait;
+                circuit.phase = Phase::Open;
+                circuit.open_until = now + time::Duration::seconds(wait);
+                circuit.changed_after = changed_after;
+                circuit.last_failure = now;
+            }
+            Phase::Open | Phase::HalfOpen => {}
+        }
+        enforce_cap(&mut circuits.entries, self.inner.max_entries);
+    }
+
+    fn on_trial_dropped(&self, key: &KeyIdentity, model_id: &str, admission: u64) {
+        let now = self.inner.clock.now();
+        let mut circuits = lock(&self.inner.circuits);
+        let changed_after = circuits.admissions;
+        let map_key = (key.clone(), model_id.to_owned());
+        if let Some(circuit) = circuits.entries.get_mut(&map_key)
+            && admission > circuit.changed_after
             && circuit.phase == Phase::HalfOpen
         {
             circuit.phase = Phase::Open;
             circuit.open_until = now;
-            circuit.generation += 1;
+            circuit.changed_after = changed_after;
         }
     }
 }
@@ -226,18 +251,29 @@ pub struct CallPermit {
     breaker: CircuitBreaker,
     key: KeyIdentity,
     model_id: String,
-    generation: u64,
+    admission: u64,
     trial: bool,
     settled: bool,
 }
 
 impl CallPermit {
+    /// The provider began to answer. Closes the circuit of a trial at once, so a long answer does
+    /// not hold back the other calls, and lets the rest of the call settle like any other.
+    pub fn content_started(&mut self) {
+        if self.trial {
+            self.admission =
+                self.breaker
+                    .on_answer(&self.key, &self.model_id, self.admission, self.trial);
+            self.trial = false;
+        }
+    }
+
     /// The provider answered, successfully or not. Resets the failure count and closes the circuit
     /// of a trial.
     pub fn answered(mut self) {
         self.settled = true;
         self.breaker
-            .on_answer(&self.key, &self.model_id, self.generation, self.trial);
+            .on_answer(&self.key, &self.model_id, self.admission, self.trial);
     }
 
     /// The call failed transiently. Counts a failure, opens the circuit at the fifth within 60 s,
@@ -245,7 +281,7 @@ impl CallPermit {
     pub fn transient_failure(mut self) {
         self.settled = true;
         self.breaker
-            .on_failure(&self.key, &self.model_id, self.generation, self.trial);
+            .on_failure(&self.key, &self.model_id, self.admission, self.trial);
     }
 }
 
@@ -263,7 +299,7 @@ impl std::fmt::Debug for CallPermit {
             .field("breaker", &self.breaker)
             .field("key", &self.key)
             .field("model_id", &self.model_id)
-            .field("generation", &self.generation)
+            .field("admission", &self.admission)
             .field("trial", &self.trial)
             .field("settled", &self.settled)
             .finish()
@@ -274,7 +310,7 @@ impl Drop for CallPermit {
     fn drop(&mut self) {
         if !self.settled && self.trial {
             self.breaker
-                .on_trial_dropped(&self.key, &self.model_id, self.generation);
+                .on_trial_dropped(&self.key, &self.model_id, self.admission);
         }
     }
 }
@@ -287,18 +323,21 @@ fn wait_until(until: OffsetDateTime, now: OffsetDateTime) -> Duration {
     }
 }
 
-fn prune_expired(circuits: &mut HashMap<(KeyIdentity, String), Circuit>, now: OffsetDateTime) {
+fn prune_expired(circuits: &mut CircuitMap, now: OffsetDateTime) {
     let failure_window = time::Duration::seconds(FAILURE_WINDOW_SECONDS);
     let stale_open = time::Duration::seconds(STALE_OPEN_SECONDS);
     circuits.retain(|_, circuit| match circuit.phase {
-        Phase::Closed if circuit.failures.is_empty() => now - circuit.last_failure <= stale_open,
+        // Kept for a while after it closed, to ignore the calls from before it opened.
+        Phase::Closed if circuit.failures.is_empty() => {
+            circuit.changed_after != 0 && now - circuit.last_failure <= stale_open
+        }
         Phase::Closed => now - circuit.last_failure <= failure_window,
         Phase::Open => now <= circuit.open_until + stale_open,
         Phase::HalfOpen => true,
     });
 }
 
-fn enforce_cap(circuits: &mut HashMap<(KeyIdentity, String), Circuit>, max_entries: usize) {
+fn enforce_cap(circuits: &mut CircuitMap, max_entries: usize) {
     while circuits.len() > max_entries {
         let oldest = circuits
             .iter()
@@ -333,14 +372,15 @@ impl Window {
         }
     }
 
-    fn apply(&mut self, window: &RateLimitWindow) {
+    fn apply(&mut self, window: &RateLimitWindow, now: OffsetDateTime) {
+        let bounded = |at: OffsetDateTime| at.min(now + MAX_BLOCK);
         if window.remaining_requests.is_some() || window.reset_requests_at.is_some() {
             self.remaining_requests = window.remaining_requests;
-            self.reset_requests_at = window.reset_requests_at;
+            self.reset_requests_at = window.reset_requests_at.map(bounded);
         }
         if window.remaining_tokens.is_some() || window.reset_tokens_at.is_some() {
             self.remaining_tokens = window.remaining_tokens;
-            self.reset_tokens_at = window.reset_tokens_at;
+            self.reset_tokens_at = window.reset_tokens_at.map(bounded);
         }
     }
 
@@ -419,13 +459,14 @@ impl RateLimitTracker {
         let mut windows = lock(&self.inner.windows);
         {
             let entry = windows.entry(key).or_insert_with(|| Window::new(now));
-            entry.apply(&window);
+            entry.apply(&window, now);
             entry.updated_at = now;
         }
         prune_windows(&mut windows, now, self.inner.max_entries);
     }
 
-    /// Records that the provider rate limited `key`, blocking it for `retry_after` when given.
+    /// Records that the provider rate limited `key`, blocking it for `retry_after` when given, and
+    /// for a day at most.
     pub fn record_rate_limited(
         &self,
         key: KeyIdentity,
@@ -437,11 +478,11 @@ impl RateLimitTracker {
         {
             let entry = windows.entry(key).or_insert_with(|| Window::new(now));
             if let Some(window) = &window {
-                entry.apply(window);
+                entry.apply(window, now);
             }
             if let Some(wait) = retry_after {
-                let milliseconds = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
-                let until = now + time::Duration::milliseconds(milliseconds);
+                let wait = time::Duration::try_from(wait).unwrap_or(MAX_BLOCK);
+                let until = now + wait.min(MAX_BLOCK);
                 entry.blocked_until = Some(
                     entry
                         .blocked_until

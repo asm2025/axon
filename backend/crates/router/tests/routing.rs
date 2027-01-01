@@ -267,6 +267,13 @@ async fn fresh_scope(pool: &PgPool, name: &str) -> OwnerScope {
     OwnerScope::personal(actor(&user))
 }
 
+fn identity_of(key: &CredentialRow) -> KeyIdentity {
+    KeyIdentity::Credential {
+        id: key.id,
+        revision: key.revision,
+    }
+}
+
 async fn corrupt_secret(pool: &PgPool, id: ProviderCredentialId) {
     sqlx::query("UPDATE provider_credentials SET secret = $2 WHERE id = $1")
         .bind(id.as_uuid())
@@ -1055,7 +1062,7 @@ async fn skip_table_precedence_picks_first_matching_reason(pool: PgPool) {
         .into_iter()
         .find(|row| row.provider_id == "kaggle")
         .unwrap();
-    let kaggle_identity = KeyIdentity::Credential(kaggle_key.id);
+    let kaggle_identity = identity_of(&kaggle_key);
     for _ in 0..5 {
         circuits
             .admit(&kaggle_identity, "m")
@@ -1076,7 +1083,7 @@ async fn skip_table_precedence_picks_first_matching_reason(pool: PgPool) {
     let hal = insert_user(&pool, "hal").await;
     let hscope = OwnerScope::personal(actor(&hal));
     let key = create_key(&store, hscope, "groq", "g", KeyStatus::Valid).await;
-    let identity = KeyIdentity::Credential(key.id);
+    let identity = identity_of(&key);
     for _ in 0..5 {
         circuits.admit(&identity, "m").unwrap().transient_failure();
     }
@@ -1277,7 +1284,7 @@ async fn alias_shared_missing_capability_vs_no_capable_provider_retry_rules(pool
     assert!(!should_retry && retry_after.is_none());
 
     // Capability missing vs open circuit -> retry with the circuit's wait.
-    let gemini_identity = KeyIdentity::Credential(gemini_key.id);
+    let gemini_identity = identity_of(&gemini_key);
     for _ in 0..5 {
         circuits
             .admit(&gemini_identity, "c1")
@@ -1310,7 +1317,7 @@ async fn alias_shared_missing_capability_vs_no_capable_provider_retry_rules(pool
     assert_eq!(retry_after, Some(Duration::from_secs(25)));
 
     // Rate-limited (10 s) vs circuit open (25 s) -> the shortest known wait.
-    let groq_identity = KeyIdentity::Credential(groq_key.id);
+    let groq_identity = identity_of(&groq_key);
     limits.record_window(
         groq_identity,
         axon_router::RateLimitWindow {
@@ -1870,7 +1877,7 @@ async fn skipped_steps_open_no_secret(pool: PgPool) {
     let circuit_scope = fresh_scope(&pool, "circuit").await;
     let circuit_key = create_key(&store, circuit_scope, "groq", "circuit", KeyStatus::Valid).await;
     corrupt_secret(&pool, circuit_key.id).await;
-    let identity = KeyIdentity::Credential(circuit_key.id);
+    let identity = identity_of(&circuit_key);
     for _ in 0..5 {
         circuits
             .admit(&identity, "m-circuit")
@@ -1891,7 +1898,7 @@ async fn skipped_steps_open_no_secret(pool: PgPool) {
     let rate_scope = fresh_scope(&pool, "rate").await;
     let rate_key = create_key(&store, rate_scope, "groq", "rate", KeyStatus::Valid).await;
     corrupt_secret(&pool, rate_key.id).await;
-    let identity = KeyIdentity::Credential(rate_key.id);
+    let identity = identity_of(&rate_key);
     limits.record_window(
         identity,
         axon_router::RateLimitWindow {
@@ -1923,7 +1930,7 @@ async fn skipped_steps_open_no_secret(pool: PgPool) {
     // A trial permit whose step is skipped for its rate-limit window gives the slot back.
     let trial_scope = fresh_scope(&pool, "trial").await;
     let trial_key = create_key(&store, trial_scope, "groq", "trial", KeyStatus::Valid).await;
-    let identity = KeyIdentity::Credential(trial_key.id);
+    let identity = identity_of(&trial_key);
     for _ in 0..5 {
         circuits
             .admit(&identity, "m-trial")
@@ -2730,4 +2737,305 @@ async fn route_error_redacts_provider_rejected_message(pool: PgPool) {
     for text in [format!("{error}"), format!("{error:?}")] {
         assert!(!text.contains("SENTINEL"), "{text}");
     }
+}
+
+fn start_event() -> StreamEvent {
+    StreamEvent::Start {
+        id: None,
+        model: None,
+    }
+}
+
+fn text_event(text: &str) -> StreamEvent {
+    StreamEvent::TextDelta {
+        text: Content::new(text),
+        opaque: None,
+    }
+}
+
+fn finish_event() -> StreamEvent {
+    StreamEvent::Finish {
+        reason: FinishReason::Stop,
+    }
+}
+
+fn script(steps: Vec<CallStep>) -> CallOutcome {
+    CallOutcome::Stream {
+        steps,
+        rate_limit: None,
+    }
+}
+
+fn event(event: StreamEvent) -> CallStep {
+    CallStep::Event(Ok(event))
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn stream_error_before_content_falls_back_at_once(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let gemini = fake(descriptor(api_key(), "gemini"));
+    let registry = registry_of(vec![Arc::clone(&groq), Arc::clone(&gemini)]);
+    for id in ["groq", "gemini"] {
+        enable_provider(&pool, id).await;
+    }
+    let store = shared.store(&pool);
+    let mut options = default_options();
+    options.first_byte_timeout = Duration::from_millis(500);
+    let router = shared.router(&pool, &store, &registry, options);
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    create_key(&store, scope, "gemini", "gm", KeyStatus::Valid).await;
+    gemini.set_call_outcome(ok_outcome("ok"));
+    saved_route(
+        &pool,
+        scope.owner(),
+        "broken",
+        &[("groq", "m1"), ("gemini", "m2")],
+        ada.id,
+    )
+    .await;
+    let mut streamed_request = with_text(request("broken"), "hi");
+    streamed_request.stream = true;
+
+    // Neither a `Finish` nor silence after the error hides it.
+    for after_error in [event(finish_event()), CallStep::Hang] {
+        groq.push_call_outcome(script(vec![
+            event(start_event()),
+            event(StreamEvent::Error {
+                code: "server_error".into(),
+                message: Content::new("internal"),
+            }),
+            after_error,
+        ]));
+        let RouteResult::Streamed(streamed) = router.route(scope, &streamed_request).await.unwrap()
+        else {
+            panic!("expected streamed");
+        };
+        assert_eq!(streamed.provider_id, "gemini");
+        assert_eq!(
+            format_attempts_header(&streamed.attempts).as_deref(),
+            Some("groq/m1;error")
+        );
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn slow_reader_is_not_a_provider_timeout(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let mut options = default_options();
+    options.idle_timeout = Duration::from_millis(100);
+    let router = shared.router(&pool, &store, &registry, options);
+    let scope = fresh_scope(&pool, "ada").await;
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    groq.push_call_outcome(script(vec![
+        event(start_event()),
+        event(text_event("a")),
+        event(text_event("b")),
+        event(finish_event()),
+    ]));
+    let mut streamed_request = with_text(request("groq/m"), "hi");
+    streamed_request.stream = true;
+    let RouteResult::Streamed(mut streamed) = router.route(scope, &streamed_request).await.unwrap()
+    else {
+        panic!("expected streamed");
+    };
+    let mut events = Vec::new();
+    while let Some(item) = streamed.stream.next().await {
+        events.push(item);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(
+        events,
+        vec![
+            Ok(start_event()),
+            Ok(text_event("a")),
+            Ok(text_event("b")),
+            Ok(finish_event()),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn collected_answer_keeps_the_usage_after_finish(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let scope = fresh_scope(&pool, "ada").await;
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    let usage = axon_core::gateway::TokenUsage {
+        input_tokens: 10,
+        output_tokens: 5,
+        cached_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        reasoning_tokens: None,
+        estimated: false,
+    };
+    groq.push_call_outcome(script(vec![
+        event(start_event()),
+        event(text_event("hi")),
+        event(finish_event()),
+        event(StreamEvent::Usage(usage.clone())),
+    ]));
+    let RouteResult::Collected(collected) = router
+        .route(scope, &with_text(request("groq/m"), "hi"))
+        .await
+        .unwrap()
+    else {
+        panic!("expected collected");
+    };
+    assert_eq!(collected.response.usage, Some(usage));
+
+    // The answer is complete at its `Finish`: a failure after it takes nothing away.
+    groq.push_call_outcome(script(vec![
+        event(text_event("hi")),
+        event(finish_event()),
+        CallStep::Event(Err(ProviderError::Timeout)),
+    ]));
+    let result = router
+        .route(scope, &with_text(request("groq/m"), "hi"))
+        .await
+        .unwrap();
+    assert_eq!(response_text(result), "hi");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn rotating_a_key_leaves_its_old_health_behind(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let scope = fresh_scope(&pool, "ada").await;
+    let key = create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    let call = with_text(request("groq/m"), "hi");
+
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::RateLimited {
+        retry_after: Some(Duration::from_hours(5)),
+        rate_limit: None,
+    }));
+    router.route(scope, &call).await.err().unwrap();
+    let error = router.route(scope, &call).await.err().unwrap();
+    assert!(matches!(error, RouteError::RateLimited { .. }), "{error:?}");
+    let key = rotate(&store, scope, &key).await;
+    groq.push_call_outcome(ok_outcome("new account"));
+    assert_eq!(
+        response_text(router.route(scope, &call).await.unwrap()),
+        "new account"
+    );
+
+    for _ in 0..5 {
+        groq.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+            status: Some(503),
+            retry_after: None,
+        }));
+        router.route(scope, &call).await.err().unwrap();
+    }
+    let calls = groq.recorded_calls().len();
+    router.route(scope, &call).await.err().unwrap();
+    assert_eq!(groq.recorded_calls().len(), calls, "the circuit is open");
+    rotate(&store, scope, &key).await;
+    groq.push_call_outcome(ok_outcome("closed"));
+    assert_eq!(
+        response_text(router.route(scope, &call).await.unwrap()),
+        "closed"
+    );
+}
+
+async fn rotate(store: &KeyStore, scope: OwnerScope, key: &CredentialRow) -> CredentialRow {
+    let secret = SecretString::from("sk-test-zyxwvutsrqponmlk");
+    store
+        .rotate(scope, key.id, key.revision, &secret, KeyStatus::Valid, None)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn collected_trial_closes_the_circuit_at_its_first_content(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let scope = fresh_scope(&pool, "ada").await;
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    let call = with_text(request("groq/m"), "hi");
+    let transient = || ProviderError::Transient {
+        status: Some(503),
+        retry_after: None,
+    };
+    for _ in 0..5 {
+        groq.push_call_outcome(CallOutcome::Error(transient()));
+        router.route(scope, &call).await.err().unwrap();
+    }
+    shared.clock.advance(time::Duration::seconds(30));
+
+    // While the trial still generates its answer, other calls run.
+    groq.push_call_outcome(script(vec![
+        event(text_event("long")),
+        CallStep::Gate,
+        CallStep::Event(Err(transient())),
+    ]));
+    groq.push_call_outcome(ok_outcome("meanwhile"));
+    let (trial, ()) = tokio::join!(router.route(scope, &call), async {
+        groq.wait_until_call_gate().await;
+        let meanwhile = router.route(scope, &call).await;
+        groq.release_call_gate();
+        assert_eq!(response_text(meanwhile.unwrap()), "meanwhile");
+    });
+    let error = trial.err().unwrap();
+    assert!(matches!(error, RouteError::ProviderFailed), "{error:?}");
+
+    // The trial's later failure is the first of a new count: four more open the circuit.
+    for _ in 0..4 {
+        groq.push_call_outcome(CallOutcome::Error(transient()));
+        let error = router.route(scope, &call).await.err().unwrap();
+        assert!(matches!(error, RouteError::ProviderFailed), "{error:?}");
+    }
+    let error = router.route(scope, &call).await.err().unwrap();
+    assert!(
+        matches!(error, RouteError::NoCapableProvider { .. }),
+        "{error:?}"
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn rate_limit_without_retry_after_reports_the_wait_of_its_window(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    saved_route(&pool, scope.owner(), "limited", &[("groq", "m")], ada.id).await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::RateLimited {
+        retry_after: None,
+        rate_limit: Some(axon_router::RateLimitWindow {
+            remaining_requests: Some(0),
+            reset_requests_at: Some(shared.clock.now() + time::Duration::seconds(60)),
+            ..axon_router::RateLimitWindow::default()
+        }),
+    }));
+    let error = router
+        .route(scope, &with_text(request("limited"), "hi"))
+        .await
+        .err()
+        .unwrap();
+    let RouteError::NoCapableProvider { retry_after, .. } = error else {
+        panic!("expected no capable provider: {error:?}");
+    };
+    assert_eq!(retry_after, Some(Duration::from_secs(60)));
 }

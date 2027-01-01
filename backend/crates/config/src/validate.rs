@@ -81,10 +81,12 @@ fn gateway(settings: &Settings, faults: &mut Vec<Fault>) {
             faults.push(fault(key, "must be greater than 0s"));
         }
     }
-    if gateway.first_byte_timeout > gateway.first_answer_timeout {
+    // With equal limits the search for a step always ends first, and a step it cuts short counts no
+    // failure, so the circuit of a hanging provider would never open.
+    if gateway.first_byte_timeout >= gateway.first_answer_timeout {
         faults.push(fault(
             "gateway.first_byte_timeout",
-            "must not be greater than gateway.first_answer_timeout",
+            "must be less than gateway.first_answer_timeout",
         ));
     }
     if gateway.first_answer_timeout > gateway.total_timeout {
@@ -101,11 +103,8 @@ fn gateway(settings: &Settings, faults: &mut Vec<Fault>) {
         if limit.is_zero() {
             faults.push(fault(key.clone(), "must be greater than 0s"));
         }
-        if limit > gateway.first_answer_timeout {
-            faults.push(fault(
-                key,
-                "must not be greater than gateway.first_answer_timeout",
-            ));
+        if limit >= gateway.first_answer_timeout {
+            faults.push(fault(key, "must be less than gateway.first_answer_timeout"));
         }
     }
 }

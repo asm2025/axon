@@ -18,7 +18,10 @@ fn t0() -> OffsetDateTime {
 
 fn key_id(n: u128) -> KeyIdentity {
     let id = format!("00000000-0000-7000-8000-{n:012}");
-    KeyIdentity::Credential(id.parse::<ProviderCredentialId>().unwrap())
+    KeyIdentity::Credential {
+        id: id.parse::<ProviderCredentialId>().unwrap(),
+        revision: 1,
+    }
 }
 
 fn fail(breaker: &CircuitBreaker, key: &KeyIdentity, model: &str) {
@@ -420,4 +423,76 @@ fn half_open_trial_survives_pruning_and_old_generations_stay_dead() {
     );
     trial.answered();
     assert!(breaker.admit(&second, model).is_ok());
+}
+
+#[test]
+fn an_answer_does_not_hide_the_failures_of_overlapping_calls() {
+    let manual = ManualClock::new(t0());
+    let breaker = CircuitBreaker::new(Arc::new(manual.clone()));
+    let key = key_id(1);
+    fail(&breaker, &key, "m");
+    let mut running: Vec<_> = (0..6).map(|_| breaker.admit(&key, "m").unwrap()).collect();
+    running.pop().unwrap().answered();
+    for permit in running {
+        permit.transient_failure();
+    }
+    assert_eq!(
+        breaker.admit(&key, "m").unwrap_err(),
+        Duration::from_secs(30)
+    );
+}
+
+#[test]
+fn failures_of_calls_that_outlive_their_circuit_entry_still_count() {
+    let manual = ManualClock::new(t0());
+    let breaker = CircuitBreaker::new(Arc::new(manual.clone()));
+    let key = key_id(1);
+    // The circuit has opened and closed before, so it is not a fresh one.
+    for _ in 0..5 {
+        fail(&breaker, &key, "m");
+    }
+    step(&manual, 30);
+    breaker.admit(&key, "m").unwrap().answered();
+    fail(&breaker, &key, "m");
+    step(&manual, 5);
+    let running: Vec<_> = (0..5).map(|_| breaker.admit(&key, "m").unwrap()).collect();
+    step(&manual, 60);
+    for permit in running {
+        permit.transient_failure();
+    }
+    assert_eq!(
+        breaker.admit(&key, "m").unwrap_err(),
+        Duration::from_secs(30)
+    );
+}
+
+#[test]
+fn a_rate_limit_never_blocks_a_key_for_more_than_a_day() {
+    let manual = ManualClock::new(t0());
+    let tracker = RateLimitTracker::new(Arc::new(manual.clone()));
+    let day = Duration::from_hours(24);
+    for (n, wait) in [
+        Duration::from_secs(u64::MAX),
+        Duration::from_secs(1_798_000_000_000),
+        Duration::from_hours(25),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key = key_id(1 + u128::try_from(n).unwrap());
+        tracker.record_rate_limited(key.clone(), Some(wait), None);
+        assert_eq!(tracker.wait_for(&key), Some(day), "{wait:?}");
+    }
+
+    let reset = key_id(10);
+    tracker.record_window(
+        reset.clone(),
+        RateLimitWindow {
+            remaining_requests: Some(0),
+            reset_requests_at: Some(t0() + time::Duration::days(400)),
+            remaining_tokens: Some(0),
+            reset_tokens_at: Some(t0() + time::Duration::days(400)),
+        },
+    );
+    assert_eq!(tracker.wait_for(&reset), Some(day));
 }
