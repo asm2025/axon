@@ -12,6 +12,7 @@ mod models;
 mod provider;
 mod registry;
 mod routes;
+mod routing;
 
 pub use admin_providers::{AdminProviderView, AdminProviders};
 pub use catalog::Catalog;
@@ -25,12 +26,18 @@ pub use provider::{
 };
 pub use registry::{ProviderRegistry, RegistryError};
 pub use routes::{RouteStepDraft, RouteStepView, RouteView, Routes};
+pub use routing::{
+    AttemptReason, GatewayRouter, MAX_COLLECTED_BYTES, NoActiveSessions, RouteError, RouteResult,
+    RoutedResponse, RoutedStream, RoutingOptions, SessionAvailability, StepAttempt,
+    format_attempts_header,
+};
 
 /// The fake provider and its preset descriptors, for tests.
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit {
     pub use crate::fake::{
-        CallOutcome, CallStep, CheckBehavior, FakeProvider, ListModelsBehavior, RecordedCall,
-        account_and_secret, api_key, custom, keyless, optional_secret_with_notice, personal_only,
+        CallOutcome, CallStep, CheckBehavior, FakeProvider, FakeSessions, ListModelsBehavior,
+        RecordedCall, account_and_secret, api_key, custom, keyless, optional_secret_with_notice,
+        personal_only,
     };
 }

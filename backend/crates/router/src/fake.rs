@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use std::collections::HashSet;
+
+use axon_core::OwnerId;
 use axon_core::gateway::{Content, GatewayRequest, ProviderCapabilities, StreamEvent, WireFormat};
 use futures_core::Stream;
 use secrecy::SecretString;
@@ -257,7 +260,7 @@ impl FakeProvider {
     /// Releases a call held at [`CallStep::Gate`].
     pub fn release_call_gate(&self) {
         self.lock_state().call_gate_released = true;
-        self.call_opened.notify_waiters();
+        self.call_opened.notify_one();
     }
 
     /// Waits until a call is held at [`CallStep::Gate`].
@@ -313,6 +316,7 @@ impl FakeProvider {
 
 struct ScriptStream {
     state: Arc<Mutex<State>>,
+    entered: Arc<Notify>,
     opened: Arc<Notify>,
     steps: VecDeque<CallStep>,
     pending: Option<Pending>,
@@ -359,11 +363,12 @@ impl Stream for ScriptStream {
                     this.pending = Some(Pending::Sleep(Box::pin(tokio::time::sleep(duration))));
                 }
                 CallStep::Gate => {
-                    this.state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .call_gate_waiting = true;
-                    this.opened.notify_waiters();
+                    {
+                        let mut state = this.state.lock().unwrap_or_else(PoisonError::into_inner);
+                        state.call_gate_released = false;
+                        state.call_gate_waiting = true;
+                    }
+                    this.entered.notify_one();
                     let state = Arc::clone(&this.state);
                     let opened = Arc::clone(&this.opened);
                     let wait = Box::pin(async move {
@@ -422,6 +427,7 @@ impl Provider for FakeProvider {
             };
             let stream = ScriptStream {
                 state: Arc::clone(&self.state),
+                entered: Arc::clone(&self.call_entered),
                 opened: Arc::clone(&self.call_opened),
                 steps: steps.into(),
                 pending: None,
@@ -660,5 +666,43 @@ pub fn keyless() -> ProviderDescriptor {
         notice: None,
         key_fields: Vec::new(),
         capabilities: capabilities(),
+    }
+}
+
+/// A controllable in-memory session check for tests of the skip table.
+#[derive(Default)]
+pub struct FakeSessions {
+    active: Mutex<HashSet<(OwnerId, String)>>,
+}
+
+impl FakeSessions {
+    /// No active sessions.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets whether `owner` has an active session of `provider_id`.
+    pub fn set(&self, owner: OwnerId, provider_id: &str, active: bool) {
+        let mut sessions = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (owner, provider_id.to_owned());
+        if active {
+            sessions.insert(key);
+        } else {
+            sessions.remove(&key);
+        }
+    }
+}
+
+impl crate::routing::SessionAvailability for FakeSessions {
+    fn has_active_session<'a>(
+        &'a self,
+        owner: OwnerId,
+        provider_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, crate::RouterError>> {
+        Box::pin(async move {
+            let sessions = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(sessions.contains(&(owner, provider_id.to_owned())))
+        })
     }
 }

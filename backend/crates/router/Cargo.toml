@@ -31,7 +31,7 @@ url.workspace = true
 # The crate itself, so that its tests reach `testkit`.
 axon-router = { workspace = true, features = ["testkit"] }
 axon-crypto.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 
 [lints]
 workspace = true

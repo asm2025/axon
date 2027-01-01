@@ -1,0 +1,1882 @@
+//! The routing engine: model names, capability checks, the skip table, fallback, time limits and
+//! the first-chunk commit boundary.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::error::Error as StdError;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use axon_config::{GatewaySettings, ProviderSettings};
+use axon_core::gateway::{
+    CollectError, GatewayRequest, GatewayResponse, MissingCapability, PART_OVERHEAD_BYTES,
+    StreamCollector, StreamEvent, missing_capabilities,
+};
+use axon_core::{
+    KeyStatus, OwnerId, OwnerScope, ProviderCredentialId, clean_alias, clean_model_id,
+};
+use axon_data::{DataError, providers, routes as routes_repo};
+use axon_keys::{KeyStore, KeysError, OpenedKey};
+use futures_core::Stream;
+use sqlx::PgPool;
+use tokio::time::Instant;
+
+use crate::catalog::Catalog;
+use crate::error::RouterError;
+use crate::health::{CallPermit, CircuitBreaker, KeyIdentity, RateLimitTracker};
+use crate::models::ModelCatalog;
+use crate::provider::{
+    BoxFuture, OpenedCredential, Provider, ProviderCall, ProviderDescriptor, ProviderError,
+    ProviderStream,
+};
+use crate::registry::ProviderRegistry;
+
+/// axon's own bound on the bytes of a collected answer or of the events held before the first
+/// content. Not a setting.
+pub const MAX_COLLECTED_BYTES: usize = 32 * 1024 * 1024;
+
+/// Whether the owner has an active session of a provider, as Kaggle needs.
+pub trait SessionAvailability: Send + Sync {
+    /// Whether `owner` has an active session of `provider_id`.
+    fn has_active_session<'a>(
+        &'a self,
+        owner: OwnerId,
+        provider_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, RouterError>>;
+}
+
+/// The default session check: no provider has an active session.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoActiveSessions;
+
+impl SessionAvailability for NoActiveSessions {
+    fn has_active_session<'a>(
+        &'a self,
+        _owner: OwnerId,
+        _provider_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, RouterError>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// The time and size limits of the router.
+#[derive(Clone, Debug)]
+pub struct RoutingOptions {
+    pub first_byte_timeout: Duration,
+    pub provider_first_byte_timeouts: BTreeMap<String, Duration>,
+    pub first_answer_timeout: Duration,
+    pub idle_timeout: Duration,
+    pub total_timeout: Duration,
+    pub max_collected_bytes: usize,
+}
+
+impl RoutingOptions {
+    /// The options of `gateway` and the per-provider overrides.
+    #[must_use]
+    pub fn from_settings(
+        gateway: &GatewaySettings,
+        providers: &BTreeMap<String, ProviderSettings>,
+    ) -> Self {
+        Self {
+            first_byte_timeout: gateway.first_byte_timeout,
+            provider_first_byte_timeouts: providers
+                .iter()
+                .filter_map(|(id, settings)| {
+                    settings
+                        .first_byte_timeout
+                        .map(|timeout| (id.clone(), timeout))
+                })
+                .collect(),
+            first_answer_timeout: gateway.first_answer_timeout,
+            idle_timeout: gateway.idle_timeout,
+            total_timeout: gateway.total_timeout,
+            max_collected_bytes: MAX_COLLECTED_BYTES,
+        }
+    }
+}
+
+/// Why a step was skipped or failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttemptReason {
+    UnknownProvider,
+    PersonalOnly,
+    ProviderDisabled,
+    NoKey,
+    KeyAuthFailed { status: Option<u16> },
+    CapabilityUnsupported(MissingCapability),
+    ContextTooSmall,
+    NoActiveSession,
+    CircuitOpen,
+    RateLimited,
+    ModelNotFound,
+    ProviderFailed { status: Option<u16> },
+    ProviderTimeout,
+    StreamError,
+}
+
+/// One step the router skipped or tried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepAttempt {
+    pub provider_id: String,
+    pub model_id: String,
+    pub tried: bool,
+    pub reason: AttemptReason,
+    pub retry_after: Option<Duration>,
+}
+
+impl StepAttempt {
+    /// The `X-Gateway-Attempts` token of this step, or `None` when it was not tried.
+    #[must_use]
+    pub fn header_token(&self) -> Option<String> {
+        if !self.tried {
+            return None;
+        }
+        let outcome = match &self.reason {
+            AttemptReason::RateLimited => "429".to_owned(),
+            AttemptReason::ModelNotFound => "404".to_owned(),
+            AttemptReason::KeyAuthFailed {
+                status: Some(status),
+            }
+            | AttemptReason::ProviderFailed {
+                status: Some(status),
+            } => status.to_string(),
+            AttemptReason::ProviderFailed { status: None } => "connect".to_owned(),
+            AttemptReason::ProviderTimeout => "timeout".to_owned(),
+            AttemptReason::StreamError => "error".to_owned(),
+            _ => return None,
+        };
+        Some(format!("{}/{};{outcome}", self.provider_id, self.model_id))
+    }
+}
+
+/// The `X-Gateway-Attempts` value of the tried steps before the serving step, or `None` when no
+/// step was tried.
+#[must_use]
+pub fn format_attempts_header(attempts: &[StepAttempt]) -> Option<String> {
+    let tokens: Vec<String> = attempts
+        .iter()
+        .filter_map(StepAttempt::header_token)
+        .collect();
+    (!tokens.is_empty()).then(|| tokens.join(","))
+}
+
+/// A served stream.
+pub struct RoutedStream {
+    pub provider_id: String,
+    pub model_id: String,
+    pub attempts: Vec<StepAttempt>,
+    pub stream: ProviderStream,
+}
+
+/// A served collected answer.
+pub struct RoutedResponse {
+    pub provider_id: String,
+    pub model_id: String,
+    pub attempts: Vec<StepAttempt>,
+    pub response: GatewayResponse,
+}
+
+/// What a route returned.
+pub enum RouteResult {
+    Streamed(RoutedStream),
+    Collected(RoutedResponse),
+}
+
+/// Why a route failed. Its `Display` and `Debug` never show a provider's rejected message.
+pub enum RouteError {
+    ModelNotFound,
+    Forbidden,
+    ProviderAuthFailed,
+    CapabilityUnsupported {
+        capability: MissingCapability,
+    },
+    NoCapableProvider {
+        attempts: Vec<StepAttempt>,
+        retry_after: Option<Duration>,
+        should_retry: bool,
+    },
+    RateLimited {
+        retry_after: Option<Duration>,
+    },
+    ProviderFailed,
+    ProviderTimeout,
+    ContextLengthExceeded,
+    ProviderRejected {
+        message: axon_core::gateway::Content,
+    },
+    AnswerTooLarge,
+    Unavailable,
+    Internal(Box<dyn StdError + Send + Sync>),
+}
+
+impl fmt::Display for RouteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ModelNotFound => f.write_str("the model was not found"),
+            Self::Forbidden => f.write_str("not allowed"),
+            Self::ProviderAuthFailed => f.write_str("the provider refused the key"),
+            Self::CapabilityUnsupported { capability } => {
+                write!(f, "the model lacks the capability {}", capability.as_str())
+            }
+            Self::NoCapableProvider { .. } => f.write_str("no capable provider can serve the call"),
+            Self::RateLimited { .. } => f.write_str("the provider rate limited the call"),
+            Self::ProviderFailed => f.write_str("the provider request failed"),
+            Self::ProviderTimeout => f.write_str("the provider timed out"),
+            Self::ContextLengthExceeded => f.write_str("the request exceeds the context length"),
+            Self::ProviderRejected { .. } => f.write_str("the provider rejected the request"),
+            Self::AnswerTooLarge => f.write_str("the answer is too large"),
+            Self::Unavailable => f.write_str("the service is unavailable"),
+            Self::Internal(_) => f.write_str("the request failed"),
+        }
+    }
+}
+
+impl fmt::Debug for RouteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ModelNotFound => f.write_str("ModelNotFound"),
+            Self::Forbidden => f.write_str("Forbidden"),
+            Self::ProviderAuthFailed => f.write_str("ProviderAuthFailed"),
+            Self::CapabilityUnsupported { capability } => f
+                .debug_struct("CapabilityUnsupported")
+                .field("capability", capability)
+                .finish(),
+            Self::NoCapableProvider {
+                attempts,
+                retry_after,
+                should_retry,
+            } => f
+                .debug_struct("NoCapableProvider")
+                .field("attempts", attempts)
+                .field("retry_after", retry_after)
+                .field("should_retry", should_retry)
+                .finish(),
+            Self::RateLimited { retry_after } => f
+                .debug_struct("RateLimited")
+                .field("retry_after", retry_after)
+                .finish(),
+            Self::ProviderFailed => f.write_str("ProviderFailed"),
+            Self::ProviderTimeout => f.write_str("ProviderTimeout"),
+            Self::ContextLengthExceeded => f.write_str("ContextLengthExceeded"),
+            Self::ProviderRejected { .. } => f
+                .debug_struct("ProviderRejected")
+                .field("message", &"[REDACTED]")
+                .finish(),
+            Self::AnswerTooLarge => f.write_str("AnswerTooLarge"),
+            Self::Unavailable => f.write_str("Unavailable"),
+            Self::Internal(_) => f.write_str("Internal"),
+        }
+    }
+}
+
+impl StdError for RouteError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Internal(source) => Some(source.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+/// The gateway router over the key store, providers, catalog, health state and settings.
+#[derive(Clone)]
+pub struct GatewayRouter {
+    pool: PgPool,
+    keys: KeyStore,
+    registry: Arc<ProviderRegistry>,
+    catalog: Arc<Catalog>,
+    models: ModelCatalog,
+    circuits: CircuitBreaker,
+    limits: RateLimitTracker,
+    options: RoutingOptions,
+    sessions: Arc<dyn SessionAvailability>,
+}
+
+struct Deadlines {
+    search: Instant,
+    total: Instant,
+}
+
+#[expect(
+    clippy::struct_field_names,
+    reason = "the fields name the provider, the model and the credential of the step"
+)]
+struct RouteStepSpec {
+    provider_id: String,
+    model_id: String,
+    credential_id: Option<ProviderCredentialId>,
+}
+
+struct Resolved {
+    concrete: bool,
+    steps: Vec<RouteStepSpec>,
+}
+
+struct SkipInfo {
+    reason: AttemptReason,
+    retry_after: Option<Duration>,
+    missing: Option<BTreeSet<MissingCapability>>,
+}
+
+struct PreparedStep {
+    provider: Arc<dyn Provider>,
+    descriptor: ProviderDescriptor,
+    credential: OpenedCredential,
+    credential_id: Option<ProviderCredentialId>,
+    revision: Option<i64>,
+    key_identity: KeyIdentity,
+    permit: CallPermit,
+}
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the ready variant carries the opened step directly"
+)]
+enum Prepared {
+    Skipped(SkipInfo),
+    Ready(PreparedStep),
+}
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the opened variant carries the opened key and permit directly"
+)]
+enum OpenStep {
+    Opened(OpenedKey, CallPermit),
+    Skipped(AttemptReason),
+    Fatal(RouteError),
+}
+
+struct FailedStep {
+    reason: AttemptReason,
+    retry_after: Option<Duration>,
+    concrete_error: RouteError,
+}
+
+enum StepSuccess {
+    Streamed {
+        provider_id: String,
+        model_id: String,
+        stream: ProviderStream,
+    },
+    Collected {
+        provider_id: String,
+        model_id: String,
+        response: GatewayResponse,
+    },
+}
+
+enum StepAttemptOutcome {
+    Served(StepSuccess),
+    Fallback(FailedStep),
+    LateFailure(FailedStep),
+    Stop(RouteError),
+    SearchTimeout,
+}
+
+#[derive(Debug)]
+enum WaitError {
+    Timeout,
+    Provider(ProviderError),
+    StreamError,
+}
+
+enum CollectedOutcome {
+    Complete(GatewayResponse),
+    Provider {
+        error: ProviderError,
+        after_search: bool,
+    },
+    StreamError {
+        after_search: bool,
+    },
+    TooLarge,
+    FirstTimeout {
+        cut_by_search: bool,
+    },
+    IdleTimeout {
+        after_search: bool,
+    },
+    TotalTimeout,
+}
+
+impl GatewayRouter {
+    /// A router over the given services and options.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the router takes its services and options"
+    )]
+    pub fn new(
+        pool: PgPool,
+        keys: KeyStore,
+        registry: Arc<ProviderRegistry>,
+        catalog: Arc<Catalog>,
+        models: ModelCatalog,
+        circuits: CircuitBreaker,
+        limits: RateLimitTracker,
+        options: RoutingOptions,
+    ) -> Self {
+        Self {
+            pool,
+            keys,
+            registry,
+            catalog,
+            models,
+            circuits,
+            limits,
+            options,
+            sessions: Arc::new(NoActiveSessions),
+        }
+    }
+
+    /// A copy of this router with `sessions` as the session check.
+    #[must_use]
+    pub fn with_sessions(mut self, sessions: Arc<dyn SessionAvailability>) -> Self {
+        self.sessions = sessions;
+        self
+    }
+
+    async fn resolve(
+        &self,
+        scope: OwnerScope,
+        model_name: &str,
+        provider_enabled: &BTreeMap<String, bool>,
+    ) -> Result<Resolved, RouteError> {
+        if let Some((provider_id, model_part)) = model_name.split_once('/') {
+            if provider_id.is_empty() {
+                return Err(RouteError::ModelNotFound);
+            }
+            let model_id = clean_model_id(model_part).map_err(|_| RouteError::ModelNotFound)?;
+            return Ok(Resolved {
+                concrete: true,
+                steps: vec![RouteStepSpec {
+                    provider_id: provider_id.to_owned(),
+                    model_id: model_id.to_owned(),
+                    credential_id: None,
+                }],
+            });
+        }
+        let alias = clean_alias(model_name).map_err(|_| RouteError::ModelNotFound)?;
+        let owner = scope.owner();
+        let saved = {
+            let mut conn = self
+                .pool
+                .acquire()
+                .await
+                .map_err(DataError::from)
+                .map_err(route_error_from_data)?;
+            routes_repo::find_by_alias(&mut conn, owner, alias)
+                .await
+                .map_err(route_error_from_data)?
+        };
+        let steps: Vec<RouteStepSpec> = if let Some(saved) = saved {
+            saved
+                .steps
+                .into_iter()
+                .map(|step| RouteStepSpec {
+                    provider_id: step.provider_id,
+                    model_id: step.model_id,
+                    credential_id: step.credential_id,
+                })
+                .collect()
+        } else {
+            let Some(built_in) = self.catalog.built_in_alias(alias) else {
+                return Err(RouteError::ModelNotFound);
+            };
+            let owner_providers = self
+                .keys
+                .providers_with_keys(scope)
+                .await
+                .map_err(route_error_from_keys)?;
+            built_in
+                .steps
+                .iter()
+                .filter(|step| self.step_usable(scope, step, provider_enabled, &owner_providers))
+                .map(|step| RouteStepSpec {
+                    provider_id: step.provider_id.clone(),
+                    model_id: step.model_id.clone(),
+                    credential_id: None,
+                })
+                .collect()
+        };
+        // Providers that need a session (Kaggle) always run last.
+        let mut regular = Vec::new();
+        let mut session = Vec::new();
+        for step in steps {
+            let needs_session = self
+                .registry
+                .get(&step.provider_id)
+                .is_some_and(|provider| provider.descriptor().requires_session);
+            if needs_session {
+                session.push(step);
+            } else {
+                regular.push(step);
+            }
+        }
+        regular.extend(session);
+        Ok(Resolved {
+            concrete: false,
+            steps: regular,
+        })
+    }
+
+    fn step_usable(
+        &self,
+        scope: OwnerScope,
+        step: &crate::catalog::BuiltInStep,
+        provider_enabled: &BTreeMap<String, bool>,
+        owner_providers: &BTreeSet<String>,
+    ) -> bool {
+        let Some(provider) = self.registry.get(&step.provider_id) else {
+            return false;
+        };
+        let descriptor = provider.descriptor();
+        if descriptor.experimental {
+            return false;
+        }
+        if descriptor.personal_only && !scope.is_personal() {
+            return false;
+        }
+        if !provider_enabled
+            .get(&step.provider_id)
+            .copied()
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        descriptor.key_fields.is_empty() || owner_providers.contains(&step.provider_id)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the skip table runs in one place, row by row"
+    )]
+    async fn prepare_step(
+        &self,
+        scope: OwnerScope,
+        step: &RouteStepSpec,
+        required: &axon_core::gateway::RequiredCapabilities,
+        concrete: bool,
+        provider_enabled: &BTreeMap<String, bool>,
+    ) -> Result<Prepared, RouteError> {
+        let Some(provider) = self.registry.get(&step.provider_id).cloned() else {
+            return Ok(Prepared::Skipped(SkipInfo {
+                reason: AttemptReason::UnknownProvider,
+                retry_after: None,
+                missing: None,
+            }));
+        };
+        let descriptor = provider.descriptor().clone();
+        if descriptor.personal_only && !scope.is_personal() {
+            return Ok(Prepared::Skipped(SkipInfo {
+                reason: AttemptReason::PersonalOnly,
+                retry_after: None,
+                missing: None,
+            }));
+        }
+        if !provider_enabled
+            .get(&step.provider_id)
+            .copied()
+            .unwrap_or(false)
+        {
+            return Ok(Prepared::Skipped(SkipInfo {
+                reason: AttemptReason::ProviderDisabled,
+                retry_after: None,
+                missing: None,
+            }));
+        }
+        let mut key_row = None;
+        let key_identity = if descriptor.key_fields.is_empty() {
+            KeyIdentity::Keyless {
+                owner: scope.owner(),
+                provider_id: step.provider_id.clone(),
+            }
+        } else {
+            let row = if let Some(credential_id) = step.credential_id {
+                Some(
+                    self.keys
+                        .get(scope, credential_id)
+                        .await
+                        .map_err(route_error_from_keys)?,
+                )
+            } else {
+                self.keys
+                    .get_default(scope, &step.provider_id)
+                    .await
+                    .map_err(route_error_from_keys)?
+            };
+            let Some(row) = row.filter(|row| row.provider_id == step.provider_id) else {
+                return Ok(Prepared::Skipped(SkipInfo {
+                    reason: AttemptReason::NoKey,
+                    retry_after: None,
+                    missing: None,
+                }));
+            };
+            if row.status == KeyStatus::AuthFailed {
+                return Ok(Prepared::Skipped(SkipInfo {
+                    reason: AttemptReason::KeyAuthFailed { status: None },
+                    retry_after: None,
+                    missing: None,
+                }));
+            }
+            let identity = KeyIdentity::Credential(row.id);
+            key_row = Some(row);
+            identity
+        };
+        let model_caps = self
+            .models
+            .lookup_capabilities(&step.provider_id, &step.model_id)
+            .await
+            .map_err(route_error_from_router)?;
+        let missing = missing_capabilities(required, model_caps.as_ref(), &descriptor.capabilities);
+        if let Some(first) = missing.iter().next() {
+            return Ok(Prepared::Skipped(SkipInfo {
+                reason: AttemptReason::CapabilityUnsupported(first.clone()),
+                retry_after: None,
+                missing: Some(missing),
+            }));
+        }
+        if !concrete
+            && let Some(capabilities) = model_caps
+            && let Some(window) = capabilities.context_window
+            && required.estimated_input_tokens > u64::from(window)
+        {
+            return Ok(Prepared::Skipped(SkipInfo {
+                reason: AttemptReason::ContextTooSmall,
+                retry_after: None,
+                missing: None,
+            }));
+        }
+        if descriptor.requires_session {
+            let available = self
+                .sessions
+                .has_active_session(scope.owner(), &step.provider_id)
+                .await
+                .map_err(route_error_from_router)?;
+            if !available {
+                return Ok(Prepared::Skipped(SkipInfo {
+                    reason: AttemptReason::NoActiveSession,
+                    retry_after: None,
+                    missing: None,
+                }));
+            }
+        }
+        let permit = match self.circuits.admit(&key_identity, &step.model_id) {
+            Ok(permit) => permit,
+            Err(wait) => {
+                return Ok(Prepared::Skipped(SkipInfo {
+                    reason: AttemptReason::CircuitOpen,
+                    retry_after: Some(wait),
+                    missing: None,
+                }));
+            }
+        };
+        if let Some(wait) = self.limits.wait_for(&key_identity) {
+            drop(permit);
+            return Ok(Prepared::Skipped(SkipInfo {
+                reason: AttemptReason::RateLimited,
+                retry_after: Some(wait),
+                missing: None,
+            }));
+        }
+        let (credential, credential_id, revision) = if let Some(row) = key_row {
+            let opened = self.keys.open(scope, row.id).await;
+            match finish_open(opened, permit) {
+                OpenStep::Opened(opened, permit) => {
+                    let credential = OpenedCredential {
+                        secret: opened.secret,
+                        config: opened.row.config.clone(),
+                    };
+                    let revision = opened.row.revision;
+                    let credential_id = Some(opened.row.id);
+                    return Ok(Prepared::Ready(PreparedStep {
+                        provider,
+                        descriptor,
+                        credential,
+                        credential_id,
+                        revision: Some(revision),
+                        key_identity,
+                        permit,
+                    }));
+                }
+                OpenStep::Skipped(reason) => {
+                    return Ok(Prepared::Skipped(SkipInfo {
+                        reason,
+                        retry_after: None,
+                        missing: None,
+                    }));
+                }
+                OpenStep::Fatal(error) => return Err(error),
+            }
+        } else {
+            (
+                OpenedCredential {
+                    secret: None,
+                    config: BTreeMap::new(),
+                },
+                None,
+                None,
+            )
+        };
+        Ok(Prepared::Ready(PreparedStep {
+            provider,
+            descriptor,
+            credential,
+            credential_id,
+            revision,
+            key_identity,
+            permit,
+        }))
+    }
+
+    /// Routes `request` for `scope`.
+    ///
+    /// # Errors
+    ///
+    /// [`RouteError`] with the concrete or alias failure of the call.
+    #[tracing::instrument(skip_all)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the routing loop and its shared-capability rule run in one place"
+    )]
+    pub async fn route(
+        &self,
+        scope: OwnerScope,
+        request: &GatewayRequest,
+    ) -> Result<RouteResult, RouteError> {
+        let provider_rows = {
+            let mut conn = self
+                .pool
+                .acquire()
+                .await
+                .map_err(DataError::from)
+                .map_err(route_error_from_data)?;
+            providers::list(&mut conn)
+                .await
+                .map_err(route_error_from_data)?
+        };
+        let provider_enabled: BTreeMap<String, bool> = provider_rows
+            .into_iter()
+            .map(|row| (row.id, row.enabled))
+            .collect();
+        let resolved = self
+            .resolve(scope, &request.model, &provider_enabled)
+            .await?;
+        let required = request.required_capabilities();
+        let start = Instant::now();
+        let deadlines = Deadlines {
+            search: start + self.options.first_answer_timeout,
+            total: start + self.options.total_timeout,
+        };
+        if !resolved.concrete && resolved.steps.is_empty() {
+            return Err(RouteError::NoCapableProvider {
+                attempts: Vec::new(),
+                retry_after: None,
+                should_retry: false,
+            });
+        }
+        let mut attempts: Vec<StepAttempt> = Vec::new();
+        let mut all_skipped_capability = !resolved.concrete;
+        let mut missing_sets: Vec<BTreeSet<MissingCapability>> = Vec::new();
+        for (index, step) in resolved.steps.iter().enumerate() {
+            let steps_left = index + 1 < resolved.steps.len();
+            if Instant::now() >= deadlines.search {
+                return Err(RouteError::ProviderTimeout);
+            }
+            let prepared = self
+                .prepare_step(scope, step, &required, resolved.concrete, &provider_enabled)
+                .await?;
+            let prepared = match prepared {
+                Prepared::Skipped(skip) => {
+                    let attempt = StepAttempt {
+                        provider_id: step.provider_id.clone(),
+                        model_id: step.model_id.clone(),
+                        tried: false,
+                        reason: skip.reason.clone(),
+                        retry_after: skip.retry_after,
+                    };
+                    if resolved.concrete {
+                        return Err(concrete_skip_error(attempt, skip));
+                    }
+                    if matches!(skip.reason, AttemptReason::CapabilityUnsupported(_))
+                        && let Some(missing) = skip.missing
+                    {
+                        missing_sets.push(missing);
+                    } else {
+                        all_skipped_capability = false;
+                    }
+                    attempts.push(attempt);
+                    continue;
+                }
+                Prepared::Ready(prepared) => prepared,
+            };
+            let outcome = self
+                .attempt_step(scope, request, step, prepared, &deadlines)
+                .await;
+            match outcome {
+                StepAttemptOutcome::Served(success) => {
+                    return Ok(match success {
+                        StepSuccess::Streamed {
+                            provider_id,
+                            model_id,
+                            stream,
+                        } => RouteResult::Streamed(RoutedStream {
+                            provider_id,
+                            model_id,
+                            attempts,
+                            stream,
+                        }),
+                        StepSuccess::Collected {
+                            provider_id,
+                            model_id,
+                            response,
+                        } => RouteResult::Collected(RoutedResponse {
+                            provider_id,
+                            model_id,
+                            attempts,
+                            response,
+                        }),
+                    });
+                }
+                StepAttemptOutcome::Fallback(failed) => {
+                    if resolved.concrete {
+                        return Err(failed.concrete_error);
+                    }
+                    all_skipped_capability = false;
+                    attempts.push(StepAttempt {
+                        provider_id: step.provider_id.clone(),
+                        model_id: step.model_id.clone(),
+                        tried: true,
+                        reason: failed.reason,
+                        retry_after: failed.retry_after,
+                    });
+                }
+                StepAttemptOutcome::LateFailure(failed) => {
+                    if resolved.concrete {
+                        return Err(failed.concrete_error);
+                    }
+                    all_skipped_capability = false;
+                    attempts.push(StepAttempt {
+                        provider_id: step.provider_id.clone(),
+                        model_id: step.model_id.clone(),
+                        tried: true,
+                        reason: failed.reason,
+                        retry_after: failed.retry_after,
+                    });
+                    if steps_left {
+                        return Err(RouteError::ProviderTimeout);
+                    }
+                    break;
+                }
+                StepAttemptOutcome::Stop(error) => return Err(error),
+                StepAttemptOutcome::SearchTimeout => return Err(RouteError::ProviderTimeout),
+            }
+        }
+        if all_skipped_capability && !missing_sets.is_empty() {
+            let mut iter = missing_sets.iter();
+            if let Some(first) = iter.next() {
+                let intersection = iter.fold(first.clone(), |acc, set| {
+                    acc.intersection(set).cloned().collect()
+                });
+                if let Some(capability) = intersection.into_iter().next() {
+                    return Err(RouteError::CapabilityUnsupported { capability });
+                }
+            }
+        }
+        Err(no_capable_provider(attempts))
+    }
+
+    async fn attempt_step(
+        &self,
+        scope: OwnerScope,
+        request: &GatewayRequest,
+        step: &RouteStepSpec,
+        prepared: PreparedStep,
+        deadlines: &Deadlines,
+    ) -> StepAttemptOutcome {
+        let PreparedStep {
+            provider,
+            descriptor: _descriptor,
+            credential,
+            credential_id,
+            revision,
+            key_identity,
+            permit,
+        } = prepared;
+        let step_start = Instant::now();
+        if step_start >= deadlines.search {
+            drop(permit);
+            return StepAttemptOutcome::SearchTimeout;
+        }
+        let step_first_byte = self
+            .options
+            .provider_first_byte_timeouts
+            .get(&step.provider_id)
+            .copied()
+            .unwrap_or(self.options.first_byte_timeout);
+        let own_deadline = step_start + step_first_byte;
+        let call_deadline = own_deadline.min(deadlines.search);
+        let cut_by_search = deadlines.search <= own_deadline;
+
+        let call = provider.call(request, &step.model_id, &credential);
+        let call = match tokio::time::timeout_at(call_deadline, call).await {
+            Err(_) => {
+                if cut_by_search {
+                    drop(permit);
+                    return StepAttemptOutcome::SearchTimeout;
+                }
+                permit.transient_failure();
+                return StepAttemptOutcome::Fallback(FailedStep {
+                    reason: AttemptReason::ProviderTimeout,
+                    retry_after: None,
+                    concrete_error: RouteError::ProviderTimeout,
+                });
+            }
+            Ok(Err(error)) => {
+                return self
+                    .settle_failure(
+                        scope,
+                        step,
+                        credential_id,
+                        revision,
+                        &key_identity,
+                        permit,
+                        error,
+                        false,
+                    )
+                    .await;
+            }
+            Ok(Ok(call)) => call,
+        };
+        let ProviderCall { stream, rate_limit } = call;
+        if let Some(window) = rate_limit {
+            self.limits.record_window(key_identity.clone(), window);
+        }
+        if request.stream {
+            self.stream_attempt(
+                scope,
+                step,
+                credential_id,
+                revision,
+                &key_identity,
+                permit,
+                stream,
+                call_deadline,
+                cut_by_search,
+                deadlines,
+            )
+            .await
+        } else {
+            self.collect_attempt(
+                scope,
+                step,
+                credential_id,
+                revision,
+                &key_identity,
+                permit,
+                stream,
+                call_deadline,
+                cut_by_search,
+                deadlines,
+            )
+            .await
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the step's identity, deadlines and permit are needed at its commit boundary"
+    )]
+    async fn stream_attempt(
+        &self,
+        scope: OwnerScope,
+        step: &RouteStepSpec,
+        credential_id: Option<ProviderCredentialId>,
+        revision: Option<i64>,
+        key_identity: &KeyIdentity,
+        permit: CallPermit,
+        stream: ProviderStream,
+        call_deadline: Instant,
+        cut_by_search: bool,
+        deadlines: &Deadlines,
+    ) -> StepAttemptOutcome {
+        match await_first_chunk(stream, call_deadline, self.options.max_collected_bytes).await {
+            Err(WaitError::Timeout) => {
+                if cut_by_search {
+                    drop(permit);
+                    StepAttemptOutcome::SearchTimeout
+                } else {
+                    permit.transient_failure();
+                    StepAttemptOutcome::Fallback(FailedStep {
+                        reason: AttemptReason::ProviderTimeout,
+                        retry_after: None,
+                        concrete_error: RouteError::ProviderTimeout,
+                    })
+                }
+            }
+            Err(WaitError::Provider(error)) => {
+                self.settle_failure(
+                    scope,
+                    step,
+                    credential_id,
+                    revision,
+                    key_identity,
+                    permit,
+                    error,
+                    false,
+                )
+                .await
+            }
+            Err(WaitError::StreamError) => {
+                let failed = settle_stream_error(permit);
+                StepAttemptOutcome::Fallback(failed)
+            }
+            Ok((held, live)) => {
+                permit.answered();
+                let now = Instant::now();
+                let wrapped =
+                    wrap_live_stream(held, live, now, self.options.idle_timeout, deadlines.total);
+                StepAttemptOutcome::Served(StepSuccess::Streamed {
+                    provider_id: step.provider_id.clone(),
+                    model_id: step.model_id.clone(),
+                    stream: wrapped,
+                })
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the step's identity, deadlines and permit are needed at its commit boundary"
+    )]
+    async fn collect_attempt(
+        &self,
+        scope: OwnerScope,
+        step: &RouteStepSpec,
+        credential_id: Option<ProviderCredentialId>,
+        revision: Option<i64>,
+        key_identity: &KeyIdentity,
+        permit: CallPermit,
+        stream: ProviderStream,
+        call_deadline: Instant,
+        cut_by_search: bool,
+        deadlines: &Deadlines,
+    ) -> StepAttemptOutcome {
+        match collect_response(
+            stream,
+            call_deadline,
+            cut_by_search,
+            deadlines.search,
+            deadlines.total,
+            self.options.idle_timeout,
+            self.options.max_collected_bytes,
+        )
+        .await
+        {
+            CollectedOutcome::Complete(response) => {
+                permit.answered();
+                StepAttemptOutcome::Served(StepSuccess::Collected {
+                    provider_id: step.provider_id.clone(),
+                    model_id: step.model_id.clone(),
+                    response,
+                })
+            }
+            CollectedOutcome::TooLarge => {
+                permit.answered();
+                StepAttemptOutcome::Stop(RouteError::AnswerTooLarge)
+            }
+            CollectedOutcome::Provider {
+                error,
+                after_search,
+            } => {
+                self.settle_failure(
+                    scope,
+                    step,
+                    credential_id,
+                    revision,
+                    key_identity,
+                    permit,
+                    error,
+                    after_search,
+                )
+                .await
+            }
+            CollectedOutcome::StreamError { after_search } => {
+                let failed = settle_stream_error(permit);
+                late_or_fallback(failed, after_search)
+            }
+            CollectedOutcome::FirstTimeout { cut_by_search } => {
+                if cut_by_search {
+                    drop(permit);
+                    StepAttemptOutcome::SearchTimeout
+                } else {
+                    permit.transient_failure();
+                    StepAttemptOutcome::Fallback(FailedStep {
+                        reason: AttemptReason::ProviderTimeout,
+                        retry_after: None,
+                        concrete_error: RouteError::ProviderTimeout,
+                    })
+                }
+            }
+            CollectedOutcome::IdleTimeout { after_search } => {
+                permit.transient_failure();
+                let failed = FailedStep {
+                    reason: AttemptReason::ProviderTimeout,
+                    retry_after: None,
+                    concrete_error: RouteError::ProviderTimeout,
+                };
+                late_or_fallback(failed, after_search)
+            }
+            CollectedOutcome::TotalTimeout => {
+                permit.transient_failure();
+                StepAttemptOutcome::Stop(RouteError::ProviderTimeout)
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "settling a failure needs the key it belongs to and its status"
+    )]
+    async fn settle_failure(
+        &self,
+        scope: OwnerScope,
+        step: &RouteStepSpec,
+        credential_id: Option<ProviderCredentialId>,
+        revision: Option<i64>,
+        key_identity: &KeyIdentity,
+        permit: CallPermit,
+        error: ProviderError,
+        after_search: bool,
+    ) -> StepAttemptOutcome {
+        let _ = step;
+        match error {
+            ProviderError::Transient {
+                status,
+                retry_after,
+            } => {
+                permit.transient_failure();
+                late_or_fallback(
+                    FailedStep {
+                        reason: AttemptReason::ProviderFailed { status },
+                        retry_after,
+                        concrete_error: RouteError::ProviderFailed,
+                    },
+                    after_search,
+                )
+            }
+            ProviderError::Timeout => {
+                permit.transient_failure();
+                late_or_fallback(
+                    FailedStep {
+                        reason: AttemptReason::ProviderTimeout,
+                        retry_after: None,
+                        concrete_error: RouteError::ProviderTimeout,
+                    },
+                    after_search,
+                )
+            }
+            ProviderError::AuthFailed { status } => {
+                permit.answered();
+                if let (Some(credential_id), Some(revision)) = (credential_id, revision)
+                    && let Err(error) = self
+                        .keys
+                        .mark_auth_failed(scope, credential_id, revision)
+                        .await
+                {
+                    tracing::warn!(error = %error, "cannot mark a provider key as failed");
+                }
+                late_or_fallback(
+                    FailedStep {
+                        reason: AttemptReason::KeyAuthFailed {
+                            status: Some(status),
+                        },
+                        retry_after: None,
+                        concrete_error: RouteError::ProviderAuthFailed,
+                    },
+                    after_search,
+                )
+            }
+            ProviderError::RateLimited {
+                retry_after,
+                rate_limit,
+            } => {
+                permit.answered();
+                self.limits
+                    .record_rate_limited(key_identity.clone(), retry_after, rate_limit);
+                late_or_fallback(
+                    FailedStep {
+                        reason: AttemptReason::RateLimited,
+                        retry_after,
+                        concrete_error: RouteError::RateLimited { retry_after },
+                    },
+                    after_search,
+                )
+            }
+            ProviderError::ModelNotFound => {
+                permit.answered();
+                late_or_fallback(
+                    FailedStep {
+                        reason: AttemptReason::ModelNotFound,
+                        retry_after: None,
+                        concrete_error: RouteError::ModelNotFound,
+                    },
+                    after_search,
+                )
+            }
+            ProviderError::ContextLengthExceeded => {
+                permit.answered();
+                StepAttemptOutcome::Stop(RouteError::ContextLengthExceeded)
+            }
+            ProviderError::Rejected { message } => {
+                permit.answered();
+                StepAttemptOutcome::Stop(RouteError::ProviderRejected { message })
+            }
+        }
+    }
+}
+
+fn late_or_fallback(failed: FailedStep, after_search: bool) -> StepAttemptOutcome {
+    if after_search {
+        StepAttemptOutcome::LateFailure(failed)
+    } else {
+        StepAttemptOutcome::Fallback(failed)
+    }
+}
+
+fn settle_stream_error(permit: CallPermit) -> FailedStep {
+    permit.transient_failure();
+    FailedStep {
+        reason: AttemptReason::StreamError,
+        retry_after: None,
+        concrete_error: RouteError::ProviderFailed,
+    }
+}
+
+fn concrete_skip_error(attempt: StepAttempt, skip: SkipInfo) -> RouteError {
+    match skip.reason {
+        AttemptReason::UnknownProvider => RouteError::ModelNotFound,
+        AttemptReason::PersonalOnly => RouteError::Forbidden,
+        AttemptReason::KeyAuthFailed { .. } => RouteError::ProviderAuthFailed,
+        AttemptReason::CapabilityUnsupported(capability) => {
+            let capability = skip
+                .missing
+                .and_then(|set| set.into_iter().next())
+                .unwrap_or(capability);
+            RouteError::CapabilityUnsupported { capability }
+        }
+        AttemptReason::RateLimited => RouteError::RateLimited {
+            retry_after: skip.retry_after,
+        },
+        _ => no_capable_provider(vec![attempt]),
+    }
+}
+
+fn no_capable_provider(attempts: Vec<StepAttempt>) -> RouteError {
+    let should_retry = attempts.iter().any(|attempt| {
+        matches!(
+            attempt.reason,
+            AttemptReason::CircuitOpen
+                | AttemptReason::RateLimited
+                | AttemptReason::ProviderFailed { .. }
+                | AttemptReason::ProviderTimeout
+                | AttemptReason::StreamError
+        )
+    });
+    let retry_after = if should_retry {
+        let min_wait = attempts
+            .iter()
+            .filter_map(|attempt| attempt.retry_after)
+            .min();
+        Some(min_wait.unwrap_or(Duration::from_secs(1)))
+    } else {
+        None
+    };
+    RouteError::NoCapableProvider {
+        attempts,
+        retry_after,
+        should_retry,
+    }
+}
+
+fn finish_open(result: Result<OpenedKey, KeysError>, permit: CallPermit) -> OpenStep {
+    match result {
+        Ok(opened) if opened.row.status == KeyStatus::AuthFailed => {
+            drop(permit);
+            OpenStep::Skipped(AttemptReason::KeyAuthFailed { status: None })
+        }
+        Ok(opened) => OpenStep::Opened(opened, permit),
+        Err(KeysError::NotFound) => {
+            drop(permit);
+            OpenStep::Skipped(AttemptReason::NoKey)
+        }
+        Err(error) => {
+            drop(permit);
+            OpenStep::Fatal(route_error_from_keys(error))
+        }
+    }
+}
+
+fn route_error_from_data(error: DataError) -> RouteError {
+    if error.is_unavailable() {
+        RouteError::Unavailable
+    } else {
+        RouteError::Internal(Box::new(error))
+    }
+}
+
+fn route_error_from_keys(error: KeysError) -> RouteError {
+    match error {
+        KeysError::Unavailable | KeysError::Busy => RouteError::Unavailable,
+        other => RouteError::Internal(Box::new(other)),
+    }
+}
+
+fn route_error_from_router(error: RouterError) -> RouteError {
+    match error {
+        RouterError::Unavailable | RouterError::Busy => RouteError::Unavailable,
+        other => RouteError::Internal(Box::new(other)),
+    }
+}
+
+fn opaque_bytes(opaque: Option<&axon_core::gateway::OpaqueState>) -> usize {
+    opaque.map_or(0, |state| state.provider.len() + state.value.len())
+}
+
+fn held_event_bytes(event: &StreamEvent) -> usize {
+    PART_OVERHEAD_BYTES
+        + match event {
+            StreamEvent::Start { id, model } => {
+                id.as_ref().map_or(0, String::len) + model.as_ref().map_or(0, String::len)
+            }
+            StreamEvent::TextDelta { text, opaque } => text.len() + opaque_bytes(opaque.as_ref()),
+            StreamEvent::ReasoningDelta { text, opaque, .. } => {
+                text.len() + opaque_bytes(opaque.as_ref())
+            }
+            StreamEvent::ToolCallStart {
+                id,
+                name,
+                namespace,
+                opaque,
+                ..
+            } => {
+                id.len()
+                    + name.len()
+                    + namespace.as_ref().map_or(0, String::len)
+                    + opaque_bytes(opaque.as_ref())
+            }
+            StreamEvent::ToolCallDelta {
+                arguments_delta, ..
+            } => arguments_delta.len(),
+            StreamEvent::Usage(_) | StreamEvent::Finish { .. } => 0,
+            StreamEvent::Error { code, message } => code.len() + message.len(),
+        }
+}
+
+async fn await_first_chunk(
+    mut stream: ProviderStream,
+    deadline: Instant,
+    max_bytes: usize,
+) -> Result<(Vec<StreamEvent>, ProviderStream), WaitError> {
+    let mut held = Vec::new();
+    let mut bytes = 0usize;
+    loop {
+        match tokio::time::timeout_at(deadline, stream.next()).await {
+            Err(_) => return Err(WaitError::Timeout),
+            Ok(None) => return Err(WaitError::StreamError),
+            Ok(Some(Err(error))) => return Err(WaitError::Provider(error)),
+            Ok(Some(Ok(event))) => {
+                let starts_content = event.is_content_start();
+                let commits = starts_content || matches!(event, StreamEvent::Finish { .. });
+                bytes = bytes.saturating_add(held_event_bytes(&event));
+                if bytes > max_bytes && !(commits && starts_content) {
+                    return Err(WaitError::StreamError);
+                }
+                held.push(event);
+                if commits {
+                    return Ok((held, stream));
+                }
+            }
+        }
+    }
+}
+
+struct TimedStream {
+    buffered: VecDeque<StreamEvent>,
+    live: ProviderStream,
+    idle_timeout: Duration,
+    last_activity: Instant,
+    total_deadline: Instant,
+    sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    ended: bool,
+}
+
+impl TimedStream {
+    fn arm(&mut self) {
+        let deadline = (self.last_activity + self.idle_timeout).min(self.total_deadline);
+        self.sleep = Some(Box::pin(tokio::time::sleep_until(deadline)));
+    }
+}
+
+impl Stream for TimedStream {
+    type Item = Result<StreamEvent, ProviderError>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        if this.ended {
+            return Poll::Ready(None);
+        }
+        if let Some(event) = this.buffered.pop_front() {
+            this.last_activity = Instant::now();
+            this.arm();
+            return Poll::Ready(Some(Ok(event)));
+        }
+        if this.sleep.is_none() {
+            this.arm();
+        }
+        if let Some(sleep) = &mut this.sleep
+            && sleep.as_mut().poll(cx).is_ready()
+        {
+            this.ended = true;
+            this.sleep = None;
+            return Poll::Ready(Some(Err(ProviderError::Timeout)));
+        }
+        match Pin::new(&mut this.live).poll_next(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(None) => {
+                this.ended = true;
+                Poll::Ready(None)
+            }
+            Poll::Ready(Some(item)) => {
+                this.last_activity = Instant::now();
+                this.arm();
+                Poll::Ready(Some(item))
+            }
+        }
+    }
+}
+
+fn wrap_live_stream(
+    buffered: Vec<StreamEvent>,
+    live: ProviderStream,
+    now: Instant,
+    idle_timeout: Duration,
+    total_deadline: Instant,
+) -> ProviderStream {
+    ProviderStream::new(TimedStream {
+        buffered: buffered.into(),
+        live,
+        idle_timeout,
+        last_activity: now,
+        total_deadline,
+        sleep: None,
+        ended: false,
+    })
+}
+
+async fn collect_response(
+    mut stream: ProviderStream,
+    first_deadline: Instant,
+    cut_by_search: bool,
+    search_deadline: Instant,
+    total_deadline: Instant,
+    idle_timeout: Duration,
+    max_bytes: usize,
+) -> CollectedOutcome {
+    let mut collector = StreamCollector::new(max_bytes);
+    let mut started = false;
+    loop {
+        let now = Instant::now();
+        let deadline = if started {
+            (now + idle_timeout).min(total_deadline)
+        } else {
+            first_deadline
+        };
+        match tokio::time::timeout_at(deadline, stream.next()).await {
+            Err(_) => {
+                let now = Instant::now();
+                if started {
+                    if now >= total_deadline {
+                        return CollectedOutcome::TotalTimeout;
+                    }
+                    return CollectedOutcome::IdleTimeout {
+                        after_search: now >= search_deadline,
+                    };
+                }
+                return CollectedOutcome::FirstTimeout { cut_by_search };
+            }
+            Ok(None) => {
+                let after_search = started && Instant::now() >= search_deadline;
+                return CollectedOutcome::StreamError { after_search };
+            }
+            Ok(Some(Err(error))) => {
+                let after_search = started && Instant::now() >= search_deadline;
+                return CollectedOutcome::Provider {
+                    error,
+                    after_search,
+                };
+            }
+            Ok(Some(Ok(event))) => {
+                if matches!(event, StreamEvent::Error { .. }) {
+                    let after_search = started && Instant::now() >= search_deadline;
+                    return CollectedOutcome::StreamError { after_search };
+                }
+                let content_start = event.is_content_start();
+                let is_finish = matches!(event, StreamEvent::Finish { .. });
+                match collector.push(event) {
+                    Ok(()) => {
+                        if content_start {
+                            started = true;
+                        }
+                        if is_finish {
+                            return match collector.finish() {
+                                Ok(response) => CollectedOutcome::Complete(response),
+                                Err(_) => CollectedOutcome::StreamError {
+                                    after_search: false,
+                                },
+                            };
+                        }
+                    }
+                    Err(CollectError::TooLarge { .. }) => return CollectedOutcome::TooLarge,
+                    Err(
+                        CollectError::StreamError { .. }
+                        | CollectError::UnknownToolCall { .. }
+                        | CollectError::Incomplete,
+                    ) => {
+                        let after_search = started && Instant::now() >= search_deadline;
+                        return CollectedOutcome::StreamError { after_search };
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axon_core::gateway::{Content, FinishReason, ToolCallStartKind};
+
+    fn request() -> GatewayRequest {
+        GatewayRequest {
+            model: "m".into(),
+            instructions: Vec::new(),
+            messages: Vec::new(),
+            tools: Vec::new(),
+            tool_choice: axon_core::gateway::ToolChoice::Auto,
+            parallel_tool_calls: None,
+            response_format: axon_core::gateway::ResponseFormat::Text,
+            sampling: axon_core::gateway::SamplingSettings {
+                temperature: None,
+                top_p: None,
+                top_k: None,
+                frequency_penalty: None,
+                presence_penalty: None,
+                stop: Vec::new(),
+                seed: None,
+            },
+            max_output_tokens: None,
+            reasoning: None,
+            stream: false,
+            include_usage: false,
+            source_format: None,
+            extra_fields: BTreeMap::new(),
+        }
+    }
+
+    struct VecStream {
+        items: VecDeque<Result<StreamEvent, ProviderError>>,
+        delay: Option<Duration>,
+        sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+    }
+
+    impl VecStream {
+        fn new(items: Vec<Result<StreamEvent, ProviderError>>) -> Self {
+            Self {
+                items: items.into(),
+                delay: None,
+                sleep: None,
+            }
+        }
+        fn timed(items: Vec<Result<StreamEvent, ProviderError>>, delay: Duration) -> Self {
+            Self {
+                items: items.into(),
+                delay: Some(delay),
+                sleep: None,
+            }
+        }
+    }
+
+    impl Stream for VecStream {
+        type Item = Result<StreamEvent, ProviderError>;
+
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            let this = &mut *self;
+            if let Some(delay) = this.delay {
+                if this.sleep.is_none() {
+                    this.sleep = Some(Box::pin(tokio::time::sleep(delay)));
+                }
+                if let Some(sleep) = &mut this.sleep
+                    && sleep.as_mut().poll(cx).is_pending()
+                {
+                    return Poll::Pending;
+                }
+                this.sleep = None;
+            }
+            Poll::Ready(this.items.pop_front())
+        }
+    }
+
+    struct SilenceStream {
+        items: VecDeque<Result<StreamEvent, ProviderError>>,
+    }
+
+    impl Stream for SilenceStream {
+        type Item = Result<StreamEvent, ProviderError>;
+
+        fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            match self.items.pop_front() {
+                Some(item) => Poll::Ready(Some(item)),
+                None => Poll::Pending,
+            }
+        }
+    }
+
+    struct RepeatStream {
+        event: StreamEvent,
+    }
+
+    impl Stream for RepeatStream {
+        type Item = Result<StreamEvent, ProviderError>;
+
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(Some(Ok(self.event.clone())))
+        }
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "test event helpers build stream items"
+    )]
+    fn text_event(text: &str) -> Result<StreamEvent, ProviderError> {
+        Ok(StreamEvent::TextDelta {
+            text: Content::new(text),
+            opaque: None,
+        })
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "test event helpers build stream items"
+    )]
+    fn finish_event() -> Result<StreamEvent, ProviderError> {
+        Ok(StreamEvent::Finish {
+            reason: FinishReason::Stop,
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers both the collected and the streamed limits"
+    )]
+    async fn idle_and_total_timeouts_bound_a_started_answer() {
+        let now = Instant::now();
+        // Collected: silence after TextDelta ends at idle_timeout.
+        let stream = ProviderStream::new(SilenceStream {
+            items: vec![text_event("hi")].into(),
+        });
+        let outcome = collect_response(
+            stream,
+            now + Duration::from_secs(10),
+            false,
+            now + Duration::from_secs(30),
+            now + Duration::from_secs(30),
+            Duration::from_secs(1),
+            1024,
+        )
+        .await;
+        assert!(matches!(
+            outcome,
+            CollectedOutcome::IdleTimeout {
+                after_search: false
+            }
+        ));
+
+        // An answer that keeps sending past first_answer_timeout completes.
+        let mut items = vec![text_event("a")];
+        for _ in 0..30 {
+            items.push(text_event("b"));
+        }
+        items.push(finish_event());
+        let stream = ProviderStream::new(VecStream::timed(items, Duration::from_millis(50)));
+        let outcome = collect_response(
+            stream,
+            now + Duration::from_secs(10),
+            false,
+            now + Duration::from_millis(100),
+            now + Duration::from_secs(30),
+            Duration::from_millis(100),
+            1_000_000,
+        )
+        .await;
+        assert!(matches!(outcome, CollectedOutcome::Complete(_)));
+
+        // One that never finishes ends at total_timeout.
+        let mut items = Vec::new();
+        for _ in 0..1000 {
+            items.push(text_event("x"));
+        }
+        let stream = ProviderStream::new(VecStream::timed(items, Duration::from_millis(50)));
+        let outcome = collect_response(
+            stream,
+            now + Duration::from_secs(10),
+            false,
+            now + Duration::from_secs(1),
+            now + Duration::from_millis(500),
+            Duration::from_millis(100),
+            1_000_000,
+        )
+        .await;
+        assert!(matches!(outcome, CollectedOutcome::TotalTimeout));
+
+        // Streamed: silence after the first content yields Timeout once and then ends.
+        let live = ProviderStream::new(SilenceStream {
+            items: VecDeque::new(),
+        });
+        let mut stream = wrap_live_stream(
+            vec![StreamEvent::TextDelta {
+                text: Content::new("hi"),
+                opaque: None,
+            }],
+            live,
+            Instant::now(),
+            Duration::from_millis(100),
+            Instant::now() + Duration::from_secs(10),
+        );
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(StreamEvent::TextDelta { .. }))
+        ));
+        assert!(matches!(
+            stream.next().await,
+            Some(Err(ProviderError::Timeout))
+        ));
+        assert!(stream.next().await.is_none());
+
+        // A stream that keeps sending is cut at total_timeout.
+        let items = (0..100).map(|_| text_event("x")).collect::<Vec<_>>();
+        let live = ProviderStream::new(VecStream::timed(items, Duration::from_millis(50)));
+        let mut stream = wrap_live_stream(
+            vec![StreamEvent::TextDelta {
+                text: Content::new("hi"),
+                opaque: None,
+            }],
+            live,
+            Instant::now(),
+            Duration::from_millis(100),
+            Instant::now() + Duration::from_millis(300),
+        );
+        let mut ended = false;
+        let mut timeouts = 0;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(_) => {}
+                Err(ProviderError::Timeout) => {
+                    timeouts += 1;
+                    ended = true;
+                }
+                Err(other) => panic!("unexpected error: {other:?}"),
+            }
+        }
+        assert!(ended);
+        assert_eq!(timeouts, 1);
+    }
+
+    #[test]
+    fn key_deleted_before_it_is_opened_is_no_key() {
+        let manual = axon_core::ManualClock::new(
+            time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+        );
+        let breaker = CircuitBreaker::new(Arc::new(manual));
+        let key = KeyIdentity::Credential(
+            "00000000-0000-7000-8000-000000000001"
+                .parse::<ProviderCredentialId>()
+                .unwrap(),
+        );
+        // Simulate a trial permit that is then skipped because the key was deleted.
+        let permit = breaker.admit(&key, "m").unwrap();
+        match finish_open(Err(KeysError::NotFound), permit) {
+            OpenStep::Skipped(AttemptReason::NoKey) => {}
+            _ => panic!("expected NoKey"),
+        }
+        assert_eq!(breaker.entry_count(), 0);
+        assert!(breaker.admit(&key, "m").is_ok());
+        let _ = request();
+    }
+
+    #[tokio::test]
+    async fn held_events_are_bounded() {
+        let now = Instant::now();
+        for event in [
+            StreamEvent::TextDelta {
+                text: Content::new(""),
+                opaque: None,
+            },
+            StreamEvent::Usage(axon_core::gateway::TokenUsage {
+                input_tokens: 0,
+                output_tokens: 0,
+                cached_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+                reasoning_tokens: None,
+                estimated: false,
+            }),
+        ] {
+            let stream = ProviderStream::new(RepeatStream { event });
+            let error = await_first_chunk(stream, now + Duration::from_secs(30), 1024).await;
+            assert!(matches!(error, Err(WaitError::StreamError)));
+        }
+
+        let stream = ProviderStream::new(VecStream::new(vec![
+            Ok(StreamEvent::Start {
+                id: None,
+                model: None,
+            }),
+            text_event("hi"),
+        ]));
+        let (held, _live) = await_first_chunk(stream, now + Duration::from_secs(30), 1024)
+            .await
+            .expect("first chunk");
+        assert_eq!(held.len(), 2);
+        assert!(matches!(held[0], StreamEvent::Start { .. }));
+        assert!(matches!(held[1], StreamEvent::TextDelta { .. }));
+        let stream = ProviderStream::new(VecStream::new(vec![
+            Ok(StreamEvent::Start {
+                id: None,
+                model: None,
+            }),
+            text_event("hi"),
+            Ok(StreamEvent::ToolCallStart {
+                index: 0,
+                id: "call".into(),
+                name: "read".into(),
+                namespace: None,
+                kind: ToolCallStartKind::Function,
+                opaque: None,
+            }),
+        ]));
+        let (held, mut live) = await_first_chunk(stream, now + Duration::from_secs(30), 1024)
+            .await
+            .expect("first chunk");
+        assert_eq!(held.len(), 2, "the tool call starts the content live");
+        assert!(matches!(
+            live.next().await,
+            Some(Ok(StreamEvent::ToolCallStart { .. }))
+        ));
+        let _ = request();
+    }
+}
