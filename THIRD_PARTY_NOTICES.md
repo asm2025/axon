@@ -210,6 +210,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+- **models.dev reasoning effort data** — Copyright (c) 2025 the models.dev contributors. Upstream: https://github.com/anomalyco/models.dev, served at https://models.dev/api.json. License: MIT. axon adapts its `reasoning_options` into `backend/catalog/reasoning_efforts.json` (extract dated 2027-01-01).
+
+The full license text follows.
+
+```text
+MIT License
+
+Copyright (c) 2025 the models.dev contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Vendored Cargokit
 
 - **Cargokit** — Copyright 2022 Matej Knopp. Upstream: https://github.com/irondash/cargokit, vendored from the `flutter_rust_bridge` 2.13.0 integration template (`fzyzcjy/flutter_rust_bridge` tag `v2.13.0`, commit `8631db91a90c699439c9ce2a1fb4164ae8661da9`) in `app/rust_builder/`. License: MIT OR Apache-2.0. axon modified it to read the pinned Rust toolchain from `app/rust/rust-toolchain.toml` and accept version-numbered toolchains; see `app/rust_builder/README.md`.

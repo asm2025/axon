@@ -390,3 +390,40 @@ fn debug_output_redacts_all_request_content() {
         assert!(debug.contains(visible), "{visible} missing in {debug}");
     }
 }
+
+#[test]
+fn requested_effort_from_json_reads_levels_values_and_refuses_bad_shapes() {
+    use axon_core::gateway::{EffortValue, ReasoningEffort, RequestedEffort};
+    for level in ReasoningEffort::ALL {
+        assert_eq!(
+            RequestedEffort::from_json(&serde_json::json!(level.as_str())),
+            Some(RequestedEffort::Level(level))
+        );
+    }
+    assert_eq!(
+        RequestedEffort::from_json(&serde_json::json!("ultra")),
+        Some(RequestedEffort::Other(EffortValue::Text("ultra".into())))
+    );
+    assert_eq!(
+        RequestedEffort::from_json(&serde_json::json!(8192)),
+        Some(RequestedEffort::Other(EffortValue::Number(8192.into())))
+    );
+    assert_eq!(
+        RequestedEffort::from_json(&serde_json::json!(true)),
+        Some(RequestedEffort::Other(EffortValue::Bool(true)))
+    );
+    for bad in [
+        serde_json::json!({"level": "high"}),
+        serde_json::json!(["high"]),
+        serde_json::json!(""),
+        serde_json::json!("a".repeat(65)),
+        serde_json::json!("bad\u{7}name"),
+        serde_json::json!(null),
+    ] {
+        assert_eq!(RequestedEffort::from_json(&bad), None, "{bad}");
+    }
+    let debug = format!("{:?}", EffortValue::Text("SENTINEL".into()));
+    assert!(!debug.contains("SENTINEL"), "{debug}");
+    let debug = format!("{:?}", RequestedEffort::Other(EffortValue::Bool(true)));
+    assert!(!debug.contains("true"), "{debug}");
+}

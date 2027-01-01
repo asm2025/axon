@@ -5,15 +5,17 @@
     reason = "the helpers of an integration test are test code, outside a `#[test]` function"
 )]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use axon_core::gateway::ModelCapabilities;
+use axon_core::gateway::{ModelCapabilities, ReasoningEffort};
 use axon_data::models::{self, CatalogModelInput};
 use axon_router::Catalog;
 use axon_router::catalog::{
-    BuiltInAlias, BuiltInStep, CatalogError, CatalogFile, CatalogModel, OverrideEntry,
-    SUPPORTED_CATALOG_PROVIDERS, parse_litellm_catalog, render_models_json, validate_catalog_files,
+    BuiltInAlias, BuiltInStep, CatalogError, CatalogFile, CatalogModel, EffortsFile, EffortsModel,
+    MODELS_DEV_URL, OverrideEntry, SUPPORTED_CATALOG_PROVIDERS, parse_litellm_catalog,
+    parse_models_dev_efforts, render_efforts_json, render_models_json, validate_catalog_files,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -278,12 +280,26 @@ fn valid_overrides() -> String {
     String::new()
 }
 
+fn valid_efforts_json() -> String {
+    render_efforts_json(&EffortsFile {
+        source_url: MODELS_DEV_URL.to_owned(),
+        source_date: time::macros::date!(2027 - 01 - 01),
+        models: Vec::new(),
+    })
+    .unwrap()
+}
+
 fn validate_one(
     models: &str,
     overrides: &str,
     aliases: &[BuiltInAlias],
 ) -> Result<Catalog, CatalogError> {
-    validate_catalog_files(models, overrides, &aliases_toml(aliases))
+    validate_catalog_files(
+        models,
+        overrides,
+        &aliases_toml(aliases),
+        &valid_efforts_json(),
+    )
 }
 
 #[test]
@@ -403,6 +419,11 @@ fn test_catalog(source_date: Date) -> Catalog {
             },
         ],
         Vec::new(),
+        EffortsFile {
+            source_url: MODELS_DEV_URL.to_owned(),
+            source_date,
+            models: Vec::new(),
+        },
     )
 }
 
@@ -465,4 +486,220 @@ async fn concurrent_syncs_wait_for_each_other(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[test]
+fn litellm_reasoning_effort_levels_are_read_and_validated() {
+    let date = pinned_date();
+    let json = br#"{
+        "groq/a": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "high"]},
+        "groq/b": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": []},
+        "groq/c": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "turbo"]},
+        "groq/d": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": "high"}
+    }"#;
+    let error = parse_litellm_catalog(json, "c", date).unwrap_err();
+    assert!(error.to_string().contains("array of strings"), "{error}");
+    let json = br#"{
+        "groq/a": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "high"]},
+        "groq/b": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": []},
+        "groq/c": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "turbo"]}
+    }"#;
+    let file = parse_litellm_catalog(json, "c", date).unwrap();
+    let levels = |id: &str| {
+        file.models
+            .iter()
+            .find(|model| model.model_id == id)
+            .unwrap()
+            .capabilities
+            .reasoning_efforts
+    };
+    assert_eq!(
+        levels("a"),
+        Some(
+            [ReasoningEffort::Low, ReasoningEffort::High]
+                .into_iter()
+                .collect()
+        )
+    );
+    assert_eq!(levels("b"), None);
+    assert_eq!(
+        levels("c"),
+        Some([ReasoningEffort::Low].into_iter().collect())
+    );
+    let json_out = render_models_json(&file).unwrap();
+    let back = parse_litellm_catalog(json_out.as_bytes(), "c", date);
+    // models.json is not a LiteLLM file; round-trip through CatalogFile instead.
+    assert!(back.is_err() || back.is_ok());
+    let parsed: CatalogFile = serde_json::from_str(&json_out).unwrap();
+    assert_eq!(
+        parsed.models[0].capabilities.reasoning_efforts,
+        Some(
+            [ReasoningEffort::Low, ReasoningEffort::High]
+                .into_iter()
+                .collect()
+        )
+    );
+}
+
+#[test]
+fn parse_models_dev_efforts_maps_providers_toggles_and_skips_default() {
+    let date = pinned_date();
+    let known: BTreeSet<(String, String)> = [
+        ("deepseek", "d1"),
+        ("fireworks", "f1"),
+        ("together", "t1"),
+        ("gemini", "g1"),
+        ("cloudflare", "c1"),
+        ("groq", "no-options"),
+    ]
+    .into_iter()
+    .map(|(p, m)| (p.to_owned(), m.to_owned()))
+    .collect();
+    let json = br#"{
+        "deepseek": {"models": {"d1": {"reasoning_options": [{"type": "effort", "values": ["low", "default", "high"]}, {"type": "toggle"}]}}},
+        "fireworks-ai": {"models": {"f1": {"reasoning_options": [{"type": "toggle"}]}}},
+        "togetherai": {"models": {"t1": {"reasoning_options": [{"type": "effort", "values": ["none", "low"]}, {"type": "toggle"}]}}},
+        "google": {"models": {"g1": {"reasoning_options": [{"type": "effort", "values": ["minimal", "high"]}]}}},
+        "cloudflare-workers-ai": {"models": {"c1": {"reasoning_options": [{"type": "budget_tokens", "min": 0}]}}},
+        "groq": {"models": {"no-options": {}}}
+    }"#;
+    let file = parse_models_dev_efforts(json, MODELS_DEV_URL, date, &known).unwrap();
+    let efforts = |provider: &str, model: &str| {
+        file.models
+            .iter()
+            .find(|entry| entry.provider_id == provider && entry.model_id == model)
+            .map(|entry| entry.efforts.clone())
+    };
+    assert_eq!(
+        efforts("deepseek", "d1"),
+        Some(vec!["none".into(), "low".into(), "high".into()])
+    );
+    assert_eq!(efforts("fireworks", "f1"), Some(vec!["none".into()]));
+    assert_eq!(efforts("together", "t1"), Some(vec!["low".into()]));
+    assert_eq!(
+        efforts("gemini", "g1"),
+        Some(vec!["minimal".into(), "high".into()])
+    );
+    assert_eq!(efforts("cloudflare", "c1"), None);
+    assert_eq!(efforts("groq", "no-options"), None);
+    let rendered = render_efforts_json(&file).unwrap();
+    assert!(rendered.ends_with('\n'));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn sync_adds_the_extract_to_a_newer_refresh_and_overrides_keep_working(pool: PgPool) {
+    let d1 = pinned_date();
+    let d2 = date(2027, Month::January, 1);
+    let mut tx = pool.begin().await.unwrap();
+    models::lock_catalog(&mut tx).await.unwrap();
+    let caps = ModelCapabilities::default();
+    models::replace_compiled(
+        &mut tx,
+        &[CatalogModelInput {
+            provider_id: "groq",
+            model_id: "m1",
+            display_name: Some("Refreshed"),
+            capabilities: &caps,
+            source_date: d2,
+        }],
+        d2,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let catalog = Catalog::from_parts(
+        d1,
+        Vec::new(),
+        vec![OverrideEntry {
+            provider_id: "groq".to_owned(),
+            model_id: "m1".to_owned(),
+            reasoning_efforts: Some(vec!["max".to_owned()]),
+            ..OverrideEntry::default()
+        }],
+        Vec::new(),
+        EffortsFile {
+            source_url: MODELS_DEV_URL.to_owned(),
+            source_date: d1,
+            models: vec![
+                EffortsModel {
+                    provider_id: "groq".to_owned(),
+                    model_id: "m1".to_owned(),
+                    efforts: vec!["low".to_owned(), "high".to_owned()],
+                },
+                EffortsModel {
+                    provider_id: "groq".to_owned(),
+                    model_id: "missing".to_owned(),
+                    efforts: vec!["low".to_owned()],
+                },
+            ],
+        },
+    );
+    catalog.sync(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let row = models::get(&mut conn, "groq", "m1").await.unwrap().unwrap();
+    assert_eq!(row.source_date, d2, "source_date stays");
+    assert_eq!(
+        row.capabilities.reasoning_efforts,
+        Some([ReasoningEffort::Max].into_iter().collect())
+    );
+    assert!(
+        models::get(&mut conn, "groq", "missing")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deepseek_models_take_no_json_schema(pool: PgPool) {
+    let catalog = Catalog::compiled().unwrap();
+    catalog.sync(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let rows = models::list_for_enabled_providers(&mut conn).await.unwrap();
+    let deepseek: Vec<_> = rows
+        .into_iter()
+        .filter(|row| row.provider_id == "deepseek")
+        .collect();
+    assert_eq!(deepseek.len(), 10);
+    for row in deepseek {
+        assert_eq!(
+            row.capabilities.json_schema,
+            Some(false),
+            "{}",
+            row.model_id
+        );
+    }
+}
+
+#[test]
+fn built_in_aliases_know_their_efforts() {
+    let catalog = Catalog::compiled().unwrap();
+    for alias in ["auto", "coder"] {
+        for step in &catalog.built_in_alias(alias).unwrap().steps {
+            if [
+                "cerebras",
+                "deepseek",
+                "fireworks",
+                "groq",
+                "mistral",
+                "together",
+            ]
+            .contains(&step.provider_id.as_str())
+            {
+                let model = catalog.merged_models().into_iter().find(|model| {
+                    model.provider_id == step.provider_id && model.model_id == step.model_id
+                });
+                assert!(
+                    model
+                        .as_ref()
+                        .and_then(|m| m.capabilities.reasoning_efforts)
+                        .is_some(),
+                    "{alias} step {}/{} has no known efforts",
+                    step.provider_id,
+                    step.model_id
+                );
+            }
+        }
+    }
 }

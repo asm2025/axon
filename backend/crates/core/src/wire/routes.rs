@@ -41,6 +41,7 @@ impl From<gateway::ModelCapabilities> for ModelCapabilities {
             tools,
             json_schema,
             reasoning,
+            reasoning_efforts: _,
             context_window,
             max_output_tokens,
         } = value;
@@ -73,6 +74,7 @@ impl From<ModelCapabilities> for gateway::ModelCapabilities {
             tools,
             json_schema,
             reasoning,
+            reasoning_efforts: None,
             context_window,
             max_output_tokens,
         }

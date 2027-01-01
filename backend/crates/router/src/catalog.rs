@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axon_core::gateway::ModelCapabilities;
+use axon_core::gateway::{ModelCapabilities, ReasoningEffort, ReasoningEfforts};
 use axon_core::{NameError, OwnerScope, clean_alias, clean_model_id};
 use axon_data::DataError;
 use axon_data::models::{self, CatalogModelInput, ModelOverrideInput};
@@ -113,6 +113,8 @@ pub struct OverrideEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_efforts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u32>,
@@ -205,6 +207,8 @@ struct CapabilitiesRepr {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reasoning: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_efforts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     context_window: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_output_tokens: Option<u32>,
@@ -218,6 +222,12 @@ impl From<&ModelCapabilities> for CapabilitiesRepr {
             tools: capabilities.tools,
             json_schema: capabilities.json_schema,
             reasoning: capabilities.reasoning,
+            reasoning_efforts: capabilities.reasoning_efforts.map(|efforts| {
+                efforts
+                    .iter()
+                    .map(|level| level.as_str().to_owned())
+                    .collect()
+            }),
             context_window: capabilities.context_window,
             max_output_tokens: capabilities.max_output_tokens,
         }
@@ -232,6 +242,12 @@ impl CapabilitiesRepr {
             tools: self.tools,
             json_schema: self.json_schema,
             reasoning: self.reasoning,
+            reasoning_efforts: self.reasoning_efforts.as_ref().map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|level| ReasoningEffort::parse(level))
+                    .collect()
+            }),
             context_window: self.context_window,
             max_output_tokens: self.max_output_tokens,
         }
@@ -397,6 +413,38 @@ fn read_limit(
     Err(invalid())
 }
 
+/// Reads `LiteLLM`'s `reasoning_effort_levels`: a missing or empty array is unknown, unknown level
+/// names are skipped, and a non-array or non-string item is refused.
+fn read_litellm_efforts(
+    entry: &serde_json::Map<String, serde_json::Value>,
+    provider_id: &str,
+    model_id: &str,
+) -> Result<Option<ReasoningEfforts>, CatalogError> {
+    let Some(value) = entry.get("reasoning_effort_levels") else {
+        return Ok(None);
+    };
+    let serde_json::Value::Array(items) = value else {
+        return Err(CatalogError::Invalid(format!(
+            "reasoning_effort_levels of {provider_id}/{model_id} must be an array of strings"
+        )));
+    };
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let mut efforts = ReasoningEfforts::EMPTY;
+    for item in items {
+        let serde_json::Value::String(name) = item else {
+            return Err(CatalogError::Invalid(format!(
+                "reasoning_effort_levels of {provider_id}/{model_id} must be an array of strings"
+            )));
+        };
+        if let Some(level) = ReasoningEffort::parse(name) {
+            efforts = efforts.iter().chain([level]).collect();
+        }
+    }
+    Ok(Some(efforts))
+}
+
 /// Parses the pinned `LiteLLM` `model_prices_and_context_window.json`.
 ///
 /// # Errors
@@ -448,6 +496,7 @@ pub fn parse_litellm_catalog(
             tools: read_flag(entry, "supports_function_calling", provider_id, model_id)?,
             json_schema: read_flag(entry, "supports_response_schema", provider_id, model_id)?,
             reasoning: read_flag(entry, "supports_reasoning", provider_id, model_id)?,
+            reasoning_efforts: read_litellm_efforts(entry, provider_id, model_id)?,
             context_window: read_limit(entry, "max_input_tokens", provider_id, model_id)?,
             max_output_tokens: read_limit(entry, "max_output_tokens", provider_id, model_id)?,
         };
@@ -503,6 +552,225 @@ pub fn render_models_json(file: &CatalogFile) -> Result<String, CatalogError> {
     Ok(text)
 }
 
+/// The dated extract of models.dev reasoning effort levels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffortsFile {
+    pub source_url: String,
+    #[serde(with = "date_format")]
+    pub source_date: Date,
+    pub models: Vec<EffortsModel>,
+}
+
+/// One model of the models.dev extract.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffortsModel {
+    pub provider_id: String,
+    pub model_id: String,
+    pub efforts: Vec<String>,
+}
+
+/// The path of the models.dev efforts extract.
+pub const EFFORTS_FILE: &str = "reasoning_efforts.json";
+/// The URL the models.dev extract is downloaded from.
+pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
+
+/// Maps a models.dev provider id to axon's id.
+fn axon_provider_for_models_dev(id: &str) -> Option<&'static str> {
+    match id {
+        "togetherai" => Some("together"),
+        "fireworks-ai" => Some("fireworks"),
+        "google" => Some("gemini"),
+        "cloudflare-workers-ai" => Some("cloudflare"),
+        _ => SUPPORTED_CATALOG_PROVIDERS
+            .iter()
+            .copied()
+            .find(|provider| *provider == id || (*provider == "abacus" && id == "abacus")),
+    }
+}
+
+/// Parses models.dev's `api.json` into the extract, keeping only models in `known`.
+///
+/// # Errors
+///
+/// [`CatalogError::Json`] when the bytes are not JSON.
+pub fn parse_models_dev_efforts(
+    json: &[u8],
+    source_url: &str,
+    source_date: Date,
+    known: &BTreeSet<(String, String)>,
+) -> Result<EffortsFile, CatalogError> {
+    let value: serde_json::Value = serde_json::from_slice(json).map_err(CatalogError::Json)?;
+    let providers = value.as_object().ok_or_else(|| {
+        CatalogError::Invalid("the models.dev file must be a JSON object".to_owned())
+    })?;
+    let mut models = Vec::new();
+    for (dev_provider, provider_value) in providers {
+        let Some(provider_id) = axon_provider_for_models_dev(dev_provider) else {
+            continue;
+        };
+        let Some(provider_models) = provider_value
+            .get("models")
+            .and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for (model_id, model_value) in provider_models {
+            let key = (provider_id.to_owned(), model_id.clone());
+            if !known.contains(&key) {
+                continue;
+            }
+            let Some(options) = model_value
+                .get("reasoning_options")
+                .and_then(serde_json::Value::as_array)
+            else {
+                continue;
+            };
+            let mut efforts = ReasoningEfforts::EMPTY;
+            let mut toggle = false;
+            for option in options {
+                match option.get("type").and_then(serde_json::Value::as_str) {
+                    Some("effort") => {
+                        if let Some(values) =
+                            option.get("values").and_then(serde_json::Value::as_array)
+                        {
+                            for name in values {
+                                if name.as_str() == Some("default") {
+                                    continue;
+                                }
+                                if name.as_str() == Some("none") && provider_id == "together" {
+                                    continue;
+                                }
+                                if let Some(level) = name.as_str().and_then(ReasoningEffort::parse)
+                                {
+                                    efforts = efforts.iter().chain([level]).collect();
+                                }
+                            }
+                        }
+                    }
+                    Some("toggle") => toggle = true,
+                    _ => {}
+                }
+            }
+            if toggle && matches!(provider_id, "deepseek" | "fireworks") {
+                efforts = efforts.iter().chain([ReasoningEffort::None]).collect();
+            }
+            if efforts == ReasoningEfforts::EMPTY {
+                continue;
+            }
+            models.push(EffortsModel {
+                provider_id: provider_id.to_owned(),
+                model_id: model_id.clone(),
+                efforts: efforts
+                    .iter()
+                    .map(|level| level.as_str().to_owned())
+                    .collect(),
+            });
+        }
+    }
+    models.sort_by(|a, b| {
+        (a.provider_id.as_str(), a.model_id.as_str())
+            .cmp(&(b.provider_id.as_str(), b.model_id.as_str()))
+    });
+    Ok(EffortsFile {
+        source_url: source_url.to_owned(),
+        source_date,
+        models,
+    })
+}
+
+/// The canonical text of `reasoning_efforts.json`: two-space indent, LF, final newline, models
+/// sorted by provider and model, and each model's levels in their standard order.
+///
+/// # Errors
+///
+/// [`CatalogError::Json`] when the document cannot be serialized.
+pub fn render_efforts_json(file: &EffortsFile) -> Result<String, CatalogError> {
+    let mut models = file.models.clone();
+    models.sort_by(|a, b| {
+        (a.provider_id.as_str(), a.model_id.as_str())
+            .cmp(&(b.provider_id.as_str(), b.model_id.as_str()))
+    });
+    for model in &mut models {
+        model.efforts.sort_by_key(|name| {
+            ReasoningEffort::parse(name).map_or(255, |level| {
+                ReasoningEffort::ALL
+                    .iter()
+                    .position(|candidate| *candidate == level)
+                    .unwrap_or(255)
+            })
+        });
+        model.efforts.dedup();
+    }
+    let file = EffortsFile {
+        source_url: file.source_url.clone(),
+        source_date: file.source_date,
+        models,
+    };
+    let mut text = serde_json::to_string_pretty(&file).map_err(CatalogError::Json)?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Every `(provider_id, model_id)` the compiled catalog file and the overrides hold.
+///
+/// # Errors
+///
+/// [`CatalogError`] when either file is malformed.
+pub fn known_model_keys(
+    models_json: &str,
+    overrides_toml: &str,
+) -> Result<BTreeSet<(String, String)>, CatalogError> {
+    let file = parse_models_file(models_json)?;
+    let overrides = parse_overrides_file(overrides_toml)?;
+    let mut keys: BTreeSet<(String, String)> = file
+        .models
+        .into_iter()
+        .map(|model| (model.provider_id, model.model_id))
+        .collect();
+    for entry in overrides {
+        keys.insert((entry.provider_id, entry.model_id));
+    }
+    Ok(keys)
+}
+
+/// Validates and parses `reasoning_efforts.json`.
+fn parse_efforts_file(efforts_json: &str) -> Result<EffortsFile, CatalogError> {
+    let file: EffortsFile = serde_json::from_str(efforts_json).map_err(CatalogError::Json)?;
+    let mut previous: Option<(&str, &str)> = None;
+    for model in &file.models {
+        let key = (model.provider_id.as_str(), model.model_id.as_str());
+        if previous == Some(key) {
+            return Err(CatalogError::DuplicateModel {
+                provider_id: model.provider_id.clone(),
+                model_id: model.model_id.clone(),
+            });
+        }
+        if previous.is_some_and(|previous| previous > key) {
+            return Err(CatalogError::Invalid(
+                "reasoning_efforts.json must be sorted by provider_id and model_id".to_owned(),
+            ));
+        }
+        if model.efforts.is_empty() {
+            return Err(CatalogError::Invalid(format!(
+                "reasoning_efforts.json has an empty effort list for {}/{}",
+                model.provider_id, model.model_id
+            )));
+        }
+        for name in &model.efforts {
+            if ReasoningEffort::parse(name).is_none() {
+                return Err(CatalogError::Invalid(format!(
+                    "reasoning_efforts.json names the unknown level {name} for {}/{}",
+                    model.provider_id, model.model_id
+                )));
+            }
+        }
+        previous = Some(key);
+    }
+    Ok(file)
+}
+
 /// Parses and validates the three committed catalog files.
 ///
 /// # Errors
@@ -514,9 +782,11 @@ pub fn validate_catalog_files(
     models_json: &str,
     overrides_toml: &str,
     aliases_toml: &str,
+    efforts_json: &str,
 ) -> Result<Catalog, CatalogError> {
     let file = parse_models_file(models_json)?;
     let overrides = parse_overrides_file(overrides_toml)?;
+    let efforts = parse_efforts_file(efforts_json)?;
     let mut merged: BTreeSet<(String, String)> = file
         .models
         .iter()
@@ -531,6 +801,7 @@ pub fn validate_catalog_files(
         models: file.models,
         overrides,
         aliases,
+        efforts,
     })
 }
 
@@ -591,6 +862,16 @@ fn parse_overrides_file(overrides_toml: &str) -> Result<Vec<OverrideEntry>, Cata
                 ..ModelCapabilities::default()
             },
         )?;
+        if let Some(levels) = &entry.reasoning_efforts {
+            for level in levels {
+                if ReasoningEffort::parse(level).is_none() {
+                    return Err(CatalogError::Invalid(format!(
+                        "the override for {}/{} names the unknown level {level}",
+                        entry.provider_id, entry.model_id
+                    )));
+                }
+            }
+        }
         let key = (entry.provider_id.clone(), entry.model_id.clone());
         if !keys.insert(key) {
             return Err(CatalogError::Invalid(format!(
@@ -689,6 +970,7 @@ pub struct Catalog {
     models: Vec<CatalogModel>,
     overrides: Vec<OverrideEntry>,
     aliases: Vec<BuiltInAlias>,
+    efforts: EffortsFile,
 }
 
 impl Catalog {
@@ -702,6 +984,7 @@ impl Catalog {
             include_str!("../../../catalog/models.json"),
             include_str!("../../../catalog/overrides.toml"),
             include_str!("../../../catalog/aliases.toml"),
+            include_str!("../../../catalog/reasoning_efforts.json"),
         )
     }
 
@@ -712,12 +995,14 @@ impl Catalog {
         models: Vec<CatalogModel>,
         overrides: Vec<OverrideEntry>,
         aliases: Vec<BuiltInAlias>,
+        efforts: EffortsFile,
     ) -> Self {
         Self {
             source_date,
             models,
             overrides,
             aliases,
+            efforts,
         }
     }
 
@@ -735,7 +1020,8 @@ impl Catalog {
 
     /// The merged models: the compiled catalog with the overrides applied, plus override-only
     /// models, ordered by provider and model.
-    fn merged_models(&self) -> Vec<CatalogModel> {
+    #[must_use]
+    pub fn merged_models(&self) -> Vec<CatalogModel> {
         let mut merged: BTreeMap<(String, String), CatalogModel> = self
             .models
             .iter()
@@ -746,6 +1032,18 @@ impl Catalog {
                 )
             })
             .collect();
+        for extracted in &self.efforts.models {
+            let key = (extracted.provider_id.clone(), extracted.model_id.clone());
+            if let Some(model) = merged.get_mut(&key) {
+                model.capabilities.reasoning_efforts = Some(
+                    extracted
+                        .efforts
+                        .iter()
+                        .filter_map(|level| ReasoningEffort::parse(level))
+                        .collect(),
+                );
+            }
+        }
         for entry in &self.overrides {
             let key = (entry.provider_id.clone(), entry.model_id.clone());
             let model = merged.entry(key).or_insert_with(|| CatalogModel {
@@ -772,6 +1070,14 @@ impl Catalog {
             }
             if entry.reasoning.is_some() {
                 capabilities.reasoning = entry.reasoning;
+            }
+            if let Some(levels) = &entry.reasoning_efforts {
+                capabilities.reasoning_efforts = Some(
+                    levels
+                        .iter()
+                        .filter_map(|level| ReasoningEffort::parse(level))
+                        .collect(),
+                );
             }
             if entry.context_window.is_some() {
                 capabilities.context_window = entry.context_window;
@@ -810,10 +1116,50 @@ impl Catalog {
                 .collect();
             models::replace_compiled(&mut tx, &inputs, self.source_date).await?;
         } else {
+            let extract: Vec<(String, String, Vec<ReasoningEffort>)> = self
+                .efforts
+                .models
+                .iter()
+                .map(|model| {
+                    (
+                        model.provider_id.clone(),
+                        model.model_id.clone(),
+                        model
+                            .efforts
+                            .iter()
+                            .filter_map(|level| ReasoningEffort::parse(level))
+                            .collect(),
+                    )
+                })
+                .collect();
+            let inputs: Vec<models::ModelEffortsInput<'_>> = extract
+                .iter()
+                .map(
+                    |(provider_id, model_id, efforts)| models::ModelEffortsInput {
+                        provider_id,
+                        model_id,
+                        efforts,
+                    },
+                )
+                .collect();
+            models::apply_efforts(&mut tx, &inputs).await?;
+            let parsed: Vec<Option<Vec<ReasoningEffort>>> = self
+                .overrides
+                .iter()
+                .map(|entry| {
+                    entry.reasoning_efforts.as_ref().map(|levels| {
+                        levels
+                            .iter()
+                            .filter_map(|level| ReasoningEffort::parse(level))
+                            .collect()
+                    })
+                })
+                .collect();
             let overrides: Vec<ModelOverrideInput<'_>> = self
                 .overrides
                 .iter()
-                .map(|entry| ModelOverrideInput {
+                .zip(&parsed)
+                .map(|(entry, efforts)| ModelOverrideInput {
                     provider_id: &entry.provider_id,
                     model_id: &entry.model_id,
                     display_name: entry.display_name.as_deref(),
@@ -822,6 +1168,7 @@ impl Catalog {
                     tools: entry.tools,
                     json_schema: entry.json_schema,
                     reasoning: entry.reasoning,
+                    reasoning_efforts: efforts.as_deref(),
                     context_window: entry.context_window,
                     max_output_tokens: entry.max_output_tokens,
                 })

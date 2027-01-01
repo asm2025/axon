@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.provider_id, m.model_id, m.display_name, m.vision, m.documents, m.tools,\n               m.json_schema, m.reasoning, m.context_window, m.max_output_tokens,\n               m.source_date, m.updated_at\n           FROM models m\n           LEFT JOIN providers p ON p.id = m.provider_id\n           WHERE COALESCE(p.enabled, true)\n           ORDER BY m.provider_id ASC, m.model_id ASC",
+  "query": "SELECT m.provider_id, m.model_id, m.display_name, m.vision, m.documents, m.tools,\n               m.json_schema, m.reasoning, m.reasoning_efforts, m.context_window,\n               m.max_output_tokens, m.source_date, m.updated_at\n           FROM models m\n           LEFT JOIN providers p ON p.id = m.provider_id\n           WHERE COALESCE(p.enabled, true)\n           ORDER BY m.provider_id ASC, m.model_id ASC",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 8,
+        "name": "reasoning_efforts",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "reasoning_efforts"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "context_window",
         "type_info": "Int4",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "max_output_tokens",
         "type_info": "Int4",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "source_date",
         "type_info": "Date",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -150,9 +161,10 @@
       true,
       true,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "3fed6e1c2516d9367eb756dcaca0f21672979591247cf3acbbccf0dcc38e8592"
+  "hash": "f88b2e3a0be6dc5a8cc7ede004ca62401855b36c4968472fa308ac0258cf6a37"
 }

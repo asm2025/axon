@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE models\n               SET reasoning_efforts = CASE\n                       WHEN $3::text IS NULL THEN NULL\n                       ELSE string_to_array($3, ',')\n                   END,\n                   updated_at = now()\n               WHERE provider_id = $1 AND model_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "942ea55995277ec13a28cc9ca43f71dd04ae7f6412060774bdc45505a7f55548"
+}

@@ -12,9 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axon_core::gateway::{
-    Content, ContentPart, FinishReason, GatewayRequest, HostedTool, ImageDetail, JsonContent,
-    MediaSource, Message, MessageRole, ModelCapabilities, ProviderCapabilities, ResponseFormat,
-    SamplingSettings, StreamEvent, ToolChoice, ToolDefinition,
+    Content, ContentPart, EffortChoice, EffortValue, FinishReason, GatewayRequest, HostedTool,
+    ImageDetail, JsonContent, MediaSource, Message, MessageRole, ModelCapabilities,
+    ProviderCapabilities, ReasoningEffort, ReasoningEfforts, ReasoningSettings, RequestedEffort,
+    ResponseFormat, SamplingSettings, StreamEvent, ToolChoice, ToolDefinition,
 };
 use axon_core::{
     Actor, Clock as _, IdGenerator, KeyStatus, ManualClock, OwnerId, OwnerScope,
@@ -149,6 +150,7 @@ fn provider_capabilities(remote_media: bool, hosted: &[&str]) -> ProviderCapabil
         tool_namespaces: true,
         mid_conversation_instructions: true,
         native_format: None,
+        any_effort_value: false,
     }
 }
 
@@ -242,11 +244,20 @@ async fn seed_model(
     capabilities: ModelCapabilities,
 ) {
     let to_db = |value: Option<u32>| value.map(|v| i32::try_from(v).unwrap());
+    let efforts = capabilities.reasoning_efforts.map(|efforts| {
+        efforts
+            .iter()
+            .map(|level| level.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    });
     sqlx::query(
         "INSERT INTO models
              (provider_id, model_id, vision, documents, tools, json_schema, reasoning,
-              context_window, max_output_tokens, source_date)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '2026-12-31')",
+              reasoning_efforts, context_window, max_output_tokens, source_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7,
+                 CASE WHEN $8::text IS NULL THEN NULL ELSE string_to_array($8, ',') END,
+                 $9, $10, '2026-12-31')",
     )
     .bind(provider_id)
     .bind(model_id)
@@ -255,6 +266,7 @@ async fn seed_model(
     .bind(capabilities.tools)
     .bind(capabilities.json_schema)
     .bind(capabilities.reasoning)
+    .bind(efforts)
     .bind(to_db(capabilities.context_window))
     .bind(to_db(capabilities.max_output_tokens))
     .execute(pool)
@@ -3389,4 +3401,205 @@ fn attempt_headers_encode_unsafe_ids() {
     );
     assert_eq!(axon_router::header_text("plain"), "plain");
     assert_eq!(axon_router::header_text("100%"), "100%25");
+}
+
+fn with_effort(mut req: GatewayRequest, effort: RequestedEffort) -> GatewayRequest {
+    req.reasoning = Some(ReasoningSettings {
+        effort: Some(effort),
+        budget_tokens: None,
+        required: false,
+    });
+    req
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn each_step_gets_the_levels_of_its_own_model(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let gemini = fake(descriptor(api_key(), "gemini"));
+    let registry = registry_of(vec![Arc::clone(&groq), Arc::clone(&gemini)]);
+    enable_provider(&pool, "groq").await;
+    enable_provider(&pool, "gemini").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    create_key(&store, scope, "gemini", "ge", KeyStatus::Valid).await;
+    let levels: ReasoningEfforts = [ReasoningEffort::Low, ReasoningEffort::High]
+        .into_iter()
+        .collect();
+    seed_model(
+        &pool,
+        "gemini",
+        "m2",
+        ModelCapabilities {
+            reasoning: Some(true),
+            reasoning_efforts: Some(levels),
+            ..ModelCapabilities::default()
+        },
+    )
+    .await;
+    seed_model(
+        &pool,
+        "groq",
+        "off",
+        ModelCapabilities {
+            reasoning: Some(false),
+            ..ModelCapabilities::default()
+        },
+    )
+    .await;
+    saved_route(
+        &pool,
+        scope.owner(),
+        "alias",
+        &[("groq", "unknown"), ("gemini", "m2")],
+        ada.id,
+    )
+    .await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+        status: Some(500),
+        retry_after: None,
+    }));
+    gemini.push_call_outcome(ok_outcome("ok"));
+    let result = router
+        .route_recorded(
+            scope,
+            &with_effort(
+                with_text(request("alias"), "hi"),
+                RequestedEffort::Level(ReasoningEffort::High),
+            ),
+            &axon_router::RouteProgress::default(),
+        )
+        .await
+        .unwrap();
+    let _ = response_text(result);
+    assert_eq!(
+        groq.recorded_calls()[0].effort,
+        EffortChoice::Unknown(ReasoningEffort::High)
+    );
+    assert_eq!(
+        gemini.recorded_calls()[0].effort,
+        EffortChoice::Level(ReasoningEffort::High)
+    );
+
+    // A model whose reasoning is false drops the level.
+    groq.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("groq/off"), "hi"),
+                RequestedEffort::Level(ReasoningEffort::High),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        groq.recorded_calls().last().unwrap().effort,
+        EffortChoice::Dropped
+    );
+
+    // Without an effort, the choice is Unset.
+    groq.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(scope, &with_text(request("groq/off"), "hi"))
+        .await
+        .unwrap();
+    assert_eq!(
+        groq.recorded_calls().last().unwrap().effort,
+        EffortChoice::Unset
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_unknown_effort_value_reaches_custom_only(pool: PgPool) {
+    let shared = Shared::new();
+    let custom = fake(custom());
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&custom), Arc::clone(&groq)]);
+    enable_provider(&pool, "custom").await;
+    enable_provider(&pool, "groq").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    let custom_secret = SecretString::from("k".to_owned());
+    let config = BTreeMap::from([("base_url".to_owned(), "https://example.test".to_owned())]);
+    store
+        .create(
+            scope,
+            &CreateStoredKey {
+                provider_id: "custom",
+                label: "c",
+                secret: Some(&custom_secret),
+                config: &config,
+                status: KeyStatus::Valid,
+                checked_at: None,
+                notice_accepted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    let ultra = RequestedEffort::Other(EffortValue::Text("ultra".into()));
+
+    custom.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(with_text(request("custom/m"), "hi"), ultra.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Text("ultra".into()))
+    );
+
+    let calls = groq.recorded_calls().len();
+    let progress = axon_router::RouteProgress::default();
+    let error = router
+        .route_recorded(
+            scope,
+            &with_effort(with_text(request("groq/m"), "hi"), ultra.clone()),
+            &progress,
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, RouteError::InvalidEffort));
+    assert_eq!(groq.recorded_calls().len(), calls);
+    assert_eq!(progress.steps_tried(), 0);
+
+    saved_route(
+        &pool,
+        scope.owner(),
+        "mixed",
+        &[("groq", "m"), ("custom", "m")],
+        ada.id,
+    )
+    .await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+        status: Some(500),
+        retry_after: None,
+    }));
+    custom.push_call_outcome(ok_outcome("from custom"));
+    let result = router
+        .route(
+            scope,
+            &with_effort(with_text(request("mixed"), "hi"), ultra),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response_text(result), "from custom");
+    assert_eq!(
+        groq.recorded_calls().last().unwrap().effort,
+        EffortChoice::Dropped
+    );
+    assert_eq!(
+        custom.recorded_calls().last().unwrap().effort,
+        EffortChoice::Value(EffortValue::Text("ultra".into()))
+    );
 }

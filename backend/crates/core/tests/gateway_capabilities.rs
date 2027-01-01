@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use axon_core::gateway::{
     Content, ContentPart, FreeformFormat, FreeformTool, FunctionTool, GatewayRequest, HostedTool,
     ImageDetail, Instruction, JsonContent, MediaSource, Message, MessageRole, MissingCapability,
-    ModelCapabilities, ProviderCapabilities, ReasoningEffort, ReasoningPart, ReasoningSettings,
-    RequiredCapabilities, ResponseFormat, SamplingSettings, ToolCallKind, ToolCallPart, ToolChoice,
-    ToolDefinition, ToolResultContent, ToolResultPart, estimate_response_tokens, estimate_tokens,
-    missing_capabilities,
+    ModelCapabilities, ProviderCapabilities, ReasoningEffort, ReasoningEfforts, ReasoningPart,
+    ReasoningSettings, RequiredCapabilities, ResponseFormat, SamplingSettings, ToolCallKind,
+    ToolCallPart, ToolChoice, ToolDefinition, ToolResultContent, ToolResultPart,
+    estimate_response_tokens, estimate_tokens, missing_capabilities,
 };
 use serde_json::json;
 
@@ -111,6 +111,7 @@ fn model_capable() -> ModelCapabilities {
         reasoning: Some(true),
         context_window: Some(128_000),
         max_output_tokens: Some(8_192),
+        reasoning_efforts: None,
     }
 }
 
@@ -122,6 +123,7 @@ fn provider_capable() -> ProviderCapabilities {
         tool_namespaces: true,
         mid_conversation_instructions: true,
         native_format: None,
+        any_effort_value: false,
     }
 }
 
@@ -279,14 +281,18 @@ fn required_capabilities_detects_all_parts_and_tool_results() {
 fn reasoning_tuning_alone_does_not_require_reasoning_capability() {
     let mut tuning = request();
     tuning.reasoning = Some(ReasoningSettings {
-        effort: Some(ReasoningEffort::High),
+        effort: Some(axon_core::gateway::RequestedEffort::Level(
+            ReasoningEffort::High,
+        )),
         budget_tokens: Some(4096),
         required: false,
     });
     assert!(!tuning.required_capabilities().reasoning);
 
     tuning.reasoning = Some(ReasoningSettings {
-        effort: Some(ReasoningEffort::High),
+        effort: Some(axon_core::gateway::RequestedEffort::Level(
+            ReasoningEffort::High,
+        )),
         budget_tokens: Some(4096),
         required: true,
     });
@@ -331,6 +337,7 @@ fn unknown_model_still_checks_provider_capabilities() {
         tool_namespaces: true,
         mid_conversation_instructions: true,
         native_format: None,
+        any_effort_value: false,
     };
     let missing = missing_capabilities(&required, None, &provider);
     assert_eq!(
@@ -418,6 +425,7 @@ fn every_missing_capability_is_reported() {
         tool_namespaces: true,
         mid_conversation_instructions: true,
         native_format: None,
+        any_effort_value: false,
     };
     let both = missing_capabilities(&required, None, &neither);
     assert_eq!(
@@ -482,6 +490,7 @@ fn unknown_flags_are_not_missing() {
         tool_namespaces: true,
         mid_conversation_instructions: true,
         native_format: None,
+        any_effort_value: false,
     };
     let unknown = ModelCapabilities::default();
     assert_eq!(unknown.vision, None);
@@ -511,6 +520,7 @@ fn known_capabilities_win_field_by_field() {
         reasoning: Some(false),
         context_window: Some(1_000),
         max_output_tokens: None,
+        reasoning_efforts: None,
     };
     let fallback = ModelCapabilities {
         vision: Some(true),
@@ -520,6 +530,7 @@ fn known_capabilities_win_field_by_field() {
         reasoning: Some(true),
         context_window: Some(2_000),
         max_output_tokens: Some(500),
+        reasoning_efforts: None,
     };
     let merged = base.or(fallback);
     assert_eq!(
@@ -532,6 +543,7 @@ fn known_capabilities_win_field_by_field() {
             reasoning: Some(false),
             context_window: Some(1_000),
             max_output_tokens: Some(500),
+            reasoning_efforts: None,
         }
     );
 }
@@ -590,4 +602,91 @@ fn estimate_response_tokens_counts_text_reasoning_and_tool_calls() {
     })];
     // name 5 + input 5 = 10 bytes -> 3 tokens.
     assert_eq!(estimate_response_tokens(&freeform), 3);
+}
+
+#[test]
+fn choose_follows_the_rules_for_every_set_and_level() {
+    use axon_core::gateway::ReasoningEffort::{
+        self, High, Low, Max, Medium, Minimal, None as NoEffort, XHigh,
+    };
+    let set_of = |mask: u8| -> ReasoningEfforts {
+        ReasoningEffort::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, level)| level)
+            .collect()
+    };
+    for mask in 0_u8..128 {
+        let set = set_of(mask);
+        for level in ReasoningEffort::ALL {
+            let chosen = set.choose(level);
+            if let Some(result) = chosen {
+                assert!(set.contains(result), "chosen level must be in the set");
+            }
+            if set.contains(level) {
+                assert_eq!(chosen, Some(level));
+            }
+            if level == NoEffort {
+                assert!(chosen.is_none() || chosen == Some(NoEffort));
+            } else {
+                assert_ne!(
+                    chosen,
+                    Some(NoEffort),
+                    "a reasoning level never becomes none"
+                );
+                if chosen.is_none() {
+                    assert!(
+                        set.iter().all(|candidate| candidate == NoEffort),
+                        "only a set without reasoning levels drops it"
+                    );
+                }
+            }
+        }
+    }
+
+    let cases: &[(&[ReasoningEffort], ReasoningEffort, Option<ReasoningEffort>)] = &[
+        (&[Low, Medium, High], XHigh, Some(High)),
+        (&[Low, Medium, High], Max, Some(High)),
+        (&[Low, Medium, High], Minimal, Some(Low)),
+        (&[Low, Medium, High], NoEffort, None),
+        (&[Low, High, Max], Medium, Some(High)),
+        (&[Low, High, Max], XHigh, Some(High)),
+        (&[Low, Medium, XHigh], High, Some(Medium)),
+        (&[NoEffort, High], Minimal, Some(High)),
+        (&[NoEffort, High], Medium, Some(High)),
+        (&[NoEffort, High], Low, Some(High)),
+        (&[NoEffort], High, None),
+        (&[Low, Medium, High], Low, Some(Low)),
+    ];
+    for (levels, level, expected) in cases {
+        let set: ReasoningEfforts = levels.iter().copied().collect();
+        assert_eq!(set.choose(*level), *expected, "{levels:?} on {level:?}");
+    }
+    assert_eq!(ReasoningEfforts::EMPTY.choose(High), None);
+}
+
+#[test]
+fn or_keeps_known_levels_and_empty_set_counts_as_known() {
+    let known: ReasoningEfforts = [axon_core::gateway::ReasoningEffort::Low]
+        .into_iter()
+        .collect();
+    let empty: ReasoningEfforts = ReasoningEfforts::EMPTY;
+    let base = ModelCapabilities {
+        reasoning_efforts: Some(known),
+        ..ModelCapabilities::default()
+    };
+    assert_eq!(
+        base.or(ModelCapabilities::default()).reasoning_efforts,
+        Some(known)
+    );
+    let empty_known = ModelCapabilities {
+        reasoning_efforts: Some(empty),
+        ..ModelCapabilities::default()
+    };
+    assert_eq!(
+        empty_known.or(base).reasoning_efforts,
+        Some(empty),
+        "an empty set is known and wins"
+    );
 }

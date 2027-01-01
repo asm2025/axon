@@ -20,3 +20,67 @@ vision = false
 provider_id = "cloudflare"
 model_id = "@cf/openai/gpt-oss-120b"
 vision = false
+
+# Groq reasoning docs: https://console.groq.com/docs/reasoning
+[[overrides]]
+provider_id = "groq"
+model_id = "meta-models/muse-spark-open"
+reasoning_efforts = ["low", "medium", "high", "xhigh"]
+
+# Cerebras reasoning docs: https://inference-docs.cerebras.ai/capabilities/reasoning
+[[overrides]]
+provider_id = "cerebras"
+model_id = "gemma-4-31b"
+reasoning_efforts = ["none", "low", "medium", "high"]
+
+# DeepSeek's response_format takes only text and json_object:
+# https://api-docs.deepseek.com/api/create-chat-completion
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-chat"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-coder"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-flash"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-r1"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-reasoner"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-v3"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-v3.2"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-v4-flash"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-v4-flash-vision-exp"
+json_schema = false
+
+[[overrides]]
+provider_id = "deepseek"
+model_id = "deepseek-v4-pro"
+json_schema = false

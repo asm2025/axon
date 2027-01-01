@@ -259,20 +259,9 @@ pub struct SamplingSettings {
     pub seed: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReasoningEffort {
-    None,
-    Minimal,
-    Low,
-    Medium,
-    High,
-    XHigh,
-    Max,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReasoningSettings {
-    pub effort: Option<ReasoningEffort>,
+    pub effort: Option<super::RequestedEffort>,
     pub budget_tokens: Option<u32>,
     pub required: bool,
 }

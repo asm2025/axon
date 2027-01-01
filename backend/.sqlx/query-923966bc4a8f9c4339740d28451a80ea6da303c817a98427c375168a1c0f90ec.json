@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT provider_id, model_id, display_name, vision, documents, tools,\n               json_schema, reasoning, context_window, max_output_tokens, source_date, updated_at\n           FROM models\n           WHERE provider_id = $1 AND model_id = $2",
+  "query": "SELECT provider_id, model_id, display_name, vision, documents, tools,\n               json_schema, reasoning, reasoning_efforts, context_window, max_output_tokens,\n               source_date, updated_at\n           FROM models\n           WHERE provider_id = $1 AND model_id = $2",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 8,
+        "name": "reasoning_efforts",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "reasoning_efforts"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "context_window",
         "type_info": "Int4",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "max_output_tokens",
         "type_info": "Int4",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "source_date",
         "type_info": "Date",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -153,9 +164,10 @@
       true,
       true,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "207ff1d97539155848a9b5e45e343b009d6e75f787901f07171c86a69fc8b03a"
+  "hash": "923966bc4a8f9c4339740d28451a80ea6da303c817a98427c375168a1c0f90ec"
 }

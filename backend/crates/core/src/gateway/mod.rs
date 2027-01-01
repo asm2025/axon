@@ -6,6 +6,7 @@
 
 mod capabilities;
 mod content;
+mod effort;
 mod request;
 mod stream;
 
@@ -14,6 +15,10 @@ pub use capabilities::{
     estimate_response_tokens, estimate_tokens, missing_capabilities,
 };
 pub use content::{Content, JsonContent};
+pub use effort::{
+    EffortChoice, EffortValue, ReasoningEffort, ReasoningEfforts, RequestedEffort,
+    valid_effort_name,
+};
 pub use request::*;
 pub use stream::*;
 

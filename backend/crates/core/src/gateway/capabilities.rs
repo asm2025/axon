@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::{
-    ContentPart, GatewayRequest, JsonContent, MediaSource, ResponseFormat, ToolCallKind,
-    ToolDefinition, ToolResultContent, WireFormat,
+    ContentPart, GatewayRequest, JsonContent, MediaSource, ReasoningEfforts, ResponseFormat,
+    ToolCallKind, ToolDefinition, ToolResultContent, WireFormat,
 };
 
 /// What a catalog model can do. A flag that is `None` is unknown, not missing.
@@ -15,6 +15,7 @@ pub struct ModelCapabilities {
     pub tools: Option<bool>,
     pub json_schema: Option<bool>,
     pub reasoning: Option<bool>,
+    pub reasoning_efforts: Option<ReasoningEfforts>,
     pub context_window: Option<u32>,
     pub max_output_tokens: Option<u32>,
 }
@@ -29,6 +30,7 @@ impl ModelCapabilities {
             tools: self.tools.or(other.tools),
             json_schema: self.json_schema.or(other.json_schema),
             reasoning: self.reasoning.or(other.reasoning),
+            reasoning_efforts: self.reasoning_efforts.or(other.reasoning_efforts),
             context_window: self.context_window.or(other.context_window),
             max_output_tokens: self.max_output_tokens.or(other.max_output_tokens),
         }
@@ -48,6 +50,8 @@ pub struct ProviderCapabilities {
     pub tool_namespaces: bool,
     pub mid_conversation_instructions: bool,
     pub native_format: Option<WireFormat>,
+    /// Whether the provider takes effort values axon does not know as they are.
+    pub any_effort_value: bool,
 }
 
 /// What a request needs.

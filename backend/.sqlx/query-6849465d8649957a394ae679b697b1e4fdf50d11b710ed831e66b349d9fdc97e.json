@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO models\n                   (provider_id, model_id, display_name, vision, documents, tools, json_schema,\n                    reasoning, reasoning_efforts, context_window, max_output_tokens, source_date,\n                    updated_at)\n               VALUES (\n                   $1, $2, $3, $4, $5, $6, $7, $8,\n                   CASE WHEN $9::text IS NULL THEN NULL ELSE string_to_array($9, ',') END,\n                   $10, $11, $12, now()\n               )\n               ON CONFLICT (provider_id, model_id) DO UPDATE SET\n                   display_name = COALESCE(EXCLUDED.display_name, models.display_name),\n                   vision = COALESCE(EXCLUDED.vision, models.vision),\n                   documents = COALESCE(EXCLUDED.documents, models.documents),\n                   tools = COALESCE(EXCLUDED.tools, models.tools),\n                   json_schema = COALESCE(EXCLUDED.json_schema, models.json_schema),\n                   reasoning = COALESCE(EXCLUDED.reasoning, models.reasoning),\n                   reasoning_efforts = COALESCE(\n                       EXCLUDED.reasoning_efforts, models.reasoning_efforts\n                   ),\n                   context_window = COALESCE(EXCLUDED.context_window, models.context_window),\n                   max_output_tokens = COALESCE(\n                       EXCLUDED.max_output_tokens, models.max_output_tokens\n                   ),\n                   updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4",
+        "Int4",
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6849465d8649957a394ae679b697b1e4fdf50d11b710ed831e66b349d9fdc97e"
+}

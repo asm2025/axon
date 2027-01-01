@@ -10,7 +10,9 @@ use axon_http::{
     HttpClient, HttpOptions, Method, RootSource, Url, error_for_status, read_bytes_limit,
 };
 use axon_router::catalog::{
-    CatalogFile, parse_litellm_catalog, render_models_json, validate_catalog_files,
+    CatalogFile, EFFORTS_FILE, EffortsFile, MODELS_DEV_URL, known_model_keys,
+    parse_litellm_catalog, parse_models_dev_efforts, render_efforts_json, render_models_json,
+    validate_catalog_files,
 };
 use time::Date;
 
@@ -23,6 +25,7 @@ pub(crate) const SOURCE_DATE: Date = time::macros::date!(2026 - 12 - 31);
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct CatalogOptions {
     pub check: bool,
+    pub efforts: bool,
     pub source: Option<PathBuf>,
 }
 
@@ -44,6 +47,15 @@ pub(crate) fn parse_args(args: &[&str]) -> Result<CatalogOptions, String> {
                     return Err("duplicate option '--check'".to_owned());
                 }
                 options.check = true;
+            }
+            "--efforts" => {
+                if inline.is_some() {
+                    return Err("the option '--efforts' takes no value".to_owned());
+                }
+                if options.efforts {
+                    return Err("duplicate option '--efforts'".to_owned());
+                }
+                options.efforts = true;
             }
             "--source" => {
                 if options.source.is_some() {
@@ -70,6 +82,9 @@ pub(crate) fn parse_args(args: &[&str]) -> Result<CatalogOptions, String> {
             raw => return Err(format!("unexpected argument '{raw}'")),
         }
     }
+    if options.check && options.efforts {
+        return Err("--efforts cannot be combined with --check".to_owned());
+    }
     Ok(options)
 }
 
@@ -79,23 +94,28 @@ pub(crate) fn run(root: &Path, options: &CatalogOptions) -> Result<bool> {
     if options.check {
         return Ok(check(&dir));
     }
+    if options.efforts {
+        let bytes = if let Some(source) = &options.source {
+            fs::read(source).with_context(|| format!("cannot read {}", source.display()))?
+        } else {
+            let http = http_client()?;
+            let url = Url::parse(MODELS_DEV_URL).context("the models.dev URL is invalid")?;
+            let runtime = runtime()?;
+            runtime.block_on(fetch_named(&http, url, "models.dev"))?
+        };
+        write_efforts(&dir, &bytes)?;
+        return Ok(true);
+    }
     let bytes = if let Some(source) = &options.source {
         fs::read(source).with_context(|| format!("cannot read {}", source.display()))?
     } else {
-        let http_options = HttpOptions {
-            request_timeout: Duration::from_mins(5),
-            ..HttpOptions::new(RootSource::Native, "axon-xtask")
-        };
-        let http = HttpClient::new(&http_options).context("cannot build the HTTP client")?;
+        let http = http_client()?;
         let url = Url::parse(&format!(
             "https://raw.githubusercontent.com/BerriAI/litellm/{SOURCE_COMMIT}/model_prices_and_context_window.json"
         ))
         .context("the pinned catalog URL is invalid")?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .context("cannot start the Tokio runtime")?;
-        runtime.block_on(fetch(&http, url))?
+        let runtime = runtime()?;
+        runtime.block_on(fetch_named(&http, url, "LiteLLM catalog"))?
     };
     write_models(&dir, &bytes)?;
     if !check(&dir) {
@@ -104,17 +124,56 @@ pub(crate) fn run(root: &Path, options: &CatalogOptions) -> Result<bool> {
     Ok(true)
 }
 
+fn http_client() -> Result<HttpClient> {
+    let http_options = HttpOptions {
+        request_timeout: Duration::from_mins(5),
+        ..HttpOptions::new(RootSource::Native, "axon-xtask")
+    };
+    HttpClient::new(&http_options).context("cannot build the HTTP client")
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the Tokio runtime")
+}
+
+/// Writes the models.dev extract, keeping the models of the committed catalog and overrides.
+pub(crate) fn write_efforts(dir: &Path, bytes: &[u8]) -> Result<()> {
+    let models_json = fs::read_to_string(dir.join("models.json"))
+        .context("cannot read models.json before writing the efforts extract")?;
+    let overrides_toml = fs::read_to_string(dir.join("overrides.toml"))
+        .with_context(|| format!("cannot read {}", dir.join("overrides.toml").display()))?;
+    let known =
+        known_model_keys(&models_json, &overrides_toml).context("the catalog files are invalid")?;
+    let date = time::OffsetDateTime::now_utc().date();
+    let efforts = parse_models_dev_efforts(bytes, MODELS_DEV_URL, date, &known)
+        .context("the models.dev catalog is invalid")?;
+    let rendered = render_efforts_json(&efforts).context("cannot render reasoning_efforts.json")?;
+    fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let path = dir.join(EFFORTS_FILE);
+    fs::write(&path, rendered).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(())
+}
+
 /// Downloads the catalog from `url`.
+#[cfg(test)]
 pub(crate) async fn fetch(http: &HttpClient, url: Url) -> Result<Vec<u8>> {
+    fetch_named(http, url, "LiteLLM catalog").await
+}
+
+/// Downloads the catalog from `url`, naming the source in its errors.
+pub(crate) async fn fetch_named(http: &HttpClient, url: Url, source: &str) -> Result<Vec<u8>> {
     let response = http
         .send(http.request(Method::GET, url))
         .await
-        .context("cannot reach the LiteLLM catalog")?;
-    let response =
-        error_for_status(response).context("the LiteLLM catalog answered with an error")?;
+        .with_context(|| format!("cannot reach the {source}"))?;
+    let response = error_for_status(response)
+        .with_context(|| format!("the {source} answered with an error"))?;
     read_bytes_limit(response, 16 * 1024 * 1024)
         .await
-        .context("cannot read the LiteLLM catalog")
+        .with_context(|| format!("cannot read the {source}"))
 }
 
 /// Parses the `LiteLLM` bytes and writes the canonical `models.json` into `dir`.
@@ -131,10 +190,11 @@ pub(crate) fn write_models(dir: &Path, bytes: &[u8]) -> Result<()> {
 /// Checks the three committed files offline. Prints what is wrong and returns `false` when they
 /// fail.
 fn check(dir: &Path) -> bool {
-    let (Ok(models_json), Ok(overrides), Ok(aliases)) = (
+    let (Ok(models_json), Ok(overrides), Ok(aliases), Ok(efforts_json)) = (
         fs::read_to_string(dir.join("models.json")),
         fs::read_to_string(dir.join("overrides.toml")),
         fs::read_to_string(dir.join("aliases.toml")),
+        fs::read_to_string(dir.join(EFFORTS_FILE)),
     ) else {
         eprintln!(
             "error: the catalog files are missing or unreadable in {}",
@@ -142,7 +202,7 @@ fn check(dir: &Path) -> bool {
         );
         return false;
     };
-    if let Err(error) = validate_catalog_files(&models_json, &overrides, &aliases) {
+    if let Err(error) = validate_catalog_files(&models_json, &overrides, &aliases, &efforts_json) {
         eprintln!("error: the model catalog is invalid: {error}");
         return false;
     }
@@ -156,6 +216,21 @@ fn check(dir: &Path) -> bool {
     if file.source_commit != SOURCE_COMMIT || file.source_date != SOURCE_DATE {
         eprintln!("error: models.json is not the pinned catalog");
         return false;
+    }
+    let Ok(efforts): Result<EffortsFile, _> = serde_json::from_str(&efforts_json) else {
+        eprintln!("error: reasoning_efforts.json is invalid");
+        return false;
+    };
+    match render_efforts_json(&efforts) {
+        Ok(canonical) if canonical == efforts_json => {}
+        Ok(_) => {
+            eprintln!("error: reasoning_efforts.json is not in its canonical form");
+            return false;
+        }
+        Err(error) => {
+            eprintln!("error: cannot render reasoning_efforts.json: {error}");
+            return false;
+        }
     }
     match render_models_json(&file) {
         Ok(canonical) if canonical == models_json => true,
@@ -241,6 +316,16 @@ display_name = "RouteLLM"
         fs::write(dir.join("aliases.toml"), chains()).unwrap();
         let file = parse_litellm_catalog(FIXTURE.as_bytes(), SOURCE_COMMIT, SOURCE_DATE).unwrap();
         fs::write(dir.join("models.json"), render_models_json(&file).unwrap()).unwrap();
+        fs::write(dir.join("reasoning_efforts.json"), valid_efforts()).unwrap();
+    }
+
+    fn valid_efforts() -> String {
+        render_efforts_json(&EffortsFile {
+            source_url: MODELS_DEV_URL.to_owned(),
+            source_date: SOURCE_DATE,
+            models: Vec::new(),
+        })
+        .unwrap()
     }
 
     #[test]
@@ -267,9 +352,17 @@ display_name = "RouteLLM"
             &["file.json"][..],
             &["--check", "--check"][..],
             &["--source", "a", "--source", "b"][..],
+            &["--efforts", "--check"][..],
+            &["--efforts", "--efforts"][..],
+            &["--efforts=yes"][..],
         ] {
             assert!(parse_args(bad).is_err(), "{bad:?}");
         }
+        let efforts = parse_args(&["--efforts", "--source", "dev.json"]).unwrap();
+        assert!(efforts.efforts);
+        assert!(!efforts.check);
+        assert_eq!(efforts.source, Some(PathBuf::from("dev.json")));
+        assert!(parse_args(&["--efforts", "--check"]).is_err());
     }
 
     #[tokio::test]
@@ -293,10 +386,12 @@ display_name = "RouteLLM"
         let dir = catalog_dir(root.path());
         fs::write(dir.join("overrides.toml"), OVERRIDES).unwrap();
         fs::write(dir.join("aliases.toml"), chains()).unwrap();
+        fs::write(dir.join("reasoning_efforts.json"), valid_efforts()).unwrap();
         write_models(&dir, &bytes).unwrap();
 
         let options = CatalogOptions {
             check: true,
+            efforts: false,
             source: None,
         };
         assert!(run(root.path(), &options).unwrap());
@@ -309,6 +404,7 @@ display_name = "RouteLLM"
         let dir = catalog_dir(root.path());
         let options = CatalogOptions {
             check: true,
+            efforts: false,
             source: None,
         };
         assert!(run(root.path(), &options).unwrap());
@@ -335,5 +431,58 @@ display_name = "RouteLLM"
         )
         .unwrap();
         assert!(!run(root.path(), &options).unwrap());
+    }
+    #[test]
+    fn catalog_efforts_from_source_writes_only_extract() {
+        let root = TempDir::new().unwrap();
+        write_valid_dir(root.path());
+        let dir = catalog_dir(root.path());
+        let models_before = fs::read_to_string(dir.join("models.json")).unwrap();
+        let source = root.path().join("models_dev.json");
+        fs::write(
+            &source,
+            r#"{"groq": {"models": {"m": {"reasoning_options": [{"type": "effort", "values": ["low", "high"]}]}}}}"#,
+        )
+        .unwrap();
+        let options = CatalogOptions {
+            check: false,
+            efforts: true,
+            source: Some(source),
+        };
+        assert!(run(root.path(), &options).unwrap());
+        assert_eq!(
+            fs::read_to_string(dir.join("models.json")).unwrap(),
+            models_before
+        );
+        let extract = fs::read_to_string(dir.join("reasoning_efforts.json")).unwrap();
+        assert!(extract.contains("\"model_id\": \"m\""), "{extract}");
+        assert!(extract.contains("\"low\""), "{extract}");
+    }
+
+    #[test]
+    fn catalog_check_fails_on_broken_extract_and_plain_run_keeps_it() {
+        let root = TempDir::new().unwrap();
+        write_valid_dir(root.path());
+        let dir = catalog_dir(root.path());
+        let source = root.path().join("litellm.json");
+        fs::write(&source, FIXTURE).unwrap();
+        let extract_before = fs::read_to_string(dir.join("reasoning_efforts.json")).unwrap();
+        let plain = CatalogOptions {
+            check: false,
+            efforts: false,
+            source: Some(source),
+        };
+        assert!(run(root.path(), &plain).unwrap());
+        assert_eq!(
+            fs::read_to_string(dir.join("reasoning_efforts.json")).unwrap(),
+            extract_before
+        );
+        fs::write(dir.join("reasoning_efforts.json"), "{\"bogus\": true}").unwrap();
+        let check = CatalogOptions {
+            check: true,
+            efforts: false,
+            source: None,
+        };
+        assert!(!run(root.path(), &check).unwrap());
     }
 }

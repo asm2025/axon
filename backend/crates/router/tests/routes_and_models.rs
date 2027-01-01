@@ -586,6 +586,7 @@ async fn key_model_cache_invalidates_on_revision_change_and_marks_auth_failed(po
                     reasoning: None,
                     context_window: None,
                     max_output_tokens: None,
+                    reasoning_efforts: None,
                 }),
             },
             ProviderModel {
@@ -624,6 +625,7 @@ async fn key_model_cache_invalidates_on_revision_change_and_marks_auth_failed(po
             reasoning: None,
             context_window: Some(128_000),
             max_output_tokens: Some(4_096),
+            reasoning_efforts: None,
         })
     );
     assert_eq!(listed[1].capabilities, None);

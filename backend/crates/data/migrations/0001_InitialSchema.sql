@@ -118,6 +118,9 @@ CREATE TABLE models (
     tools boolean,
     json_schema boolean,
     reasoning boolean,
+    reasoning_efforts text[] CHECK (
+        reasoning_efforts <@ ARRAY['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+    ),
     context_window integer CHECK (context_window > 0),
     max_output_tokens integer CHECK (max_output_tokens > 0),
     source_date date NOT NULL,

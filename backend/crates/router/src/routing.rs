@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use axon_config::{GatewaySettings, ProviderSettings};
 use axon_core::gateway::{
-    CollectError, Content, GatewayRequest, GatewayResponse, MissingCapability, PART_OVERHEAD_BYTES,
-    StreamCollector, StreamEvent, missing_capabilities,
+    CollectError, Content, EffortChoice, GatewayRequest, GatewayResponse, MissingCapability,
+    ModelCapabilities, PART_OVERHEAD_BYTES, ReasoningEfforts, RequestedEffort, StreamCollector,
+    StreamEvent, missing_capabilities,
 };
 use axon_core::{
     KeyStatus, OwnerId, OwnerScope, ProviderCredentialId, clean_alias, clean_model_id,
@@ -272,6 +273,7 @@ pub enum RouteError {
     ProviderFailed,
     ProviderTimeout,
     ContextLengthExceeded,
+    InvalidEffort,
     ProviderRejected {
         message: axon_core::gateway::Content,
     },
@@ -294,6 +296,9 @@ impl fmt::Display for RouteError {
             Self::ProviderFailed => f.write_str("the provider request failed"),
             Self::ProviderTimeout => f.write_str("the provider timed out"),
             Self::ContextLengthExceeded => f.write_str("the request exceeds the context length"),
+            Self::InvalidEffort => {
+                f.write_str("the reasoning effort is not supported by this model")
+            }
             Self::ProviderRejected { .. } => f.write_str("the provider rejected the request"),
             Self::AnswerTooLarge => f.write_str("the answer is too large"),
             Self::Unavailable => f.write_str("the service is unavailable"),
@@ -329,6 +334,7 @@ impl fmt::Debug for RouteError {
             Self::ProviderFailed => f.write_str("ProviderFailed"),
             Self::ProviderTimeout => f.write_str("ProviderTimeout"),
             Self::ContextLengthExceeded => f.write_str("ContextLengthExceeded"),
+            Self::InvalidEffort => f.write_str("InvalidEffort"),
             Self::ProviderRejected { .. } => f
                 .debug_struct("ProviderRejected")
                 .field("message", &"[REDACTED]")
@@ -397,6 +403,7 @@ struct PreparedStep {
     revision: Option<i64>,
     key_identity: KeyIdentity,
     permit: CallPermit,
+    effort: EffortChoice,
 }
 
 enum Prepared {
@@ -604,6 +611,7 @@ impl GatewayRouter {
         scope: OwnerScope,
         step: &RouteStepSpec,
         required: &axon_core::gateway::RequiredCapabilities,
+        requested_effort: Option<&RequestedEffort>,
         concrete: bool,
         enabled: &BTreeSet<String>,
     ) -> Result<Prepared, RouteError> {
@@ -721,7 +729,8 @@ impl GatewayRouter {
                 missing: None,
             }));
         }
-        let (credential, credential_id, revision) = if let Some(row) = key_row {
+        let (credential, credential_id, revision, key_identity, permit) = if let Some(row) = key_row
+        {
             let opened = self.keys.open(scope, row.id).await;
             match finish_open(opened, permit) {
                 OpenStep::Opened(opened, permit) => {
@@ -736,14 +745,13 @@ impl GatewayRouter {
                         id: opened.row.id,
                         revision,
                     };
-                    return Ok(Prepared::Ready(PreparedStep {
-                        provider,
+                    (
                         credential,
                         credential_id,
-                        revision: Some(revision),
+                        Some(revision),
                         key_identity,
                         permit,
-                    }));
+                    )
                 }
                 OpenStep::Skipped(reason) => {
                     return Ok(Prepared::Skipped(SkipInfo {
@@ -762,8 +770,16 @@ impl GatewayRouter {
                 },
                 None,
                 None,
+                key_identity,
+                permit,
             )
         };
+        let effort = choose_effort(
+            requested_effort,
+            concrete,
+            descriptor.capabilities.any_effort_value,
+            model_caps,
+        )?;
         Ok(Prepared::Ready(PreparedStep {
             provider,
             credential,
@@ -771,6 +787,7 @@ impl GatewayRouter {
             revision,
             key_identity,
             permit,
+            effort,
         }))
     }
 
@@ -843,8 +860,16 @@ impl GatewayRouter {
             if Instant::now() >= deadlines.search {
                 return Err(RouteError::ProviderTimeout);
             }
+            let requested_effort = request.reasoning.as_ref().and_then(|r| r.effort.as_ref());
             let prepared = self
-                .prepare_step(scope, step, &required, resolved.concrete, &enabled)
+                .prepare_step(
+                    scope,
+                    step,
+                    &required,
+                    requested_effort,
+                    resolved.concrete,
+                    &enabled,
+                )
                 .await?;
             let prepared = match prepared {
                 Prepared::Skipped(skip) => {
@@ -970,6 +995,7 @@ impl GatewayRouter {
             revision,
             key_identity,
             permit,
+            effort,
         } = prepared;
         let step_start = Instant::now();
         if step_start >= deadlines.search {
@@ -988,7 +1014,7 @@ impl GatewayRouter {
 
         let redactor = Redactor::new(credential.secret.clone());
         progress.record_step();
-        let call = provider.call(request, &step.model_id, &credential);
+        let call = provider.call(request, &step.model_id, &credential, &effort);
         let call = match tokio::time::timeout_at(call_deadline, call).await {
             Err(_) => {
                 if cut_by_search {
@@ -1319,6 +1345,37 @@ impl GatewayRouter {
                 StepAttemptOutcome::Stop(RouteError::AnswerTooLarge)
             }
         }
+    }
+}
+
+/// Chooses the effort a step sends: the model's levels when known, the provider's own table when
+/// unknown, and a dropped setting or an invalid value as the request and scope require.
+fn choose_effort(
+    requested: Option<&RequestedEffort>,
+    concrete: bool,
+    any_effort_value: bool,
+    capabilities: Option<ModelCapabilities>,
+) -> Result<EffortChoice, RouteError> {
+    let Some(requested) = requested else {
+        return Ok(EffortChoice::Unset);
+    };
+    let levels = match capabilities {
+        Some(capabilities) if capabilities.reasoning == Some(false) => {
+            Some(ReasoningEfforts::EMPTY)
+        }
+        Some(capabilities) => capabilities.reasoning_efforts,
+        None => None,
+    };
+    match requested {
+        RequestedEffort::Level(level) => Ok(match levels {
+            Some(levels) => levels
+                .choose(*level)
+                .map_or(EffortChoice::Dropped, EffortChoice::Level),
+            None => EffortChoice::Unknown(*level),
+        }),
+        RequestedEffort::Other(value) if any_effort_value => Ok(EffortChoice::Value(value.clone())),
+        RequestedEffort::Other(_) if concrete => Err(RouteError::InvalidEffort),
+        RequestedEffort::Other(_) => Ok(EffortChoice::Dropped),
     }
 }
 

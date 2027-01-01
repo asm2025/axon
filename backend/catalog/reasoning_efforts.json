@@ -1,0 +1,1472 @@
+{
+  "source_url": "https://models.dev/api.json",
+  "source_date": "2027-01-01",
+  "models": [
+    {
+      "provider_id": "cerebras",
+      "model_id": "gpt-oss-120b",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "qwen-3.8-27b",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/openai/gpt-oss-120b",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/openai/gpt-oss-20b",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/thinkingmachines/inkling-2-small",
+      "efforts": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "north-mini-code-1.0",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-flash",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v4-flash",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v4-flash-vision-exp",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v4-pro",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4p1-flash",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ember-1",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p3",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p3-flash",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p4",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/hy4-flash",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/hy4p1-flash",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/inkling-2-mini",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/inkling-2-small",
+      "efforts": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k3",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k3p1-pro",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k3p2-flash",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m3",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m3p1-flash",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m4",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/muse-spark-open",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-3-ultra-nvfp4",
+      "efforts": [
+        "none",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-3p5-super-vl",
+      "efforts": [
+        "none"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "efforts": [
+        "none"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3p8-max",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen4-max",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ultramarine-1-flash",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ultramarine-1-flash-us",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ultramarine-1p5-flash",
+      "efforts": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-flash-latest",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-us",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/ember-1-spot",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-fast",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-flex",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-flex-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-ultrafast",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-us",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-us-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flex",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flex-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-us",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-us-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p4-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-fast-latest",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-flash-latest",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-latest",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/hy4-flash-spot",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/inkling-2-mini-spot",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-fast-latest",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-fast",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-spot",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-us",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-us-spot",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-flex",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-spot",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-us",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-us-spot",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p2-flash-flex",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p2-flash-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p2-flash-us",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-latest",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/minimax-latest",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/minimax-m3p1-flash-spot",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/muse-spark-open-spot",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/muse-spark-open-ultrafast",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot",
+      "efforts": [
+        "none",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot",
+      "efforts": [
+        "none"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/qwen-max-latest",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/qwen4-max-spot",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3-flash-preview",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-flash-lite",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-pro-preview",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-pro-preview-customtools",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.5-flash",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.5-flash-lite",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.6-flash",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.7-flash",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.8-flash",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-argon",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-carbon",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-hydrogen",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-neon",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-flash-latest",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-flash-lite-latest",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-helium",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-pro-latest",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "openai/gpt-oss-120b",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "openai/gpt-oss-20b",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "openai/gpt-oss-safeguard-20b",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "qwen/qwen3.8-27b",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "deepseek-v4-1-flash-1017",
+      "efforts": [
+        "none",
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "magistral-medium-latest",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-5-flash",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-5-nano",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-4",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-latest",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-2604",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-latest",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-small-2603",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-small-latest",
+      "efforts": [
+        "none",
+        "high"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-3",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-3-flash",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-4",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "anthropic/claude-fable-5.2",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "deepseek/deepseek-v4-flash",
+      "efforts": [
+        "none",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "deepseek/deepseek-v4-pro",
+      "efforts": [
+        "none",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "google/gemini-4-hydrogen",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "openai/gpt-6.2-astra",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "openai/gpt-6.2-sol",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "MiniMaxAI/MiniMax-M3.1-Flash",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-spot",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "elorian-labs/glimpse-1.0",
+      "efforts": [
+        "low",
+        "medium",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-models/Muse-Glimmer-30B",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-models/Muse-Spark-Open-816B-A42B",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K3",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K3.1-Pro",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "stepfun-ai/Step-5",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "tencent/Hy4",
+      "efforts": [
+        "high"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "thinkingmachines/Inkling-2-Small",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.2",
+      "efforts": [
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.3",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.3-Flash",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ]
+    }
+  ]
+}

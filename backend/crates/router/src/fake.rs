@@ -10,7 +10,9 @@ use std::time::Duration;
 use std::collections::HashSet;
 
 use axon_core::OwnerId;
-use axon_core::gateway::{Content, GatewayRequest, ProviderCapabilities, StreamEvent, WireFormat};
+use axon_core::gateway::{
+    Content, EffortChoice, GatewayRequest, ProviderCapabilities, StreamEvent, WireFormat,
+};
 use futures_core::Stream;
 use secrecy::SecretString;
 use tokio::sync::Notify;
@@ -117,6 +119,8 @@ pub struct RecordedCall {
     pub model: String,
     /// Whether the request asked for a stream.
     pub stream: bool,
+    /// The effort the router chose for this step.
+    pub effort: EffortChoice,
 }
 
 /// What `FakeProvider::list_models` answers.
@@ -425,6 +429,7 @@ impl Provider for FakeProvider {
         request: &'a GatewayRequest,
         model: &'a str,
         _credential: &'a OpenedCredential,
+        effort: &'a EffortChoice,
     ) -> BoxFuture<'a, Result<ProviderCall, ProviderError>> {
         Box::pin(async move {
             let outcome = {
@@ -432,6 +437,7 @@ impl Provider for FakeProvider {
                 state.recorded_calls.push(RecordedCall {
                     model: model.to_owned(),
                     stream: request.stream,
+                    effort: effort.clone(),
                 });
                 state
                     .call_outcomes
@@ -566,6 +572,7 @@ fn capabilities() -> ProviderCapabilities {
         tool_namespaces: false,
         mid_conversation_instructions: false,
         native_format: Some(WireFormat::OpenAiChat),
+        any_effort_value: false,
     }
 }
 
@@ -616,7 +623,10 @@ pub fn custom() -> ProviderDescriptor {
             },
             secret_field("api_key", "API key", false),
         ],
-        capabilities: capabilities(),
+        capabilities: ProviderCapabilities {
+            any_effort_value: true,
+            ..capabilities()
+        },
     }
 }
 

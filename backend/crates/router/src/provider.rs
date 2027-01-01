@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axon_core::gateway::{
-    Content, GatewayRequest, ModelCapabilities, ProviderCapabilities, StreamEvent,
+    Content, EffortChoice, GatewayRequest, ModelCapabilities, ProviderCapabilities, StreamEvent,
 };
 use futures_core::Stream;
 use secrecy::SecretString;
@@ -218,11 +218,17 @@ pub trait Provider: Send + Sync {
     fn descriptor(&self) -> &ProviderDescriptor;
 
     /// Starts a call for `model` with `credential`.
+    ///
+    /// The provider sends `effort` as its request format takes it: `Unset` sends no effort,
+    /// `Level` and `Value` send that level or value, `Dropped` leaves the field out and lists
+    /// `reasoning_effort` in its dropped parameters, and `Unknown` uses the provider's own table
+    /// of levels. It never reads `request.reasoning.effort` itself.
     fn call<'a>(
         &'a self,
         request: &'a GatewayRequest,
         model: &'a str,
         credential: &'a OpenedCredential,
+        effort: &'a EffortChoice,
     ) -> BoxFuture<'a, Result<ProviderCall, ProviderError>>;
 
     /// Checks `credential` with the cheapest request the provider has.
