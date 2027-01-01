@@ -4,7 +4,7 @@
 
 - [ ] Formatting (`cargo fmt --check`), clippy (`bash scripts/ci/clippy.sh`) and `cargo deny check` pass
 - [ ] Tests of the affected areas pass, with `cargo test -p axon-server` in its own invocation
-- [ ] `cargo xtask openapi --check`, `cargo xtask tokens --check` and `cargo xtask bridge --check` pass
+- [ ] `cargo xtask openapi --check`, `cargo xtask catalog --check`, `cargo xtask tokens --check` and `cargo xtask bridge --check` pass
 - [ ] `cargo sqlx prepare --workspace --check` passes
 - [ ] Script tests (`bash tests/scripts/run.sh`) pass when an operator script changed
 - [ ] Web checks pass when `web/` changed: `./js.sh check` and `./js.sh audit`

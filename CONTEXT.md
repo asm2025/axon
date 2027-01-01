@@ -40,7 +40,7 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **alias**: A model name (`auto`, `coder`, or user-defined) that maps to an ordered fallback chain. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
-**capability**: A flag every model in the catalog carries (`vision`, `documents`, `tools`, `json_schema`, `reasoning`, context window, maximum output), plus provider-level `remote_media` and hosted tools; axon never strips content, and a concrete model that lacks a needed capability, or an alias whose every step lacks the same one, returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
+**capability**: A flag a catalog model carries (`vision`, `documents`, `tools`, `json_schema`, `reasoning`, context window, maximum output), which may be unknown, plus provider-level `remote_media` and hosted tools; axon never strips content, and a concrete model that lacks a needed capability, or an alias whose every step lacks the same one, returns 422 `capability_unsupported`. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 
 **catalog**: The model catalog seeded from LiteLLM's `model_prices_and_context_window.json`, refreshed by the worker, with axon's own overrides on top. ([01 Gateway and routing](docs/contracts/01.%20Vision%20and%20architecture.md#gateway-and-routing))
 

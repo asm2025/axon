@@ -235,7 +235,7 @@ Dependencies point strictly downward; each concern has a single owner.
 | `axon-client` | Shared typed API client, sign-in flows, and token storage contract.                                                                     |
 | `axon-cli`    | CLI composition library.                                                                                                                |
 | `axon`        | Unified binary with `server` and `cli` Cargo features.                                                                                  |
-| `xtask`       | OpenAPI document and TypeScript types (`openapi`), design tokens and shared assets (`tokens`), and dev IdP setup (`zitadel-bootstrap`). |
+| `xtask`       | OpenAPI document and TypeScript types (`openapi`), model catalog (`catalog`), design tokens and shared assets (`tokens`), and dev IdP setup (`zitadel-bootstrap`). |
 
 ## Development checks
 
@@ -249,6 +249,7 @@ cargo check -p axon --no-default-features --features server
 cargo check -p axon --no-default-features --features cli
 cargo deny check
 cargo xtask openapi --check
+cargo xtask catalog --check
 cargo xtask tokens --check
 
 # SQLx offline cache check (in backend/, with DATABASE_URL set to a running Postgres)
