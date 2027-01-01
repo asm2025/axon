@@ -9,6 +9,7 @@ members = [
     "crates/keys",
     "crates/router",
     "crates/providers/generic",
+    "crates/providers/groq",
     "crates/auth",
     "crates/api",
     "crates/server",

@@ -619,6 +619,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "axon-provider-groq"
+version = "0.1.0"
+dependencies = [
+ "axon-core",
+ "axon-http",
+ "axon-router",
+ "futures-core",
+ "secrecy",
+ "serde_json",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "axon-router"
 version = "0.1.0"
 dependencies = [
