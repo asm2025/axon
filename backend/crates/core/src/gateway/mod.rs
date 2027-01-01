@@ -11,7 +11,7 @@ mod stream;
 
 pub use capabilities::{
     MissingCapability, ModelCapabilities, ProviderCapabilities, RequiredCapabilities,
-    estimate_tokens, missing_capabilities,
+    estimate_response_tokens, estimate_tokens, missing_capabilities,
 };
 pub use content::{Content, JsonContent};
 pub use request::*;
@@ -23,4 +23,16 @@ pub enum WireFormat {
     OpenAiChat,
     OpenAiResponses,
     AnthropicMessages,
+}
+
+impl WireFormat {
+    /// The `snake_case` spelling used in the database and on the wire.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAiChat => "openai_chat",
+            Self::OpenAiResponses => "openai_responses",
+            Self::AnthropicMessages => "anthropic_messages",
+        }
+    }
 }

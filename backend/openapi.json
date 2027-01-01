@@ -6975,7 +6975,14 @@
           "request_timeout",
           "provider_auth_failed",
           "provider_failed",
-          "provider_timeout"
+          "provider_timeout",
+          "unsupported_parameter",
+          "context_length_exceeded",
+          "provider_rejected",
+          "model_not_found",
+          "capability_unsupported",
+          "quota_exceeded",
+          "no_capable_provider"
         ]
       },
       "GatewayTokenId": {
@@ -7373,6 +7380,23 @@
           "code"
         ],
         "properties": {
+          "attempts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProblemAttempt"
+            },
+            "description": "For `no_capable_provider`: every step that was skipped or tried, in order."
+          },
+          "capability": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `capability_unsupported`: the missing capability, such as `web_search`."
+          },
           "code": {
             "$ref": "#/components/schemas/ErrorCode",
             "description": "The stable, machine-readable code."
@@ -7390,6 +7414,14 @@
               "null"
             ],
             "description": "The id of the request, also in the `x-request-id` header."
+          },
+          "resets_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "For `quota_exceeded`: when the quota resets."
           },
           "status": {
             "type": "integer",
@@ -7414,6 +7446,34 @@
           "type": {
             "type": "string",
             "description": "`urn:axon:problem:<code>`."
+          }
+        }
+      },
+      "ProblemAttempt": {
+        "type": "object",
+        "description": "One step of a route that was skipped or tried.",
+        "required": [
+          "provider_id",
+          "model_id",
+          "tried",
+          "reason"
+        ],
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "The model of the step."
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "The provider of the step."
+          },
+          "reason": {
+            "type": "string",
+            "description": "The `snake_case` reason the step was skipped or failed."
+          },
+          "tried": {
+            "type": "boolean",
+            "description": "Whether the step was actually called."
           }
         }
       },

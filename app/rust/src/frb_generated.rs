@@ -3288,7 +3288,14 @@ impl SseDecode for crate::api::types::ErrorCode {
             22 => crate::api::types::ErrorCode::ProviderAuthFailed,
             23 => crate::api::types::ErrorCode::ProviderFailed,
             24 => crate::api::types::ErrorCode::ProviderTimeout,
-            25 => crate::api::types::ErrorCode::Unknown,
+            25 => crate::api::types::ErrorCode::UnsupportedParameter,
+            26 => crate::api::types::ErrorCode::ContextLengthExceeded,
+            27 => crate::api::types::ErrorCode::ProviderRejected,
+            28 => crate::api::types::ErrorCode::ModelNotFound,
+            29 => crate::api::types::ErrorCode::CapabilityUnsupported,
+            30 => crate::api::types::ErrorCode::QuotaExceeded,
+            31 => crate::api::types::ErrorCode::NoCapableProvider,
+            32 => crate::api::types::ErrorCode::Unknown,
             _ => unreachable!("Invalid variant for ErrorCode: {}", inner),
         };
     }
@@ -4333,7 +4340,14 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::types::ErrorCode> 
             crate::api::types::ErrorCode::ProviderAuthFailed => 22.into_dart(),
             crate::api::types::ErrorCode::ProviderFailed => 23.into_dart(),
             crate::api::types::ErrorCode::ProviderTimeout => 24.into_dart(),
-            crate::api::types::ErrorCode::Unknown => 25.into_dart(),
+            crate::api::types::ErrorCode::UnsupportedParameter => 25.into_dart(),
+            crate::api::types::ErrorCode::ContextLengthExceeded => 26.into_dart(),
+            crate::api::types::ErrorCode::ProviderRejected => 27.into_dart(),
+            crate::api::types::ErrorCode::ModelNotFound => 28.into_dart(),
+            crate::api::types::ErrorCode::CapabilityUnsupported => 29.into_dart(),
+            crate::api::types::ErrorCode::QuotaExceeded => 30.into_dart(),
+            crate::api::types::ErrorCode::NoCapableProvider => 31.into_dart(),
+            crate::api::types::ErrorCode::Unknown => 32.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4780,7 +4794,14 @@ impl SseEncode for crate::api::types::ErrorCode {
                 crate::api::types::ErrorCode::ProviderAuthFailed => 22,
                 crate::api::types::ErrorCode::ProviderFailed => 23,
                 crate::api::types::ErrorCode::ProviderTimeout => 24,
-                crate::api::types::ErrorCode::Unknown => 25,
+                crate::api::types::ErrorCode::UnsupportedParameter => 25,
+                crate::api::types::ErrorCode::ContextLengthExceeded => 26,
+                crate::api::types::ErrorCode::ProviderRejected => 27,
+                crate::api::types::ErrorCode::ModelNotFound => 28,
+                crate::api::types::ErrorCode::CapabilityUnsupported => 29,
+                crate::api::types::ErrorCode::QuotaExceeded => 30,
+                crate::api::types::ErrorCode::NoCapableProvider => 31,
+                crate::api::types::ErrorCode::Unknown => 32,
                 _ => {
                     unimplemented!("");
                 }

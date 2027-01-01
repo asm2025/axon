@@ -317,6 +317,10 @@ pub struct GatewaySettings {
     /// How long a whole call may run.
     #[serde(with = "crate::duration")]
     pub total_timeout: Duration,
+    /// The largest request body the gateway accepts, in bytes.
+    pub max_body_bytes: usize,
+    /// The most concurrent gateway calls one user may hold.
+    pub max_concurrent_calls: NonZeroU32,
 }
 
 /// The settings of one provider.

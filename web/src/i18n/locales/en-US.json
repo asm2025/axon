@@ -25,6 +25,13 @@
     "provider_auth_failed": "The provider refused this key. Check the key and try again.",
     "provider_failed": "The provider request failed. Try again.",
     "provider_timeout": "The provider took too long. Try again.",
+    "unsupported_parameter": "That request parameter is not supported here.",
+    "context_length_exceeded": "The prompt is longer than the model can accept.",
+    "provider_rejected": "The provider rejected the request.",
+    "model_not_found": "That model was not found.",
+    "capability_unsupported": "The model or provider does not support something this request needs.",
+    "quota_exceeded": "Your quota is used up. Wait for it to reset or ask an administrator.",
+    "no_capable_provider": "No provider can serve this request right now. Try again later.",
     "network_error": "axon could not be reached. Check your connection and try again.",
     "wrong_api_key": "That key is not valid. Check the key and try again.",
     "unknown": "Something went wrong. Try again."

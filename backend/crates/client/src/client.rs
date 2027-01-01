@@ -434,6 +434,9 @@ mod tests {
                 request_id: None,
                 detail: None,
                 teams: None,
+                capability: None,
+                resets_at: None,
+                attempts: None,
             },
             retry_after: Some(Duration::from_secs(7)),
         };

@@ -101,6 +101,37 @@ pub fn estimate_tokens(text: &str) -> u64 {
     length.div_ceil(4)
 }
 
+/// A rough output token estimate of `parts`: one token per four bytes of text, reasoning and
+/// tool-call names and arguments, rounded up once for all parts together.
+#[must_use]
+pub fn estimate_response_tokens(parts: &[ContentPart]) -> u64 {
+    let mut bytes = 0_u64;
+    let mut add = |text: &str| {
+        bytes = bytes.saturating_add(u64::try_from(text.len()).unwrap_or(u64::MAX));
+    };
+    for part in parts {
+        match part {
+            ContentPart::Text { text, .. } => add(text.as_str()),
+            ContentPart::Reasoning(reasoning) => {
+                if let Some(text) = &reasoning.text {
+                    add(text.as_str());
+                }
+            }
+            ContentPart::ToolCall(call) => {
+                add(&call.name);
+                match &call.kind {
+                    ToolCallKind::Function { arguments } => add(arguments.as_str()),
+                    ToolCallKind::Freeform { input } => add(input.as_str()),
+                }
+            }
+            ContentPart::Image { .. }
+            | ContentPart::Document { .. }
+            | ContentPart::ToolResult(_) => {}
+        }
+    }
+    bytes.div_ceil(4)
+}
+
 fn json_tokens(value: &JsonContent) -> u64 {
     estimate_tokens(&value.as_value().to_string())
 }

@@ -10,6 +10,7 @@ export interface ApiProblemInit {
   detail: string | null;
   teams: string[] | null;
   retryAfterSeconds: number | null;
+  shouldRetry?: boolean | null;
 }
 
 export class ApiProblemError extends Error {
@@ -20,6 +21,7 @@ export class ApiProblemError extends Error {
   readonly detail: string | null;
   readonly teams: string[] | null;
   readonly retryAfterSeconds: number | null;
+  readonly shouldRetry: boolean | null;
 
   constructor(init: ApiProblemInit) {
     super(init.title);
@@ -31,6 +33,7 @@ export class ApiProblemError extends Error {
     this.detail = init.detail;
     this.teams = init.teams;
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.shouldRetry = init.shouldRetry ?? null;
   }
 }
 
@@ -59,6 +62,20 @@ function readRetryAfter(response?: Response): number | null {
   }
   const seconds = Number(header);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
+
+function readShouldRetry(response?: Response): boolean | null {
+  if (response === undefined) {
+    return null;
+  }
+  const header = response.headers.get("x-should-retry");
+  if (header === "false") {
+    return false;
+  }
+  if (header === "true") {
+    return true;
+  }
+  return null;
 }
 
 function readTeams(record: Record<string, unknown> | null): string[] | null {
@@ -96,6 +113,7 @@ export function toApiProblemError(body: unknown, response?: Response): ApiProble
     detail: readNonEmptyString(record, "detail"),
     teams: readTeams(record),
     retryAfterSeconds: readRetryAfter(response),
+    shouldRetry: readShouldRetry(response),
   });
 }
 
@@ -108,6 +126,7 @@ export function toNetworkProblemError(): ApiProblemError {
     detail: null,
     teams: null,
     retryAfterSeconds: null,
+    shouldRetry: null,
   });
 }
 
@@ -124,7 +143,11 @@ export function isTransientProblem(problem: ApiProblemError): boolean {
   if (problem.code === "network_error") {
     return true;
   }
-  if (problem.code === "provider_auth_failed") {
+  if (
+    problem.shouldRetry === false ||
+    problem.code === "quota_exceeded" ||
+    problem.code === "provider_auth_failed"
+  ) {
     return false;
   }
   return problem.status === 408 || problem.status === 429 || problem.status >= 500;

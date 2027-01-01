@@ -46,6 +46,13 @@ String errorCodeText(
     ErrorCode.providerAuthFailed => l10n.errorsProviderAuthFailed,
     ErrorCode.providerFailed => l10n.errorsProviderFailed,
     ErrorCode.providerTimeout => l10n.errorsProviderTimeout,
+    ErrorCode.unsupportedParameter => l10n.errorsUnsupportedParameter,
+    ErrorCode.contextLengthExceeded => l10n.errorsContextLengthExceeded,
+    ErrorCode.providerRejected => l10n.errorsProviderRejected,
+    ErrorCode.modelNotFound => l10n.errorsModelNotFound,
+    ErrorCode.capabilityUnsupported => l10n.errorsCapabilityUnsupported,
+    ErrorCode.quotaExceeded => l10n.errorsQuotaExceeded,
+    ErrorCode.noCapableProvider => l10n.errorsNoCapableProvider,
     ErrorCode.unknown => l10n.errorsUnknown,
     null => l10n.errorsUnknown,
   };

@@ -1,6 +1,7 @@
 //! The error document (RFC 9457) and the health body.
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use super::ErrorCode;
 use crate::TeamId;
@@ -28,6 +29,33 @@ pub struct Problem {
     /// needs another active owner, or must be deleted, first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teams: Option<Vec<TeamId>>,
+    /// For `capability_unsupported`: the missing capability, such as `web_search`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+    /// For `quota_exceeded`: when the quota resets.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resets_at: Option<OffsetDateTime>,
+    /// For `no_capable_provider`: every step that was skipped or tried, in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<Vec<ProblemAttempt>>,
+}
+
+/// One step of a route that was skipped or tried.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProblemAttempt {
+    /// The provider of the step.
+    pub provider_id: String,
+    /// The model of the step.
+    pub model_id: String,
+    /// Whether the step was actually called.
+    pub tried: bool,
+    /// The `snake_case` reason the step was skipped or failed.
+    pub reason: String,
 }
 
 /// The body of `/health` and `/ready`.

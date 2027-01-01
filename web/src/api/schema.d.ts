@@ -827,7 +827,7 @@ export interface components {
          * @description The stable `code` of a problem document.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "header_not_allowed" | "unauthenticated" | "account_pending" | "account_disabled" | "forbidden" | "gateway_token_not_allowed" | "not_found" | "method_not_allowed" | "conflict" | "last_admin" | "last_team_owner" | "sole_team_owner" | "token_limit_reached" | "payload_too_large" | "unsupported_media_type" | "validation_failed" | "invite_invalid" | "rate_limited" | "internal" | "service_unavailable" | "request_timeout" | "provider_auth_failed" | "provider_failed" | "provider_timeout";
+        ErrorCode: "bad_request" | "header_not_allowed" | "unauthenticated" | "account_pending" | "account_disabled" | "forbidden" | "gateway_token_not_allowed" | "not_found" | "method_not_allowed" | "conflict" | "last_admin" | "last_team_owner" | "sole_team_owner" | "token_limit_reached" | "payload_too_large" | "unsupported_media_type" | "validation_failed" | "invite_invalid" | "rate_limited" | "internal" | "service_unavailable" | "request_timeout" | "provider_auth_failed" | "provider_failed" | "provider_timeout" | "unsupported_parameter" | "context_length_exceeded" | "provider_rejected" | "model_not_found" | "capability_unsupported" | "quota_exceeded" | "no_capable_provider";
         /**
          * Format: uuid
          * @description The id of a gateway token.
@@ -992,12 +992,21 @@ export interface components {
         };
         /** @description An `application/problem+json` document. It holds only fixed text, never a secret or the cause. */
         Problem: {
+            /** @description For `no_capable_provider`: every step that was skipped or tried, in order. */
+            attempts?: components["schemas"]["ProblemAttempt"][] | null;
+            /** @description For `capability_unsupported`: the missing capability, such as `web_search`. */
+            capability?: string | null;
             /** @description The stable, machine-readable code. */
             code: components["schemas"]["ErrorCode"];
             /** @description Fixed text of a validation error. */
             detail?: string | null;
             /** @description The id of the request, also in the `x-request-id` header. */
             request_id?: string | null;
+            /**
+             * Format: date-time
+             * @description For `quota_exceeded`: when the quota resets.
+             */
+            resets_at?: string | null;
             /**
              * Format: int32
              * @description The HTTP status.
@@ -1012,6 +1021,17 @@ export interface components {
             title: string;
             /** @description `urn:axon:problem:<code>`. */
             type: string;
+        };
+        /** @description One step of a route that was skipped or tried. */
+        ProblemAttempt: {
+            /** @description The model of the step. */
+            model_id: string;
+            /** @description The provider of the step. */
+            provider_id: string;
+            /** @description The `snake_case` reason the step was skipped or failed. */
+            reason: string;
+            /** @description Whether the step was actually called. */
+            tried: boolean;
         };
         /**
          * Format: uuid

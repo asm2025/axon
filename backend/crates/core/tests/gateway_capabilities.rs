@@ -7,7 +7,8 @@ use axon_core::gateway::{
     ImageDetail, Instruction, JsonContent, MediaSource, Message, MessageRole, MissingCapability,
     ModelCapabilities, ProviderCapabilities, ReasoningEffort, ReasoningPart, ReasoningSettings,
     RequiredCapabilities, ResponseFormat, SamplingSettings, ToolCallKind, ToolCallPart, ToolChoice,
-    ToolDefinition, ToolResultContent, ToolResultPart, estimate_tokens, missing_capabilities,
+    ToolDefinition, ToolResultContent, ToolResultPart, estimate_response_tokens, estimate_tokens,
+    missing_capabilities,
 };
 use serde_json::json;
 
@@ -533,4 +534,60 @@ fn known_capabilities_win_field_by_field() {
             max_output_tokens: Some(500),
         }
     );
+}
+
+#[test]
+fn estimate_response_tokens_counts_text_reasoning_and_tool_calls() {
+    assert_eq!(estimate_response_tokens(&[]), 0);
+    let parts = vec![
+        ContentPart::Text {
+            text: Content::new("hello"),
+            cache_control: None,
+            opaque: None,
+        },
+        ContentPart::Reasoning(ReasoningPart {
+            text: Some(Content::new("thought")),
+            redacted: false,
+            cache_control: None,
+            opaque: None,
+        }),
+        ContentPart::ToolCall(ToolCallPart {
+            id: "call_1".into(),
+            name: "read".into(),
+            namespace: None,
+            kind: ToolCallKind::Function {
+                arguments: Content::new("{}"),
+            },
+            cache_control: None,
+            opaque: None,
+        }),
+    ];
+    // 5 + 7 + 4 + 2 = 18 bytes, rounded up once for all parts together.
+    assert_eq!(estimate_response_tokens(&parts), 5);
+    let one_byte_each = vec![
+        ContentPart::Text {
+            text: Content::new("a"),
+            cache_control: None,
+            opaque: None,
+        },
+        ContentPart::Text {
+            text: Content::new("b"),
+            cache_control: None,
+            opaque: None,
+        },
+    ];
+    // Rounded once at the end: 2 bytes -> 1 token, not 2.
+    assert_eq!(estimate_response_tokens(&one_byte_each), 1);
+    let freeform = vec![ContentPart::ToolCall(ToolCallPart {
+        id: "call_2".into(),
+        name: "patch".into(),
+        namespace: None,
+        kind: ToolCallKind::Freeform {
+            input: Content::new("input"),
+        },
+        cache_control: None,
+        opaque: None,
+    })];
+    // name 5 + input 5 = 10 bytes -> 3 tokens.
+    assert_eq!(estimate_response_tokens(&freeform), 3);
 }

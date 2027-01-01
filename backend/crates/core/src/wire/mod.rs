@@ -31,7 +31,7 @@ pub use keys::{
     AdminProvider, CreateKeyRequest, ProviderKey, RotateKeyRequest, UpdateAdminProviderRequest,
     UpdateKeyRequest,
 };
-pub use problem::{Health, Problem};
+pub use problem::{Health, Problem, ProblemAttempt};
 pub use routes::{
     CreateRouteRequest, Model, ModelCapabilities, Route, RouteStep, RouteStepInput,
     UpdateRouteRequest,

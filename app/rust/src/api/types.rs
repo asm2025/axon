@@ -70,6 +70,13 @@ pub enum _ErrorCode {
     ProviderAuthFailed,
     ProviderFailed,
     ProviderTimeout,
+    UnsupportedParameter,
+    ContextLengthExceeded,
+    ProviderRejected,
+    ModelNotFound,
+    CapabilityUnsupported,
+    QuotaExceeded,
+    NoCapableProvider,
     Unknown,
 }
 

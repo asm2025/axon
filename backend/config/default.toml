@@ -69,6 +69,8 @@ first_byte_timeout = "60s"
 first_answer_timeout = "4m"
 idle_timeout = "2m"
 total_timeout = "15m"
+max_body_bytes = 33554432
+max_concurrent_calls = 32
 
 [worker]
 audit_retention = "1d"

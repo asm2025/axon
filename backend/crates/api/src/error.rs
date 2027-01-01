@@ -4,18 +4,20 @@
 //! An [`ApiError`] holds only fixed text. The cause of a fault stays in the log: a body never
 //! quotes a rejected value, a token or a database message.
 
+use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axon_auth::{AuthError, ServiceError};
 use axon_core::TeamId;
-use axon_core::wire::{ErrorCode, Problem};
+use axon_core::wire::{ErrorCode, Problem, ProblemAttempt};
 use axon_router::RouterError;
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use time::OffsetDateTime;
 
 /// The header that carries the id of a request. The request-id layer sets it on the request before
 /// anything below it runs.
@@ -36,6 +38,14 @@ pub(crate) const UNAVAILABLE_RETRY: Duration = Duration::from_secs(5);
 /// The body of last resort, for a document that cannot be serialized.
 const FALLBACK_BODY: &str = r#"{"type":"urn:axon:problem:internal","title":"Internal error","status":500,"code":"internal"}"#;
 
+/// The structured fields of the gateway error codes, boxed so `ApiError` stays small.
+#[derive(Clone, Debug, Default)]
+struct ProblemExtras {
+    capability: Option<String>,
+    resets_at: Option<OffsetDateTime>,
+    attempts: Option<Vec<ProblemAttempt>>,
+}
+
 /// A failed request. It answers with an `application/problem+json` document.
 ///
 /// The `request_id` of the document is filled in by `normalize`, which knows the request.
@@ -43,9 +53,11 @@ const FALLBACK_BODY: &str = r#"{"type":"urn:axon:problem:internal","title":"Inte
 pub struct ApiError {
     status: StatusCode,
     code: ErrorCode,
-    detail: Option<&'static str>,
+    detail: Option<Cow<'static, str>>,
     teams: Option<Vec<TeamId>>,
+    extras: Option<Box<ProblemExtras>>,
     retry_after: Option<Duration>,
+    should_retry: Option<bool>,
     /// What went wrong inside, for the log. Never in the body.
     source: Option<Arc<dyn StdError + Send + Sync>>,
 }
@@ -64,7 +76,9 @@ impl ApiError {
             code,
             detail: None,
             teams: None,
+            extras: None,
             retry_after: None,
+            should_retry: None,
             source: None,
         }
     }
@@ -100,8 +114,67 @@ impl ApiError {
 
     /// Adds the fixed text of a validation error.
     #[must_use]
-    pub(crate) const fn with_detail(mut self, detail: &'static str) -> Self {
-        self.detail = Some(detail);
+    pub(crate) fn with_detail(mut self, detail: impl Into<Cow<'static, str>>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Adds the missing capability of `capability_unsupported`.
+    #[must_use]
+    #[expect(
+        dead_code,
+        reason = "used by the gateway front doors added in G5 Task 7"
+    )]
+    pub(crate) fn with_capability(mut self, capability: String) -> Self {
+        self.extras_mut().capability = Some(capability);
+        self
+    }
+
+    /// Adds when a quota resets, and how long a client waits for it.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the gateway front doors added in G5 Task 7"
+        )
+    )]
+    pub(crate) fn with_resets_at(mut self, at: OffsetDateTime, now: OffsetDateTime) -> Self {
+        self.extras_mut().resets_at = Some(at);
+        let wait = Duration::try_from(at - now)
+            .unwrap_or(Duration::ZERO)
+            .max(Duration::from_secs(1));
+        self.retry_after = Some(wait);
+        self
+    }
+
+    /// Adds the steps of `no_capable_provider`.
+    #[must_use]
+    #[expect(
+        dead_code,
+        reason = "used by the gateway front doors added in G5 Task 7"
+    )]
+    pub(crate) fn with_attempts(mut self, attempts: Vec<ProblemAttempt>) -> Self {
+        self.extras_mut().attempts = Some(attempts);
+        self
+    }
+
+    fn extras_mut(&mut self) -> &mut ProblemExtras {
+        self.extras
+            .get_or_insert_with(|| Box::new(ProblemExtras::default()))
+    }
+
+    /// Sets the `x-should-retry` header when `false`.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the gateway front doors added in G5 Task 7"
+        )
+    )]
+    pub(crate) const fn with_should_retry(mut self, should_retry: bool) -> Self {
+        self.should_retry = Some(should_retry);
         self
     }
 
@@ -133,12 +206,12 @@ impl ApiError {
 
     /// The `Retry-After` of this error, in whole seconds, at least 1.
     fn retry_after_seconds(&self) -> Option<u64> {
-        let default = match self.status {
-            StatusCode::TOO_MANY_REQUESTS => Duration::from_secs(1),
-            StatusCode::SERVICE_UNAVAILABLE => UNAVAILABLE_RETRY,
+        let wait = match self.code {
+            ErrorCode::RateLimited => self.retry_after.unwrap_or(Duration::from_secs(1)),
+            ErrorCode::ServiceUnavailable => self.retry_after.unwrap_or(UNAVAILABLE_RETRY),
+            ErrorCode::NoCapableProvider | ErrorCode::QuotaExceeded => self.retry_after?,
             _ => return None,
         };
-        let wait = self.retry_after.unwrap_or(default);
         let whole = wait.as_secs();
         let ceiling = if wait.subsec_nanos() > 0 {
             whole.saturating_add(1)
@@ -156,8 +229,11 @@ impl ApiError {
             status: self.status.as_u16(),
             code: self.code,
             request_id: request_id.map(str::to_owned),
-            detail: self.detail.map(str::to_owned),
+            detail: self.detail.as_deref().map(str::to_owned),
             teams: self.teams.clone(),
+            capability: self.extras.as_ref().and_then(|e| e.capability.clone()),
+            resets_at: self.extras.as_ref().and_then(|e| e.resets_at),
+            attempts: self.extras.as_ref().and_then(|e| e.attempts.clone()),
         };
         let body = serde_json::to_vec(&problem).unwrap_or_else(|_| FALLBACK_BODY.into());
         let mut response = (
@@ -176,7 +252,12 @@ impl ApiError {
         if let Some(seconds) = self.retry_after_seconds() {
             headers.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
         }
-        if self.code == ErrorCode::ProviderAuthFailed {
+        if self.should_retry == Some(false)
+            || matches!(
+                self.code,
+                ErrorCode::ProviderAuthFailed | ErrorCode::QuotaExceeded
+            )
+        {
             headers.insert(SHOULD_RETRY, HeaderValue::from_static("false"));
         }
         response
@@ -337,6 +418,13 @@ const fn describe(code: ErrorCode) -> (StatusCode, &'static str) {
         ErrorCode::ProviderAuthFailed => (S::BAD_GATEWAY, "Provider authentication failed"),
         ErrorCode::ProviderFailed => (S::BAD_GATEWAY, "Provider request failed"),
         ErrorCode::ProviderTimeout => (S::GATEWAY_TIMEOUT, "Provider timeout"),
+        ErrorCode::UnsupportedParameter => (S::BAD_REQUEST, "Unsupported parameter"),
+        ErrorCode::ContextLengthExceeded => (S::BAD_REQUEST, "Context length exceeded"),
+        ErrorCode::ProviderRejected => (S::BAD_REQUEST, "Provider rejected the request"),
+        ErrorCode::ModelNotFound => (S::NOT_FOUND, "Model not found"),
+        ErrorCode::CapabilityUnsupported => (S::UNPROCESSABLE_ENTITY, "Capability unsupported"),
+        ErrorCode::QuotaExceeded => (S::TOO_MANY_REQUESTS, "Quota exceeded"),
+        ErrorCode::NoCapableProvider => (S::SERVICE_UNAVAILABLE, "No capable provider"),
         ErrorCode::Internal | ErrorCode::Unknown => (S::INTERNAL_SERVER_ERROR, "Internal error"),
     }
 }
@@ -570,6 +658,36 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn gateway_error_codes_carry_retry_headers_as_specified() {
+        let (_, headers, body) =
+            seen(ApiError::new(ErrorCode::NoCapableProvider).with_should_retry(false)).await;
+        assert_eq!(body["code"], "no_capable_provider");
+        assert!(headers.get(header::RETRY_AFTER).is_none());
+        assert_eq!(headers[SHOULD_RETRY], "false");
+
+        let (_, headers, _) = seen(
+            ApiError::new(ErrorCode::NoCapableProvider).with_retry_after(Duration::from_secs(3)),
+        )
+        .await;
+        assert_eq!(headers[header::RETRY_AFTER], "3");
+        assert!(headers.get(SHOULD_RETRY).is_none());
+
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (_, headers, body) = seen(
+            ApiError::new(ErrorCode::QuotaExceeded)
+                .with_resets_at(now + time::Duration::seconds(90), now),
+        )
+        .await;
+        assert_eq!(headers[header::RETRY_AFTER], "90");
+        assert_eq!(headers[SHOULD_RETRY], "false");
+        assert_eq!(body["resets_at"], "1970-01-01T00:01:30Z");
+
+        let (_, headers, _) = seen(ApiError::new(ErrorCode::QuotaExceeded)).await;
+        assert!(headers.get(header::RETRY_AFTER).is_none());
+        assert_eq!(headers[SHOULD_RETRY], "false");
     }
 
     #[tokio::test]

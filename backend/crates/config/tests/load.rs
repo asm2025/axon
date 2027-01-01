@@ -102,6 +102,8 @@ fn gateway_and_worker_defaults() {
     let settings = loaded(&base_vars(&dir)).settings;
     assert_eq!(settings.gateway.allowed_private_hosts, Vec::new());
     assert!(!settings.gateway.use_system_proxy);
+    assert_eq!(settings.gateway.max_body_bytes, 33_554_432);
+    assert_eq!(settings.gateway.max_concurrent_calls.get(), 32);
     assert_eq!(settings.worker.secrets_rewrap, Duration::from_hours(1));
 }
 

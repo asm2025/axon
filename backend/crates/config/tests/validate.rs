@@ -760,6 +760,31 @@ fn gateway_time_limits_must_be_positive() {
 }
 
 #[test]
+fn gateway_limits_must_be_positive() {
+    let dir = config_dir();
+    for (variable, key) in [
+        ("AXON__GATEWAY__MAX_BODY_BYTES", "gateway.max_body_bytes"),
+        (
+            "AXON__GATEWAY__MAX_CONCURRENT_CALLS",
+            "gateway.max_concurrent_calls",
+        ),
+    ] {
+        let mut vars = base_vars(&dir);
+        set(&mut vars, variable, "0");
+        let found = issues(&failure(&vars));
+        let issue = found
+            .iter()
+            .find(|issue| issue.key == key)
+            .unwrap_or_else(|| panic!("no issue for {key} in {found:?}"));
+        assert!(!issue.message.is_empty(), "{variable}");
+        assert!(issue.layer.contains(variable), "{}", issue.layer);
+        if variable == "AXON__GATEWAY__MAX_BODY_BYTES" {
+            assert_eq!(issue.message, "must be greater than 0", "{variable}");
+        }
+    }
+}
+
+#[test]
 fn gateway_time_limits_must_be_ordered() {
     let dir = config_dir();
     let mut vars = base_vars(&dir);

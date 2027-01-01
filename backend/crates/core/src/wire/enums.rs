@@ -245,5 +245,19 @@ wire_enum! {
         ProviderFailed,
         /// 504: the provider took too long.
         ProviderTimeout,
+        /// 400: a request parameter cannot be honored by this model or format.
+        UnsupportedParameter,
+        /// 400: the prompt is longer than the context window.
+        ContextLengthExceeded,
+        /// 400: the provider refused the request.
+        ProviderRejected,
+        /// 404: the requested model does not exist.
+        ModelNotFound,
+        /// 422: the model or provider does not support a capability the request needs.
+        CapabilityUnsupported,
+        /// 429: the owner or team has used its quota.
+        QuotaExceeded,
+        /// 503: no step of the route could serve the request right now.
+        NoCapableProvider,
     }
 }

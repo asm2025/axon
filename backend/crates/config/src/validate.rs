@@ -95,6 +95,9 @@ fn gateway(settings: &Settings, faults: &mut Vec<Fault>) {
             "must not be greater than gateway.total_timeout",
         ));
     }
+    if gateway.max_body_bytes == 0 {
+        faults.push(fault("gateway.max_body_bytes", "must be greater than 0"));
+    }
     for (id, provider) in &settings.providers {
         let Some(limit) = provider.first_byte_timeout else {
             continue;

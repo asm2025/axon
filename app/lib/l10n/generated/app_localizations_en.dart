@@ -102,6 +102,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorsProviderTimeout => 'The provider took too long. Try again.';
 
   @override
+  String get errorsUnsupportedParameter =>
+      'That request parameter is not supported here.';
+
+  @override
+  String get errorsContextLengthExceeded =>
+      'The prompt is longer than the model can accept.';
+
+  @override
+  String get errorsProviderRejected => 'The provider rejected the request.';
+
+  @override
+  String get errorsModelNotFound => 'That model was not found.';
+
+  @override
+  String get errorsCapabilityUnsupported =>
+      'The model or provider does not support something this request needs.';
+
+  @override
+  String get errorsQuotaExceeded =>
+      'Your quota is used up. Wait for it to reset or ask an administrator.';
+
+  @override
+  String get errorsNoCapableProvider =>
+      'No provider can serve this request right now. Try again later.';
+
+  @override
   String get errorsNetworkError =>
       'axon could not be reached. Check your connection and try again.';
 

@@ -740,6 +740,9 @@ mod tests {
                 request_id: Some("01JQZ00000000000000000000".to_owned()),
                 detail: Some("Name must not be empty.".to_owned()),
                 teams: None,
+                capability: None,
+                resets_at: None,
+                attempts: None,
             },
             retry_after: None,
         }))
@@ -756,6 +759,9 @@ mod tests {
                 request_id: None,
                 detail: None,
                 teams: None,
+                capability: None,
+                resets_at: None,
+                attempts: None,
             },
             retry_after: None,
         }))

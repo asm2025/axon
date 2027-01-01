@@ -815,6 +815,13 @@ enum ErrorCode {
   providerAuthFailed,
   providerFailed,
   providerTimeout,
+  unsupportedParameter,
+  contextLengthExceeded,
+  providerRejected,
+  modelNotFound,
+  capabilityUnsupported,
+  quotaExceeded,
+  noCapableProvider,
   unknown,
 }
 

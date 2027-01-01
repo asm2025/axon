@@ -245,6 +245,48 @@ abstract class AppLocalizations {
   /// **'The provider took too long. Try again.'**
   String get errorsProviderTimeout;
 
+  /// No description provided for @errorsUnsupportedParameter.
+  ///
+  /// In en, this message translates to:
+  /// **'That request parameter is not supported here.'**
+  String get errorsUnsupportedParameter;
+
+  /// No description provided for @errorsContextLengthExceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'The prompt is longer than the model can accept.'**
+  String get errorsContextLengthExceeded;
+
+  /// No description provided for @errorsProviderRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'The provider rejected the request.'**
+  String get errorsProviderRejected;
+
+  /// No description provided for @errorsModelNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'That model was not found.'**
+  String get errorsModelNotFound;
+
+  /// No description provided for @errorsCapabilityUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The model or provider does not support something this request needs.'**
+  String get errorsCapabilityUnsupported;
+
+  /// No description provided for @errorsQuotaExceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Your quota is used up. Wait for it to reset or ask an administrator.'**
+  String get errorsQuotaExceeded;
+
+  /// No description provided for @errorsNoCapableProvider.
+  ///
+  /// In en, this message translates to:
+  /// **'No provider can serve this request right now. Try again later.'**
+  String get errorsNoCapableProvider;
+
   /// No description provided for @errorsNetworkError.
   ///
   /// In en, this message translates to:

@@ -25,6 +25,17 @@ describe("query retry policy", () => {
     expect(shouldRetryQuery(0, problem(504, "provider_timeout"))).toBe(true);
 
     expect(shouldRetryQuery(0, problem(502, "provider_auth_failed"))).toBe(false);
+    const noRetry = new ApiProblemError({
+      status: 503,
+      code: "no_capable_provider",
+      title: "No capable provider",
+      requestId: null,
+      detail: null,
+      teams: null,
+      retryAfterSeconds: null,
+      shouldRetry: false,
+    });
+    expect(shouldRetryQuery(0, noRetry)).toBe(false);
 
     expect(shouldRetryQuery(0, problem(400, "bad_request"))).toBe(false);
     expect(shouldRetryQuery(0, problem(401, "unauthenticated"))).toBe(false);

@@ -193,6 +193,9 @@ fn wire_enums_unknown_variants_round_trip_through_bridge() {
             request_id: None,
             detail: None,
             teams: None,
+            capability: None,
+            resets_at: None,
+            attempts: None,
         },
         retry_after: None,
     }));
@@ -237,6 +240,9 @@ fn api_error_maps_problem_network_store_and_redacts_secrets() {
             request_id: Some("req-1".to_owned()),
             detail: Some("Name another owner first.".to_owned()),
             teams: Some(vec![team_id]),
+            capability: None,
+            resets_at: None,
+            attempts: None,
         },
         retry_after: Some(Duration::from_secs(7)),
     }));

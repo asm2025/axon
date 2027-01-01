@@ -11,9 +11,9 @@ use std::str::FromStr;
 
 use axon_core::wire::{
     self, AdminProvider, AuditKind, AuthMode, CreateKeyRequest, CreateRouteRequest, CreatedToken,
-    ErrorCode, KeyStatus, Model, ModelCapabilities, ProviderKey, RotateKeyRequest, Route,
-    RouteStep, RouteStepInput, Secret, Token, UnknownValue, UpdateAdminProviderRequest,
-    UpdateKeyRequest, UpdateRouteRequest, User, UserRole, UserStatus,
+    ErrorCode, KeyStatus, Model, ModelCapabilities, Problem, ProblemAttempt, ProviderKey,
+    RotateKeyRequest, Route, RouteStep, RouteStepInput, Secret, Token, UnknownValue,
+    UpdateAdminProviderRequest, UpdateKeyRequest, UpdateRouteRequest, User, UserRole, UserStatus,
 };
 use axon_core::{
     GatewayTokenId, ProviderCredentialId, RouteId, RouteStepId, SequentialIdGenerator, UserId,
@@ -146,6 +146,13 @@ fn known_values_round_trip() {
         ErrorCode::ProviderAuthFailed,
         ErrorCode::ProviderFailed,
         ErrorCode::ProviderTimeout,
+        ErrorCode::UnsupportedParameter,
+        ErrorCode::ContextLengthExceeded,
+        ErrorCode::ProviderRejected,
+        ErrorCode::ModelNotFound,
+        ErrorCode::CapabilityUnsupported,
+        ErrorCode::QuotaExceeded,
+        ErrorCode::NoCapableProvider,
     ]);
     assert_eq!(spelled(&UserRole::Admin), "\"admin\"");
     assert_eq!(spelled(&AuthMode::ApiKey), "\"api_key\"");
@@ -156,6 +163,72 @@ fn known_values_round_trip() {
     );
     assert_eq!(spelled(&ErrorCode::ProviderFailed), "\"provider_failed\"");
     assert_eq!(spelled(&ErrorCode::ProviderTimeout), "\"provider_timeout\"");
+    for (code, name) in [
+        (ErrorCode::UnsupportedParameter, "unsupported_parameter"),
+        (ErrorCode::ContextLengthExceeded, "context_length_exceeded"),
+        (ErrorCode::ProviderRejected, "provider_rejected"),
+        (ErrorCode::ModelNotFound, "model_not_found"),
+        (ErrorCode::CapabilityUnsupported, "capability_unsupported"),
+        (ErrorCode::QuotaExceeded, "quota_exceeded"),
+        (ErrorCode::NoCapableProvider, "no_capable_provider"),
+    ] {
+        assert_eq!(spelled(&code), format!("\"{name}\""));
+    }
+}
+
+#[test]
+fn problem_structured_gateway_fields_round_trip_and_omit_when_none() {
+    let problem = Problem {
+        kind: "urn:axon:problem:capability_unsupported".into(),
+        title: "Capability unsupported".into(),
+        status: 422,
+        code: ErrorCode::CapabilityUnsupported,
+        request_id: Some("req-1".into()),
+        detail: Some("missing".into()),
+        teams: None,
+        capability: Some("web_search".into()),
+        resets_at: Some(at(12)),
+        attempts: Some(vec![ProblemAttempt {
+            provider_id: "groq".into(),
+            model_id: "m".into(),
+            tried: true,
+            reason: "rate_limited".into(),
+        }]),
+    };
+    let json = serde_json::to_string(&problem).unwrap();
+    let back: Problem = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, problem);
+    let value = serde_json::to_value(&problem).unwrap();
+    assert_eq!(value["capability"], "web_search");
+    assert_eq!(value["resets_at"], "2026-12-13T12:00:00Z");
+    assert_eq!(
+        value["attempts"][0],
+        serde_json::json!({
+            "provider_id": "groq",
+            "model_id": "m",
+            "tried": true,
+            "reason": "rate_limited"
+        })
+    );
+
+    let minimal = Problem {
+        kind: "urn:axon:problem:internal".into(),
+        title: "Internal error".into(),
+        status: 500,
+        code: ErrorCode::Internal,
+        request_id: None,
+        detail: None,
+        teams: None,
+        capability: None,
+        resets_at: None,
+        attempts: None,
+    };
+    let value = serde_json::to_value(&minimal).unwrap();
+    assert!(value.get("capability").is_none(), "{value}");
+    assert!(value.get("resets_at").is_none(), "{value}");
+    assert!(value.get("attempts").is_none(), "{value}");
+    let back: Problem = serde_json::from_value(value).unwrap();
+    assert_eq!(back, minimal);
 }
 
 #[test]

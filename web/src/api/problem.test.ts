@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ApiProblemError,
   isApiProblemError,
+  isTransientProblem,
   toApiProblemError,
   toNetworkProblemError,
 } from "@/api/problem";
@@ -33,6 +34,61 @@ describe("problem parser", () => {
     expect(error.detail).toBe("Add another owner first.");
     expect(error.teams).toEqual(["team-a", "team-b"]);
     expect(error.retryAfterSeconds).toBe(30);
+    expect(error.shouldRetry).toBeNull();
+  });
+
+  it("parses_x_should_retry_header", () => {
+    const response = new Response("", {
+      status: 502,
+      headers: { "x-should-retry": "false" },
+    });
+    const error = toApiProblemError(
+      {
+        type: "urn:axon:problem:provider_auth_failed",
+        title: "Provider authentication failed",
+        status: 502,
+        code: "provider_auth_failed",
+      },
+      response,
+    );
+    expect(error.shouldRetry).toBe(false);
+    const ok = toApiProblemError({}, new Response("", { headers: { "x-should-retry": "true" } }));
+    expect(ok.shouldRetry).toBe(true);
+  });
+
+  it("isTransientProblem_refuses_quota_exceeded_and_should_retry_false", () => {
+    const quota = toApiProblemError(
+      {
+        type: "urn:axon:problem:quota_exceeded",
+        title: "Quota exceeded",
+        status: 429,
+        code: "quota_exceeded",
+      },
+      new Response("", { status: 429 }),
+    );
+    expect(isTransientProblem(quota)).toBe(false);
+    const refused = new ApiProblemError({
+      status: 503,
+      code: "no_capable_provider",
+      title: "No capable provider",
+      requestId: null,
+      detail: null,
+      teams: null,
+      retryAfterSeconds: null,
+      shouldRetry: false,
+    });
+    expect(isTransientProblem(refused)).toBe(false);
+    const retryable = new ApiProblemError({
+      status: 503,
+      code: "service_unavailable",
+      title: "Service unavailable",
+      requestId: null,
+      detail: null,
+      teams: null,
+      retryAfterSeconds: null,
+      shouldRetry: null,
+    });
+    expect(isTransientProblem(retryable)).toBe(true);
   });
 
   it("falls_back_to_x_request_id_header_when_body_omits_it", () => {
