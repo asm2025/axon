@@ -5,7 +5,7 @@
     reason = "the helpers of an integration test are test code, outside a `#[test]` function"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1183,5 +1183,157 @@ async fn secrets_and_hints_never_appear_in_debug_logs_errors_or_audit(pool: PgPo
     assert!(
         logs.text().contains(secret.expose_secret()),
         "the capture is deaf"
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn get_default_providers_with_keys_and_mark_auth_failed_respect_owner_and_revision(
+    pool: PgPool,
+) {
+    provider(&pool, "groq").await;
+    provider(&pool, "gemini").await;
+    let ada = insert_user(&pool, "ada", UserStatus::Active).await;
+    let bob = insert_user(&pool, "bob", UserStatus::Active).await;
+    let team = create_team(&pool, "Team", ada.id).await;
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(
+            teams::add_member(&mut conn, team.id, bob.id, TeamRole::Member)
+                .await
+                .unwrap()
+        );
+    }
+    let shared = Shared::new();
+    let store = shared.store(&pool, v1());
+    let cfg = BTreeMap::new();
+    let ada_scope = OwnerScope::personal(actor(&ada));
+    let bob_scope = OwnerScope::personal(actor(&bob));
+    let team_owner_scope = team_scope(actor(&ada), team.id);
+    let team_member_scope = team_scope(actor(&bob), team.id);
+    let secret = SecretString::from("sk-secret-1234567890abcdef");
+
+    let first = create_key(&store, ada_scope, "groq", "first", Some(&secret), &cfg).await;
+    let second = create_key(&store, ada_scope, "groq", "second", Some(&secret), &cfg).await;
+    create_key(&store, ada_scope, "gemini", "gemini", Some(&secret), &cfg).await;
+    let bob_key = create_key(&store, bob_scope, "groq", "bob", Some(&secret), &cfg).await;
+    let team_key = create_key(
+        &store,
+        team_owner_scope,
+        "groq",
+        "team",
+        Some(&secret),
+        &cfg,
+    )
+    .await;
+
+    let default = store.get_default(ada_scope, "groq").await.unwrap().unwrap();
+    assert_eq!(default.id, first.id);
+    let bob_default = store.get_default(bob_scope, "groq").await.unwrap().unwrap();
+    assert_eq!(bob_default.id, bob_key.id);
+    let team_default = store
+        .get_default(team_member_scope, "groq")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(team_default.id, team_key.id);
+    assert!(
+        store
+            .get_default(ada_scope, "openrouter")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let providers = store.providers_with_keys(ada_scope).await.unwrap();
+    assert_eq!(
+        providers,
+        BTreeSet::from(["gemini".to_owned(), "groq".to_owned()])
+    );
+    let bob_providers = store.providers_with_keys(bob_scope).await.unwrap();
+    assert_eq!(bob_providers, BTreeSet::from(["groq".to_owned()]));
+    let team_providers = store.providers_with_keys(team_member_scope).await.unwrap();
+    assert_eq!(team_providers, BTreeSet::from(["groq".to_owned()]));
+
+    // The matching revision is marked, and marking an already marked key changes nothing.
+    assert!(
+        store
+            .mark_auth_failed(ada_scope, second.id, second.revision)
+            .await
+            .unwrap()
+    );
+    let row = store.get(ada_scope, second.id).await.unwrap();
+    assert_eq!(row.status, KeyStatus::AuthFailed);
+    assert_eq!(row.revision, second.revision);
+    assert!(
+        !store
+            .mark_auth_failed(ada_scope, second.id, second.revision)
+            .await
+            .unwrap()
+    );
+    // An `auth_failed` key still counts for its provider.
+    assert!(
+        store
+            .providers_with_keys(ada_scope)
+            .await
+            .unwrap()
+            .contains("groq")
+    );
+
+    // A wrong revision or another owner leaves the key alone.
+    assert!(
+        !store
+            .mark_auth_failed(ada_scope, first.id, first.revision + 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .mark_auth_failed(bob_scope, first.id, first.revision)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.get(ada_scope, first.id).await.unwrap().status,
+        KeyStatus::Unchecked
+    );
+
+    // Rotation moves the revision, so the old revision can no longer mark the key.
+    let rotated = store
+        .rotate(
+            ada_scope,
+            first.id,
+            first.revision,
+            &SecretString::from("sk-rotated-1234567890abcdef"),
+            KeyStatus::Valid,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rotated.revision, first.revision + 1);
+    assert!(
+        !store
+            .mark_auth_failed(ada_scope, first.id, first.revision)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.get(ada_scope, first.id).await.unwrap().status,
+        KeyStatus::Valid
+    );
+
+    // A team member without an owner role can mark a team key as failed.
+    assert!(
+        store
+            .mark_auth_failed(team_member_scope, team_key.id, team_key.revision)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .get(team_owner_scope, team_key.id)
+            .await
+            .unwrap()
+            .status,
+        KeyStatus::AuthFailed
     );
 }

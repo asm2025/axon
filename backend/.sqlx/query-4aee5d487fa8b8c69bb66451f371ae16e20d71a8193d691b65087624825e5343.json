@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE provider_credentials SET\n               status = $3,\n               checked_at = $4,\n               updated_by = $5,\n               updated_at = now()\n           WHERE owner_id = $1 AND id = $2 AND revision = $6\n               AND (checked_at IS NULL OR checked_at <= $4\n                    OR checked_at IS NOT DISTINCT FROM $7)\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               created_at, updated_at",
+  "query": "UPDATE provider_credentials SET\n               status = $3,\n               checked_at = $4,\n               updated_by = $5,\n               updated_at = now()\n           WHERE owner_id = $1 AND id = $2 AND revision = $6\n               AND (checked_at IS NULL OR checked_at <= $4\n                    OR checked_at IS NOT DISTINCT FROM $7)\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs\n                   JOIN routes r ON r.id = rs.route_id\n                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),\n                   ARRAY[]::text[]) AS \"route_names!\",\n               created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -165,6 +165,12 @@
       },
       {
         "ordinal": 15,
+        "name": "route_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -175,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -213,9 +219,10 @@
       true,
       false,
       false,
+      null,
       false,
       false
     ]
   },
-  "hash": "f16c1a1a343869779e1564d9d77d95deba379723713e0a93053f2792a982683f"
+  "hash": "4aee5d487fa8b8c69bb66451f371ae16e20d71a8193d691b65087624825e5343"
 }

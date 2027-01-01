@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               created_at, updated_at\n           FROM provider_credentials\n           WHERE owner_id = $1 AND id = $2",
+  "query": "SELECT id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs\n                   JOIN routes r ON r.id = rs.route_id\n                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),\n                   ARRAY[]::text[]) AS \"route_names!\",\n               created_at, updated_at, secret\n           FROM provider_credentials\n           WHERE owner_id = $1 AND id = $2",
   "describe": {
     "columns": [
       {
@@ -165,6 +165,12 @@
       },
       {
         "ordinal": 15,
+        "name": "route_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -175,13 +181,24 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "provider_credentials",
             "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "secret",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "provider_credentials",
+            "name": "secret"
           }
         }
       }
@@ -208,9 +225,11 @@
       true,
       false,
       false,
+      null,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "1e1c1d44d15ae17ab4885a7bd98b1a8cced493f900c41abfc74250bf879950c1"
+  "hash": "705212a45216372dc4acaed5625ff3a2b7fd7af38f5f376462dbce12c12e94f4"
 }

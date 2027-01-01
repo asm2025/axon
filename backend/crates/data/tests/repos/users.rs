@@ -4,8 +4,8 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axon_core::{
-    GatewayTokenId, IdGenerator, ProviderCredentialId, SystemIdGenerator, TeamId, TeamInviteId,
-    TeamRole, UserId, UserRole, UserStatus,
+    GatewayTokenId, IdGenerator, ProviderCredentialId, RouteId, RouteStepId, SystemIdGenerator,
+    TeamId, TeamInviteId, TeamRole, UserId, UserRole, UserStatus,
 };
 use axon_data::tokens::{self, NewToken, TokenInsert};
 use axon_data::users::{self, Profile, UserFilter, UserRow};
@@ -416,6 +416,103 @@ async fn deleting_user_cascades_personal_keys_and_tombstones_team_keys(pool: PgP
         .await
         .unwrap();
     assert_eq!(total, 2, "the team's keys stay");
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn deleting_user_cascades_personal_routes_and_tombstones_team_routes(pool: PgPool) {
+    let ada = support::user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let bob = support::user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
+    let team = support::team(&pool, "Team", bob.id).await;
+    let ids = SystemIdGenerator;
+    let personal = RouteId::generate(&ids);
+    let created_by_ada = RouteId::generate(&ids);
+    let updated_by_ada = RouteId::generate(&ids);
+    for (id, owner, alias, created_by, updated_by) in [
+        (
+            personal,
+            ada.id.as_uuid(),
+            "mine",
+            ada.id.as_uuid(),
+            ada.id.as_uuid(),
+        ),
+        (
+            created_by_ada,
+            team.id.as_uuid(),
+            "chat",
+            ada.id.as_uuid(),
+            bob.id.as_uuid(),
+        ),
+        (
+            updated_by_ada,
+            team.id.as_uuid(),
+            "code",
+            bob.id.as_uuid(),
+            ada.id.as_uuid(),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO routes (id, owner_id, alias, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(id.as_uuid())
+        .bind(owner)
+        .bind(alias)
+        .bind(created_by)
+        .bind(updated_by)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO route_steps (id, route_id, owner_id, position, provider_id, model_id)
+         VALUES ($1, $2, $3, 0, 'groq', 'm')",
+    )
+    .bind(RouteStepId::generate(&ids).as_uuid())
+    .bind(personal.as_uuid())
+    .bind(ada.id.as_uuid())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(delete(&pool, ada.id).await, Some(vec![]));
+
+    let personal_left: i64 = sqlx::query_scalar("SELECT count(*) FROM routes WHERE id = $1")
+        .bind(personal.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        personal_left, 0,
+        "the personal route cascaded with its owner"
+    );
+    let steps_left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM route_steps WHERE route_id = $1")
+            .bind(personal.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(steps_left, 0, "the personal route's steps cascaded");
+
+    let tombstone = TOMBSTONE_USER_ID.as_uuid();
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT created_by, updated_by FROM routes WHERE id = $1")
+            .bind(created_by_ada.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [(tombstone, bob.id.as_uuid())]);
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT created_by, updated_by FROM routes WHERE id = $1")
+            .bind(updated_by_ada.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [(bob.id.as_uuid(), tombstone)]);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM routes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(total, 2, "the team's routes stay");
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

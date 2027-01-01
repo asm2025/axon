@@ -11,7 +11,10 @@
 //! 2. team rows, in id order ([`teams::lock_for_member`], [`teams::lock`]);
 //! 3. the user row;
 //! 4. other rows. A transaction that takes several takes `team_invites` rows before
-//!    `provider_credentials` rows, each in id order.
+//!    `provider_credentials` rows before `routes` rows, each in id order.
+//!
+//! The catalog's advisory lock ([`models::lock_catalog`]) is taken on its own: its holder takes
+//! none of the locks above.
 //!
 //! # Rules for later contracts
 //!
@@ -38,9 +41,11 @@ pub mod audit;
 pub mod credentials;
 mod error;
 pub mod invites;
+pub mod models;
 mod page;
 mod pool;
 pub mod providers;
+pub mod routes;
 pub mod teams;
 pub mod tokens;
 pub mod user_changes;

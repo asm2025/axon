@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE routes SET updated_by = $2 WHERE updated_by = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d22e2ee773202077f284250cb08a8b6d2b411cde19220a6b18b7835ea0b70787"
+}

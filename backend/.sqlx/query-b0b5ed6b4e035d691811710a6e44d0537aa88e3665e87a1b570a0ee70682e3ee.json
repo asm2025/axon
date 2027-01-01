@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO provider_credentials\n               (id, owner_id, provider_id, label, secret, config, hint, status,\n                is_default, checked_at, notice_accepted_at, created_by, updated_by)\n           VALUES (\n               $1, $2, $3, $4, $5, $6, $7, $8,\n               NOT EXISTS (\n                   SELECT 1 FROM provider_credentials\n                   WHERE owner_id = $2 AND provider_id = $3\n               ),\n               $9, $10, $11, $11\n           )\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               created_at, updated_at",
+  "query": "INSERT INTO provider_credentials\n               (id, owner_id, provider_id, label, secret, config, hint, status,\n                is_default, checked_at, notice_accepted_at, created_by, updated_by)\n           VALUES (\n               $1, $2, $3, $4, $5, $6, $7, $8,\n               NOT EXISTS (\n                   SELECT 1 FROM provider_credentials\n                   WHERE owner_id = $2 AND provider_id = $3\n               ),\n               $9, $10, $11, $11\n           )\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs\n                   JOIN routes r ON r.id = rs.route_id\n                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),\n                   ARRAY[]::text[]) AS \"route_names!\",\n               created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -165,6 +165,12 @@
       },
       {
         "ordinal": 15,
+        "name": "route_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -175,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -217,9 +223,10 @@
       true,
       false,
       false,
+      null,
       false,
       false
     ]
   },
-  "hash": "ea097e16d143c50f4df57215e7fd73ed6d7809a618373ecbdd76f37b696e9126"
+  "hash": "b0b5ed6b4e035d691811710a6e44d0537aa88e3665e87a1b570a0ee70682e3ee"
 }

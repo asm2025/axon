@@ -107,6 +107,55 @@ CREATE INDEX ON provider_credentials (owner_id, provider_id);
 CREATE INDEX ON provider_credentials (created_by);
 CREATE INDEX ON provider_credentials (updated_by);
 
+-- No foreign key to `providers`: the catalog also holds models of providers this build lacks.
+-- A NULL capability is unknown, not missing.
+CREATE TABLE models (
+    provider_id text NOT NULL CHECK (provider_id <> ''),
+    model_id text NOT NULL CHECK (char_length(model_id) BETWEEN 1 AND 200),
+    display_name text CHECK (display_name <> ''),
+    vision boolean,
+    documents boolean,
+    tools boolean,
+    json_schema boolean,
+    reasoning boolean,
+    context_window integer CHECK (context_window > 0),
+    max_output_tokens integer CHECK (max_output_tokens > 0),
+    source_date date NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (provider_id, model_id)
+);
+
+CREATE TABLE routes (
+    id uuid PRIMARY KEY,
+    owner_id uuid NOT NULL REFERENCES owners ON DELETE CASCADE,
+    alias text NOT NULL CHECK (alias ~ '^[a-z0-9][a-z0-9._-]{0,99}$'),
+    created_by uuid NOT NULL REFERENCES users,
+    updated_by uuid NOT NULL REFERENCES users,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (owner_id, alias),
+    UNIQUE (id, owner_id)
+);
+CREATE INDEX ON routes (created_by);
+CREATE INDEX ON routes (updated_by);
+
+-- A step without a `credential_id` uses the owner's default key. The second foreign key keeps a
+-- step from naming a key of another owner or provider.
+CREATE TABLE route_steps (
+    id uuid PRIMARY KEY,
+    route_id uuid NOT NULL,
+    owner_id uuid NOT NULL,
+    position integer NOT NULL CHECK (position >= 0),
+    provider_id text NOT NULL CHECK (provider_id <> ''),
+    model_id text NOT NULL CHECK (char_length(model_id) BETWEEN 1 AND 200),
+    credential_id uuid,
+    UNIQUE (route_id, position),
+    FOREIGN KEY (route_id, owner_id) REFERENCES routes (id, owner_id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id, owner_id, provider_id)
+        REFERENCES provider_credentials (id, owner_id, provider_id) ON DELETE CASCADE
+);
+CREATE INDEX ON route_steps (credential_id);
+
 -- No foreign keys: the history outlives the users and teams it names.
 CREATE TABLE audit_log (
     id uuid PRIMARY KEY,

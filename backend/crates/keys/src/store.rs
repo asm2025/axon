@@ -1,6 +1,6 @@
 //! The key store: owner-scoped, sealed provider credentials and the batch re-wrap of secrets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -148,6 +148,53 @@ impl KeyStore {
         credentials::get_for_owner(&mut conn, scope.owner(), id)
             .await?
             .ok_or(KeysError::NotFound)
+    }
+
+    /// The default key of the scope's owner for `provider_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`KeysError::Unavailable`] or [`KeysError::Internal`] when the database fails.
+    #[instrument(skip_all)]
+    pub async fn get_default(
+        &self,
+        scope: OwnerScope,
+        provider_id: &str,
+    ) -> Result<Option<CredentialRow>, KeysError> {
+        let mut conn = self.pool.acquire().await.map_err(DataError::from)?;
+        Ok(credentials::get_default_for_owner(&mut conn, scope.owner(), provider_id).await?)
+    }
+
+    /// Every provider the scope's owner has at least one key for, whatever the key's status.
+    ///
+    /// # Errors
+    ///
+    /// [`KeysError::Unavailable`] or [`KeysError::Internal`] when the database fails.
+    #[instrument(skip_all)]
+    pub async fn providers_with_keys(
+        &self,
+        scope: OwnerScope,
+    ) -> Result<BTreeSet<String>, KeysError> {
+        let mut conn = self.pool.acquire().await.map_err(DataError::from)?;
+        Ok(credentials::providers_with_keys(&mut conn, scope.owner()).await?)
+    }
+
+    /// Marks the key `id` of the scope's owner as `auth_failed`, only when its revision is still
+    /// `expected_revision` and it is not already marked. No audit event is recorded, and any
+    /// member of the scope's team may call it. `true` when it wrote.
+    ///
+    /// # Errors
+    ///
+    /// [`KeysError::Unavailable`] or [`KeysError::Internal`] when the database fails.
+    #[instrument(skip_all)]
+    pub async fn mark_auth_failed(
+        &self,
+        scope: OwnerScope,
+        id: ProviderCredentialId,
+        expected_revision: i64,
+    ) -> Result<bool, KeysError> {
+        let mut conn = self.pool.acquire().await.map_err(DataError::from)?;
+        Ok(credentials::mark_auth_failed(&mut conn, scope.owner(), id, expected_revision).await?)
     }
 
     /// The key `id` of the scope's owner, with its opened secret when it has one.

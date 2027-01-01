@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO models\n                   (provider_id, model_id, display_name, vision, documents, tools, json_schema,\n                    reasoning, context_window, max_output_tokens, source_date, updated_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())\n               ON CONFLICT (provider_id, model_id) DO UPDATE SET\n                   display_name = COALESCE(EXCLUDED.display_name, models.display_name),\n                   vision = COALESCE(EXCLUDED.vision, models.vision),\n                   documents = COALESCE(EXCLUDED.documents, models.documents),\n                   tools = COALESCE(EXCLUDED.tools, models.tools),\n                   json_schema = COALESCE(EXCLUDED.json_schema, models.json_schema),\n                   reasoning = COALESCE(EXCLUDED.reasoning, models.reasoning),\n                   context_window = COALESCE(EXCLUDED.context_window, models.context_window),\n                   max_output_tokens = COALESCE(\n                       EXCLUDED.max_output_tokens, models.max_output_tokens\n                   ),\n                   updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Int4",
+        "Int4",
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7805de11a8f617e2054b687fcdd3402ba1084d91b5e4f9284765dde0879491fc"
+}

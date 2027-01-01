@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE provider_credentials SET\n               label = COALESCE($3, label),\n               is_default = COALESCE($4, is_default),\n               config = CASE WHEN $5 THEN $6 ELSE config END,\n               secret = CASE WHEN $7 THEN $8 ELSE secret END,\n               hint = CASE WHEN $9 THEN $10 ELSE hint END,\n               status = COALESCE($11, status),\n               checked_at = CASE WHEN $12 THEN $13 ELSE checked_at END,\n               rotated_at = COALESCE($14, rotated_at),\n               revision = revision + CASE WHEN $5 OR $7 THEN 1 ELSE 0 END,\n               updated_by = $15,\n               updated_at = now()\n           WHERE owner_id = $1 AND id = $2\n               AND ($16::bigint IS NULL OR revision = $16)\n           RETURNING id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               created_at, updated_at",
+  "query": "SELECT id, owner_id, provider_id, label,\n               secret IS NOT NULL AS \"has_secret!\", config, hint, status, is_default, revision,\n               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,\n               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs\n                   JOIN routes r ON r.id = rs.route_id\n                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),\n                   ARRAY[]::text[]) AS \"route_names!\",\n               created_at, updated_at\n           FROM provider_credentials\n           WHERE owner_id = $1 AND provider_id = $2 AND is_default",
   "describe": {
     "columns": [
       {
@@ -165,6 +165,12 @@
       },
       {
         "ordinal": 15,
+        "name": "route_names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -175,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -189,21 +195,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Bool",
-        "Bool",
-        "Jsonb",
-        "Bool",
-        "Bytea",
-        "Bool",
-        "Text",
-        "Text",
-        "Bool",
-        "Timestamptz",
-        "Timestamptz",
-        "Uuid",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
@@ -222,9 +214,10 @@
       true,
       false,
       false,
+      null,
       false,
       false
     ]
   },
-  "hash": "dcdf9c92c4f16de06430436dfc3f0413706be5b4db81bcaab88e612ab7bf1a36"
+  "hash": "b454a4f9ebd0bdca5a4abcb122dfdbf644126fe99e1ba26c39a6a312b66e405d"
 }

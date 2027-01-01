@@ -27,6 +27,10 @@ const FIXTURE: &str = "
         VALUES ('00000000-0000-7000-8000-000000000005', '00000000-0000-7000-8000-000000000001',
                 'token', repeat('a', 12), decode(repeat('00', 32), 'hex'));
     INSERT INTO providers (id, enabled, experimental) VALUES ('groq', true, false);
+    INSERT INTO routes (id, owner_id, alias, created_by, updated_by)
+        VALUES ('00000000-0000-7000-8000-000000000020', '00000000-0000-7000-8000-000000000001',
+                'chat', '00000000-0000-7000-8000-000000000001',
+                '00000000-0000-7000-8000-000000000001');
 ";
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -134,6 +138,76 @@ async fn checks_refuse_bad_values(pool: PgPool) {
                      '00000000-0000-7000-8000-000000000001')",
             "provider_credentials_secret_check",
         ),
+        (
+            "INSERT INTO models (provider_id, model_id, source_date)
+             VALUES ('', 'm', '2026-12-31')",
+            "models_provider_id_check",
+        ),
+        (
+            "INSERT INTO models (provider_id, model_id, source_date)
+             VALUES ('groq', '', '2026-12-31')",
+            "models_model_id_check",
+        ),
+        (
+            "INSERT INTO models (provider_id, model_id, source_date)
+             VALUES ('groq', repeat('m', 201), '2026-12-31')",
+            "models_model_id_check",
+        ),
+        (
+            "INSERT INTO models (provider_id, model_id, display_name, source_date)
+             VALUES ('groq', 'm', '', '2026-12-31')",
+            "models_display_name_check",
+        ),
+        (
+            "INSERT INTO models (provider_id, model_id, context_window, source_date)
+             VALUES ('groq', 'm', 0, '2026-12-31')",
+            "models_context_window_check",
+        ),
+        (
+            "INSERT INTO models (provider_id, model_id, max_output_tokens, source_date)
+             VALUES ('groq', 'm', 0, '2026-12-31')",
+            "models_max_output_tokens_check",
+        ),
+        (
+            "INSERT INTO routes (id, owner_id, alias, created_by, updated_by)
+             VALUES ('00000000-0000-7000-8000-000000000030',
+                     '00000000-0000-7000-8000-000000000001', 'Bad',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001')",
+            "routes_alias_check",
+        ),
+        (
+            "INSERT INTO route_steps
+                 (id, route_id, owner_id, position, provider_id, model_id)
+             VALUES ('00000000-0000-7000-8000-000000000031',
+                     '00000000-0000-7000-8000-000000000020',
+                     '00000000-0000-7000-8000-000000000001', -1, 'groq', 'm')",
+            "route_steps_position_check",
+        ),
+        (
+            "INSERT INTO route_steps
+                 (id, route_id, owner_id, position, provider_id, model_id)
+             VALUES ('00000000-0000-7000-8000-000000000032',
+                     '00000000-0000-7000-8000-000000000020',
+                     '00000000-0000-7000-8000-000000000001', 0, '', 'm')",
+            "route_steps_provider_id_check",
+        ),
+        (
+            "INSERT INTO route_steps
+                 (id, route_id, owner_id, position, provider_id, model_id)
+             VALUES ('00000000-0000-7000-8000-000000000033',
+                     '00000000-0000-7000-8000-000000000020',
+                     '00000000-0000-7000-8000-000000000001', 0, 'groq', '')",
+            "route_steps_model_id_check",
+        ),
+        (
+            "INSERT INTO route_steps
+                 (id, route_id, owner_id, position, provider_id, model_id)
+             VALUES ('00000000-0000-7000-8000-000000000034',
+                     '00000000-0000-7000-8000-000000000020',
+                     '00000000-0000-7000-8000-000000000001', 0, 'groq', repeat('m', 201))",
+            "route_steps_model_id_check",
+        ),
     ];
 
     for (statement, constraint) in cases {
@@ -143,6 +217,56 @@ async fn checks_refuse_bad_values(pool: PgPool) {
         assert_eq!(error.code().as_deref(), Some("23514"), "{constraint}");
         assert_eq!(error.constraint(), Some(constraint));
     }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn route_uniqueness_is_per_owner(pool: PgPool) {
+    sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
+    let refused = sqlx::query(
+        "INSERT INTO routes (id, owner_id, alias, created_by, updated_by)
+         VALUES ('00000000-0000-7000-8000-000000000021', '00000000-0000-7000-8000-000000000001',
+                 'chat', '00000000-0000-7000-8000-000000000001',
+                 '00000000-0000-7000-8000-000000000001')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    let error = refused.as_database_error().unwrap();
+    assert_eq!(error.code().as_deref(), Some("23505"));
+    assert_eq!(error.constraint(), Some("routes_owner_id_alias_key"));
+
+    sqlx::query(
+        "INSERT INTO routes (id, owner_id, alias, created_by, updated_by)
+         VALUES ('00000000-0000-7000-8000-000000000022', '00000000-0000-7000-8000-000000000002',
+                 'chat', '00000000-0000-7000-8000-000000000001',
+                 '00000000-0000-7000-8000-000000000001')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO route_steps (id, route_id, owner_id, position, provider_id, model_id)
+         VALUES ('00000000-0000-7000-8000-000000000040', '00000000-0000-7000-8000-000000000020',
+                 '00000000-0000-7000-8000-000000000001', 0, 'groq', 'm')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = sqlx::query(
+        "INSERT INTO route_steps (id, route_id, owner_id, position, provider_id, model_id)
+         VALUES ('00000000-0000-7000-8000-000000000041', '00000000-0000-7000-8000-000000000020',
+                 '00000000-0000-7000-8000-000000000001', 0, 'groq', 'm2')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    let error = refused.as_database_error().unwrap();
+    assert_eq!(error.code().as_deref(), Some("23505"));
+    assert_eq!(
+        error.constraint(),
+        Some("route_steps_route_id_position_key")
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

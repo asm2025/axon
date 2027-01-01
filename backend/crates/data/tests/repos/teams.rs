@@ -826,22 +826,44 @@ async fn two_invites(pool: &PgPool, team: TeamId, creator: UserId) -> [Uuid; 2] 
     [low, high]
 }
 
+/// Two routes of `team` that `creator` made, the lower id first and stored last.
+async fn two_routes(pool: &PgPool, team: TeamId, creator: UserId) -> [Uuid; 2] {
+    let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    for (alias, id) in [("later", high), ("first", low)] {
+        sqlx::query(
+            "INSERT INTO routes (id, owner_id, alias, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(id)
+        .bind(team.as_uuid())
+        .bind(alias)
+        .bind(creator.as_uuid())
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    [low, high]
+}
+
 /// A deletion of a team and one of a user who has left it share no team or user lock, so both must
-/// take the invites and then the provider keys in id order, or they deadlock.
+/// take the invites, then the provider keys, then the routes in id order, or they deadlock.
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
-async fn deletions_lock_invites_and_then_keys_in_id_order(pool: PgPool) {
+async fn deletions_lock_invites_keys_and_routes_in_id_order(pool: PgPool) {
     let ada = active(&pool, "ada").await;
     let bob = active(&pool, "bob").await;
     let team = support::team(&pool, "Team", ada.id).await;
     assert!(add(&pool, team.id, bob.id, TeamRole::Owner).await);
     let invites = two_invites(&pool, team.id, ada.id).await;
     let keys = two_keys(&pool, team.id, ada.id).await;
+    let routes = two_routes(&pool, team.id, ada.id).await;
     assert!(remove(&pool, team.id, ada.id).await);
     let steps = [
         ("team_invites", invites[0]),
         ("team_invites", invites[1]),
         ("provider_credentials", keys[0]),
         ("provider_credentials", keys[1]),
+        ("routes", routes[0]),
+        ("routes", routes[1]),
     ];
 
     for deletes_team in [true, false] {

@@ -1,6 +1,6 @@
 //! The provider credentials: sealed secrets and their non-secret fields, per owner and provider.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use axon_core::{KeyStatus, OwnerId, ProviderCredentialId, UserId};
@@ -151,6 +151,7 @@ struct Record {
     checked_at: Option<OffsetDateTime>,
     rotated_at: Option<OffsetDateTime>,
     notice_accepted_at: Option<OffsetDateTime>,
+    route_names: Vec<String>,
     created_by: Uuid,
     updated_by: Uuid,
     created_at: OffsetDateTime,
@@ -172,6 +173,7 @@ struct SealedRecord {
     checked_at: Option<OffsetDateTime>,
     rotated_at: Option<OffsetDateTime>,
     notice_accepted_at: Option<OffsetDateTime>,
+    route_names: Vec<String>,
     created_by: Uuid,
     updated_by: Uuid,
     created_at: OffsetDateTime,
@@ -197,7 +199,7 @@ impl TryFrom<Record> for CredentialRow {
             checked_at: record.checked_at,
             rotated_at: record.rotated_at,
             notice_accepted_at: record.notice_accepted_at,
-            route_names: Vec::new(),
+            route_names: record.route_names,
             created_by: UserId::from_uuid(record.created_by),
             updated_by: UserId::from_uuid(record.updated_by),
             created_at: record.created_at,
@@ -224,6 +226,7 @@ impl TryFrom<SealedRecord> for SealedCredentialRow {
             checked_at: record.checked_at,
             rotated_at: record.rotated_at,
             notice_accepted_at: record.notice_accepted_at,
+            route_names: record.route_names,
             created_by: record.created_by,
             updated_by: record.updated_by,
             created_at: record.created_at,
@@ -291,6 +294,10 @@ pub async fn list_for_owner(
         r#"SELECT id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at
            FROM provider_credentials
            WHERE owner_id = $1
@@ -317,6 +324,10 @@ pub async fn get_for_owner(
         r#"SELECT id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at
            FROM provider_credentials
            WHERE owner_id = $1 AND id = $2"#,
@@ -343,6 +354,10 @@ pub async fn get_sealed_for_owner(
         r#"SELECT id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at, secret
            FROM provider_credentials
            WHERE owner_id = $1 AND id = $2"#,
@@ -382,6 +397,10 @@ pub async fn insert(
            RETURNING id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at"#,
         new.id.as_uuid(),
         new.owner_id.as_uuid(),
@@ -508,6 +527,10 @@ pub async fn update(
            RETURNING id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at"#,
         owner.as_uuid(),
         id.as_uuid(),
@@ -571,6 +594,10 @@ pub async fn rotate(
            RETURNING id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at"#,
         owner.as_uuid(),
         id.as_uuid(),
@@ -619,6 +646,10 @@ pub async fn set_status(
            RETURNING id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at"#,
         owner.as_uuid(),
         id.as_uuid(),
@@ -690,6 +721,10 @@ pub async fn delete_and_promote_default(
            RETURNING id, owner_id, provider_id, label,
                secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
                checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
                created_at, updated_at"#,
         owner.as_uuid(),
         id.as_uuid()
@@ -792,4 +827,77 @@ pub async fn count_stale_secrets(
     .fetch_one(conn)
     .await?;
     Ok(count.unsigned_abs())
+}
+
+/// The default key of `owner` for `provider_id`.
+///
+/// # Errors
+///
+/// As [`list_for_owner`].
+pub async fn get_default_for_owner(
+    conn: &mut PgConnection,
+    owner: OwnerId,
+    provider_id: &str,
+) -> Result<Option<CredentialRow>, DataError> {
+    let record = sqlx::query_as!(
+        Record,
+        r#"SELECT id, owner_id, provider_id, label,
+               secret IS NOT NULL AS "has_secret!", config, hint, status, is_default, revision,
+               checked_at, rotated_at, notice_accepted_at, created_by, updated_by,
+               COALESCE(ARRAY(SELECT DISTINCT r.alias FROM route_steps rs
+                   JOIN routes r ON r.id = rs.route_id
+                   WHERE rs.credential_id = provider_credentials.id ORDER BY r.alias),
+                   ARRAY[]::text[]) AS "route_names!",
+               created_at, updated_at
+           FROM provider_credentials
+           WHERE owner_id = $1 AND provider_id = $2 AND is_default"#,
+        owner.as_uuid(),
+        provider_id
+    )
+    .fetch_optional(conn)
+    .await?;
+    record.map(CredentialRow::try_from).transpose()
+}
+
+/// Every provider `owner` has at least one key for, whatever the key's status.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn providers_with_keys(
+    conn: &mut PgConnection,
+    owner: OwnerId,
+) -> Result<BTreeSet<String>, DataError> {
+    let providers: Vec<String> = sqlx::query_scalar!(
+        "SELECT DISTINCT provider_id FROM provider_credentials WHERE owner_id = $1",
+        owner.as_uuid()
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(providers.into_iter().collect())
+}
+
+/// Marks the key `id` of `owner` as `auth_failed`, only when its revision is still
+/// `expected_revision` and it is not already marked. The revision stays as it is. `true` when it
+/// wrote.
+///
+/// # Errors
+///
+/// [`DataError::Query`] when the database cannot be asked.
+pub async fn mark_auth_failed(
+    conn: &mut PgConnection,
+    owner: OwnerId,
+    id: ProviderCredentialId,
+    expected_revision: i64,
+) -> Result<bool, DataError> {
+    let done = sqlx::query!(
+        "UPDATE provider_credentials SET status = 'auth_failed', updated_at = now()
+         WHERE owner_id = $1 AND id = $2 AND revision = $3 AND status <> 'auth_failed'",
+        owner.as_uuid(),
+        id.as_uuid(),
+        expected_revision
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }

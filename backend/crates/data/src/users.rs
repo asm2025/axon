@@ -403,6 +403,28 @@ pub async fn delete(
     )
     .execute(&mut **tx)
     .await?;
+    sqlx::query!(
+        "SELECT id FROM routes
+         WHERE created_by = $1 OR updated_by = $1
+         ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE routes SET created_by = $2 WHERE created_by = $1",
+        id.as_uuid(),
+        TOMBSTONE_USER_ID.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE routes SET updated_by = $2 WHERE updated_by = $1",
+        id.as_uuid(),
+        TOMBSTONE_USER_ID.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
     sqlx::query!("DELETE FROM owners WHERE id = $1", id.as_uuid())
         .execute(&mut **tx)
         .await?;

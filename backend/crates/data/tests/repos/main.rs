@@ -9,7 +9,9 @@
 mod audit;
 mod credentials;
 mod invites;
+mod models;
 mod providers;
+mod routes;
 mod schema;
 mod support;
 mod teams;

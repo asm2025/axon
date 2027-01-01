@@ -1,0 +1,161 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT provider_id, model_id, display_name, vision, documents, tools,\n               json_schema, reasoning, context_window, max_output_tokens, source_date, updated_at\n           FROM models\n           WHERE provider_id = $1 AND model_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "vision",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "vision"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "documents",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "documents"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tools",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "tools"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "json_schema",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "json_schema"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "reasoning",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "reasoning"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "context_window",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "context_window"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "max_output_tokens",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "max_output_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "source_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "source_date"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "207ff1d97539155848a9b5e45e343b009d6e75f787901f07171c86a69fc8b03a"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM models\n           WHERE source_date <= $1\n               AND NOT EXISTS (\n                   SELECT 1 FROM UNNEST($2::text[], $3::text[]) AS incoming(provider_id, model_id)\n                   WHERE incoming.provider_id = models.provider_id\n                       AND incoming.model_id = models.model_id\n               )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8fcf50dd02e0f1c21d4b71ff5ef7a0c180934f297ff899a5d8e7de93872f9abf"
+}
