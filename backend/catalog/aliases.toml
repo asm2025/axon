@@ -1,0 +1,34 @@
+# The built-in aliases. `auto` starts with fast, multimodal models of moderate price; `coder`
+# starts with stronger models for tool use. Each step is tried in order.
+
+[[aliases]]
+alias = "auto"
+steps = [
+    { provider_id = "gemini", model_id = "gemini-3.8-flash" },
+    { provider_id = "mistral", model_id = "mistral-5-flash" },
+    { provider_id = "groq", model_id = "qwen/qwen3.8-27b" },
+    { provider_id = "deepseek", model_id = "deepseek-flash" },
+    { provider_id = "openrouter", model_id = "google/gemini-4-hydrogen" },
+    { provider_id = "cerebras", model_id = "gemma-4-31b" },
+    { provider_id = "together", model_id = "deepseek-ai/DeepSeek-V4.1-Flash-1214" },
+    { provider_id = "fireworks", model_id = "accounts/fireworks/models/deepseek-v4p1-flash-1214" },
+    { provider_id = "cohere", model_id = "command-a-plus-05-2026" },
+    { provider_id = "cloudflare", model_id = "@cf/thinkingmachines/inkling-2-small" },
+    { provider_id = "abacus", model_id = "route-llm" },
+]
+
+[[aliases]]
+alias = "coder"
+steps = [
+    { provider_id = "gemini", model_id = "gemini-4-hydrogen" },
+    { provider_id = "openrouter", model_id = "openai/gpt-6.2-sol" },
+    { provider_id = "mistral", model_id = "zai-glm-5-4" },
+    { provider_id = "fireworks", model_id = "accounts/fireworks/models/glm-5p4" },
+    { provider_id = "together", model_id = "moonshotai/Kimi-K3.1-Pro" },
+    { provider_id = "deepseek", model_id = "deepseek-v4-pro" },
+    { provider_id = "groq", model_id = "openai/gpt-oss-120b" },
+    { provider_id = "cerebras", model_id = "gpt-oss-120b" },
+    { provider_id = "cloudflare", model_id = "@cf/moonshotai/kimi-k2.7-code" },
+    { provider_id = "cohere", model_id = "command-a-plus-05-2026" },
+    { provider_id = "abacus", model_id = "route-llm" },
+]

@@ -167,6 +167,9 @@ jobs:
       - name: Check design tokens and shared assets
         working-directory: backend
         run: cargo xtask tokens --check
+      - name: Check model catalog
+        working-directory: backend
+        run: cargo xtask catalog --check
       - name: Install bridge codegen tools
         working-directory: backend
         run: |

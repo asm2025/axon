@@ -54,6 +54,7 @@ dotenvy = "0.15"
 ipnet = { version = "2.12", features = ["serde"] }
 url = { version = "2.5", features = ["serde"] }
 toml_edit = "0.22"
+toml = "0.8"
 thiserror = "2.0"
 keyring = "4.2"
 etcetera = "0.11"

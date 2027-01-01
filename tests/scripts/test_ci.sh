@@ -993,6 +993,7 @@ ci_contract_checks_all_shared_artifacts() {
   block=$(job_block contract)
   t_match 'cargo xtask openapi --check' "$block" "contract runs openapi check"
   t_match 'cargo xtask tokens --check' "$block" "contract runs tokens check"
+  t_match 'cargo xtask catalog --check' "$block" "contract runs catalog check"
   t_match 'cargo xtask bridge --check' "$block" "contract runs bridge check"
   t_match 'flutter-version-file: app/pubspec\.yaml' "$block" "contract sets up Flutter from app/pubspec.yaml"
   t_match 'cargo install cargo-expand --version 1\.0\.131 --locked' "$block" "contract installs pinned cargo-expand"
@@ -1001,6 +1002,7 @@ ci_contract_checks_all_shared_artifacts() {
   t_step_dir "$block" web 'pnpm install --frozen-lockfile' "contract installs web packages in web"
   t_step_dir "$block" backend 'cargo xtask openapi --check' "contract openapi check runs in backend"
   t_step_dir "$block" backend 'cargo xtask tokens --check' "contract tokens check runs in backend"
+  t_step_dir "$block" backend 'cargo xtask catalog --check' "contract catalog check runs in backend"
   t_step_dir "$block" backend 'cargo xtask bridge --check' "contract bridge check runs in backend"
   t_step_dir "$block" backend 'cargo install cargo-expand' "contract cargo-expand install runs in backend"
   t_step_dir "$block" backend 'cargo install flutter_rust_bridge_codegen' \

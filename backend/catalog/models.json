@@ -1,0 +1,6376 @@
+{
+  "source_commit": "0cce67700a04c6fd7991bbde3dbf41c3ace597dd",
+  "source_date": "2026-12-31",
+  "models": [
+    {
+      "provider_id": "cerebras",
+      "model_id": "gemma-4-31b",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 40960
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "gpt-oss-120b",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "llama-3.1-70b",
+      "capabilities": {
+        "tools": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "llama-3.1-8b",
+      "capabilities": {
+        "tools": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "llama-3.3-70b",
+      "capabilities": {
+        "tools": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "llama3.1-8b",
+      "capabilities": {
+        "tools": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "qwen-3-32b",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cerebras",
+      "model_id": "qwen-3.8-27b",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 65536,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/aisingapore/gemma-sea-lion-v4-27b-it",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+      "capabilities": {
+        "reasoning": true,
+        "context_window": 80000,
+        "max_output_tokens": 80000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/google/gemma-2b-it-lora",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/google/gemma-4-26b-a4b-it",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/google/gemma-7b-it-lora",
+      "capabilities": {
+        "context_window": 3500,
+        "max_output_tokens": 3500
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/ibm-granite/granite-4.0-h-micro",
+      "capabilities": {
+        "tools": true,
+        "context_window": 131000,
+        "max_output_tokens": 131000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta-llama/llama-2-7b-chat-hf-lora",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-2-7b-chat-fp16",
+      "capabilities": {
+        "context_window": 3072,
+        "max_output_tokens": 3072
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-2-7b-chat-int8",
+      "capabilities": {
+        "context_window": 2048,
+        "max_output_tokens": 2048
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-3.1-8b-instruct-fp8",
+      "capabilities": {
+        "context_window": 32000,
+        "max_output_tokens": 32000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-3.2-11b-vision-instruct",
+      "capabilities": {
+        "vision": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-3.2-1b-instruct",
+      "capabilities": {
+        "context_window": 60000,
+        "max_output_tokens": 60000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-3.2-3b-instruct",
+      "capabilities": {
+        "context_window": 80000,
+        "max_output_tokens": 80000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "capabilities": {
+        "tools": true,
+        "context_window": 24000,
+        "max_output_tokens": 24000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "capabilities": {
+        "tools": true,
+        "context_window": 131000,
+        "max_output_tokens": 131000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/meta/llama-guard-3-8b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/mistral/mistral-7b-instruct-v0.1",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/mistral/mistral-7b-instruct-v0.2-lora",
+      "capabilities": {
+        "context_window": 15000,
+        "max_output_tokens": 15000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+      "capabilities": {
+        "tools": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/moonshotai/kimi-k2.6",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/moonshotai/kimi-k2.7-code",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/nvidia/nemotron-3-120b-a12b",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/openai/gpt-oss-120b",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/openai/gpt-oss-20b",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/qwen/qwen2.5-coder-32b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/qwen/qwen3-30b-a3b-fp8",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/qwen/qwq-32b",
+      "capabilities": {
+        "reasoning": true,
+        "context_window": 24000,
+        "max_output_tokens": 24000
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/thinkingmachines/inkling-2-small",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/zai-org/glm-4.7-flash",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@cf/zai-org/glm-5.2",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "cloudflare",
+      "model_id": "@hf/thebloke/codellama-7b-instruct-awq",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "c4ai-aya-expanse-32b",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 4000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "c4ai-aya-vision-32b",
+      "capabilities": {
+        "vision": true,
+        "context_window": 16384,
+        "max_output_tokens": 4000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-a-03-2025",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 256000,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-a-plus-05-2026",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 64000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-a-reasoning-08-2025",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 32000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-a-translate-08-2025",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 8000,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-a-vision-07-2025",
+      "capabilities": {
+        "vision": true,
+        "json_schema": true,
+        "context_window": 128000,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-r-08-2024",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 128000,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-r-plus-08-2024",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 128000,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-r7b-12-2024",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 128000,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "command-r7b-arabic-02-2025",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 128000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "north-mini-code-1.0",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 64000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "north-small-translate-1.0",
+      "capabilities": {
+        "context_window": 16000,
+        "max_output_tokens": 16000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "tiny-aya-earth",
+      "capabilities": {
+        "tools": true,
+        "context_window": 8192,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "tiny-aya-fire",
+      "capabilities": {
+        "tools": true,
+        "context_window": 8192,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "tiny-aya-global",
+      "capabilities": {
+        "tools": true,
+        "context_window": 8192,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "cohere",
+      "model_id": "tiny-aya-water",
+      "capabilities": {
+        "tools": true,
+        "context_window": 8192,
+        "max_output_tokens": 8000
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-chat",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-coder",
+      "capabilities": {
+        "tools": true,
+        "context_window": 128000,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-r1",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 65536,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-reasoner",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v3",
+      "capabilities": {
+        "tools": true,
+        "context_window": 65536,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v3.2",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v4-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v4-flash-vision-exp",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-v4-pro",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/chronos-hermes-13b-v2",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-13b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-13b-instruct",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-13b-python",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-34b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-34b-instruct",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-34b-python",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-70b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-70b-instruct",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-70b-python",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-7b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-7b-instruct",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-llama-7b-python",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/code-qwen-1p5-7b",
+      "capabilities": {
+        "context_window": 65536,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/codegemma-2b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/codegemma-7b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/cogito-671b-v2-p1",
+      "capabilities": {
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/cogito-v1-preview-llama-3b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/cogito-v1-preview-llama-70b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/cogito-v1-preview-llama-8b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/cogito-v1-preview-qwen-14b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/cogito-v1-preview-qwen-32b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/dbrx-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-1b-base",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-33b-instruct",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-7b-base",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-7b-base-v1p5",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-7b-instruct-v1p5",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-v2-instruct",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 65536,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-v2-lite-base",
+      "capabilities": {
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-coder-v2-lite-instruct",
+      "capabilities": {
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-prover-v2",
+      "capabilities": {
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 163840,
+        "max_output_tokens": 20480
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-0528",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 163840,
+        "max_output_tokens": 160000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-0528-distill-qwen3-8b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-basic",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 163840,
+        "max_output_tokens": 20480
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-distill-llama-70b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-distill-llama-8b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-distill-qwen-14b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-distill-qwen-1p5b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-distill-qwen-32b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-r1-distill-qwen-7b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v2-lite-chat",
+      "capabilities": {
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v2p5",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v3",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v3-0324",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v3p1",
+      "capabilities": {
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v3p1-terminus",
+      "capabilities": {
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v3p2",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 163840,
+        "max_output_tokens": 163840
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4-flash",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 384000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4-flash-0731",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4-flash-vision-exp",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4-pro",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4-pro-0813",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4p1-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/devstral-small-2505",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/dobby-mini-unhinged-plus-llama-3-1-8b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/dobby-unhinged-llama-3-3-70b-new",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/dolphin-2-9-2-qwen2-72b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/dolphin-2p6-mixtral-8x7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ember-1",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ernie-4p5-21b-a3b-pt",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ernie-4p5-300b-a47b-pt",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/fare-20b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/firefunction-v1",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/firefunction-v2",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/firellava-13b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/firesearch-ocr-v6",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/flux-1-dev",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/flux-1-dev-controlnet-union",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/flux-1-schnell",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gemma-2b-it",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gemma-3-27b-it",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gemma-7b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gemma-7b-it",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gemma2-9b-it",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-4p5",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 96000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-4p5-air",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 96000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-4p5v",
+      "capabilities": {
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-4p6",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202752,
+        "max_output_tokens": 202800
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-4p7",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202752,
+        "max_output_tokens": 202800
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p1",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202752,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p2",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p3",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p3-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p3-spot",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/glm-5p4",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gpt-oss-120b",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gpt-oss-20b",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gpt-oss-safeguard-120b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/gpt-oss-safeguard-20b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/hermes-2-pro-mistral-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/hy4-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 524288
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/hy4p1-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 524288
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/inkling",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/inkling-2-mini",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/inkling-2-small",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/internvl3-38b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/internvl3-78b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/internvl3-8b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kat-coder",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kat-dev-32b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kat-dev-72b-exp",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k2-instruct",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k2-instruct-0905",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k2-thinking",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k2p5",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k2p6",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k2p7-code",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k3p1-pro",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/kimi-k3p2-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-guard-2-8b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-guard-3-1b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-guard-3-8b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v2-13b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v2-13b-chat",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v2-70b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v2-70b-chat",
+      "capabilities": {
+        "context_window": 2048,
+        "max_output_tokens": 2048
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v2-7b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v2-7b-chat",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3-70b-instruct",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3-70b-instruct-hf",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3-8b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3-8b-instruct-hf",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p1-405b-instruct",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p1-405b-instruct-long",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p1-70b-instruct",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p1-70b-instruct-1b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p1-nemotron-70b-instruct",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p2-11b-vision-instruct",
+      "capabilities": {
+        "vision": true,
+        "tools": false,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p2-1b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p2-1b-instruct",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p2-3b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p2-3b-instruct",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p2-90b-vision-instruct",
+      "capabilities": {
+        "vision": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama-v3p3-70b-instruct",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama4-maverick-instruct-basic",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llama4-scout-instruct-basic",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llamaguard-7b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/llava-yi-34b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m1-80k",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m2",
+      "capabilities": {
+        "context_window": 196608,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m2p1",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 196608,
+        "max_output_tokens": 204800
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m2p7",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 196608,
+        "max_output_tokens": 196608
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 512000,
+        "max_output_tokens": 512000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m3p1-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/minimax-m4",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ministral-3-14b-instruct-2512",
+      "capabilities": {
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ministral-3-3b-instruct-2512",
+      "capabilities": {
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ministral-3-8b-instruct-2512",
+      "capabilities": {
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-7b-instruct-4k",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-7b-instruct-v0p2",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-7b-instruct-v3",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-7b-v0p2",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-large-3-fp8",
+      "capabilities": {
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-nemo-base-2407",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-nemo-instruct-2407",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mistral-small-24b-instruct-2501",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mixtral-8x22b",
+      "capabilities": {
+        "context_window": 65536,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mixtral-8x22b-instruct",
+      "capabilities": {
+        "context_window": 65536,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mixtral-8x22b-instruct-hf",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 65536,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mixtral-8x7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mixtral-8x7b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mixtral-8x7b-instruct-hf",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/muse-glimmer-30b",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/muse-spark-open",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/mythomax-l2-13b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-3-ultra-nvfp4",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-3p5-super-vl",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nemotron-nano-v2-12b-vl",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nous-capybara-7b-v1p9",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nous-hermes-2-mixtral-8x7b-dpo",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nous-hermes-2-yi-34b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nous-hermes-llama2-13b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nous-hermes-llama2-70b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nous-hermes-llama2-7b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nvidia-nemotron-nano-12b-v2",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/nvidia-nemotron-nano-9b-v2",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/openchat-3p5-0106-7b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/openhermes-2-mistral-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/openhermes-2p5-mistral-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/openorca-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/phi-2-3b",
+      "capabilities": {
+        "context_window": 2048,
+        "max_output_tokens": 2048
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/phi-3-mini-128k-instruct",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/phi-3-vision-128k-instruct",
+      "capabilities": {
+        "context_window": 32064,
+        "max_output_tokens": 32064
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/phind-code-llama-34b-python-v1",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/phind-code-llama-34b-v1",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/phind-code-llama-34b-v2",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/pythia-12b",
+      "capabilities": {
+        "context_window": 2048,
+        "max_output_tokens": 2048
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen-qwq-32b-preview",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen-v2p5-14b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen-v2p5-7b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen1p5-72b-chat",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2-72b-instruct",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2-7b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2-vl-2b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2-vl-72b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2-vl-7b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-0p5b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-14b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-1p5b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-32b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-32b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-72b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-72b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-7b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-0p5b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-0p5b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-14b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-14b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-1p5b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-1p5b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-32b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-32b-instruct",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-32b-instruct-128k",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-32b-instruct-32k-rope",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-32b-instruct-64k",
+      "capabilities": {
+        "context_window": 65536,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-3b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-3b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-coder-7b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-math-72b-instruct",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-vl-32b-instruct",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-vl-3b-instruct",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-vl-72b-instruct",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen2p5-vl-7b-instruct",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-0p6b",
+      "capabilities": {
+        "context_window": 40960,
+        "max_output_tokens": 40960
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-14b",
+      "capabilities": {
+        "context_window": 40960,
+        "max_output_tokens": 40960
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-1p7b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-1p7b-fp8-draft",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-1p7b-fp8-draft-131072",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-1p7b-fp8-draft-40960",
+      "capabilities": {
+        "context_window": 40960,
+        "max_output_tokens": 40960
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-235b-a22b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-235b-a22b-instruct-2507",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-235b-a22b-thinking-2507",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-30b-a3b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-30b-a3b-instruct-2507",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-30b-a3b-thinking-2507",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-32b",
+      "capabilities": {
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-4b",
+      "capabilities": {
+        "context_window": 40960,
+        "max_output_tokens": 40960
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-4b-instruct-2507",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-8b",
+      "capabilities": {
+        "reasoning": true,
+        "context_window": 40960,
+        "max_output_tokens": 40960
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-coder-30b-a3b-instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct",
+      "capabilities": {
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-coder-480b-instruct-bf16",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-next-80b-a3b-instruct",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-next-80b-a3b-thinking",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-vl-235b-a22b-instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-vl-235b-a22b-thinking",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-vl-30b-a3b-instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-vl-30b-a3b-thinking",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-vl-32b-instruct",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3-vl-8b-instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3p7-plus",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen3p8-max",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwen4-max",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/qwq-32b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/rolm-ocr",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/snorkel-mistral-7b-pairrm-dpo",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/stablecode-3b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/starcoder-16b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/starcoder-7b",
+      "capabilities": {
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/starcoder2-15b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/starcoder2-3b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/starcoder2-7b",
+      "capabilities": {
+        "context_window": 16384,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/toppy-m-7b",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ultramarine-1-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ultramarine-1-flash-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/ultramarine-1p5-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/yi-34b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/yi-34b-200k-capybara",
+      "capabilities": {
+        "context_window": 200000,
+        "max_output_tokens": 200000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/yi-34b-chat",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/yi-6b",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/yi-large",
+      "capabilities": {
+        "tools": false,
+        "json_schema": true,
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/models/zephyr-7b-beta",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/auto",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/auto-instant",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-flash-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/ember-1-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/firerouter",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p1-fast",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202800,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p2-fast",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p2-fast-us",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-fast",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-flex",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-flex-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-ultrafast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flash-us-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flex",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-flex-spot",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-spot",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-us",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p3-us-spot",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-5p4-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-fast-latest",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-flash-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/glm-latest",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/hy4-flash-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 524288
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/inkling-2-mini-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-fast-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k2p6-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k2p7-code-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3-us-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-flex",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p1-pro-us-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p2-flash-flex",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p2-flash-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-k3p2-flash-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/kimi-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/minimax-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 512000,
+        "max_output_tokens": 512000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/minimax-m3p1-flash-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/muse-spark-open-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/muse-spark-open-ultrafast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/qwen-max-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/qwen4-max-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "accounts/fireworks/routers/spot-deepseek-v4-flash",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 384000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "deepseek-v4-flash",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 384000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "deepseek-v4-flash-0731",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "deepseek-v4-flash-vision-exp",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "deepseek-v4-pro-0813",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "deepseek-v4p1-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "deepseek-v4p1-flash-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-4p7",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202752,
+        "max_output_tokens": 202800
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p1",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202752,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p1-fast",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 202800,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p2",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p2-fast",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p2-fast-us",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p3",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p3-fast",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p3-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p3-flash-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "glm-5p3-us",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "gpt-oss-120b",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "gpt-oss-20b",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k2p5",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k2p6",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k2p6-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k2p7-code",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k2p7-code-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k3-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "kimi-k3-us",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "minimax-m2p1",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 196608,
+        "max_output_tokens": 204800
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "minimax-m3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 512000,
+        "max_output_tokens": 512000
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "muse-glimmer-30b",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "nemotron-3-ultra-nvfp4",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "nemotron-lightning-3p5-30b-a3b",
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "qwen3p7-plus",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "fireworks",
+      "model_id": "qwen3p8-max",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "deep-research-max-preview-04-2026",
+      "capabilities": {
+        "vision": true,
+        "tools": false,
+        "json_schema": false,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "deep-research-preview-04-2026",
+      "capabilities": {
+        "vision": true,
+        "tools": false,
+        "json_schema": false,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "deep-research-pro-preview-12-2025",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": false,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-2.5-computer-use-preview-10-2025",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "reasoning": true,
+        "context_window": 128000,
+        "max_output_tokens": 64000
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-2.5-flash",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-2.5-flash-lite",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-2.5-pro",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-2.5-pro-preview-tts",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 8192,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3-flash-preview",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-flash-lite",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-flash-lite-preview",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-pro-preview",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.1-pro-preview-customtools",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.5-flash",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.5-flash-lite",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.6-flash",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.7-flash",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-3.8-flash",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-argon",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-carbon",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-hydrogen",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-4-neon",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-exp-1114",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-exp-1206",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 2097152,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-flash-latest",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-flash-lite-latest",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-gemma-2-27b-it",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-gemma-2-9b-it",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "context_window": 8192,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-helium",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-omni-1.1-flash",
+      "capabilities": {
+        "vision": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-omni-1.2-flash",
+      "capabilities": {
+        "vision": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-omni-flash-preview",
+      "capabilities": {
+        "vision": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-pro-latest",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-robotics-er-2-preview",
+      "capabilities": {
+        "vision": true,
+        "documents": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemini-robotics-er-2-streaming-preview",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemma-3-27b-it",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemma-4-26b-a4b-it",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "gemma-4-31b-it",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "genie-4",
+      "capabilities": {
+        "vision": true,
+        "tools": false,
+        "json_schema": false,
+        "reasoning": false,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "learnlm-1.5-pro-experimental",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 32767,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-3-clip-preview",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-3-pro-preview",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-3.5",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-3.5-clip-preview",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-3.5-pro-preview",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 131072,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-4",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "gemini",
+      "model_id": "lyria-realtime-exp",
+      "capabilities": {
+        "vision": false,
+        "tools": false,
+        "json_schema": false,
+        "context_window": 1048576,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "meta-llama/llama-prompt-guard-2-22m",
+      "capabilities": {
+        "context_window": 512,
+        "max_output_tokens": 512
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "meta-llama/llama-prompt-guard-2-86m",
+      "capabilities": {
+        "context_window": 512,
+        "max_output_tokens": 512
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "meta-models/muse-spark-open",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "minimaxai/minimax-m2.7",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 196608,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "openai/gpt-oss-120b",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "openai/gpt-oss-20b",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "openai/gpt-oss-safeguard-20b",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 65536
+      }
+    },
+    {
+      "provider_id": "groq",
+      "model_id": "qwen/qwen3.8-27b",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 16384
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "codestral-2508",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 256000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "codestral-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 256000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "codestral-mamba-latest",
+      "capabilities": {
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "deepseek-v4-1-flash-1017",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "devstral-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "devstral-medium-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "devstral-small-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "glm-5-2",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "glm-5-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "labs-leanstral-1-5",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "labs-leanstral-1-5-1",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "magistral-medium-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "magistral-small-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-14b-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-14b-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-3-14b-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-3-3b-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-3-8b-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-3b-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-3b-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-8b-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "ministral-8b-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-5-0-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-5-0-nano",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-5-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-5-nano",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-code-agent-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 256000,
+        "max_output_tokens": 256000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-code-fim-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 256000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-code-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 256000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-2512",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-4",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-4-0",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-large-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-2604",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-3-5",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-3.5",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-medium-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-small",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 32000,
+        "max_output_tokens": 8191
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-small-2603",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-small-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-tiny",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 32000,
+        "max_output_tokens": 8191
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-vibe-cli-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-vibe-cli-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "mistral-vibe-cli-with-tools",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "open-mistral-nemo",
+      "capabilities": {
+        "json_schema": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "pixtral-large-latest",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "voxtral-small-2507",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "voxtral-small-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-2",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-3",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-3-flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-5-4",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "mistral",
+      "model_id": "zai-glm-latest",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "anthropic/claude-fable-5.2",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "deepseek/deepseek-v4-flash",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "deepseek/deepseek-v4-pro",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 393216
+      }
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "google/gemini-4-hydrogen",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 943718
+      }
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "openai/gpt-6.2-astra",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1050000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "openrouter",
+      "model_id": "openai/gpt-6.2-sol",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1050000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "MiniMaxAI/MiniMax-M2.7",
+      "capabilities": {
+        "context_window": 196608
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "MiniMaxAI/MiniMax-M3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 524288,
+        "max_output_tokens": 524288
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "MiniMaxAI/MiniMax-M3.1-Flash",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Prism-ML/Ternary-Bonsai-27B",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen2-1.5B-Instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen2.5-14B-Instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen2.5-72B-Instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen2.5-72B-Instruct-Turbo",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen2.5-7B-Instruct-Turbo",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen2.5-VL-72B-Instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3-Coder-Next-FP8",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3-Next-80B-A3B-Thinking",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3-VL-32B-Instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3-VL-8B-Instruct",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.5-397B-A17B",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.5-9B",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.6-Plus",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 1000000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.7-Max",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1000000,
+        "max_output_tokens": 1000000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.7-Plus",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1000000,
+        "max_output_tokens": 1000000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.8-2.4T-A95B",
+      "capabilities": {
+        "context_window": 1010000,
+        "max_output_tokens": 1010000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen3.8-Flash",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1000000,
+        "max_output_tokens": 1000000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "Qwen/Qwen4-Max",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1000000,
+        "max_output_tokens": 1000000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "arcee-ai/trinity-mini",
+      "capabilities": {
+        "context_window": 128000,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "arize-ai/qwen-2-1.5b-instruct",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-R1-0528",
+      "capabilities": {
+        "context_window": 163840
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V3",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 65536,
+        "max_output_tokens": 8192
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V3.1",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4-Pro-0813",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-spot",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "elorian-labs/glimpse-1.0",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "essentialai/rnj-1-instruct",
+      "capabilities": {}
+    },
+    {
+      "provider_id": "together",
+      "model_id": "google/gemma-4-31B-it",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Llama-3.1-405B-Instruct",
+      "capabilities": {
+        "context_window": 4096,
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Llama-3.2-1B-Instruct",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Llama-3.2-3B-Instruct",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+      "capabilities": {
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-models/Muse-Glimmer-30B",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "meta-models/Muse-Spark-Open-816B-A42B",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "mistralai/Ministral-3-14B-Instruct-2512",
+      "capabilities": {
+        "context_window": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "mistralai/Mistral-7B-Instruct-v0.3",
+      "capabilities": {
+        "context_window": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "mistralai/Mistral-Small-24B-Instruct-2501",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "mistralai/Mixtral-8x7B-Instruct-v0.1",
+      "capabilities": {
+        "context_window": 32768,
+        "max_output_tokens": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K2-Instruct",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K2.5-fp4",
+      "capabilities": {
+        "context_window": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K2.6",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K2.7-Code",
+      "capabilities": {
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K3",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "moonshotai/Kimi-K3.1-Pro",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "nvidia/NVIDIA-Nemotron-3.5-Super-VL",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 262144,
+        "max_output_tokens": 262144
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "nvidia/NVIDIA-Nemotron-Nano-9B-v2",
+      "capabilities": {
+        "context_window": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "nvidia/nemotron-3-ultra-550b-a55b",
+      "capabilities": {
+        "context_window": 512288,
+        "max_output_tokens": 512288
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "openai/gpt-oss-120b",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "openai/gpt-oss-20b",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "reflection/Beam-1.0-501B-A23B",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "ricursive-ai/Ripple-65B-Preview",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "stepfun-ai/Step-5",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "tencent/Hy4",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "thinkingmachines/Inkling",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 524288,
+        "max_output_tokens": 524288
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "thinkingmachines/Inkling-2-Small",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048576,
+        "max_output_tokens": 1048576
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "thinkingmachines/inkling",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 524288,
+        "max_output_tokens": 524288
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "together/Tev1-4B-experimental",
+      "capabilities": {
+        "context_window": 32768
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "togethercomputer/CodeLlama-34b-Instruct",
+      "capabilities": {
+        "tools": true
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-4.5-Air-FP8",
+      "capabilities": {
+        "context_window": 131072,
+        "max_output_tokens": 131072
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-4.6",
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "context_window": 202752,
+        "max_output_tokens": 202752
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-4.7",
+      "capabilities": {
+        "context_window": 202752,
+        "max_output_tokens": 202752
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5",
+      "capabilities": {
+        "context_window": 202752,
+        "max_output_tokens": 202752
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.1",
+      "capabilities": {
+        "context_window": 202752,
+        "max_output_tokens": 202752
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.2",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048575,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.3",
+      "capabilities": {
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048575,
+        "max_output_tokens": 128000
+      }
+    },
+    {
+      "provider_id": "together",
+      "model_id": "zai-org/GLM-5.3-Flash",
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "json_schema": true,
+        "reasoning": true,
+        "context_window": 1048575,
+        "max_output_tokens": 128000
+      }
+    }
+  ]
+}

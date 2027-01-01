@@ -21,6 +21,7 @@ tests/scripts/fakes/** text eol=lf
 # Generated files that a `--check` compares byte for byte. The generators write LF, so a
 # Windows checkout with core.autocrlf=true must not convert them, or every check fails.
 backend/openapi.json text eol=lf
+backend/catalog/models.json text eol=lf
 backend/.sqlx/*.json text eol=lf
 web/src/api/schema.d.ts text eol=lf
 web/src/styles/tokens.css text eol=lf

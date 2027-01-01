@@ -1,0 +1,22 @@
+# axon's corrections and additions to the pinned LiteLLM catalog. A capability left out stays
+# unknown; set a flag to false only where the model is known not to take it.
+
+[[overrides]]
+provider_id = "abacus"
+model_id = "route-llm"
+display_name = "RouteLLM"
+
+[[overrides]]
+provider_id = "groq"
+model_id = "openai/gpt-oss-120b"
+vision = false
+
+[[overrides]]
+provider_id = "cerebras"
+model_id = "gpt-oss-120b"
+vision = false
+
+[[overrides]]
+provider_id = "cloudflare"
+model_id = "@cf/openai/gpt-oss-120b"
+vision = false

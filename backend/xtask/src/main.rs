@@ -4,6 +4,8 @@
 //!   TypeScript API types to `web/src/api/schema.d.ts`; with `--check` it only compares, and exits
 //!   1 when a committed file is stale, missing or unreadable; `--rust-only` skips the TypeScript
 //!   step on a machine without Node.
+//! - `catalog` syncs the pinned `LiteLLM` model catalog into `backend/catalog/models.json`; with
+//!   `--check` it validates the committed catalog files offline; `--source` reads a local file.
 //! - `tokens` writes the web and Flutter design token files and mirrors the shared fonts and
 //!   logos; with `--check` it compares them and verifies the Flutter TTF and app icon checksums.
 //! - `bridge` regenerates the Flutter Rust bridge bindings; with `--check` it generates in a
@@ -13,6 +15,7 @@
 //!   system's colors, logos and font and the web client's languages to the Zitadel login.
 
 mod bridge;
+mod catalog;
 mod local_toml;
 mod openapi;
 mod tokens;
@@ -28,7 +31,7 @@ use axon_http::{HttpClient, HttpOptions, RootSource};
 use time::OffsetDateTime;
 use url::Url;
 
-const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask tokens [--check]\n       cargo xtask bridge [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
+const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask catalog [--check] [--source <path>]\n       cargo xtask tokens [--check]\n       cargo xtask bridge [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
 const DEFAULT_ISSUER: &str = "https://axongw.local:44400";
 
 fn main() -> ExitCode {
@@ -37,6 +40,10 @@ fn main() -> ExitCode {
     match args.as_slice() {
         rest if rest.first() == Some(&"openapi") => match openapi::parse_args(&rest[1..]) {
             Ok(options) => report(run_openapi_command(&options)),
+            Err(message) => usage_error(&message),
+        },
+        rest if rest.first() == Some(&"catalog") => match catalog::parse_args(&rest[1..]) {
+            Ok(options) => report(run_catalog_command(&options)),
             Err(message) => usage_error(&message),
         },
         rest if rest.first() == Some(&"tokens") => match tokens::parse_args(&rest[1..]) {
@@ -95,6 +102,10 @@ fn repo_root() -> Result<PathBuf> {
 
 fn run_openapi_command(options: &openapi::OpenApiOptions) -> Result<bool> {
     openapi::run(&repo_root()?, options, OsStr::new("node"))
+}
+
+fn run_catalog_command(options: &catalog::CatalogOptions) -> Result<bool> {
+    catalog::run(&repo_root()?, options)
 }
 
 fn run_tokens_command(options: &tokens::TokensOptions) -> Result<bool> {
