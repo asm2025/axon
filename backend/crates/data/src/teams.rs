@@ -181,6 +181,12 @@ pub async fn delete(tx: &mut PgTransaction<'_>, id: TeamId) -> Result<bool, Data
     )
     .fetch_all(&mut **tx)
     .await?;
+    sqlx::query!(
+        "SELECT id FROM usage_events WHERE owner_id = $1 ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     let done = sqlx::query!(
         "DELETE FROM owners WHERE id = $1 AND kind = 'team'",
         id.as_uuid()

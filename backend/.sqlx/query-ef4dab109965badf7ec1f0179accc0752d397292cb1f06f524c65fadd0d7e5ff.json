@@ -1,0 +1,221 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, occurred_at, actor_id, owner_id, front_door, requested_model,\n             provider_id, model_id, input_tokens, output_tokens, cached_input_tokens,\n             tokens_estimated, ttft_ms, total_ms, steps_tried, outcome, error_code\n         FROM usage_events\n         WHERE owner_id = $1\n         ORDER BY occurred_at DESC, id DESC\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "actor_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "actor_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "front_door",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "front_door"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "requested_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "requested_model"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "provider_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "model_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "input_tokens",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "input_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "output_tokens",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "output_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "cached_input_tokens",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "cached_input_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "tokens_estimated",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "tokens_estimated"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "ttft_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "ttft_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "total_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "total_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "steps_tried",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "steps_tried"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "error_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "error_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ef4dab109965badf7ec1f0179accc0752d397292cb1f06f524c65fadd0d7e5ff"
+}

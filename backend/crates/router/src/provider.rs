@@ -147,6 +147,9 @@ pub enum ProviderError {
         /// The provider's message. Never shown in logs or errors.
         message: Content,
     },
+    /// The provider answered with more bytes than axon accepts.
+    #[error("the provider answer is too large")]
+    AnswerTooLarge,
 }
 
 /// A provider's normalized event stream.
@@ -202,6 +205,8 @@ pub struct ProviderCall {
     pub stream: ProviderStream,
     /// The rate-limit window the provider reported, when it did.
     pub rate_limit: Option<RateLimitWindow>,
+    /// Request settings the provider left out, in the names the client used.
+    pub dropped_params: Vec<String>,
 }
 
 /// A boxed future a [`Provider`] method returns.

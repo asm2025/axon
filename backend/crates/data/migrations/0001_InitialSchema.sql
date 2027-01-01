@@ -156,6 +156,34 @@ CREATE TABLE route_steps (
 );
 CREATE INDEX ON route_steps (credential_id);
 
+CREATE TABLE usage_events (
+    id uuid PRIMARY KEY,
+    occurred_at timestamptz NOT NULL DEFAULT now(),
+    actor_id uuid NOT NULL REFERENCES users,
+    owner_id uuid NOT NULL REFERENCES owners ON DELETE CASCADE,
+    front_door text NOT NULL CHECK (front_door IN (
+        'openai_chat',
+        'openai_responses',
+        'anthropic_messages'
+    )),
+    requested_model text NOT NULL CHECK (char_length(requested_model) BETWEEN 1 AND 300),
+    provider_id text CHECK (provider_id <> ''),
+    model_id text CHECK (char_length(model_id) BETWEEN 1 AND 200),
+    input_tokens bigint NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    output_tokens bigint NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    cached_input_tokens bigint NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
+    tokens_estimated boolean NOT NULL DEFAULT false,
+    ttft_ms integer CHECK (ttft_ms >= 0),
+    total_ms integer NOT NULL CHECK (total_ms >= 0),
+    steps_tried integer NOT NULL DEFAULT 0 CHECK (steps_tried >= 0),
+    outcome text NOT NULL CHECK (outcome IN ('succeeded', 'failed', 'canceled')),
+    error_code text CHECK (error_code <> ''),
+    CHECK ((provider_id IS NULL) = (model_id IS NULL))
+);
+CREATE INDEX ON usage_events (owner_id, occurred_at);
+CREATE INDEX ON usage_events (occurred_at);
+CREATE INDEX ON usage_events (actor_id);
+
 -- No foreign keys: the history outlives the users and teams it names.
 CREATE TABLE audit_log (
     id uuid PRIMARY KEY,

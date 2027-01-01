@@ -338,6 +338,10 @@ async fn announced(
 /// # Errors
 ///
 /// [`DataError::Query`] when the database refuses.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one transaction walks the row lock order in place"
+)]
 pub async fn delete(
     tx: &mut PgTransaction<'_>,
     id: UserId,
@@ -420,6 +424,21 @@ pub async fn delete(
     .await?;
     sqlx::query!(
         "UPDATE routes SET updated_by = $2 WHERE updated_by = $1",
+        id.as_uuid(),
+        TOMBSTONE_USER_ID.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "SELECT id FROM usage_events
+         WHERE actor_id = $1
+         ORDER BY id FOR UPDATE",
+        id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "UPDATE usage_events SET actor_id = $2 WHERE actor_id = $1",
         id.as_uuid(),
         TOMBSTONE_USER_ID.as_uuid()
     )

@@ -31,6 +31,10 @@ const FIXTURE: &str = "
         VALUES ('00000000-0000-7000-8000-000000000020', '00000000-0000-7000-8000-000000000001',
                 'chat', '00000000-0000-7000-8000-000000000001',
                 '00000000-0000-7000-8000-000000000001');
+    INSERT INTO usage_events
+        (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome)
+        VALUES ('00000000-0000-7000-8000-000000000050', '00000000-0000-7000-8000-000000000001',
+                '00000000-0000-7000-8000-000000000001', 'openai_chat', 'groq/m', 10, 'succeeded');
 ";
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -208,6 +212,136 @@ async fn checks_refuse_bad_values(pool: PgPool) {
                      '00000000-0000-7000-8000-000000000001', 0, 'groq', repeat('m', 201))",
             "route_steps_model_id_check",
         ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000051',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'other', 'm', 1, 'succeeded')",
+            "usage_events_front_door_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000052',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', '', 1, 'succeeded')",
+            "usage_events_requested_model_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000053',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', repeat('m', 301), 1,
+                     'succeeded')",
+            "usage_events_requested_model_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, provider_id, model_id,
+                  total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000054',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', '', 'x', 1,
+                     'succeeded')",
+            "usage_events_provider_id_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, provider_id, model_id,
+                  total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000055',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', 'groq', '', 1,
+                     'succeeded')",
+            "usage_events_model_id_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, provider_id,
+                  total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000056',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', 'groq', 1,
+                     'succeeded')",
+            "usage_events_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, input_tokens, total_ms,
+                  outcome)
+             VALUES ('00000000-0000-7000-8000-000000000057',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', -1, 1,
+                     'succeeded')",
+            "usage_events_input_tokens_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, output_tokens, total_ms,
+                  outcome)
+             VALUES ('00000000-0000-7000-8000-000000000058',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', -1, 1,
+                     'succeeded')",
+            "usage_events_output_tokens_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, cached_input_tokens,
+                  total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-000000000059',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', -1, 1,
+                     'succeeded')",
+            "usage_events_cached_input_tokens_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, ttft_ms, total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-00000000005a',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', -1, 1,
+                     'succeeded')",
+            "usage_events_ttft_ms_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-00000000005b',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', -1, 'succeeded')",
+            "usage_events_total_ms_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, steps_tried,
+                  outcome)
+             VALUES ('00000000-0000-7000-8000-00000000005c',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', 1, -1,
+                     'succeeded')",
+            "usage_events_steps_tried_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome)
+             VALUES ('00000000-0000-7000-8000-00000000005d',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', 1, 'pending')",
+            "usage_events_outcome_check",
+        ),
+        (
+            "INSERT INTO usage_events
+                 (id, actor_id, owner_id, front_door, requested_model, total_ms, outcome,
+                  error_code)
+             VALUES ('00000000-0000-7000-8000-00000000005e',
+                     '00000000-0000-7000-8000-000000000001',
+                     '00000000-0000-7000-8000-000000000001', 'openai_chat', 'm', 1, 'failed',
+                     '')",
+            "usage_events_error_code_check",
+        ),
     ];
 
     for (statement, constraint) in cases {
@@ -278,18 +412,23 @@ async fn deleting_an_owner_cascades(pool: PgPool) {
         .await
         .unwrap();
 
-    let left: (i64, i64, i64, i64) = sqlx::query_as(
+    let left: (i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT
              (SELECT count(*) FROM users WHERE id <> $1),
              (SELECT count(*) FROM team_members),
              (SELECT count(*) FROM gateway_tokens),
-             (SELECT count(*) FROM teams)",
+             (SELECT count(*) FROM teams),
+             (SELECT count(*) FROM usage_events)",
     )
     .bind(TOMBSTONE_USER_ID.as_uuid())
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(left, (0, 0, 0, 1), "users, members, tokens, teams");
+    assert_eq!(
+        left,
+        (0, 0, 0, 1, 0),
+        "users, members, tokens, teams, usage"
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

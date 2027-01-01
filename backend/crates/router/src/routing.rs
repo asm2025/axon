@@ -7,12 +7,13 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axon_config::{GatewaySettings, ProviderSettings};
 use axon_core::gateway::{
-    CollectError, GatewayRequest, GatewayResponse, MissingCapability, PART_OVERHEAD_BYTES,
+    CollectError, Content, GatewayRequest, GatewayResponse, MissingCapability, PART_OVERHEAD_BYTES,
     StreamCollector, StreamEvent, missing_capabilities,
 };
 use axon_core::{
@@ -21,6 +22,7 @@ use axon_core::{
 use axon_data::{DataError, providers, routes as routes_repo};
 use axon_keys::{KeyStore, KeysError, OpenedKey};
 use futures_core::Stream;
+use secrecy::SecretString;
 use sqlx::PgPool;
 use tokio::time::Instant;
 
@@ -38,7 +40,7 @@ use crate::registry::ProviderRegistry;
 pub const MAX_COLLECTED_BYTES: usize = 32 * 1024 * 1024;
 
 /// How long a collected answer waits after `Finish` for the usage and the end of the stream.
-const TRAILING_USAGE_WAIT: Duration = Duration::from_secs(2);
+pub const TRAILING_USAGE_WAIT: Duration = Duration::from_secs(2);
 
 /// Whether the owner has an active session of a provider, as Kaggle needs.
 pub trait SessionAvailability: Send + Sync {
@@ -119,6 +121,29 @@ pub enum AttemptReason {
     StreamError,
 }
 
+impl AttemptReason {
+    /// The stable `snake_case` spelling used in problem attempt lists.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::UnknownProvider => "unknown_provider",
+            Self::PersonalOnly => "personal_only",
+            Self::ProviderDisabled => "provider_disabled",
+            Self::NoKey => "no_key",
+            Self::KeyAuthFailed { .. } => "key_auth_failed",
+            Self::CapabilityUnsupported(_) => "capability_unsupported",
+            Self::ContextTooSmall => "context_too_small",
+            Self::NoActiveSession => "no_active_session",
+            Self::CircuitOpen => "circuit_open",
+            Self::RateLimited => "rate_limited",
+            Self::ModelNotFound => "model_not_found",
+            Self::ProviderFailed { .. } => "provider_failed",
+            Self::ProviderTimeout => "provider_timeout",
+            Self::StreamError => "stream_error",
+        }
+    }
+}
+
 /// One step the router skipped or tried.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepAttempt {
@@ -150,7 +175,11 @@ impl StepAttempt {
             AttemptReason::StreamError => "error".to_owned(),
             _ => return None,
         };
-        Some(format!("{}/{};{outcome}", self.provider_id, self.model_id))
+        Some(format!(
+            "{}/{};{outcome}",
+            header_text(&self.provider_id),
+            header_text(&self.model_id)
+        ))
     }
 }
 
@@ -165,12 +194,47 @@ pub fn format_attempts_header(attempts: &[StepAttempt]) -> Option<String> {
     (!tokens.is_empty()).then(|| tokens.join(","))
 }
 
+/// Percent-encodes every byte outside visible ASCII, and `%`, `,` and `;`, for an `X-Gateway-*`
+/// header value that can hold any model id.
+#[must_use]
+pub fn header_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if (0x21..=0x7E).contains(&byte) && !matches!(byte, b'%' | b',' | b';') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// A counter of the steps a call has tried, shared with the caller so the count survives a call
+/// that is dropped halfway.
+#[derive(Clone, Debug, Default)]
+pub struct RouteProgress(Arc<AtomicU32>);
+
+impl RouteProgress {
+    /// How many steps have been tried so far.
+    #[must_use]
+    pub fn steps_tried(&self) -> u32 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn record_step(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// A served stream.
 pub struct RoutedStream {
     pub provider_id: String,
     pub model_id: String,
     pub attempts: Vec<StepAttempt>,
     pub stream: ProviderStream,
+    pub dropped_params: Vec<String>,
+    pub ttft: Duration,
 }
 
 /// A served collected answer.
@@ -179,6 +243,8 @@ pub struct RoutedResponse {
     pub model_id: String,
     pub attempts: Vec<StepAttempt>,
     pub response: GatewayResponse,
+    pub dropped_params: Vec<String>,
+    pub ttft: Option<Duration>,
 }
 
 /// What a route returned.
@@ -298,6 +364,7 @@ pub struct GatewayRouter {
 }
 
 struct Deadlines {
+    start: Instant,
     search: Instant,
     total: Instant,
 }
@@ -358,11 +425,15 @@ enum StepSuccess {
         provider_id: String,
         model_id: String,
         stream: ProviderStream,
+        dropped_params: Vec<String>,
+        ttft: Duration,
     },
     Collected {
         provider_id: String,
         model_id: String,
         response: GatewayResponse,
+        dropped_params: Vec<String>,
+        ttft: Option<Duration>,
     },
 }
 
@@ -382,7 +453,10 @@ enum WaitError {
 }
 
 enum CollectedOutcome {
-    Complete(GatewayResponse),
+    Complete {
+        response: GatewayResponse,
+        first_content_at: Option<Instant>,
+    },
     Provider {
         error: ProviderError,
         after_search: bool,
@@ -705,15 +779,30 @@ impl GatewayRouter {
     /// # Errors
     ///
     /// [`RouteError`] with the concrete or alias failure of the call.
+    pub async fn route(
+        &self,
+        scope: OwnerScope,
+        request: &GatewayRequest,
+    ) -> Result<RouteResult, RouteError> {
+        self.route_recorded(scope, request, &RouteProgress::default())
+            .await
+    }
+
+    /// Routes `request` for `scope`, counting every tried step in `progress`.
+    ///
+    /// # Errors
+    ///
+    /// [`RouteError`] with the concrete or alias failure of the call.
     #[tracing::instrument(skip_all)]
     #[expect(
         clippy::too_many_lines,
         reason = "the routing loop and its shared-capability rule run in one place"
     )]
-    pub async fn route(
+    pub async fn route_recorded(
         &self,
         scope: OwnerScope,
         request: &GatewayRequest,
+        progress: &RouteProgress,
     ) -> Result<RouteResult, RouteError> {
         let start = Instant::now();
         let provider_rows = {
@@ -735,6 +824,7 @@ impl GatewayRouter {
         let resolved = self.resolve(scope, &request.model, &enabled).await?;
         let required = request.required_capabilities();
         let deadlines = Deadlines {
+            start,
             search: start + self.options.first_answer_timeout,
             total: start + self.options.total_timeout,
         };
@@ -781,7 +871,7 @@ impl GatewayRouter {
                 Prepared::Ready(prepared) => prepared,
             };
             let outcome = self
-                .attempt_step(scope, request, step, prepared, &deadlines)
+                .attempt_step(scope, request, step, prepared, &deadlines, progress)
                 .await;
             match outcome {
                 StepAttemptOutcome::Served(success) => {
@@ -790,21 +880,29 @@ impl GatewayRouter {
                             provider_id,
                             model_id,
                             stream,
+                            dropped_params,
+                            ttft,
                         } => RouteResult::Streamed(RoutedStream {
                             provider_id,
                             model_id,
                             attempts,
                             stream,
+                            dropped_params: sorted_params(dropped_params),
+                            ttft,
                         }),
                         StepSuccess::Collected {
                             provider_id,
                             model_id,
                             response,
+                            dropped_params,
+                            ttft,
                         } => RouteResult::Collected(RoutedResponse {
                             provider_id,
                             model_id,
                             attempts,
                             response,
+                            dropped_params: sorted_params(dropped_params),
+                            ttft,
                         }),
                     });
                 }
@@ -863,6 +961,7 @@ impl GatewayRouter {
         step: &RouteStepSpec,
         prepared: PreparedStep,
         deadlines: &Deadlines,
+        progress: &RouteProgress,
     ) -> StepAttemptOutcome {
         let PreparedStep {
             provider,
@@ -887,6 +986,8 @@ impl GatewayRouter {
         let call_deadline = own_deadline.min(deadlines.search);
         let cut_by_search = deadlines.search < own_deadline;
 
+        let redactor = Redactor::new(credential.secret.clone());
+        progress.record_step();
         let call = provider.call(request, &step.model_id, &credential);
         let call = match tokio::time::timeout_at(call_deadline, call).await {
             Err(_) => {
@@ -909,14 +1010,19 @@ impl GatewayRouter {
                         revision,
                         &key_identity,
                         permit,
-                        error,
+                        redactor.redact_error(error),
                         false,
                     )
                     .await;
             }
             Ok(Ok(call)) => call,
         };
-        let ProviderCall { stream, rate_limit } = call;
+        let ProviderCall {
+            stream,
+            rate_limit,
+            dropped_params,
+        } = call;
+        let stream = redactor.redact_stream(stream);
         if let Some(window) = rate_limit {
             self.limits.record_window(key_identity.clone(), window);
         }
@@ -929,6 +1035,7 @@ impl GatewayRouter {
                 &key_identity,
                 permit,
                 stream,
+                dropped_params,
                 call_deadline,
                 cut_by_search,
                 deadlines,
@@ -943,6 +1050,7 @@ impl GatewayRouter {
                 &key_identity,
                 permit,
                 stream,
+                dropped_params,
                 call_deadline,
                 cut_by_search,
                 deadlines,
@@ -964,6 +1072,7 @@ impl GatewayRouter {
         key_identity: &KeyIdentity,
         permit: CallPermit,
         stream: ProviderStream,
+        dropped_params: Vec<String>,
         call_deadline: Instant,
         cut_by_search: bool,
         deadlines: &Deadlines,
@@ -1000,12 +1109,15 @@ impl GatewayRouter {
             }
             Ok((held, live)) => {
                 permit.answered();
+                let ttft = deadlines.start.elapsed();
                 let wrapped =
                     wrap_live_stream(held, live, self.options.idle_timeout, deadlines.total);
                 StepAttemptOutcome::Served(StepSuccess::Streamed {
                     provider_id: step.provider_id.clone(),
                     model_id: step.model_id.clone(),
                     stream: wrapped,
+                    dropped_params,
+                    ttft,
                 })
             }
         }
@@ -1024,6 +1136,7 @@ impl GatewayRouter {
         key_identity: &KeyIdentity,
         mut permit: CallPermit,
         stream: ProviderStream,
+        dropped_params: Vec<String>,
         call_deadline: Instant,
         cut_by_search: bool,
         deadlines: &Deadlines,
@@ -1037,12 +1150,18 @@ impl GatewayRouter {
             max_bytes: self.options.max_collected_bytes,
         };
         match collect_response(stream, &limits, || permit.content_started()).await {
-            CollectedOutcome::Complete(response) => {
+            CollectedOutcome::Complete {
+                response,
+                first_content_at,
+            } => {
                 permit.answered();
+                let ttft = first_content_at.map(|at| at.saturating_duration_since(deadlines.start));
                 StepAttemptOutcome::Served(StepSuccess::Collected {
                     provider_id: step.provider_id.clone(),
                     model_id: step.model_id.clone(),
                     response,
+                    dropped_params,
+                    ttft,
                 })
             }
             CollectedOutcome::TooLarge => {
@@ -1194,6 +1313,10 @@ impl GatewayRouter {
             ProviderError::Rejected { message } => {
                 permit.answered();
                 StepAttemptOutcome::Stop(RouteError::ProviderRejected { message })
+            }
+            ProviderError::AnswerTooLarge => {
+                permit.answered();
+                StepAttemptOutcome::Stop(RouteError::AnswerTooLarge)
             }
         }
     }
@@ -1492,6 +1615,7 @@ async fn collect_response(
 ) -> CollectedOutcome {
     let mut collector = StreamCollector::new(limits.max_bytes);
     let mut started = false;
+    let mut first_content_at = None;
     loop {
         let now = Instant::now();
         let deadline = if started {
@@ -1532,13 +1656,17 @@ async fn collect_response(
                     Ok(()) => {
                         if content_start && !started {
                             started = true;
+                            first_content_at = Some(Instant::now());
                             on_content();
                         }
                         if is_finish {
                             let deadline = (Instant::now() + TRAILING_USAGE_WAIT).min(limits.total);
                             collect_trailing_usage(&mut stream, &mut collector, deadline).await;
                             return match collector.finish() {
-                                Ok(response) => CollectedOutcome::Complete(response),
+                                Ok(response) => CollectedOutcome::Complete {
+                                    response,
+                                    first_content_at,
+                                },
                                 Err(_) => CollectedOutcome::StreamError {
                                     after_search: false,
                                 },
@@ -1567,11 +1695,77 @@ async fn collect_trailing_usage(
     collector: &mut StreamCollector,
     deadline: Instant,
 ) {
-    while Instant::now() < deadline
+    if Instant::now() < deadline
         && let Ok(Some(Ok(event @ StreamEvent::Usage(_)))) =
             tokio::time::timeout_at(deadline, stream.next()).await
-        && collector.push(event).is_ok()
-    {}
+    {
+        let _ = collector.push(event);
+    }
+}
+
+/// Replaces the secret of the opened key in provider messages with `[REDACTED]`.
+struct Redactor(Option<SecretString>);
+
+impl Redactor {
+    fn new(secret: Option<SecretString>) -> Self {
+        Self(secret)
+    }
+
+    fn text(&self, text: &str) -> String {
+        use secrecy::ExposeSecret as _;
+        match &self.0 {
+            Some(secret) if !secret.expose_secret().is_empty() => {
+                text.replace(secret.expose_secret(), "[REDACTED]")
+            }
+            _ => text.to_owned(),
+        }
+    }
+
+    fn redact_error(&self, error: ProviderError) -> ProviderError {
+        match error {
+            ProviderError::Rejected { message } => ProviderError::Rejected {
+                message: Content::new(self.text(message.as_str())),
+            },
+            other => other,
+        }
+    }
+
+    fn redact_stream(&self, stream: ProviderStream) -> ProviderStream {
+        if self.0.as_ref().is_none_or(|secret| {
+            use secrecy::ExposeSecret as _;
+            secret.expose_secret().is_empty()
+        }) {
+            return stream;
+        }
+        ProviderStream::new(RedactingStream {
+            inner: stream,
+            secret: self.0.clone(),
+        })
+    }
+}
+
+struct RedactingStream {
+    inner: ProviderStream,
+    secret: Option<SecretString>,
+}
+
+impl Stream for RedactingStream {
+    type Item = Result<StreamEvent, ProviderError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let redactor = Redactor::new(self.secret.clone());
+        match Pin::new(&mut self.inner).poll_next(cx) {
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(redactor.redact_error(error)))),
+            other => other,
+        }
+    }
+}
+
+/// Sorts and deduplicates the dropped request parameter names.
+fn sorted_params(mut params: Vec<String>) -> Vec<String> {
+    params.sort();
+    params.dedup();
+    params
 }
 
 #[cfg(test)]
@@ -1721,7 +1915,7 @@ mod tests {
             || {},
         )
         .await;
-        assert!(matches!(outcome, CollectedOutcome::Complete(_)));
+        assert!(matches!(outcome, CollectedOutcome::Complete { .. }));
 
         // One that never finishes ends at total_timeout.
         let mut items = Vec::new();
@@ -1814,7 +2008,64 @@ mod tests {
             || {},
         )
         .await;
-        assert!(matches!(outcome, CollectedOutcome::Complete(_)));
+        assert!(matches!(outcome, CollectedOutcome::Complete { .. }));
+        assert_eq!(now.elapsed(), TRAILING_USAGE_WAIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn usage_after_the_finish_ends_the_wait() {
+        fn usage(output: u64) -> StreamEvent {
+            StreamEvent::Usage(axon_core::gateway::TokenUsage {
+                input_tokens: 1,
+                output_tokens: output,
+                cached_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+                reasoning_tokens: None,
+                estimated: false,
+            })
+        }
+        let limits = |now: Instant| AnswerLimits {
+            first: now + Duration::from_secs(10),
+            cut_by_search: false,
+            search: now + Duration::from_secs(30),
+            total: now + Duration::from_mins(15),
+            idle_timeout: Duration::from_mins(2),
+            max_bytes: 1024,
+        };
+        // Finish, Usage, then silence: completes at once with that usage.
+        let now = Instant::now();
+        let stream = ProviderStream::new(SilenceStream {
+            items: vec![text_event("hi"), finish_event(), Ok(usage(2))].into(),
+        });
+        let outcome = collect_response(stream, &limits(now), || {}).await;
+        let CollectedOutcome::Complete { response, .. } = outcome else {
+            panic!("expected complete");
+        };
+        assert_eq!(response.usage.expect("usage").output_tokens, 2);
+        assert_eq!(now.elapsed(), Duration::ZERO);
+
+        // Usage, Finish, Usage: keeps the last one.
+        let now = Instant::now();
+        let stream = ProviderStream::new(SilenceStream {
+            items: vec![text_event("hi"), Ok(usage(1)), finish_event(), Ok(usage(4))].into(),
+        });
+        let outcome = collect_response(stream, &limits(now), || {}).await;
+        let CollectedOutcome::Complete { response, .. } = outcome else {
+            panic!("expected complete");
+        };
+        assert_eq!(response.usage.expect("usage").output_tokens, 4);
+        assert_eq!(now.elapsed(), Duration::ZERO);
+
+        // Usage, Finish, then silence: completes after TRAILING_USAGE_WAIT with the first one.
+        let now = Instant::now();
+        let stream = ProviderStream::new(SilenceStream {
+            items: vec![text_event("hi"), Ok(usage(1)), finish_event()].into(),
+        });
+        let outcome = collect_response(stream, &limits(now), || {}).await;
+        let CollectedOutcome::Complete { response, .. } = outcome else {
+            panic!("expected complete");
+        };
+        assert_eq!(response.usage.expect("usage").output_tokens, 1);
         assert_eq!(now.elapsed(), TRAILING_USAGE_WAIT);
     }
 

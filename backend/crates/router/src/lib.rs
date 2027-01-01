@@ -19,7 +19,7 @@ pub use catalog::Catalog;
 pub use error::RouterError;
 pub use health::{CallPermit, CircuitBreaker, KeyIdentity, RateLimitTracker};
 pub use keys::{CreateKeyInput, KEY_CHECK_TIMEOUT, ProviderKeys, UpdateKeyInput};
-pub use models::{CatalogModelView, ModelCatalog};
+pub use models::{CatalogModelView, GatewayModelEntry, ModelCatalog};
 pub use provider::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
     ProviderDescriptor, ProviderError, ProviderModel, ProviderStream, RateLimitWindow,
@@ -27,9 +27,9 @@ pub use provider::{
 pub use registry::{ProviderRegistry, RegistryError};
 pub use routes::{RouteStepDraft, RouteStepView, RouteView, Routes};
 pub use routing::{
-    AttemptReason, GatewayRouter, MAX_COLLECTED_BYTES, NoActiveSessions, RouteError, RouteResult,
-    RoutedResponse, RoutedStream, RoutingOptions, SessionAvailability, StepAttempt,
-    format_attempts_header,
+    AttemptReason, GatewayRouter, MAX_COLLECTED_BYTES, NoActiveSessions, RouteError, RouteProgress,
+    RouteResult, RoutedResponse, RoutedStream, RoutingOptions, SessionAvailability, StepAttempt,
+    TRAILING_USAGE_WAIT, format_attempts_header, header_text,
 };
 
 /// The fake provider and its preset descriptors, for tests.

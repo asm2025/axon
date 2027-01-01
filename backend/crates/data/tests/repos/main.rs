@@ -16,6 +16,7 @@ mod schema;
 mod support;
 mod teams;
 mod tokens;
+mod usage_events;
 mod user_changes;
 mod users;
 mod worker_tasks;

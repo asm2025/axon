@@ -902,6 +902,7 @@ async fn skip_table_all_nine_rows_concrete_and_alias(pool: PgPool) {
             reset_requests_at: Some(reset),
             ..axon_router::RateLimitWindow::default()
         }),
+        dropped_params: Vec::new(),
     });
     router
         .route(s9, &with_text(request("groq/m9"), "hi"))
@@ -2032,6 +2033,7 @@ async fn auth_failed_marks_unrotated_key_and_leaves_rotated_key_alone(pool: PgPo
             CallStep::Event(Err(ProviderError::AuthFailed { status: 403 })),
         ],
         rate_limit: None,
+        dropped_params: Vec::new(),
     });
     let router_for_task = router.clone();
     let handle = tokio::spawn(async move {
@@ -2451,6 +2453,7 @@ async fn late_failure_starts_no_other_step(pool: PgPool) {
             })),
         ],
         rate_limit: None,
+        dropped_params: Vec::new(),
     };
 
     // Alias with a step left: ProviderTimeout, step 2 not called.
@@ -2544,6 +2547,7 @@ async fn late_failure_starts_no_other_step(pool: PgPool) {
             CallStep::Hang,
         ],
         rate_limit: None,
+        dropped_params: Vec::new(),
     });
     let result = router
         .route(scope, &with_text(request("late"), "hi"))
@@ -2624,6 +2628,7 @@ async fn circuit_and_rate_limit_integration_with_manual_clock(pool: PgPool) {
             reset_requests_at: Some(reset),
             ..axon_router::RateLimitWindow::default()
         }),
+        dropped_params: Vec::new(),
     });
     let result = router
         .route(scope, &with_text(request("groq/m9"), "hi"))
@@ -2763,6 +2768,7 @@ fn script(steps: Vec<CallStep>) -> CallOutcome {
     CallOutcome::Stream {
         steps,
         rate_limit: None,
+        dropped_params: Vec::new(),
     }
 }
 
@@ -3038,4 +3044,349 @@ async fn rate_limit_without_retry_after_reports_the_wait_of_its_window(pool: PgP
         panic!("expected no capable provider: {error:?}");
     };
     assert_eq!(retry_after, Some(Duration::from_secs(60)));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn route_recorded_propagates_dropped_params_ttft_and_steps_tried(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let gemini = fake(descriptor(api_key(), "gemini"));
+    let registry = registry_of(vec![Arc::clone(&groq), Arc::clone(&gemini)]);
+    enable_provider(&pool, "groq").await;
+    enable_provider(&pool, "gemini").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    create_key(&store, scope, "gemini", "ge", KeyStatus::Valid).await;
+
+    // Streamed: dropped_params are sorted and deduplicated, and ttft is recorded.
+    groq.push_call_outcome(CallOutcome::Stream {
+        steps: vec![
+            CallStep::Sleep(Duration::from_millis(20)),
+            CallStep::Event(Ok(StreamEvent::Start {
+                id: None,
+                model: None,
+            })),
+            CallStep::Event(Ok(StreamEvent::TextDelta {
+                text: Content::new("hi"),
+                opaque: None,
+            })),
+            CallStep::Event(Ok(StreamEvent::Finish {
+                reason: FinishReason::Stop,
+            })),
+        ],
+        rate_limit: None,
+        dropped_params: vec!["b".into(), "a".into(), "b".into()],
+    });
+    let progress = axon_router::RouteProgress::default();
+    let mut stream_request = with_text(request("groq/m"), "hi");
+    stream_request.stream = true;
+    let result = router
+        .route_recorded(scope, &stream_request, &progress)
+        .await
+        .unwrap();
+    let RouteResult::Streamed(streamed) = result else {
+        panic!("expected a stream");
+    };
+    assert_eq!(streamed.dropped_params, ["a", "b"]);
+    assert!(
+        streamed.ttft >= Duration::from_millis(15),
+        "{:?}",
+        streamed.ttft
+    );
+    assert_eq!(progress.steps_tried(), 1);
+    drain(streamed.stream).await;
+
+    // Collected: dropped_params and ttft are propagated too.
+    groq.push_call_outcome(
+        CallOutcome::events(vec![
+            Ok(StreamEvent::Start {
+                id: None,
+                model: None,
+            }),
+            Ok(StreamEvent::TextDelta {
+                text: Content::new("answer"),
+                opaque: None,
+            }),
+            Ok(StreamEvent::Finish {
+                reason: FinishReason::Stop,
+            }),
+        ])
+        .with_dropped_params(vec!["z".into(), "y".into(), "z".into()]),
+    );
+    let progress = axon_router::RouteProgress::default();
+    let result = router
+        .route_recorded(scope, &with_text(request("groq/m"), "hi"), &progress)
+        .await
+        .unwrap();
+    let RouteResult::Collected(collected) = result else {
+        panic!("expected a collected answer");
+    };
+    assert_eq!(collected.dropped_params, ["y", "z"]);
+    assert!(collected.ttft.is_some());
+    assert_eq!(progress.steps_tried(), 1);
+    assert_eq!(response_text(RouteResult::Collected(collected)), "answer");
+
+    // A skipped step tries nothing.
+    let skipped = OwnerScope::personal(actor(&insert_user(&pool, "bob").await));
+    let progress = axon_router::RouteProgress::default();
+    assert!(
+        router
+            .route_recorded(skipped, &with_text(request("groq/m"), "hi"), &progress)
+            .await
+            .is_err()
+    );
+    assert_eq!(progress.steps_tried(), 0);
+
+    // An alias that tries two failing steps counts both.
+    saved_route(
+        &pool,
+        scope.owner(),
+        "two",
+        &[("groq", "m"), ("gemini", "m")],
+        ada.id,
+    )
+    .await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+        status: Some(500),
+        retry_after: None,
+    }));
+    gemini.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+        status: Some(500),
+        retry_after: None,
+    }));
+    let progress = axon_router::RouteProgress::default();
+    assert!(
+        router
+            .route_recorded(scope, &with_text(request("two"), "hi"), &progress)
+            .await
+            .is_err()
+    );
+    assert_eq!(progress.steps_tried(), 2);
+
+    // Dropping the future while the first step hangs still counts it.
+    groq.push_call_outcome(CallOutcome::hang());
+    let progress = axon_router::RouteProgress::default();
+    let hang_request = with_text(request("groq/m"), "hi");
+    {
+        let pending = router.route_recorded(scope, &hang_request, &progress);
+        tokio::pin!(pending);
+        let _ = tokio::time::timeout(Duration::from_millis(100), &mut pending).await;
+    }
+    assert_eq!(progress.steps_tried(), 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_rejected_message_never_holds_the_key_of_the_call(pool: PgPool) {
+    let shared = Shared::new();
+    let custom = fake(custom());
+    let registry = registry_of(vec![Arc::clone(&custom)]);
+    enable_provider(&pool, "custom").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    let secret_text = SecretString::from("opaque-key-without-prefix-9f3".to_owned());
+    let config = BTreeMap::from([("base_url".to_owned(), "https://example.test".to_owned())]);
+    let key = store
+        .create(
+            scope,
+            &CreateStoredKey {
+                provider_id: "custom",
+                label: "c",
+                secret: Some(&secret_text),
+                config: &config,
+                status: KeyStatus::Valid,
+                checked_at: None,
+                notice_accepted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(key.provider_id, "custom");
+    let leaks = |text: &str| {
+        assert!(!text.contains("opaque-key-without-prefix-9f3"), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
+        assert!(text.contains("tail"), "{text}");
+    };
+
+    // From `call` itself.
+    custom.push_call_outcome(CallOutcome::Error(ProviderError::Rejected {
+        message: Content::new("before opaque-key-without-prefix-9f3 tail"),
+    }));
+    let error = router
+        .route(scope, &with_text(request("custom/m"), "hi"))
+        .await
+        .err()
+        .unwrap();
+    let RouteError::ProviderRejected { message } = error else {
+        panic!("expected rejected");
+    };
+    leaks(message.as_str());
+
+    // Before the first content of a stream.
+    custom.push_call_outcome(CallOutcome::events(vec![Err(ProviderError::Rejected {
+        message: Content::new("pre opaque-key-without-prefix-9f3 tail"),
+    })]));
+    let error = router
+        .route_recorded(
+            scope,
+            &{
+                let mut r = with_text(request("custom/m"), "hi");
+                r.stream = true;
+                r
+            },
+            &axon_router::RouteProgress::default(),
+        )
+        .await
+        .err()
+        .unwrap();
+    let RouteError::ProviderRejected { message } = error else {
+        panic!("expected rejected");
+    };
+    leaks(message.as_str());
+
+    // In the middle of a stream, after content started.
+    custom.push_call_outcome(CallOutcome::events(vec![
+        Ok(StreamEvent::Start {
+            id: None,
+            model: None,
+        }),
+        Ok(StreamEvent::TextDelta {
+            text: Content::new("hi"),
+            opaque: None,
+        }),
+        Err(ProviderError::Rejected {
+            message: Content::new("mid opaque-key-without-prefix-9f3 tail"),
+        }),
+    ]));
+    let result = router
+        .route_recorded(
+            scope,
+            &{
+                let mut r = with_text(request("custom/m"), "hi");
+                r.stream = true;
+                r
+            },
+            &axon_router::RouteProgress::default(),
+        )
+        .await
+        .unwrap();
+    let RouteResult::Streamed(streamed) = result else {
+        panic!("expected a stream");
+    };
+    let items = drain(streamed.stream).await;
+    let error = items
+        .into_iter()
+        .find_map(Result::err)
+        .expect("a stream error");
+    let ProviderError::Rejected { message } = error else {
+        panic!("expected rejected");
+    };
+    leaks(message.as_str());
+
+    // In the middle of a collected answer.
+    custom.push_call_outcome(CallOutcome::events(vec![
+        Ok(StreamEvent::TextDelta {
+            text: Content::new("hi"),
+            opaque: None,
+        }),
+        Err(ProviderError::Rejected {
+            message: Content::new("collected opaque-key-without-prefix-9f3 tail"),
+        }),
+    ]));
+    let error = router
+        .route(scope, &with_text(request("custom/m"), "hi"))
+        .await
+        .err()
+        .unwrap();
+    let RouteError::ProviderRejected { message } = error else {
+        panic!("expected rejected");
+    };
+    leaks(message.as_str());
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn an_answer_too_large_for_the_provider_crate_ends_the_call(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let gemini = fake(descriptor(api_key(), "gemini"));
+    let registry = registry_of(vec![Arc::clone(&groq), Arc::clone(&gemini)]);
+    enable_provider(&pool, "groq").await;
+    enable_provider(&pool, "gemini").await;
+    let store = shared.store(&pool);
+    let (router, _circuits, _limits) =
+        shared.router_with_health(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    create_key(&store, scope, "gemini", "ge", KeyStatus::Valid).await;
+    saved_route(
+        &pool,
+        scope.owner(),
+        "big",
+        &[("groq", "m"), ("gemini", "m")],
+        ada.id,
+    )
+    .await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::AnswerTooLarge));
+    let error = router
+        .route(scope, &with_text(request("big"), "hi"))
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, RouteError::AnswerTooLarge));
+    assert_eq!(gemini.recorded_calls().len(), 0);
+    // The circuit saw an answer, not a failure: a second call reaches groq again.
+    assert_eq!(groq.recorded_calls().len(), 1);
+}
+
+#[test]
+fn attempt_reasons_have_stable_wire_values() {
+    use axon_core::gateway::MissingCapability;
+    assert_eq!(AttemptReason::UnknownProvider.as_str(), "unknown_provider");
+    assert_eq!(AttemptReason::PersonalOnly.as_str(), "personal_only");
+    assert_eq!(
+        AttemptReason::ProviderDisabled.as_str(),
+        "provider_disabled"
+    );
+    assert_eq!(AttemptReason::NoKey.as_str(), "no_key");
+    assert_eq!(
+        AttemptReason::KeyAuthFailed { status: Some(401) }.as_str(),
+        "key_auth_failed"
+    );
+    assert_eq!(
+        AttemptReason::CapabilityUnsupported(MissingCapability::Vision).as_str(),
+        "capability_unsupported"
+    );
+    assert_eq!(AttemptReason::ContextTooSmall.as_str(), "context_too_small");
+    assert_eq!(AttemptReason::NoActiveSession.as_str(), "no_active_session");
+    assert_eq!(AttemptReason::CircuitOpen.as_str(), "circuit_open");
+    assert_eq!(AttemptReason::RateLimited.as_str(), "rate_limited");
+    assert_eq!(AttemptReason::ModelNotFound.as_str(), "model_not_found");
+    assert_eq!(
+        AttemptReason::ProviderFailed { status: None }.as_str(),
+        "provider_failed"
+    );
+    assert_eq!(AttemptReason::ProviderTimeout.as_str(), "provider_timeout");
+    assert_eq!(AttemptReason::StreamError.as_str(), "stream_error");
+}
+
+#[test]
+fn attempt_headers_encode_unsafe_ids() {
+    let attempt = axon_router::StepAttempt {
+        provider_id: "groq".into(),
+        model_id: "é a,b;c".into(),
+        tried: true,
+        reason: AttemptReason::RateLimited,
+        retry_after: None,
+    };
+    assert_eq!(
+        attempt.header_token().as_deref(),
+        Some("groq/%C3%A9%20a%2Cb%3Bc;429")
+    );
+    assert_eq!(axon_router::header_text("plain"), "plain");
+    assert_eq!(axon_router::header_text("100%"), "100%25");
 }

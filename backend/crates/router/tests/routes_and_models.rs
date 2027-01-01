@@ -978,3 +978,126 @@ async fn canceled_ollama_listing_leaves_the_next_caller_free(pool: PgPool) {
         .unwrap();
     assert_eq!(ollama.list_models_calls(), 2);
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn list_for_gateway_returns_owner_aliases_and_usable_provider_models(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let custom_fake = fake(axon_router::testkit::custom());
+    let kaggle = fake(personal_only());
+    let registry = registry_of(vec![
+        Arc::clone(&groq),
+        Arc::clone(&custom_fake),
+        Arc::clone(&kaggle),
+    ]);
+    enable_provider(&pool, "groq").await;
+    enable_provider(&pool, "custom").await;
+    enable_provider(&pool, "kaggle").await;
+    set_provider_enabled(&pool, "together", false).await;
+    seed_model(&pool, "groq", "m1", None, None, None).await;
+    seed_model(&pool, "together", "hidden", None, None, None).await;
+    let store = shared.store(&pool);
+    let ada = insert_user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let bob = insert_user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
+    let team = create_team(&pool, "Team", ada.id).await;
+    add_member(&pool, team.id, bob.id, TeamRole::Member).await;
+    let personal = OwnerScope::personal(actor(&ada));
+    let team_scope = team_scope(actor(&ada), team.id);
+    create_store_key(&store, personal, "groq", "personal", Some(&secret("sk-1"))).await;
+    create_store_key(&store, team_scope, "groq", "team", Some(&secret("sk-2"))).await;
+    create_store_key(&store, team_scope, "kaggle", "team", None).await;
+
+    let catalog = Arc::new(Catalog::compiled().unwrap());
+    let routes = Routes::new(
+        pool.clone(),
+        store.clone(),
+        Arc::clone(&registry),
+        shared.ids.clone(),
+        Arc::clone(&catalog),
+    );
+    routes
+        .create(personal, "mine", &[draft("groq", "m1")])
+        .await
+        .unwrap();
+    routes
+        .create(team_scope, "ours", &[draft("groq", "m1")])
+        .await
+        .unwrap();
+
+    // Custom hangs: the list still answers within about 2 s, and is remembered for 30 s.
+    let custom_secret = secret("sk-custom");
+    let custom_config =
+        BTreeMap::from([("base_url".to_owned(), "https://custom.test/v1".to_owned())]);
+    store
+        .create(
+            personal,
+            &CreateStoredKey {
+                provider_id: "custom",
+                label: "custom",
+                secret: Some(&custom_secret),
+                config: &custom_config,
+                status: KeyStatus::Valid,
+                checked_at: None,
+                notice_accepted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    custom_fake.set_list_models_behavior(ListModelsBehavior::Hang);
+    let catalog_service = ModelCatalog::new(
+        pool.clone(),
+        Arc::clone(&registry),
+        store.clone(),
+        shared.clock(),
+    )
+    .with_list_timeout(Duration::from_millis(100));
+
+    let started = std::time::Instant::now();
+    let listed = catalog_service
+        .list_for_gateway(personal, &routes)
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(80), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
+    let ids: Vec<String> = listed.iter().map(|entry| entry.id.clone()).collect();
+    assert!(
+        ids.windows(2)
+            .any(|w| w[0].starts_with("auto") || w[0].starts_with("mine"))
+    );
+    assert!(ids.contains(&"mine".to_owned()), "{ids:?}");
+    assert!(ids.contains(&"groq/m1".to_owned()), "{ids:?}");
+    assert!(!ids.iter().any(|id| id.starts_with("together/")), "{ids:?}");
+    assert!(!ids.iter().any(|id| id.starts_with("custom/")), "{ids:?}");
+    let mine = listed.iter().find(|entry| entry.id == "mine").unwrap();
+    assert!(mine.is_alias);
+    assert_eq!(mine.owned_by, "axon");
+    let concrete = listed.iter().find(|entry| entry.id == "groq/m1").unwrap();
+    assert!(!concrete.is_alias);
+    assert_eq!(concrete.owned_by, "groq");
+
+    // Second call within 30 s does not wait for custom again.
+    let calls = custom_fake.list_models_calls();
+    let started = std::time::Instant::now();
+    let again = catalog_service
+        .list_for_gateway(personal, &routes)
+        .await
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_millis(80));
+    assert_eq!(again.len(), listed.len());
+    assert_eq!(custom_fake.list_models_calls(), calls);
+
+    // Team scope sees the team's saved route, not the personal one, and no personal-only provider.
+    let team_listed = catalog_service
+        .list_for_gateway(team_scope, &routes)
+        .await
+        .unwrap();
+    let team_ids: Vec<&str> = team_listed.iter().map(|entry| entry.id.as_str()).collect();
+    assert!(team_ids.contains(&"ours"), "{team_ids:?}");
+    assert!(!team_ids.contains(&"mine"), "{team_ids:?}");
+    assert!(
+        !team_ids.iter().any(|id| id.starts_with("kaggle/")),
+        "{team_ids:?}"
+    );
+    assert!(team_ids.contains(&"groq/m1"), "{team_ids:?}");
+}

@@ -19,6 +19,7 @@ use crate::error::RouterError;
 use crate::keys::KEY_CHECK_TIMEOUT;
 use crate::provider::{OpenedCredential, Provider, ProviderError, ProviderModel};
 use crate::registry::ProviderRegistry;
+use crate::routes::Routes;
 
 /// How long a listed model cache is kept.
 const CACHE_TTL: time::Duration = time::Duration::minutes(5);
@@ -30,6 +31,21 @@ const OLLAMA_FAILURE_HOLD: time::Duration = time::Duration::seconds(30);
 const OLLAMA: &str = "ollama";
 /// The message for a provider that is not registered or not enabled.
 const PROVIDER_UNAVAILABLE: &str = "the provider is not available";
+/// How long the gateway model list waits for a custom host to list its models.
+const GATEWAY_LIST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// One entry of the gateway model list: an alias or a concrete `provider/model`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayModelEntry {
+    /// The id a client sends as `model`.
+    pub id: String,
+    /// The name shown to a user.
+    pub display_name: Option<String>,
+    /// The owner: `axon` for an alias, or the provider id.
+    pub owned_by: String,
+    /// Whether this entry is an alias (saved or built in).
+    pub is_alias: bool,
+}
 
 /// A model shown by the catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +137,7 @@ struct State {
     cache: HashMap<CacheKey, CacheEntry>,
     inflight: HashMap<CacheKey, Inflight>,
     ollama: OllamaState,
+    custom_failures: HashMap<CacheKey, OffsetDateTime>,
 }
 
 /// The model catalog over the database, the registered providers and the Ollama cache.
@@ -335,6 +352,134 @@ impl ModelCatalog {
         Ok(None)
     }
 
+    /// The gateway model list for `scope`: its aliases and the concrete models of every provider
+    /// it can use. A custom host that does not answer delays the list once and is remembered as
+    /// failed for 30 s.
+    ///
+    /// # Errors
+    ///
+    /// [`RouterError`] when the database fails.
+    #[tracing::instrument(skip_all)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "aliases, usable providers, catalog models and the custom host list in one pass"
+    )]
+    pub async fn list_for_gateway(
+        &self,
+        scope: OwnerScope,
+        routes: &Routes,
+    ) -> Result<Vec<GatewayModelEntry>, RouterError> {
+        let listed = routes.list(scope).await?;
+        let provider_rows = {
+            let mut conn = self.pool.acquire().await.map_err(DataError::from)?;
+            providers::list(&mut conn).await?
+        };
+        let enabled: std::collections::BTreeSet<String> = provider_rows
+            .into_iter()
+            .filter(|row| row.enabled)
+            .map(|row| row.id)
+            .collect();
+        let owner_providers = self.keys.providers_with_keys(scope).await?;
+        let usable: std::collections::BTreeSet<String> = self
+            .registry
+            .descriptors()
+            .filter(|descriptor| {
+                enabled.contains(descriptor.id)
+                    && (!descriptor.personal_only || scope.is_personal())
+                    && (descriptor.key_fields.is_empty() || owner_providers.contains(descriptor.id))
+            })
+            .map(|descriptor| descriptor.id.to_owned())
+            .collect();
+
+        let mut aliases: Vec<GatewayModelEntry> = listed
+            .into_iter()
+            .filter(|route| !route.built_in || !route.steps.is_empty())
+            .map(|route| GatewayModelEntry {
+                id: route.alias,
+                display_name: None,
+                owned_by: "axon".to_owned(),
+                is_alias: true,
+            })
+            .collect();
+        aliases.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let mut models: BTreeMap<String, GatewayModelEntry> = BTreeMap::new();
+        for model in self.list_catalog().await? {
+            if !usable.contains(&model.provider_id) {
+                continue;
+            }
+            let id = format!("{}/{}", model.provider_id, model.model_id);
+            models.insert(
+                id.clone(),
+                GatewayModelEntry {
+                    id,
+                    display_name: model.display_name,
+                    owned_by: model.provider_id,
+                    is_alias: false,
+                },
+            );
+        }
+
+        if usable.contains("custom")
+            && let Some(row) = self
+                .keys
+                .get_default(scope, "custom")
+                .await
+                .map_err(SharedFailure::from_keys)
+                .map_err(SharedFailure::into_router)?
+            && row.status != KeyStatus::AuthFailed
+        {
+            let cache_key = (row.id, row.revision);
+            let now = self.clock.now();
+            let held = {
+                let state = lock(&self.state);
+                state
+                    .custom_failures
+                    .get(&cache_key)
+                    .is_some_and(|failed_at| now < *failed_at + OLLAMA_FAILURE_HOLD)
+            };
+            if !held {
+                match tokio::time::timeout(GATEWAY_LIST_TIMEOUT, self.list_for_key(scope, row.id))
+                    .await
+                {
+                    Ok(Ok(listed)) => {
+                        for model in listed {
+                            let id = format!("custom/{}", model.model_id);
+                            models.insert(
+                                id.clone(),
+                                GatewayModelEntry {
+                                    id,
+                                    display_name: model.display_name,
+                                    owned_by: "custom".to_owned(),
+                                    is_alias: false,
+                                },
+                            );
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        tracing::debug!(error = %error, "custom model listing failed");
+                        let mut state = lock(&self.state);
+                        state.custom_failures.insert(cache_key, now);
+                        state
+                            .custom_failures
+                            .retain(|_, at| now < *at + OLLAMA_FAILURE_HOLD);
+                    }
+                    Err(_) => {
+                        let mut state = lock(&self.state);
+                        state.custom_failures.insert(cache_key, now);
+                        state
+                            .custom_failures
+                            .retain(|_, at| now < *at + OLLAMA_FAILURE_HOLD);
+                    }
+                }
+            }
+        }
+
+        let mut entries = aliases;
+        entries.extend(models.into_values());
+        Ok(entries)
+    }
+
     async fn database_models(&self) -> Result<Vec<CatalogModelView>, RouterError> {
         let mut conn = self.pool.acquire().await.map_err(DataError::from)?;
         let rows = models_repo::list_for_enabled_providers(&mut conn).await?;
@@ -510,7 +655,8 @@ impl ModelCatalog {
             ProviderError::Transient { .. }
             | ProviderError::ModelNotFound
             | ProviderError::ContextLengthExceeded
-            | ProviderError::Rejected { .. } => SharedFailure::ProviderFailed,
+            | ProviderError::Rejected { .. }
+            | ProviderError::AnswerTooLarge => SharedFailure::ProviderFailed,
         }
     }
 

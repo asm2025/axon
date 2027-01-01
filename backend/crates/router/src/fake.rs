@@ -70,6 +70,8 @@ pub enum CallOutcome {
         steps: Vec<CallStep>,
         /// The rate-limit window the call reports.
         rate_limit: Option<RateLimitWindow>,
+        /// The request settings this call could not take.
+        dropped_params: Vec<String>,
     },
 }
 
@@ -80,7 +82,21 @@ impl CallOutcome {
         Self::Stream {
             steps: events.into_iter().map(CallStep::Event).collect(),
             rate_limit: None,
+            dropped_params: Vec::new(),
         }
+    }
+
+    /// Sets the request settings this call reports as dropped.
+    #[must_use]
+    pub fn with_dropped_params(mut self, dropped_params: Vec<String>) -> Self {
+        if let Self::Stream {
+            dropped_params: current,
+            ..
+        } = &mut self
+        {
+            *current = dropped_params;
+        }
+        self
     }
 
     /// A call whose stream never finishes.
@@ -89,6 +105,7 @@ impl CallOutcome {
         Self::Stream {
             steps: vec![CallStep::Hang],
             rate_limit: None,
+            dropped_params: Vec::new(),
         }
     }
 }
@@ -421,9 +438,13 @@ impl Provider for FakeProvider {
                     .pop_front()
                     .unwrap_or_else(|| state.default_call_outcome.clone())
             };
-            let (steps, rate_limit) = match outcome {
+            let (steps, rate_limit, dropped_params) = match outcome {
                 CallOutcome::Error(error) => return Err(error),
-                CallOutcome::Stream { steps, rate_limit } => (steps, rate_limit),
+                CallOutcome::Stream {
+                    steps,
+                    rate_limit,
+                    dropped_params,
+                } => (steps, rate_limit, dropped_params),
             };
             let stream = ScriptStream {
                 state: Arc::clone(&self.state),
@@ -435,6 +456,7 @@ impl Provider for FakeProvider {
             Ok(ProviderCall {
                 stream: ProviderStream::new(stream),
                 rate_limit,
+                dropped_params,
             })
         })
     }
