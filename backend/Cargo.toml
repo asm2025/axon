@@ -8,6 +8,7 @@ members = [
     "crates/data",
     "crates/keys",
     "crates/router",
+    "crates/providers/generic",
     "crates/auth",
     "crates/api",
     "crates/server",

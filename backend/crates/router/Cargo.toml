@@ -9,9 +9,21 @@ publish.workspace = true
 [features]
 # The fake provider for the tests of this crate and of the crates above it.
 testkit = []
+# The shared provider compliance suite over wiremock. Never enabled by axon-api/testkit or releases.
+provider-testkit = [
+    "testkit",
+    "dep:axon-http",
+    "axon-http/testkit",
+    "dep:wiremock",
+    "tokio/io-util",
+    "tokio/net",
+    "tokio/rt",
+]
 
 [dependencies]
 axon-config.workspace = true
+axon-http = { workspace = true, optional = true }
+wiremock = { workspace = true, optional = true }
 axon-core.workspace = true
 axon-data.workspace = true
 axon-keys.workspace = true
@@ -31,6 +43,7 @@ url.workspace = true
 # The crate itself, so that its tests reach `testkit`.
 axon-router = { workspace = true, features = ["testkit"] }
 axon-crypto.workspace = true
+proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 
 [lints]

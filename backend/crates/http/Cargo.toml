@@ -13,6 +13,7 @@ testkit = ["dep:wiremock", "dep:tracing-log", "dep:tracing-subscriber"]
 [dependencies]
 bytes.workspace = true
 encoding_rs.workspace = true
+futures-core.workspace = true
 governor.workspace = true
 ipnet.workspace = true
 httpdate.workspace = true

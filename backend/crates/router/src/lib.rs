@@ -9,7 +9,10 @@ mod fake;
 mod health;
 mod keys;
 mod models;
+pub mod openai_chat;
 mod provider;
+#[cfg(feature = "provider-testkit")]
+pub mod provider_testkit;
 mod registry;
 mod routes;
 mod routing;

@@ -30,7 +30,7 @@ pub use rate_limit::HostRateLimit;
 pub use redact::{RedactedUrl, redact_url};
 pub use reqwest::{Body, Method, Request, RequestBuilder, Response, StatusCode, Url, header};
 pub use retry::RetryPolicy;
-pub use sse::{DEFAULT_MAX_SSE_EVENT_BYTES, SseError, SseEvent, SseParser, SseStream};
+pub use sse::{DEFAULT_MAX_SSE_EVENT_BYTES, SseError, SseEvent, SseEvents, SseParser, SseStream};
 pub use stream::{BodyStream, CallTimeouts, StreamResponse};
 
 #[cfg(test)]

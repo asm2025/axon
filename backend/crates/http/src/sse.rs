@@ -2,6 +2,11 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use futures_core::Stream;
 
 use crate::{BodyStream, HttpError};
 
@@ -306,6 +311,75 @@ impl SseStream {
                     self.done = true;
                     return None;
                 }
+            }
+        }
+    }
+}
+
+/// The events of an [`SseStream`] as a [`Stream`]. It drives the stream from `poll_next`, without
+/// a task or a channel; dropping it drops the body and cancels the upstream connection.
+pub struct SseEvents {
+    state: SseEventsState,
+}
+
+type SseNext =
+    Pin<Box<dyn Future<Output = (SseStream, Option<Result<SseEvent, HttpError>>)> + Send>>;
+
+enum SseEventsState {
+    Idle(Box<SseStream>),
+    Waiting(SseNext),
+    Done,
+}
+
+impl SseStream {
+    /// Turns the stream into a [`Stream`] of its events.
+    #[must_use]
+    pub fn into_stream(self) -> SseEvents {
+        SseEvents {
+            state: SseEventsState::Idle(Box::new(self)),
+        }
+    }
+}
+
+impl Stream for SseEvents {
+    type Item = Result<SseEvent, HttpError>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        loop {
+            match &mut this.state {
+                SseEventsState::Done => return Poll::Ready(None),
+                SseEventsState::Idle(_) => {
+                    let SseEventsState::Idle(mut stream) =
+                        std::mem::replace(&mut this.state, SseEventsState::Done)
+                    else {
+                        continue;
+                    };
+                    let future = Box::pin(async move {
+                        let item = stream.next_event().await;
+                        (*stream, item)
+                    });
+                    this.state = SseEventsState::Waiting(future);
+                }
+                SseEventsState::Waiting(future) => match future.as_mut().poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready((stream, item)) => {
+                        return match item {
+                            Some(Ok(event)) => {
+                                this.state = SseEventsState::Idle(Box::new(stream));
+                                Poll::Ready(Some(Ok(event)))
+                            }
+                            Some(Err(error)) => {
+                                this.state = SseEventsState::Done;
+                                Poll::Ready(Some(Err(error)))
+                            }
+                            None => {
+                                this.state = SseEventsState::Done;
+                                Poll::Ready(None)
+                            }
+                        };
+                    }
+                },
             }
         }
     }

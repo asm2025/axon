@@ -557,6 +557,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "encoding_rs",
+ "futures-core",
  "governor",
  "httpdate",
  "ipnet",
@@ -599,6 +600,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "axon-provider-generic"
+version = "0.1.0"
+dependencies = [
+ "axon-core",
+ "axon-http",
+ "axon-router",
+ "futures-core",
+ "proptest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "axon-router"
 version = "0.1.0"
 dependencies = [
@@ -606,9 +626,11 @@ dependencies = [
  "axon-core",
  "axon-crypto",
  "axon-data",
+ "axon-http",
  "axon-keys",
  "axon-router",
  "futures-core",
+ "proptest",
  "secrecy",
  "serde",
  "serde_json",
@@ -619,6 +641,7 @@ dependencies = [
  "toml",
  "tracing",
  "url",
+ "wiremock",
 ]
 
 [[package]]
