@@ -124,13 +124,16 @@ async fn catalog_models_endpoint_returns_catalog_and_enabled_ollama(pool: PgPool
     assert_eq!(pending.status, 403, "{:?}", pending.body);
     assert_eq!(pending.body["code"], "account_pending");
 
-    let (bob, _) = active_user(&app, "bob").await;
+    let (bob, bob_jwt) = active_user(&app, "bob").await;
     let mut tx = app.pool.begin().await.unwrap();
     users::set_status(&mut tx, bob.id, UserStatus::Disabled)
         .await
         .unwrap();
     tx.commit().await.unwrap();
     app.cache.evict(bob.id);
+    let disabled = call_as(&app, Method::GET, "/api/v1/models", &bob_jwt, None).await;
+    assert_eq!(disabled.status, 403, "{:?}", disabled.body);
+    assert_eq!(disabled.body["code"], "account_disabled");
     let token = gateway_token(&app, &ada).await;
     let refused = call_as(&app, Method::GET, "/api/v1/models", &token, None).await;
     assert_eq!(refused.status, 403, "{:?}", refused.body);

@@ -597,12 +597,7 @@ impl GatewayRouter {
             }
         } else {
             let row = if let Some(credential_id) = step.credential_id {
-                Some(
-                    self.keys
-                        .get(scope, credential_id)
-                        .await
-                        .map_err(route_error_from_keys)?,
-                )
+                named_key_outcome(self.keys.get(scope, credential_id).await)?
             } else {
                 self.keys
                     .get_default(scope, &step.provider_id)
@@ -748,6 +743,7 @@ impl GatewayRouter {
         scope: OwnerScope,
         request: &GatewayRequest,
     ) -> Result<RouteResult, RouteError> {
+        let start = Instant::now();
         let provider_rows = {
             let mut conn = self
                 .pool
@@ -767,7 +763,6 @@ impl GatewayRouter {
             .resolve(scope, &request.model, &provider_enabled)
             .await?;
         let required = request.required_capabilities();
-        let start = Instant::now();
         let deadlines = Deadlines {
             search: start + self.options.first_answer_timeout,
             total: start + self.options.total_timeout,
@@ -920,7 +915,7 @@ impl GatewayRouter {
             .unwrap_or(self.options.first_byte_timeout);
         let own_deadline = step_start + step_first_byte;
         let call_deadline = own_deadline.min(deadlines.search);
-        let cut_by_search = deadlines.search <= own_deadline;
+        let cut_by_search = deadlines.search < own_deadline;
 
         let call = provider.call(request, &step.model_id, &credential);
         let call = match tokio::time::timeout_at(call_deadline, call).await {
@@ -1318,6 +1313,16 @@ fn finish_open(result: Result<OpenedKey, KeysError>, permit: CallPermit) -> Open
             drop(permit);
             OpenStep::Fatal(route_error_from_keys(error))
         }
+    }
+}
+
+fn named_key_outcome(
+    result: Result<axon_data::credentials::CredentialRow, KeysError>,
+) -> Result<Option<axon_data::credentials::CredentialRow>, RouteError> {
+    match result {
+        Ok(row) => Ok(Some(row)),
+        Err(KeysError::NotFound) => Ok(None),
+        Err(error) => Err(route_error_from_keys(error)),
     }
 }
 
@@ -1878,5 +1883,17 @@ mod tests {
             Some(Ok(StreamEvent::ToolCallStart { .. }))
         ));
         let _ = request();
+    }
+
+    #[test]
+    fn deleted_named_credential_is_no_key() {
+        assert!(matches!(
+            named_key_outcome(Err(KeysError::NotFound)),
+            Ok(None)
+        ));
+        assert!(matches!(
+            named_key_outcome(Err(KeysError::Unavailable)),
+            Err(RouteError::Unavailable)
+        ));
     }
 }

@@ -380,3 +380,44 @@ fn rate_limit_tracker_blocks_until_reset_for_retry_after_and_zero_remaining() {
     );
     assert_eq!(tracker.wait_for(&held), Some(Duration::from_secs(12)));
 }
+
+#[test]
+fn half_open_trial_survives_pruning_and_old_generations_stay_dead() {
+    let manual = ManualClock::new(t0());
+    let breaker = CircuitBreaker::new(Arc::new(manual.clone()));
+    let key = key_id(1);
+    let model = "m";
+    let permits: Vec<_> = (0..10)
+        .map(|_| breaker.admit(&key, model).unwrap())
+        .collect();
+    let mut permits = permits.into_iter();
+    for _ in 0..5 {
+        permits.next().unwrap().transient_failure();
+    }
+    let old: Vec<_> = permits.collect();
+    step(&manual, 30);
+    breaker.admit(&key, model).unwrap().answered();
+    // The closed entry was answered and its generation moved; old permits change nothing.
+    for permit in old {
+        permit.transient_failure();
+    }
+    for _ in 0..4 {
+        breaker.admit(&key, model).unwrap().transient_failure();
+    }
+    assert!(breaker.admit(&key, model).is_ok());
+
+    // A half-open trial is never pruned while it runs, however long it takes.
+    let second = key_id(2);
+    for _ in 0..5 {
+        fail(&breaker, &second, model);
+    }
+    step(&manual, 30);
+    let trial = breaker.admit(&second, model).unwrap();
+    step(&manual, 400);
+    assert_eq!(
+        breaker.admit(&second, model).unwrap_err(),
+        Duration::from_secs(1)
+    );
+    trial.answered();
+    assert!(breaker.admit(&second, model).is_ok());
+}

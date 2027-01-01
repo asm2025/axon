@@ -80,6 +80,7 @@ impl SharedFailure {
     fn from_keys(error: KeysError) -> Self {
         match error {
             KeysError::NotFound => Self::NotFound,
+            KeysError::Unavailable | KeysError::Busy => Self::Unavailable,
             other => Self::Internal(other.to_string()),
         }
     }

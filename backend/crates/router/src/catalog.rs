@@ -262,6 +262,15 @@ fn model_from_repr(repr: ModelRepr) -> Result<CatalogModel, CatalogError> {
         ));
     }
     let model_id = clean_model_id(&repr.model_id).map_err(CatalogError::InvalidModelId)?;
+    if repr
+        .display_name
+        .as_deref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(CatalogError::Invalid(
+            "a display name must not be blank".to_owned(),
+        ));
+    }
     let capabilities = repr.capabilities.into_domain();
     validate_limits(&repr.provider_id, model_id, &capabilities)?;
     Ok(CatalogModel {
@@ -537,6 +546,15 @@ fn parse_overrides_file(overrides_toml: &str) -> Result<Vec<OverrideEntry>, Cata
             ));
         }
         let model_id = clean_model_id(&entry.model_id).map_err(CatalogError::InvalidModelId)?;
+        if entry
+            .display_name
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(CatalogError::Invalid(
+                "a display name must not be blank".to_owned(),
+            ));
+        }
         let entry = OverrideEntry {
             model_id: model_id.to_owned(),
             ..entry

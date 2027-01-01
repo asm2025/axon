@@ -139,20 +139,14 @@ impl CircuitBreaker {
         let mut circuits = lock(&self.inner.circuits);
         prune_expired(&mut circuits, now);
         let map_key = (key.clone(), model_id.to_owned());
-        let remove = match circuits.get_mut(&map_key) {
-            None => false,
-            Some(circuit) => {
-                if circuit.generation != generation {
-                    false
-                } else if circuit.phase == Phase::Closed {
-                    true
-                } else {
-                    trial && circuit.phase == Phase::HalfOpen
-                }
-            }
-        };
-        if remove {
-            circuits.remove(&map_key);
+        if let Some(circuit) = circuits.get_mut(&map_key)
+            && circuit.generation == generation
+            && (circuit.phase == Phase::Closed || (trial && circuit.phase == Phase::HalfOpen))
+        {
+            circuit.phase = Phase::Closed;
+            circuit.failures.clear();
+            circuit.generation += 1;
+            circuit.last_failure = now;
         }
         enforce_cap(&mut circuits, self.inner.max_entries);
     }
@@ -297,8 +291,10 @@ fn prune_expired(circuits: &mut HashMap<(KeyIdentity, String), Circuit>, now: Of
     let failure_window = time::Duration::seconds(FAILURE_WINDOW_SECONDS);
     let stale_open = time::Duration::seconds(STALE_OPEN_SECONDS);
     circuits.retain(|_, circuit| match circuit.phase {
+        Phase::Closed if circuit.failures.is_empty() => now - circuit.last_failure <= stale_open,
         Phase::Closed => now - circuit.last_failure <= failure_window,
-        Phase::Open | Phase::HalfOpen => now <= circuit.open_until + stale_open,
+        Phase::Open => now <= circuit.open_until + stale_open,
+        Phase::HalfOpen => true,
     });
 }
 

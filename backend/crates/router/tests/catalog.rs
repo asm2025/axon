@@ -334,9 +334,12 @@ fn validate_catalog_files_rejects_experimental_or_missing_alias_targets() {
     let unknown = [chain("auto", &steps), full_chain("coder")];
     assert!(validate_one(&models, &valid_overrides(), &unknown).is_err());
 
-    // Duplicate override entries.
+    // Duplicate override entries and a blank display name.
     let duplicate_overrides = "[[overrides]]\nprovider_id = \"groq\"\nmodel_id = \"m\"\nvision = false\n\n[[overrides]]\nprovider_id = \"groq\"\nmodel_id = \"m\"\ntools = true\n";
     assert!(validate_one(&models, duplicate_overrides, &valid).is_err());
+    let blank_name =
+        "[[overrides]]\nprovider_id = \"abacus\"\nmodel_id = \"route-llm\"\ndisplay_name = \"\"\n";
+    assert!(validate_one(&models, blank_name, &valid).is_err());
 
     // Invalid alias names.
     let mut names = vec![full_chain("auto"), full_chain("coder")];
