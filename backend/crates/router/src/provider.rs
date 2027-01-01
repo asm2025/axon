@@ -54,6 +54,8 @@ pub struct ProviderDescriptor {
     pub experimental: bool,
     /// Whether only personal owners may store a key for the provider.
     pub personal_only: bool,
+    /// Whether a call needs an active session of the provider, as `kaggle` does.
+    pub requires_session: bool,
     /// A notice a user must accept before a key is saved.
     pub notice: Option<&'static str>,
     /// The fields a key of the provider carries.
@@ -127,9 +129,12 @@ pub enum ProviderError {
     /// The provider did not answer in time.
     #[error("the provider timed out")]
     Timeout,
-    /// The provider refused the key.
+    /// The provider refused the key, with the status it answered.
     #[error("the provider refused the key")]
-    AuthFailed,
+    AuthFailed {
+        /// The 401 or 403 the provider answered.
+        status: u16,
+    },
     /// The provider has no such model.
     #[error("the provider has no such model")]
     ModelNotFound,

@@ -274,6 +274,16 @@ impl From<RouterError> for ApiError {
             RouterError::Unavailable => {
                 Self::new(ErrorCode::ServiceUnavailable).with_retry_after(UNAVAILABLE_RETRY)
             }
+            RouterError::ProviderAuthFailed => Self::new(ErrorCode::ProviderAuthFailed),
+            RouterError::ProviderFailed => Self::new(ErrorCode::ProviderFailed),
+            RouterError::ProviderTimeout => Self::new(ErrorCode::ProviderTimeout),
+            RouterError::RateLimited { retry_after } => {
+                let error = Self::new(ErrorCode::RateLimited);
+                match retry_after {
+                    Some(wait) => error.with_retry_after(wait),
+                    None => error,
+                }
+            }
             error @ RouterError::Internal(_) => Self::internal(error),
         }
     }
@@ -492,6 +502,31 @@ mod tests {
             500,
             "internal",
             None,
+        )
+        .await;
+        check(
+            RouterError::ProviderAuthFailed,
+            502,
+            "provider_auth_failed",
+            None,
+        )
+        .await;
+        check(RouterError::ProviderFailed, 502, "provider_failed", None).await;
+        check(RouterError::ProviderTimeout, 504, "provider_timeout", None).await;
+        check(
+            RouterError::RateLimited {
+                retry_after: Some(Duration::from_secs(9)),
+            },
+            429,
+            "rate_limited",
+            Some("9"),
+        )
+        .await;
+        check(
+            RouterError::RateLimited { retry_after: None },
+            429,
+            "rate_limited",
+            Some("1"),
         )
         .await;
 

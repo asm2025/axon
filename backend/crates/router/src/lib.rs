@@ -6,25 +6,31 @@ pub mod catalog;
 mod error;
 #[cfg(any(test, feature = "testkit"))]
 mod fake;
+mod health;
 mod keys;
+mod models;
 mod provider;
 mod registry;
+mod routes;
 
 pub use admin_providers::{AdminProviderView, AdminProviders};
 pub use catalog::Catalog;
 pub use error::RouterError;
+pub use health::{CallPermit, CircuitBreaker, KeyIdentity, RateLimitTracker};
 pub use keys::{CreateKeyInput, KEY_CHECK_TIMEOUT, ProviderKeys, UpdateKeyInput};
+pub use models::{CatalogModelView, ModelCatalog};
 pub use provider::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
     ProviderDescriptor, ProviderError, ProviderModel, ProviderStream, RateLimitWindow,
 };
 pub use registry::{ProviderRegistry, RegistryError};
+pub use routes::{RouteStepDraft, RouteStepView, RouteView, Routes};
 
 /// The fake provider and its preset descriptors, for tests.
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit {
     pub use crate::fake::{
-        CheckBehavior, FakeProvider, account_and_secret, api_key, custom, keyless,
-        optional_secret_with_notice, personal_only,
+        CallOutcome, CallStep, CheckBehavior, FakeProvider, ListModelsBehavior, RecordedCall,
+        account_and_secret, api_key, custom, keyless, optional_secret_with_notice, personal_only,
     };
 }

@@ -1,15 +1,20 @@
 //! The fake provider and its preset descriptors, for tests.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
-use axon_core::gateway::{Content, GatewayRequest, ProviderCapabilities, WireFormat};
+use axon_core::gateway::{Content, GatewayRequest, ProviderCapabilities, StreamEvent, WireFormat};
+use futures_core::Stream;
 use secrecy::SecretString;
 use tokio::sync::Notify;
 
 use crate::provider::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
-    ProviderDescriptor, ProviderError, ProviderModel, ProviderStream,
+    ProviderDescriptor, ProviderError, ProviderModel, ProviderStream, RateLimitWindow,
 };
 
 /// What `FakeProvider::check_key` answers.
@@ -38,6 +43,80 @@ pub enum CheckBehavior {
     Gate,
 }
 
+/// One step of a scripted provider stream.
+#[derive(Clone, Debug)]
+pub enum CallStep {
+    /// Yields one item of the stream.
+    Event(Result<StreamEvent, ProviderError>),
+    /// Waits before the next step.
+    Sleep(Duration),
+    /// Waits until [`FakeProvider::release_call_gate`].
+    Gate,
+    /// Never finishes; ends when the stream is dropped.
+    Hang,
+}
+
+/// What one `call` of the fake provider does.
+#[derive(Clone, Debug)]
+pub enum CallOutcome {
+    /// The call fails at once.
+    Error(ProviderError),
+    /// The call succeeds with the scripted stream and rate-limit window.
+    Stream {
+        /// The steps the stream runs in order.
+        steps: Vec<CallStep>,
+        /// The rate-limit window the call reports.
+        rate_limit: Option<RateLimitWindow>,
+    },
+}
+
+impl CallOutcome {
+    /// A successful call that yields `events` in order and then ends.
+    #[must_use]
+    pub fn events(events: Vec<Result<StreamEvent, ProviderError>>) -> Self {
+        Self::Stream {
+            steps: events.into_iter().map(CallStep::Event).collect(),
+            rate_limit: None,
+        }
+    }
+
+    /// A call whose stream never finishes.
+    #[must_use]
+    pub fn hang() -> Self {
+        Self::Stream {
+            steps: vec![CallStep::Hang],
+            rate_limit: None,
+        }
+    }
+}
+
+/// What a recorded call saw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedCall {
+    /// The model id the call asked for.
+    pub model: String,
+    /// Whether the request asked for a stream.
+    pub stream: bool,
+}
+
+/// What `FakeProvider::list_models` answers.
+#[derive(Clone, Debug)]
+pub enum ListModelsBehavior {
+    /// The provider returns these models.
+    Ok(Vec<ProviderModel>),
+    /// The provider fails with this error.
+    Err(ProviderError),
+    /// The provider never answers.
+    Hang,
+    /// The provider holds only the next call until [`FakeProvider::release_list_models_gate`], and
+    /// lets later calls answer an empty list at once.
+    Gate,
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent gates for checks, calls and model listings"
+)]
 struct State {
     behavior: CheckBehavior,
     check_calls: usize,
@@ -46,23 +125,38 @@ struct State {
     gate_claimed: bool,
     gate_waiting: bool,
     gate_released: bool,
+    call_outcomes: VecDeque<CallOutcome>,
+    default_call_outcome: CallOutcome,
+    recorded_calls: Vec<RecordedCall>,
+    call_gate_waiting: bool,
+    call_gate_released: bool,
+    list_behavior: ListModelsBehavior,
+    list_calls: usize,
+    list_gate_claimed: bool,
+    list_gate_waiting: bool,
+    list_gate_released: bool,
 }
 
-/// A provider whose check answers the configured outcome. For tests.
+/// A provider whose `check_key`, `call` and `list_models` answer the configured outcomes. For
+/// tests.
 pub struct FakeProvider {
     descriptor: ProviderDescriptor,
-    state: Mutex<State>,
-    entered: Notify,
-    opened: Notify,
+    state: Arc<Mutex<State>>,
+    entered: Arc<Notify>,
+    opened: Arc<Notify>,
+    call_entered: Arc<Notify>,
+    call_opened: Arc<Notify>,
+    list_entered: Arc<Notify>,
+    list_opened: Arc<Notify>,
 }
 
 impl FakeProvider {
-    /// A fake provider with `descriptor` that accepts every check.
+    /// A fake provider with `descriptor` that accepts every check and returns empty success.
     #[must_use]
     pub fn new(descriptor: ProviderDescriptor) -> Self {
         Self {
             descriptor,
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 behavior: CheckBehavior::Ok,
                 check_calls: 0,
                 last_secret: None,
@@ -70,9 +164,23 @@ impl FakeProvider {
                 gate_claimed: false,
                 gate_waiting: false,
                 gate_released: false,
-            }),
-            entered: Notify::new(),
-            opened: Notify::new(),
+                call_outcomes: VecDeque::new(),
+                default_call_outcome: CallOutcome::events(Vec::new()),
+                recorded_calls: Vec::new(),
+                call_gate_waiting: false,
+                call_gate_released: false,
+                list_behavior: ListModelsBehavior::Ok(Vec::new()),
+                list_calls: 0,
+                list_gate_claimed: false,
+                list_gate_waiting: false,
+                list_gate_released: false,
+            })),
+            entered: Arc::new(Notify::new()),
+            opened: Arc::new(Notify::new()),
+            call_entered: Arc::new(Notify::new()),
+            call_opened: Arc::new(Notify::new()),
+            list_entered: Arc::new(Notify::new()),
+            list_opened: Arc::new(Notify::new()),
         }
     }
 
@@ -130,8 +238,158 @@ impl FakeProvider {
         }
     }
 
+    /// Sets the outcome of calls when the queue is empty.
+    pub fn set_call_outcome(&self, outcome: CallOutcome) {
+        self.lock_state().default_call_outcome = outcome;
+    }
+
+    /// Queues the outcome of the next queued calls, ahead of the default.
+    pub fn push_call_outcome(&self, outcome: CallOutcome) {
+        self.lock_state().call_outcomes.push_back(outcome);
+    }
+
+    /// Every `call` so far, in order.
+    #[must_use]
+    pub fn recorded_calls(&self) -> Vec<RecordedCall> {
+        self.lock_state().recorded_calls.clone()
+    }
+
+    /// Releases a call held at [`CallStep::Gate`].
+    pub fn release_call_gate(&self) {
+        self.lock_state().call_gate_released = true;
+        self.call_opened.notify_waiters();
+    }
+
+    /// Waits until a call is held at [`CallStep::Gate`].
+    pub async fn wait_until_call_gate(&self) {
+        loop {
+            let notified = self.call_entered.notified();
+            if self.lock_state().call_gate_waiting {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Changes the outcome of the following `list_models` calls. Choosing
+    /// [`ListModelsBehavior::Gate`] starts a new gate that holds the next call.
+    pub fn set_list_models_behavior(&self, behavior: ListModelsBehavior) {
+        let mut state = self.lock_state();
+        if matches!(behavior, ListModelsBehavior::Gate) {
+            state.list_gate_claimed = false;
+            state.list_gate_waiting = false;
+            state.list_gate_released = false;
+        }
+        state.list_behavior = behavior;
+    }
+
+    /// How many times `list_models` was called.
+    #[must_use]
+    pub fn list_models_calls(&self) -> usize {
+        self.lock_state().list_calls
+    }
+
+    /// Releases the `list_models` call that [`ListModelsBehavior::Gate`] holds.
+    pub fn release_list_models_gate(&self) {
+        self.lock_state().list_gate_released = true;
+        self.list_opened.notify_one();
+    }
+
+    /// Waits until a `list_models` call is held by [`ListModelsBehavior::Gate`].
+    pub async fn wait_until_list_models_gate(&self) {
+        loop {
+            let notified = self.list_entered.notified();
+            if self.lock_state().list_gate_waiting {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+struct ScriptStream {
+    state: Arc<Mutex<State>>,
+    opened: Arc<Notify>,
+    steps: VecDeque<CallStep>,
+    pending: Option<Pending>,
+}
+
+enum Pending {
+    Sleep(Pin<Box<tokio::time::Sleep>>),
+    Gate(Pin<Box<dyn Future<Output = ()> + Send>>),
+    Hang,
+}
+
+impl Stream for ScriptStream {
+    type Item = Result<StreamEvent, ProviderError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = &mut *self;
+        loop {
+            if let Some(mut pending) = this.pending.take() {
+                match &mut pending {
+                    Pending::Sleep(sleep) => {
+                        if sleep.as_mut().poll(cx).is_pending() {
+                            this.pending = Some(pending);
+                            return Poll::Pending;
+                        }
+                    }
+                    Pending::Gate(future) => {
+                        if future.as_mut().poll(cx).is_pending() {
+                            this.pending = Some(pending);
+                            return Poll::Pending;
+                        }
+                    }
+                    Pending::Hang => {
+                        this.pending = Some(pending);
+                        return Poll::Pending;
+                    }
+                }
+            }
+            let Some(step) = this.steps.pop_front() else {
+                return Poll::Ready(None);
+            };
+            match step {
+                CallStep::Event(item) => return Poll::Ready(Some(item)),
+                CallStep::Sleep(duration) => {
+                    this.pending = Some(Pending::Sleep(Box::pin(tokio::time::sleep(duration))));
+                }
+                CallStep::Gate => {
+                    this.state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .call_gate_waiting = true;
+                    this.opened.notify_waiters();
+                    let state = Arc::clone(&this.state);
+                    let opened = Arc::clone(&this.opened);
+                    let wait = Box::pin(async move {
+                        loop {
+                            let notified = opened.notified();
+                            if state
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .call_gate_released
+                            {
+                                break;
+                            }
+                            notified.await;
+                        }
+                        state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .call_gate_waiting = false;
+                    });
+                    this.pending = Some(Pending::Gate(wait));
+                }
+                CallStep::Hang => {
+                    this.pending = Some(Pending::Hang);
+                }
+            }
+        }
     }
 }
 
@@ -142,14 +400,35 @@ impl Provider for FakeProvider {
 
     fn call<'a>(
         &'a self,
-        _request: &'a GatewayRequest,
-        _model: &'a str,
+        request: &'a GatewayRequest,
+        model: &'a str,
         _credential: &'a OpenedCredential,
     ) -> BoxFuture<'a, Result<ProviderCall, ProviderError>> {
-        Box::pin(async {
+        Box::pin(async move {
+            let outcome = {
+                let mut state = self.lock_state();
+                state.recorded_calls.push(RecordedCall {
+                    model: model.to_owned(),
+                    stream: request.stream,
+                });
+                state
+                    .call_outcomes
+                    .pop_front()
+                    .unwrap_or_else(|| state.default_call_outcome.clone())
+            };
+            let (steps, rate_limit) = match outcome {
+                CallOutcome::Error(error) => return Err(error),
+                CallOutcome::Stream { steps, rate_limit } => (steps, rate_limit),
+            };
+            let stream = ScriptStream {
+                state: Arc::clone(&self.state),
+                opened: Arc::clone(&self.call_opened),
+                steps: steps.into(),
+                pending: None,
+            };
             Ok(ProviderCall {
-                stream: ProviderStream::empty(),
-                rate_limit: None,
+                stream: ProviderStream::new(stream),
+                rate_limit,
             })
         })
     }
@@ -193,7 +472,7 @@ impl Provider for FakeProvider {
             };
             match behavior {
                 CheckBehavior::Ok | CheckBehavior::Gate => Ok(()),
-                CheckBehavior::AuthFailed => Err(ProviderError::AuthFailed),
+                CheckBehavior::AuthFailed => Err(ProviderError::AuthFailed { status: 401 }),
                 CheckBehavior::Rejected => Err(ProviderError::Rejected {
                     message: Content::new("the provider rejected the request"),
                 }),
@@ -217,7 +496,37 @@ impl Provider for FakeProvider {
         &'a self,
         _credential: &'a OpenedCredential,
     ) -> BoxFuture<'a, Result<Vec<ProviderModel>, ProviderError>> {
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move {
+            let (behavior, wait) = {
+                let mut state = self.lock_state();
+                state.list_calls += 1;
+                let behavior = state.list_behavior.clone();
+                let wait = matches!(behavior, ListModelsBehavior::Gate) && !state.list_gate_claimed;
+                if wait {
+                    state.list_gate_claimed = true;
+                    state.list_gate_waiting = true;
+                }
+                (behavior, wait)
+            };
+            if wait {
+                self.list_entered.notify_one();
+                loop {
+                    let notified = self.list_opened.notified();
+                    if self.lock_state().list_gate_released {
+                        break;
+                    }
+                    notified.await;
+                }
+                self.lock_state().list_gate_waiting = false;
+                return Ok(Vec::new());
+            }
+            match behavior {
+                ListModelsBehavior::Ok(models) => Ok(models),
+                ListModelsBehavior::Err(error) => Err(error),
+                ListModelsBehavior::Hang => std::future::pending().await,
+                ListModelsBehavior::Gate => Ok(Vec::new()),
+            }
+        })
     }
 }
 
@@ -251,6 +560,7 @@ pub fn api_key() -> ProviderDescriptor {
         display_name: "Groq",
         experimental: false,
         personal_only: false,
+        requires_session: false,
         notice: None,
         key_fields: vec![secret_field("api_key", "API key", true)],
         capabilities: capabilities(),
@@ -265,6 +575,7 @@ pub fn custom() -> ProviderDescriptor {
         display_name: "Custom",
         experimental: false,
         personal_only: false,
+        requires_session: false,
         notice: None,
         key_fields: vec![
             KeyFieldSpec {
@@ -289,6 +600,7 @@ pub fn optional_secret_with_notice() -> ProviderDescriptor {
         display_name: "AI Horde",
         experimental: true,
         personal_only: false,
+        requires_session: false,
         notice: Some("AI Horde volunteers' machines read the prompts."),
         key_fields: vec![secret_field("api_key", "API key", false)],
         capabilities: capabilities(),
@@ -304,6 +616,7 @@ pub fn account_and_secret() -> ProviderDescriptor {
         display_name: "Cloudflare",
         experimental: false,
         personal_only: false,
+        requires_session: false,
         notice: None,
         key_fields: vec![
             KeyFieldSpec {
@@ -328,6 +641,7 @@ pub fn personal_only() -> ProviderDescriptor {
         display_name: "Kaggle",
         experimental: true,
         personal_only: true,
+        requires_session: true,
         notice: None,
         key_fields: vec![secret_field("api_key", "API key", true)],
         capabilities: capabilities(),
@@ -342,6 +656,7 @@ pub fn keyless() -> ProviderDescriptor {
         display_name: "Ollama",
         experimental: false,
         personal_only: false,
+        requires_session: false,
         notice: None,
         key_fields: Vec::new(),
         capabilities: capabilities(),

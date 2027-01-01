@@ -556,7 +556,7 @@ fn save_outcome(
 ) -> Result<(KeyStatus, Option<OffsetDateTime>), RouterError> {
     match result {
         Ok(()) => Ok((KeyStatus::Valid, Some(now))),
-        Err(ProviderError::AuthFailed | ProviderError::Rejected { .. }) => {
+        Err(ProviderError::AuthFailed { .. } | ProviderError::Rejected { .. }) => {
             Err(RouterError::Validation(REFUSED))
         }
         Err(_) => Ok((KeyStatus::Unchecked, None)),
@@ -567,7 +567,9 @@ fn save_outcome(
 fn check_route_status(result: &Result<(), ProviderError>) -> KeyStatus {
     match result {
         Ok(()) => KeyStatus::Valid,
-        Err(ProviderError::AuthFailed | ProviderError::Rejected { .. }) => KeyStatus::AuthFailed,
+        Err(ProviderError::AuthFailed { .. } | ProviderError::Rejected { .. }) => {
+            KeyStatus::AuthFailed
+        }
         Err(_) => KeyStatus::Unchecked,
     }
 }

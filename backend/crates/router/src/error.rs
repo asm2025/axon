@@ -2,6 +2,7 @@
 //! a label or a provider message.
 
 use std::error::Error;
+use std::time::Duration;
 
 use axon_core::NameError;
 use axon_data::DataError;
@@ -34,6 +35,21 @@ pub enum RouterError {
     /// The database cannot be reached.
     #[error("the service is unavailable")]
     Unavailable,
+    /// The provider refused the key.
+    #[error("the provider refused the key")]
+    ProviderAuthFailed,
+    /// The provider request failed.
+    #[error("the provider request failed")]
+    ProviderFailed,
+    /// The provider did not answer in time.
+    #[error("the provider timed out")]
+    ProviderTimeout,
+    /// The provider rate limited the call.
+    #[error("the provider rate limited the call")]
+    RateLimited {
+        /// The wait the provider asked for.
+        retry_after: Option<Duration>,
+    },
     /// Any other failure.
     #[error("the request failed")]
     Internal(#[source] Box<dyn Error + Send + Sync>),
