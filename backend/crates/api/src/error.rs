@@ -11,12 +11,14 @@ use std::time::Duration;
 
 use axon_auth::{AuthError, ServiceError};
 use axon_core::TeamId;
+use axon_core::gateway::MissingCapability;
 use axon_core::wire::{ErrorCode, Problem, ProblemAttempt};
-use axon_router::RouterError;
+use axon_router::{RouteError, RouterError};
 use axum::extract::Request;
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 /// The header that carries the id of a request. The request-id layer sets it on the request before
@@ -44,6 +46,7 @@ struct ProblemExtras {
     capability: Option<String>,
     resets_at: Option<OffsetDateTime>,
     attempts: Option<Vec<ProblemAttempt>>,
+    param: Option<String>,
 }
 
 /// A failed request. It answers with an `application/problem+json` document.
@@ -114,32 +117,21 @@ impl ApiError {
 
     /// Adds the fixed text of a validation error.
     #[must_use]
-    pub(crate) fn with_detail(mut self, detail: impl Into<Cow<'static, str>>) -> Self {
+    pub fn with_detail(mut self, detail: impl Into<Cow<'static, str>>) -> Self {
         self.detail = Some(detail.into());
         self
     }
 
     /// Adds the missing capability of `capability_unsupported`.
     #[must_use]
-    #[expect(
-        dead_code,
-        reason = "used by the gateway front doors added in G5 Task 7"
-    )]
-    pub(crate) fn with_capability(mut self, capability: String) -> Self {
+    pub fn with_capability(mut self, capability: String) -> Self {
         self.extras_mut().capability = Some(capability);
         self
     }
 
     /// Adds when a quota resets, and how long a client waits for it.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the gateway front doors added in G5 Task 7"
-        )
-    )]
-    pub(crate) fn with_resets_at(mut self, at: OffsetDateTime, now: OffsetDateTime) -> Self {
+    pub fn with_resets_at(mut self, at: OffsetDateTime, now: OffsetDateTime) -> Self {
         self.extras_mut().resets_at = Some(at);
         let wait = Duration::try_from(at - now)
             .unwrap_or(Duration::ZERO)
@@ -150,12 +142,15 @@ impl ApiError {
 
     /// Adds the steps of `no_capable_provider`.
     #[must_use]
-    #[expect(
-        dead_code,
-        reason = "used by the gateway front doors added in G5 Task 7"
-    )]
-    pub(crate) fn with_attempts(mut self, attempts: Vec<ProblemAttempt>) -> Self {
+    pub fn with_attempts(mut self, attempts: Vec<ProblemAttempt>) -> Self {
         self.extras_mut().attempts = Some(attempts);
+        self
+    }
+
+    /// Adds the field name of an `unsupported_parameter` or invalid-file error.
+    #[must_use]
+    pub fn with_param(mut self, param: impl Into<String>) -> Self {
+        self.extras_mut().param = Some(param.into());
         self
     }
 
@@ -166,14 +161,7 @@ impl ApiError {
 
     /// Sets the `x-should-retry` header when `false`.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the gateway front doors added in G5 Task 7"
-        )
-    )]
-    pub(crate) const fn with_should_retry(mut self, should_retry: bool) -> Self {
+    pub const fn with_should_retry(mut self, should_retry: bool) -> Self {
         self.should_retry = Some(should_retry);
         self
     }
@@ -221,8 +209,9 @@ impl ApiError {
         Some(ceiling.max(1))
     }
 
-    /// The document, with `request_id` as the request's.
-    fn respond(&self, request_id: Option<&str>) -> Response {
+    /// The document, with `request_id` as the request's and the format's `error` object when the
+    /// path is a gateway path.
+    fn respond(&self, request_id: Option<&str>, envelope: GatewayEnvelope) -> Response {
         let problem = Problem {
             kind: format!("urn:axon:problem:{}", code_name(self.code)),
             title: describe(self.code).1.to_owned(),
@@ -235,7 +224,8 @@ impl ApiError {
             resets_at: self.extras.as_ref().and_then(|e| e.resets_at),
             attempts: self.extras.as_ref().and_then(|e| e.attempts.clone()),
         };
-        let body = serde_json::to_vec(&problem).unwrap_or_else(|_| FALLBACK_BODY.into());
+        let body = render_problem(&problem, envelope, self.param())
+            .unwrap_or_else(|_| FALLBACK_BODY.into());
         let mut response = (
             self.status,
             [(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON))],
@@ -263,6 +253,10 @@ impl ApiError {
         response
     }
 
+    fn param(&self) -> Option<&str> {
+        self.extras.as_ref().and_then(|e| e.param.as_deref())
+    }
+
     /// Logs the cause of a fault, with the request it belongs to.
     fn log(&self, request_id: Option<&str>) {
         if let Some(source) = &self.source {
@@ -277,10 +271,142 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut response = self.respond(None);
+        let mut response = self.respond(None, GatewayEnvelope::Standard);
         // [`normalize`] renders it again with the id of the request.
         response.extensions_mut().insert(self);
         response
+    }
+}
+
+/// The error-body format of a gateway path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GatewayEnvelope {
+    /// The RFC 9457 problem alone: `/api/v1`, `/health`, `/ready` and the docs.
+    Standard,
+    /// The problem plus an `OpenAI` `error` object: `/v1/chat/completions`, `/v1/responses` and
+    /// `/v1/models` without `anthropic-version`.
+    OpenAi,
+    /// Top-level `type: "error"` and an Anthropic `error` object: `/v1/messages`, and
+    /// `/v1/models` with `anthropic-version`.
+    Anthropic,
+}
+
+/// The envelope that a request to `path` with `headers` expects.
+pub(crate) fn envelope_for(path: &str, headers: &HeaderMap) -> GatewayEnvelope {
+    if !(path == "/v1" || path.starts_with("/v1/")) {
+        return GatewayEnvelope::Standard;
+    }
+    if path == "/v1/messages" || (path == "/v1/models" && has_anthropic_version(headers)) {
+        GatewayEnvelope::Anthropic
+    } else {
+        GatewayEnvelope::OpenAi
+    }
+}
+
+/// Whether the request asks for the Anthropic flavor, by its `anthropic-version` header.
+pub(crate) fn has_anthropic_version(headers: &HeaderMap) -> bool {
+    headers.contains_key("anthropic-version")
+}
+
+/// The problem document as bytes, with the `error` object that `envelope` adds.
+fn render_problem(
+    problem: &Problem,
+    envelope: GatewayEnvelope,
+    param: Option<&str>,
+) -> Result<Vec<u8>, serde_json::Error> {
+    if envelope == GatewayEnvelope::Standard {
+        return serde_json::to_vec(problem);
+    }
+    let mut body = serde_json::to_value(problem)?;
+    let Some(map) = body.as_object_mut() else {
+        return serde_json::to_vec(problem);
+    };
+    if envelope == GatewayEnvelope::Anthropic {
+        map.insert("type".to_owned(), Value::String("error".to_owned()));
+    }
+    map.insert(
+        "error".to_owned(),
+        gateway_error_object(problem, envelope, param),
+    );
+    serde_json::to_vec(&body)
+}
+
+fn gateway_error_object(
+    problem: &Problem,
+    envelope: GatewayEnvelope,
+    param: Option<&str>,
+) -> Value {
+    let status = problem.status;
+    let message = gateway_error_message(problem, envelope);
+    match envelope {
+        GatewayEnvelope::Anthropic => json!({
+            "type": anthropic_error_type(problem.code, status),
+            "message": message,
+        }),
+        GatewayEnvelope::OpenAi => json!({
+            "message": message,
+            "type": openai_error_type(problem.code, status),
+            "param": param,
+            "code": openai_error_code(problem.code),
+        }),
+        GatewayEnvelope::Standard => Value::Null,
+    }
+}
+
+fn gateway_error_message(problem: &Problem, envelope: GatewayEnvelope) -> String {
+    let message = problem
+        .detail
+        .clone()
+        .unwrap_or_else(|| problem.title.clone());
+    if envelope == GatewayEnvelope::Anthropic
+        && problem.code == ErrorCode::ContextLengthExceeded
+        && !message.starts_with("prompt is too long")
+    {
+        return format!("prompt is too long: {message}");
+    }
+    message
+}
+
+/// The `OpenAI` `error.type` of `code` and `status`.
+const fn openai_error_type(code: ErrorCode, status: u16) -> &'static str {
+    match code {
+        ErrorCode::ContextLengthExceeded | ErrorCode::ModelNotFound => "invalid_request_error",
+        ErrorCode::QuotaExceeded => "insufficient_quota",
+        _ => match status {
+            401 => "authentication_error",
+            403 => "permission_error",
+            429 => "rate_limit_error",
+            400..=499 => "invalid_request_error",
+            _ => "server_error",
+        },
+    }
+}
+
+/// The Anthropic `error.type` of `code` and `status`.
+const fn anthropic_error_type(code: ErrorCode, status: u16) -> &'static str {
+    match code {
+        ErrorCode::ContextLengthExceeded => "invalid_request_error",
+        ErrorCode::QuotaExceeded => "rate_limit_error",
+        ErrorCode::ModelNotFound => "not_found_error",
+        _ => match status {
+            401 => "authentication_error",
+            403 => "permission_error",
+            404 => "not_found_error",
+            413 => "request_too_large",
+            429 => "rate_limit_error",
+            503 => "overloaded_error",
+            504 => "timeout_error",
+            400..=499 => "invalid_request_error",
+            _ => "api_error",
+        },
+    }
+}
+
+/// The `OpenAI` `error.code`: the format's own name where it differs from axon's.
+fn openai_error_code(code: ErrorCode) -> String {
+    match code {
+        ErrorCode::QuotaExceeded => "insufficient_quota".to_owned(),
+        _ => code_name(code),
     }
 }
 
@@ -370,6 +496,210 @@ impl From<RouterError> for ApiError {
     }
 }
 
+/// The Codex hint for a hosted tool that the model or provider does not take.
+const WEB_SEARCH_HINT: &str = "The model or provider does not support the hosted tool 'web_search'. In Codex, set web_search = \"disabled\" to turn it off.";
+
+/// The fixed detail of an invalid `reasoning_effort`, naming the levels and never the value.
+const INVALID_EFFORT_DETAIL: &str = "reasoning_effort must be one of none, minimal, low, medium, high, xhigh, max, or a level defined on the key";
+
+/// The detail of an answer that the router would not read whole.
+const ANSWER_TOO_LARGE_DETAIL: &str = "the provider answer exceeded the size limit";
+
+impl From<RouteError> for ApiError {
+    fn from(error: RouteError) -> Self {
+        match error {
+            RouteError::ModelNotFound => Self::new(ErrorCode::ModelNotFound),
+            RouteError::Forbidden => Self::new(ErrorCode::Forbidden),
+            RouteError::ProviderAuthFailed => Self::new(ErrorCode::ProviderAuthFailed),
+            RouteError::ProviderFailed => Self::new(ErrorCode::ProviderFailed),
+            RouteError::ProviderTimeout => Self::new(ErrorCode::ProviderTimeout),
+            RouteError::ContextLengthExceeded => Self::new(ErrorCode::ContextLengthExceeded),
+            RouteError::AnswerTooLarge => Self::new(ErrorCode::ProviderFailed)
+                .with_detail(ANSWER_TOO_LARGE_DETAIL)
+                .with_should_retry(false),
+            RouteError::Unavailable => {
+                Self::new(ErrorCode::ServiceUnavailable).with_retry_after(UNAVAILABLE_RETRY)
+            }
+            RouteError::CapabilityUnsupported { capability } => {
+                let name = capability.as_str().to_owned();
+                let error = Self::new(ErrorCode::CapabilityUnsupported).with_capability(name);
+                match capability {
+                    MissingCapability::HostedTool(tool) if tool == "web_search" => {
+                        error.with_detail(WEB_SEARCH_HINT)
+                    }
+                    _ => error,
+                }
+            }
+            RouteError::NoCapableProvider {
+                attempts,
+                retry_after,
+                should_retry,
+            } => {
+                let attempts = attempts
+                    .into_iter()
+                    .map(|attempt| ProblemAttempt {
+                        provider_id: attempt.provider_id,
+                        model_id: attempt.model_id,
+                        tried: attempt.tried,
+                        reason: attempt.reason.as_str().to_owned(),
+                    })
+                    .collect();
+                let mut error = Self::new(ErrorCode::NoCapableProvider).with_attempts(attempts);
+                if let Some(wait) = retry_after {
+                    error = error.with_retry_after(wait);
+                }
+                if !should_retry {
+                    error = error.with_should_retry(false);
+                }
+                error
+            }
+            RouteError::RateLimited { retry_after } => {
+                let error = Self::new(ErrorCode::RateLimited);
+                match retry_after {
+                    Some(wait) => error.with_retry_after(wait),
+                    None => error,
+                }
+            }
+            RouteError::InvalidEffort => Self::new(ErrorCode::ValidationFailed)
+                .with_param("reasoning_effort")
+                .with_detail(INVALID_EFFORT_DETAIL),
+            RouteError::ProviderRejected { message } => Self::new(ErrorCode::ProviderRejected)
+                .with_detail(sanitize_provider_message(message.as_str())),
+            RouteError::Internal(source) => {
+                let mut error = Self::new(ErrorCode::Internal);
+                error.source = Some(Arc::from(source));
+                error
+            }
+        }
+    }
+}
+
+/// How long a provider's rejected message may be, in bytes, before `...` replaces its end.
+const MAX_PROVIDER_MESSAGE_BYTES: usize = 512;
+/// How much of a provider's rejected message is kept before it is redacted and cut: the raw text
+/// is bounded by the provider crate, but a cut here keeps the work small.
+const REDACTED: &str = "[REDACTED]";
+
+/// Cleans a provider's rejected message for the client: control characters become spaces,
+/// secret-looking text is replaced with `[REDACTED]`, and the result is cut on a character
+/// boundary to [`MAX_PROVIDER_MESSAGE_BYTES`] bytes plus `...` when it was longer.
+pub(crate) fn sanitize_provider_message(message: &str) -> String {
+    let cleaned: String = message
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let redacted = redact_secrets(&cleaned);
+    truncate_message(redacted)
+}
+
+/// Replaces the secret-looking runs of `text` with [`REDACTED`].
+fn redact_secrets(text: &str) -> String {
+    const PREFIXES: [&str; 3] = ["axk_", "sk-", "gsk_"];
+    const ASSIGNMENTS: [&str; 3] = ["api_key=", "key=", "token="];
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < text.len() {
+        let rest = &text[index..];
+        let boundary = text[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|prev| !(prev.is_ascii_alphanumeric() || prev == '_'));
+        if boundary {
+            if starts_with_word(rest, "bearer") {
+                let after = &rest["bearer".len()..];
+                let spaces = after.len() - after.trim_start().len();
+                let token = &after[spaces..];
+                if spaces > 0 && !token.is_empty() {
+                    let token_len = secret_run_len(token);
+                    if token_len > 0 {
+                        out.push_str(&rest[.."bearer".len()]);
+                        out.push(' ');
+                        out.push_str(REDACTED);
+                        index += "bearer".len() + spaces + token_len;
+                        continue;
+                    }
+                }
+            }
+            if let Some(prefix) = PREFIXES.iter().find(|prefix| rest.starts_with(**prefix)) {
+                let run = secret_run_len(&rest[prefix.len()..]);
+                if run > 0 {
+                    out.push_str(REDACTED);
+                    index += prefix.len() + run;
+                    continue;
+                }
+            }
+            if let Some(name) = ASSIGNMENTS.iter().find(|name| starts_with_ci(rest, name)) {
+                let after = &rest[name.len()..];
+                let value_len = assignment_value_len(after);
+                if value_len > 0 {
+                    out.push_str(&rest[..name.len()]);
+                    out.push_str(REDACTED);
+                    index += name.len() + value_len;
+                    continue;
+                }
+            }
+        }
+        let character = rest.chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);
+        out.push(character);
+        index += character.len_utf8();
+    }
+    out
+}
+
+fn starts_with_ci(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+/// `text` starts with the word `word`, whatever its case, not followed by a letter or digit.
+fn starts_with_word(text: &str, word: &str) -> bool {
+    if !starts_with_ci(text, word) {
+        return false;
+    }
+    text[word.len()..]
+        .chars()
+        .next()
+        .is_none_or(|next| !(next.is_ascii_alphanumeric() || next == '_'))
+}
+
+/// The byte length of the identifier-like run at the start of `text`, or zero.
+fn secret_run_len(text: &str) -> usize {
+    text.char_indices()
+        .find(|(_, character)| {
+            !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.'))
+        })
+        .map_or(text.len(), |(index, _)| index)
+}
+
+/// The byte length of the value after `name=` at the start of `text`, up to a delimiter, or zero.
+fn assignment_value_len(text: &str) -> usize {
+    text.char_indices()
+        .find(|(_, character)| {
+            character.is_whitespace()
+                || matches!(character, '&' | ';' | ',' | ')' | ']' | '"' | '\'')
+        })
+        .map_or(text.len(), |(index, _)| index)
+}
+
+fn truncate_message(text: String) -> String {
+    if text.len() <= MAX_PROVIDER_MESSAGE_BYTES {
+        return text;
+    }
+    let mut end = MAX_PROVIDER_MESSAGE_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut cut = text[..end].to_owned();
+    cut.push_str("...");
+    cut
+}
+
 /// `error` and its sources, outermost first.
 fn chain(error: &(dyn StdError + 'static)) -> String {
     let mut text = error.to_string();
@@ -442,6 +772,7 @@ pub(crate) async fn normalize(request: Request, next: Next) -> Response {
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
     let request_id = request_id.as_deref();
+    let envelope = envelope_for(request.uri().path(), request.headers());
     let response = next.run(request).await;
 
     let status = response.status();
@@ -461,7 +792,7 @@ pub(crate) async fn normalize(request: Request, next: Next) -> Response {
     };
 
     error.log(request_id);
-    let mut rewritten = error.respond(request_id);
+    let mut rewritten = error.respond(request_id, envelope);
     if let Some(allow) = response.headers().get(header::ALLOW) {
         rewritten.headers_mut().insert(header::ALLOW, allow.clone());
     }
@@ -893,5 +1224,214 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(to_bytes(response.into_body(), 16).await.unwrap(), "fine");
+    }
+
+    /// The `OpenAI` and Anthropic `error.type` of every code that axon has.
+    const ERROR_TYPES: [(ErrorCode, &str, &str); 31] = [
+        (
+            ErrorCode::BadRequest,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::HeaderNotAllowed,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::Unauthenticated,
+            "authentication_error",
+            "authentication_error",
+        ),
+        (
+            ErrorCode::AccountPending,
+            "permission_error",
+            "permission_error",
+        ),
+        (
+            ErrorCode::AccountDisabled,
+            "permission_error",
+            "permission_error",
+        ),
+        (ErrorCode::Forbidden, "permission_error", "permission_error"),
+        (
+            ErrorCode::GatewayTokenNotAllowed,
+            "permission_error",
+            "permission_error",
+        ),
+        (
+            ErrorCode::NotFound,
+            "invalid_request_error",
+            "not_found_error",
+        ),
+        (
+            ErrorCode::MethodNotAllowed,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::Conflict,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::LastAdmin,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::LastTeamOwner,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::SoleTeamOwner,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::TokenLimitReached,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::PayloadTooLarge,
+            "invalid_request_error",
+            "request_too_large",
+        ),
+        (
+            ErrorCode::UnsupportedMediaType,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::ValidationFailed,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::InviteInvalid,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::RateLimited,
+            "rate_limit_error",
+            "rate_limit_error",
+        ),
+        (ErrorCode::Internal, "server_error", "api_error"),
+        (
+            ErrorCode::ServiceUnavailable,
+            "server_error",
+            "overloaded_error",
+        ),
+        (ErrorCode::RequestTimeout, "server_error", "timeout_error"),
+        (ErrorCode::ProviderAuthFailed, "server_error", "api_error"),
+        (ErrorCode::ProviderFailed, "server_error", "api_error"),
+        (ErrorCode::ProviderTimeout, "server_error", "timeout_error"),
+        (
+            ErrorCode::UnsupportedParameter,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::ContextLengthExceeded,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::ProviderRejected,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::ModelNotFound,
+            "invalid_request_error",
+            "not_found_error",
+        ),
+        (
+            ErrorCode::CapabilityUnsupported,
+            "invalid_request_error",
+            "invalid_request_error",
+        ),
+        (
+            ErrorCode::QuotaExceeded,
+            "insufficient_quota",
+            "rate_limit_error",
+        ),
+    ];
+
+    #[test]
+    fn error_types_follow_the_table() {
+        for (code, openai, anthropic) in ERROR_TYPES {
+            let (status, _) = describe(code);
+            assert_eq!(openai_error_type(code, status.as_u16()), openai, "{code:?}");
+            assert_eq!(
+                anthropic_error_type(code, status.as_u16()),
+                anthropic,
+                "{code:?}"
+            );
+        }
+        // NoCapableProvider is 503, like ServiceUnavailable.
+        let (status, _) = describe(ErrorCode::NoCapableProvider);
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            openai_error_type(ErrorCode::NoCapableProvider, status.as_u16()),
+            "server_error"
+        );
+        assert_eq!(
+            anthropic_error_type(ErrorCode::NoCapableProvider, status.as_u16()),
+            "overloaded_error"
+        );
+    }
+
+    #[test]
+    fn envelopes_follow_the_gateway_path() {
+        let plain = HeaderMap::new();
+        let mut anthropic = HeaderMap::new();
+        anthropic.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
+        assert_eq!(envelope_for("/v1", &plain), GatewayEnvelope::OpenAi);
+        assert_eq!(
+            envelope_for("/v1/chat/completions", &plain),
+            GatewayEnvelope::OpenAi
+        );
+        assert_eq!(envelope_for("/v10/x", &plain), GatewayEnvelope::Standard);
+        assert_eq!(
+            envelope_for("/api/v1/models", &plain),
+            GatewayEnvelope::Standard
+        );
+        assert_eq!(envelope_for("/health", &plain), GatewayEnvelope::Standard);
+        assert_eq!(envelope_for("/v1/models", &plain), GatewayEnvelope::OpenAi);
+        assert_eq!(
+            envelope_for("/v1/models", &anthropic),
+            GatewayEnvelope::Anthropic
+        );
+        assert_eq!(
+            envelope_for("/v1/messages", &plain),
+            GatewayEnvelope::Anthropic
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_paths_get_an_error_object_and_others_do_not() {
+        let error = ApiError::new(ErrorCode::NotFound);
+        let first = error.clone();
+        let second = error.clone();
+        let router = Router::new()
+            .route("/v1", get(move || std::future::ready(first.clone())))
+            .route("/v1/x", get(move || std::future::ready(second.clone())))
+            .route("/v10/x", get(move || std::future::ready(error.clone())))
+            .layer(middleware::from_fn(normalize));
+        for (path, has_error) in [("/v1", true), ("/v1/x", true), ("/v10/x", false)] {
+            let response = router
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body.get("error").is_some(), has_error, "{path}: {body}");
+            assert_eq!(body["code"], "not_found", "{path}");
+        }
     }
 }

@@ -15,8 +15,8 @@
 //! - `/api/v1`, provisioning-gated: the two invite routes (inspect and redeem a code). They sit
 //!   behind the same authentication, with the provisioning rate limit outside it.
 //! - `/v1`, the gateway: behind authentication for [`RouteGroup::Gateway`] (`Authorization:
-//!   Bearer`, else `x-api-key`). It has no routes of its own yet; the front doors of contract 05
-//!   mount on [`GatewayAuth`] with their own [`Limits`].
+//!   Bearer`, else `x-api-key`), with the body limit `gateway.max_body_bytes` and the front doors
+//!   of contract 05 mounted on [`GatewayAuth`] with their own limits.
 //! - `/health` and `/ready`, the container probes: no credential, no rate limit. `/ready` keeps its
 //!   answer for [`READY_TTL`] and runs one check at a time, so a flood of probes takes one pool
 //!   connection a second. [`worker_router`] serves the same two paths for the worker.
@@ -84,18 +84,20 @@ mod auth;
 mod convert;
 mod error;
 mod input;
-mod layers;
+pub mod layers;
 mod openapi;
 mod routes;
 mod state;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+pub mod usage;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axon_auth::RouteGroup;
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::get;
 use sqlx::PgPool;
@@ -107,14 +109,18 @@ pub use auth::{
 pub use error::ApiError;
 pub use layers::{Limits, RateLimiters};
 pub use openapi::document;
-pub use state::{ApiParts, READY_TTL, Readiness};
+pub use state::{ApiParts, BODY_READ_TIMEOUT, KEEP_ALIVE_INTERVAL, READY_TTL, Readiness};
+pub use usage::UsageWriterHandle;
 
+use layers::concurrency::ConcurrencyTracker;
 use state::ApiState;
 
 /// The API router and what the server keeps beside it.
 pub struct Api {
     pub router: Router,
     pub limiters: RateLimiters,
+    /// Waits for the queued usage events; the shutdown drains it before the pool closes.
+    pub usage_writer: UsageWriterHandle,
 }
 
 /// Why the router could not be built. The text is fixed.
@@ -134,7 +140,10 @@ pub enum ApiBuildError {
 pub fn router(parts: ApiParts) -> Result<Api, ApiBuildError> {
     let settings = Arc::clone(&parts.settings);
     let limiters = RateLimiters::new(&settings.rate_limit)?;
-    let state = ApiState::new(parts, limiters.clone());
+    let limit = usize::try_from(settings.gateway.max_concurrent_calls.get()).unwrap_or(usize::MAX);
+    let concurrency = ConcurrencyTracker::new(limit);
+    let (usage, usage_writer) = usage::channel(parts.pool.clone());
+    let state = ApiState::new(parts, limiters.clone(), concurrency, usage);
     let (probes, _spec) = routes::probes().split_for_parts();
     // `/health` and `/ready` are for container probes and are not limited. The IP limit wraps each
     // group, its 404 included.
@@ -148,6 +157,7 @@ pub fn router(parts: ApiParts) -> Result<Api, ApiBuildError> {
     Ok(Api {
         router: layers::outer_layers(router.with_state(state), &settings)?,
         limiters,
+        usage_writer,
     })
 }
 
@@ -172,10 +182,12 @@ fn api_group(state: &ApiState) -> Router<ApiState> {
     layers::apply_limits(group, Limits::API).layer(state.limiters().ip_layer())
 }
 
-/// `/v1`: the gateway routes, behind authentication for the gateway group. The front doors of
-/// contract 05 bring their own limits.
+/// `/v1`: the gateway routes, behind authentication for the gateway group. The body limit is
+/// `gateway.max_body_bytes`; the front doors bring their own time limits.
 fn gateway_group(state: &ApiState) -> Router<ApiState> {
-    let routes = Router::new();
+    let routes = routes::gateway::gateway().layer(DefaultBodyLimit::max(
+        state.parts().settings.gateway.max_body_bytes,
+    ));
     #[cfg(feature = "testkit")]
     let routes = routes.merge(testkit::gateway_routes());
     behind_authentication(routes, RouteGroup::Gateway, state)
@@ -190,34 +202,17 @@ fn docs_group(state: &ApiState) -> Router<ApiState> {
 
 /// `routes` behind the authentication of `group`, with the user rate limit inside it (it keys on
 /// the principal that authentication stores). Only a request that matches a route is authenticated.
-/// A group without routes (`/v1` in a build without the test routes) is returned as it is.
 fn behind_authentication(
     routes: Router<ApiState>,
     group: RouteGroup,
     state: &ApiState,
 ) -> Router<ApiState> {
-    if_routes(routes, |routes| {
-        routes
-            .route_layer(state.limiters().user_layer())
-            .route_layer(middleware::from_fn_with_state(
-                state.clone(),
-                move |state, request, next| auth::authenticate(group, state, request, next),
-            ))
-    })
-}
-
-/// `wrap(routes)`, unless `routes` has none: axum panics when `route_layer` is called on a router
-/// without routes, and a group that is still empty (the gateway routes come with contract 05) must
-/// build all the same.
-fn if_routes<S>(routes: Router<S>, wrap: impl FnOnce(Router<S>) -> Router<S>) -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-{
-    if routes.has_routes() {
-        wrap(routes)
-    } else {
-        routes
-    }
+    routes
+        .route_layer(state.limiters().user_layer())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            move |state, request, next| auth::authenticate(group, state, request, next),
+        ))
 }
 
 /// The router of the worker listener: `/health`, and `/ready` with the database ping only (kept for
@@ -228,57 +223,4 @@ pub fn worker_router(pool: PgPool, ready_ttl: Duration) -> Router {
         .route("/ready", get(routes::health::ready))
         .with_state(Readiness::new(pool, None, None, ready_ttl));
     layers::common_layers(router)
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::routing::get;
-    use tower::ServiceExt as _;
-
-    use super::*;
-
-    async fn ok() -> &'static str {
-        "ok"
-    }
-
-    /// The layer that `behind_authentication` adds panics on a router without routes, so a group
-    /// that has none must skip it, whichever features the crate is built with.
-    #[tokio::test]
-    async fn a_group_without_routes_builds() {
-        let wrap = |router: Router<()>| router.route_layer(middleware::from_fn(layer_noop));
-
-        let empty = if_routes(Router::<()>::new(), wrap).fallback(layers::not_found);
-        let answer = empty
-            .oneshot(
-                axum::http::Request::get("/x")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(answer.status(), 404);
-
-        // With a route, the layer is applied.
-        let routed = if_routes(Router::<()>::new().route("/x", get(ok)), wrap);
-        let answer = routed
-            .oneshot(
-                axum::http::Request::get("/x")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(answer.headers()["x-wrapped"], "yes");
-    }
-
-    async fn layer_noop(
-        request: axum::extract::Request,
-        next: axum::middleware::Next,
-    ) -> axum::response::Response {
-        let mut response = next.run(request).await;
-        response
-            .headers_mut()
-            .insert("x-wrapped", axum::http::HeaderValue::from_static("yes"));
-        response
-    }
 }

@@ -10,6 +10,8 @@ mod admin_providers;
 mod admin_teams;
 mod auth;
 mod basics;
+mod gateway_errors;
+mod gateway_models;
 mod journey;
 mod keys;
 mod layers;

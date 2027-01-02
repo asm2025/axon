@@ -385,6 +385,8 @@ dependencies = [
  "axon-keys",
  "axon-router",
  "axum",
+ "bytes",
+ "futures-core",
  "governor",
  "http-body-util",
  "ipnet",

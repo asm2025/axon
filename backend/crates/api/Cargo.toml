@@ -20,6 +20,8 @@ axon-data.workspace = true
 axon-keys.workspace = true
 axon-router.workspace = true
 axum.workspace = true
+bytes.workspace = true
+futures-core.workspace = true
 governor.workspace = true
 ipnet.workspace = true
 secrecy.workspace = true
@@ -28,7 +30,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["cors", "trace", "timeout", "set-header", "catch-panic"] }
 tower_governor.workspace = true

@@ -203,6 +203,7 @@ async fn cors_allows_the_web_origin_without_credentials() {
         "content-type",
         "x-api-key",
         "x-axon-owner",
+        "x-axon-conversation",
         "x-request-id",
     ] {
         assert!(headers.contains(name), "{headers}");
@@ -216,10 +217,18 @@ async fn cors_allows_the_web_origin_without_credentials() {
     );
     assert_eq!(answer.header("access-control-allow-credentials"), None);
     let exposed = answer.header("access-control-expose-headers").unwrap();
-    assert!(
-        exposed.contains("x-request-id") && exposed.contains("retry-after"),
-        "{exposed}"
-    );
+    for name in [
+        "x-request-id",
+        "retry-after",
+        "x-gateway-provider",
+        "x-gateway-model",
+        "x-gateway-attempts",
+        "x-gateway-dropped-params",
+        "x-axon-message",
+        "x-should-retry",
+    ] {
+        assert!(exposed.contains(name), "{name} missing from {exposed}");
+    }
 }
 
 #[tokio::test]

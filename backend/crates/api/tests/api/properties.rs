@@ -83,7 +83,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).map(|value| value.to_str().unwrap())
 }
 
-fn problem_of(label: &str, response: &TestResponse) -> Problem {
+fn problem_of(label: &str, response: &TestResponse, gateway: bool) -> Problem {
     assert_eq!(
         header(&response.headers, "content-type"),
         Some("application/problem+json"),
@@ -93,9 +93,18 @@ fn problem_of(label: &str, response: &TestResponse) -> Problem {
     assert!(body.is_some(), "{label}: body is not an object");
     let body = body.unwrap();
     for key in body.keys() {
+        let allowed = PROBLEM_FIELDS.contains(&key.as_str()) || (gateway && key == "error");
+        assert!(allowed, "{label}: unexpected body field {key:?}");
+    }
+    if gateway {
         assert!(
-            PROBLEM_FIELDS.contains(&key.as_str()),
-            "{label}: unexpected body field {key:?}"
+            body.get("error").is_some_and(serde_json::Value::is_object),
+            "{label}: no error object"
+        );
+    } else {
+        assert!(
+            body.get("error").is_none(),
+            "{label}: unexpected error object"
         );
     }
     let problem: Problem = serde_json::from_value(response.body.clone()).unwrap();
@@ -110,14 +119,15 @@ fn problem_of(label: &str, response: &TestResponse) -> Problem {
 }
 
 /// Checks "the same error shape" across `answers` and names the first diverging input.
-fn assert_one_shape(answers: &[(String, TestResponse)]) {
+fn assert_one_shape(answers: &[(String, TestResponse)], gateway: bool) {
     let (first_label, first) = answers.first().unwrap();
-    let first_problem = problem_of(first_label, first);
+    let first_problem = problem_of(first_label, first, gateway);
+    let first_error = first.body.get("error").cloned();
     let first_challenge = header(&first.headers, "www-authenticate");
     let mut request_ids = HashSet::new();
 
     for (label, response) in answers {
-        let problem = problem_of(label, response);
+        let problem = problem_of(label, response, gateway);
         assert_eq!(
             response.status, first.status,
             "{label}: status differs from {first_label}"
@@ -146,6 +156,11 @@ fn assert_one_shape(answers: &[(String, TestResponse)]) {
             problem.teams, first_problem.teams,
             "{label}: teams differ from {first_label}"
         );
+        assert_eq!(
+            response.body.get("error"),
+            first_error.as_ref(),
+            "{label}: error differs from {first_label}"
+        );
         if response.status == StatusCode::UNAUTHORIZED {
             assert_eq!(
                 header(&response.headers, "www-authenticate"),
@@ -165,8 +180,9 @@ fn assert_problem(
     answers: &[(String, TestResponse)],
     expected_status: StatusCode,
     expected_code: &str,
+    gateway: bool,
 ) {
-    assert_one_shape(answers);
+    assert_one_shape(answers, gateway);
     for (label, response) in answers {
         assert_eq!(response.status, expected_status, "{label}");
         assert_eq!(response.body["code"], expected_code, "{label}");
@@ -379,7 +395,7 @@ async fn hostile_bearers_share_one_answer(pool: PgPool) {
         answers.push((label, answer));
     }
 
-    assert_problem(&answers, StatusCode::UNAUTHORIZED, "unauthenticated");
+    assert_problem(&answers, StatusCode::UNAUTHORIZED, "unauthenticated", false);
     assert_eq!(app.issuer.jwks_requests(), jwks_before);
     assert_eq!(counts(&app).await, before);
 }
@@ -446,7 +462,12 @@ async fn check_near_gateway_cell(
         *index += 1;
         answers.push((format!("{cell} {label}"), answer));
     }
-    assert_problem(&answers, expected_status, expected_code);
+    assert_problem(
+        &answers,
+        expected_status,
+        expected_code,
+        path.starts_with("/v1/"),
+    );
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
@@ -578,6 +599,6 @@ async fn odd_authorization_values_share_one_answer(pool: PgPool) {
     let missing = app.call_from(peer(index), raw_request(ME, None)).await;
     answers.push(("missing Authorization".to_owned(), missing));
 
-    assert_problem(&answers, StatusCode::UNAUTHORIZED, "unauthenticated");
+    assert_problem(&answers, StatusCode::UNAUTHORIZED, "unauthenticated", false);
     assert_eq!(counts(&app).await, before);
 }

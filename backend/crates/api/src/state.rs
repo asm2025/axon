@@ -21,9 +21,17 @@ use tokio::sync::Mutex;
 
 use crate::error::{ApiError, UNAVAILABLE_RETRY};
 use crate::layers::RateLimiters;
+use crate::layers::concurrency::ConcurrencyTracker;
+use crate::usage::UsageRecorder;
 
 /// How long a database that does not answer a ping may take before the service is not ready.
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the gateway waits for a silent provider before sending an SSE keep-alive.
+pub const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How long the gateway waits for a request body to arrive before answering 504.
+pub const BODY_READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long an answer of `/ready`, ready or not, is kept: the probes are not rate limited, so this
 /// is what bounds the pool connections they take to one a second.
@@ -57,6 +65,10 @@ pub struct ApiParts {
     /// How long an answer of `/ready` is kept ([`READY_TTL`]; a test that flips the state of the
     /// process between two probes uses zero).
     pub ready_ttl: Duration,
+    /// How long the gateway waits for a silent provider before sending an SSE keep-alive.
+    pub keep_alive_interval: Duration,
+    /// How long the gateway waits for a request body to arrive.
+    pub body_read_timeout: Duration,
 }
 
 impl ApiParts {
@@ -145,21 +157,30 @@ impl ApiParts {
             discovery,
             listener: None,
             ready_ttl: READY_TTL,
+            keep_alive_interval: KEEP_ALIVE_INTERVAL,
+            body_read_timeout: BODY_READ_TIMEOUT,
         })
     }
 }
 
-/// The state of the API router: the parts, and the rate limiters that authentication asks for the
-/// sign-ins of new subjects. Cloning it shares both.
+/// The state of the API router: the parts, the rate limiters that authentication asks for the
+/// sign-ins of new subjects, the open-call counter and the usage recorder. Cloning it shares all.
 #[derive(Clone)]
 pub(crate) struct ApiState {
     parts: Arc<ApiParts>,
     limiters: RateLimiters,
     readiness: Readiness,
+    concurrency: ConcurrencyTracker,
+    usage: UsageRecorder,
 }
 
 impl ApiState {
-    pub(crate) fn new(parts: ApiParts, limiters: RateLimiters) -> Self {
+    pub(crate) fn new(
+        parts: ApiParts,
+        limiters: RateLimiters,
+        concurrency: ConcurrencyTracker,
+        usage: UsageRecorder,
+    ) -> Self {
         let readiness = Readiness::new(
             parts.pool.clone(),
             parts.verifier.clone(),
@@ -170,6 +191,8 @@ impl ApiState {
             parts: Arc::new(parts),
             limiters,
             readiness,
+            concurrency,
+            usage,
         }
     }
 
@@ -179,6 +202,24 @@ impl ApiState {
 
     pub(crate) const fn limiters(&self) -> &RateLimiters {
         &self.limiters
+    }
+
+    /// The open-call counter of the gateway front doors.
+    #[expect(
+        dead_code,
+        reason = "used by the gateway chat front door added in G5 Task 8"
+    )]
+    pub(crate) const fn concurrency(&self) -> &ConcurrencyTracker {
+        &self.concurrency
+    }
+
+    /// The usage recorder of the gateway front doors.
+    #[expect(
+        dead_code,
+        reason = "used by the gateway chat front door added in G5 Task 8"
+    )]
+    pub(crate) const fn usage(&self) -> &UsageRecorder {
+        &self.usage
     }
 }
 

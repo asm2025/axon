@@ -9,6 +9,7 @@ pub(crate) mod admin;
 pub(crate) mod admin_providers;
 pub(crate) mod admin_teams;
 pub(crate) mod auth_config;
+pub(crate) mod gateway;
 pub(crate) mod health;
 pub(crate) mod invites;
 pub(crate) mod keys;

@@ -37,8 +37,10 @@ use crate::ApiBuildError;
 use crate::error::{ApiError, REQUEST_ID, normalize};
 
 pub(crate) mod client_ip;
+pub mod concurrency;
 pub(crate) mod rate_limit;
 
+pub use concurrency::{CallGuard, ConcurrencyTracker};
 pub use rate_limit::RateLimiters;
 
 /// The longest request id a client may send.
@@ -164,9 +166,19 @@ fn cors(settings: &Settings) -> Result<CorsLayer, ApiBuildError> {
             header::CONTENT_TYPE,
             HeaderName::from_static("x-api-key"),
             crate::AXON_OWNER_HEADER,
+            HeaderName::from_static("x-axon-conversation"),
             REQUEST_ID,
         ])
-        .expose_headers([REQUEST_ID, header::RETRY_AFTER])
+        .expose_headers([
+            REQUEST_ID,
+            header::RETRY_AFTER,
+            HeaderName::from_static("x-gateway-provider"),
+            HeaderName::from_static("x-gateway-model"),
+            HeaderName::from_static("x-gateway-attempts"),
+            HeaderName::from_static("x-gateway-dropped-params"),
+            HeaderName::from_static("x-axon-message"),
+            HeaderName::from_static("x-should-retry"),
+        ])
         .max_age(CORS_MAX_AGE))
 }
 

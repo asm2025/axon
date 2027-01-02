@@ -41,6 +41,7 @@ use url::Url;
 
 use crate::error::ApiError;
 use crate::state::ApiState;
+use crate::usage::UsageWriterHandle;
 use crate::{
     ApiBuildError, ApiParts, GatewayAuth, RateLimiters, Scope, TeamOwner, TeamScope, router,
 };
@@ -118,6 +119,17 @@ pub struct TestOptions {
     pub allowed_private_hosts: Vec<AllowedHost>,
     /// The catalog the test API syncs and serves; `None` uses the compiled catalog.
     pub catalog: Option<Arc<Catalog>>,
+    /// `gateway.max_body_bytes`, when the test wants a smaller body limit.
+    pub max_body_bytes: Option<usize>,
+    /// `gateway.max_concurrent_calls`, when the test wants a smaller open-call limit.
+    pub max_concurrent_calls: Option<NonZeroU32>,
+    /// The SSE keep-alive interval, when the test wants it faster than 15 s.
+    pub keep_alive_interval: Option<Duration>,
+    /// How long the gateway waits for a request body, when the test wants it shorter than 120 s.
+    pub body_read_timeout: Option<Duration>,
+    /// `gateway.total_timeout`, when the test wants a shorter whole-call limit. The other time
+    /// limits are lowered to keep the rules of `axon-config`.
+    pub total_timeout: Option<Duration>,
 }
 
 impl Default for TestOptions {
@@ -144,6 +156,11 @@ impl Default for TestOptions {
             registry: None,
             allowed_private_hosts: Vec::new(),
             catalog: None,
+            max_body_bytes: None,
+            max_concurrent_calls: None,
+            keep_alive_interval: None,
+            body_read_timeout: None,
+            total_timeout: None,
         }
     }
 }
@@ -165,6 +182,11 @@ impl fmt::Debug for TestOptions {
             .field("registry", &self.registry.as_ref().map(|_| "<registry>"))
             .field("allowed_private_hosts", &self.allowed_private_hosts)
             .field("catalog", &self.catalog.as_ref().map(|_| "<catalog>"))
+            .field("max_body_bytes", &self.max_body_bytes)
+            .field("max_concurrent_calls", &self.max_concurrent_calls)
+            .field("keep_alive_interval", &self.keep_alive_interval)
+            .field("body_read_timeout", &self.body_read_timeout)
+            .field("total_timeout", &self.total_timeout)
             .finish()
     }
 }
@@ -187,6 +209,7 @@ pub struct TestApp {
     pub clock: Arc<ManualClock>,
     pub limiters: RateLimiters,
     pub cache: Arc<axon_auth::PrincipalCache>,
+    usage_writer: UsageWriterHandle,
     mode: AuthMode,
     /// The `LISTEN` task, which ends with the app.
     listener: Option<ListenerHandle>,
@@ -203,12 +226,13 @@ impl TestApp {
     pub async fn start(pool: PgPool, options: TestOptions) -> Result<Self, TestkitError> {
         let issuer = TestIssuer::start().await?;
         let mut settings = development_settings()?;
+        apply_gateway_options(&mut settings, &options);
         settings.auth = auth_settings(&issuer.issuer(), options.mode)?;
         settings.auth.bootstrap.admin_email = options.bootstrap_email;
         settings.rate_limit = options.rate_limit;
         settings.server.trusted_proxies = options.trusted_proxies;
-        settings.server.web_url = options.web_url;
-        settings.server.public_url = options.public_url;
+        settings.server.web_url = options.web_url.clone();
+        settings.server.public_url = options.public_url.clone();
         if let Some(scopes) = options.oidc_scopes.clone() {
             settings.auth.oidc.scopes = scopes;
         }
@@ -268,6 +292,12 @@ impl TestApp {
         let listener = spawn_listener(changes, cache.clone());
         parts.listener = Some(listener.watch());
         parts.ready_ttl = options.ready_ttl;
+        if let Some(interval) = options.keep_alive_interval {
+            parts.keep_alive_interval = interval;
+        }
+        if let Some(timeout) = options.body_read_timeout {
+            parts.body_read_timeout = timeout;
+        }
         parts.admin_providers.sync().await?;
         let api = router(parts)?;
         Ok(Self {
@@ -276,10 +306,17 @@ impl TestApp {
             issuer,
             clock,
             limiters: api.limiters,
+            usage_writer: api.usage_writer,
             cache,
             mode: options.mode,
             listener: Some(listener),
         })
+    }
+
+    /// Waits until every usage event recorded so far is written to the database, while the app
+    /// still lives.
+    pub async fn flush_usage(&self) {
+        self.usage_writer.flush().await;
     }
 
     /// The local key in `api_key` mode, `None` in `oidc` mode.
@@ -426,6 +463,28 @@ impl TestApp {
             status: parts.status,
             headers: parts.headers,
             body,
+        }
+    }
+}
+
+/// Applies the gateway overrides of `options` to `settings`, lowering the other time limits with a
+/// shorter `total_timeout` so that the rules of `axon-config` still hold.
+fn apply_gateway_options(settings: &mut Settings, options: &TestOptions) {
+    if let Some(bytes) = options.max_body_bytes {
+        settings.gateway.max_body_bytes = bytes;
+    }
+    if let Some(calls) = options.max_concurrent_calls {
+        settings.gateway.max_concurrent_calls = calls;
+    }
+    if let Some(total) = options.total_timeout {
+        settings.gateway.total_timeout = total;
+        settings.gateway.first_answer_timeout = settings.gateway.first_answer_timeout.min(total);
+        let half = total / 2;
+        settings.gateway.first_byte_timeout = settings.gateway.first_byte_timeout.min(half);
+        for provider in settings.providers.values_mut() {
+            if let Some(limit) = &mut provider.first_byte_timeout {
+                *limit = (*limit).min(half);
+            }
         }
     }
 }

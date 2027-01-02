@@ -166,6 +166,8 @@ dependencies = [
  "axon-keys",
  "axon-router",
  "axum",
+ "bytes",
+ "futures-core",
  "governor",
  "ipnet",
  "secrecy",
