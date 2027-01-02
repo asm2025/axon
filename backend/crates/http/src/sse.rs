@@ -818,6 +818,89 @@ mod tests {
         assert!(matches!(error, HttpError::Timeout { .. }), "{error:?}");
     }
 
+    async fn next(events: &mut SseEvents) -> Option<Result<SseEvent, HttpError>> {
+        std::future::poll_fn(|cx| Pin::new(&mut *events).poll_next(cx)).await
+    }
+
+    async fn sse_of(url: Url, max: usize) -> SseStream {
+        let client = test_client().unwrap();
+        client
+            .send_with_timeouts(client.request(Method::GET, url), CallTimeouts::default())
+            .await
+            .unwrap()
+            .into_sse(max)
+    }
+
+    #[tokio::test]
+    async fn into_stream_gives_the_events_of_next_event() {
+        let body = b"id: 1\ndata: one\n\nevent: x\ndata: two\n\n: note\n\ndata: three\n\n";
+        let answer = move |mut stream| async move {
+            read_request(&mut stream).await;
+            write_response(&mut stream, body).await;
+        };
+        let mut plain = sse_of(raw_server(answer).await, 1024).await;
+        let mut expected = Vec::new();
+        while let Some(event) = plain.next_event().await {
+            expected.push(event.unwrap());
+        }
+        assert_eq!(expected.len(), 3);
+
+        let mut events = sse_of(raw_server(answer).await, 1024).await.into_stream();
+        let mut given = Vec::new();
+        while let Some(event) = next(&mut events).await {
+            given.push(event.unwrap());
+        }
+        assert_eq!(given, expected);
+        assert!(next(&mut events).await.is_none(), "the end comes once");
+    }
+
+    #[tokio::test]
+    async fn into_stream_gives_an_error_once_and_ends() {
+        let body = b"data: ok\n\ndata: aaaaaaaaaaaaaaaaaaaaaaaaaa\n\ndata: ok\n\n";
+        let url = raw_server(move |mut stream| async move {
+            read_request(&mut stream).await;
+            write_response(&mut stream, body).await;
+        })
+        .await;
+        let mut events = sse_of(url, 16).await.into_stream();
+        assert_eq!(next(&mut events).await.unwrap().unwrap().data, "ok");
+        let error = next(&mut events).await.unwrap().unwrap_err();
+        assert!(
+            matches!(error, HttpError::SseEventTooLarge { limit: 16, .. }),
+            "{error:?}"
+        );
+        assert!(next(&mut events).await.is_none());
+        assert!(next(&mut events).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn dropping_a_waiting_stream_cancels_upstream() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let url = raw_server(move |mut stream| async move {
+            read_request(&mut stream).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nd\r\ndata: first\n\n\r\n",
+                )
+                .await
+                .unwrap();
+            let mut buffer = [0_u8; 64];
+            while matches!(stream.read(&mut buffer).await, Ok(read) if read > 0) {}
+            let _ = tx.send(());
+        })
+        .await;
+        let mut events = sse_of(url, 1024).await.into_stream();
+        assert_eq!(next(&mut events).await.unwrap().unwrap().data, "first");
+        let waiting =
+            tokio::time::timeout(std::time::Duration::from_millis(50), next(&mut events)).await;
+        assert!(waiting.is_err(), "no second event was sent");
+        drop(events);
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+            .await
+            .expect("the upstream connection stayed open")
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn the_last_event_id_of_a_stream_is_that_of_a_delivered_event() {
         let body = b"id: 7\ndata: a\n\nid: 8\ndata: b\n\ndata: c\n\nid: 9\n\nid: 10\ndata: partial";
