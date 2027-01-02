@@ -156,6 +156,7 @@ struct State {
     call_gate_released: bool,
     list_behavior: ListModelsBehavior,
     list_calls: usize,
+    stream_drops: usize,
     list_gate_claimed: bool,
     list_gate_waiting: bool,
     list_gate_released: bool,
@@ -195,6 +196,7 @@ impl FakeProvider {
                 call_gate_released: false,
                 list_behavior: ListModelsBehavior::Ok(Vec::new()),
                 list_calls: 0,
+                stream_drops: 0,
                 list_gate_claimed: false,
                 list_gate_waiting: false,
                 list_gate_released: false,
@@ -313,6 +315,12 @@ impl FakeProvider {
         self.lock_state().list_calls
     }
 
+    /// How many provider streams were dropped, by a finished call or by a canceled one.
+    #[must_use]
+    pub fn dropped_streams(&self) -> usize {
+        self.lock_state().stream_drops
+    }
+
     /// Releases the `list_models` call that [`ListModelsBehavior::Gate`] holds.
     pub fn release_list_models_gate(&self) {
         self.lock_state().list_gate_released = true;
@@ -341,6 +349,15 @@ struct ScriptStream {
     opened: Arc<Notify>,
     steps: VecDeque<CallStep>,
     pending: Option<Pending>,
+}
+
+impl Drop for ScriptStream {
+    fn drop(&mut self) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stream_drops += 1;
+    }
 }
 
 enum Pending {

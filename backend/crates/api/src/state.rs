@@ -9,6 +9,7 @@ use axon_auth::{
 };
 use axon_config::{AddressPolicy, Environment, Settings};
 use axon_core::wire::ErrorCode;
+use axon_core::{Clock, IdGenerator};
 use axon_crypto::Keyring;
 use axon_keys::KeyStore;
 use axon_router::{
@@ -56,6 +57,10 @@ pub struct ApiParts {
     pub models: ModelCatalog,
     /// The gateway routing engine.
     pub gateway_router: GatewayRouter,
+    /// The clock of the services.
+    pub clock: Arc<dyn Clock>,
+    /// The id generator of the services.
+    pub ids: Arc<dyn IdGenerator>,
     /// The verifier of access tokens: `Some` in `oidc` mode.
     pub verifier: Option<Arc<OidcVerifier>>,
     /// The identity provider's discovery document: `Some` in `oidc` mode.
@@ -140,6 +145,8 @@ impl ApiParts {
             options,
         );
         let admin_providers = AdminProviders::new(pool.clone(), registry, ctx.audit.clone());
+        let clock = ctx.clock.clone();
+        let ids = ctx.ids.clone();
         Ok(Self {
             settings,
             environment,
@@ -153,6 +160,8 @@ impl ApiParts {
             routes,
             models,
             gateway_router,
+            clock,
+            ids,
             verifier,
             discovery,
             listener: None,
@@ -205,19 +214,11 @@ impl ApiState {
     }
 
     /// The open-call counter of the gateway front doors.
-    #[expect(
-        dead_code,
-        reason = "used by the gateway chat front door added in G5 Task 8"
-    )]
     pub(crate) const fn concurrency(&self) -> &ConcurrencyTracker {
         &self.concurrency
     }
 
     /// The usage recorder of the gateway front doors.
-    #[expect(
-        dead_code,
-        reason = "used by the gateway chat front door added in G5 Task 8"
-    )]
     pub(crate) const fn usage(&self) -> &UsageRecorder {
         &self.usage
     }

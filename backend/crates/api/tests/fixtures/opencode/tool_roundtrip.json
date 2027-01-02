@@ -1,0 +1,61 @@
+{
+  "model": "test-model",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You can call tools."
+    },
+    {
+      "role": "user",
+      "content": "List the files in the project."
+    },
+    {
+      "role": "assistant",
+      "content": "I will list the files.",
+      "reasoning_content": "The user wants the file list; the list_dir tool does that.",
+      "tool_calls": [
+        {
+          "id": "call_list",
+          "type": "function",
+          "function": {
+            "name": "list_dir",
+            "arguments": "{\"path\":\".\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_list",
+      "content": "README.md\nCargo.toml"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "list_dir",
+        "description": "Lists the files in a directory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Directory path."
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": true,
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}

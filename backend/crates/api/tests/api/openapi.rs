@@ -96,7 +96,7 @@ fn openapi_has_no_unknown_values() {
 }
 
 /// The operations of contract 02's endpoint table.
-const OPERATIONS: [(&str, &str); 58] = [
+const OPERATIONS: [(&str, &str); 60] = [
     ("get", "/api/v1/auth/config"),
     ("get", "/api/v1/me"),
     ("delete", "/api/v1/me"),
@@ -155,6 +155,8 @@ const OPERATIONS: [(&str, &str); 58] = [
     ("delete", "/api/v1/teams/{id}/members/{user_id}"),
     ("get", "/health"),
     ("get", "/ready"),
+    ("get", "/v1/models"),
+    ("post", "/v1/chat/completions"),
 ];
 
 #[test]
@@ -173,8 +175,8 @@ fn the_spec_lists_every_operation() {
         .collect();
     assert_eq!(
         expected.len(),
-        58,
-        "56 under /api/v1 and the two probes: a duplicate in the list above"
+        60,
+        "56 under /api/v1, the two probes and the two gateway routes: a duplicate in the list above"
     );
     assert_eq!(listed, expected);
 }

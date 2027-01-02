@@ -209,10 +209,8 @@ impl ApiError {
         Some(ceiling.max(1))
     }
 
-    /// The document, with `request_id` as the request's and the format's `error` object when the
-    /// path is a gateway path.
-    fn respond(&self, request_id: Option<&str>, envelope: GatewayEnvelope) -> Response {
-        let problem = Problem {
+    fn problem(&self, request_id: Option<&str>) -> Problem {
+        Problem {
             kind: format!("urn:axon:problem:{}", code_name(self.code)),
             title: describe(self.code).1.to_owned(),
             status: self.status.as_u16(),
@@ -223,7 +221,19 @@ impl ApiError {
             capability: self.extras.as_ref().and_then(|e| e.capability.clone()),
             resets_at: self.extras.as_ref().and_then(|e| e.resets_at),
             attempts: self.extras.as_ref().and_then(|e| e.attempts.clone()),
-        };
+        }
+    }
+
+    /// The format's `error` object for a stream that fails after its first chunk.
+    pub(crate) fn error_object(&self, envelope: GatewayEnvelope) -> Value {
+        let problem = self.problem(None);
+        gateway_error_object(&problem, envelope, self.param())
+    }
+
+    /// The document, with `request_id` as the request's and the format's `error` object when the
+    /// path is a gateway path.
+    fn respond(&self, request_id: Option<&str>, envelope: GatewayEnvelope) -> Response {
+        let problem = self.problem(request_id);
         let body = render_problem(&problem, envelope, self.param())
             .unwrap_or_else(|_| FALLBACK_BODY.into());
         let mut response = (
@@ -713,7 +723,7 @@ fn chain(error: &(dyn StdError + 'static)) -> String {
 }
 
 /// The `snake_case` spelling of `code`, as it is on the wire.
-fn code_name(code: ErrorCode) -> String {
+pub(crate) fn code_name(code: ErrorCode) -> String {
     serde_json::to_value(code)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))

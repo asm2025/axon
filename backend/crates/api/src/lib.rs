@@ -185,7 +185,8 @@ fn api_group(state: &ApiState) -> Router<ApiState> {
 /// `/v1`: the gateway routes, behind authentication for the gateway group. The body limit is
 /// `gateway.max_body_bytes`; the front doors bring their own time limits.
 fn gateway_group(state: &ApiState) -> Router<ApiState> {
-    let routes = routes::gateway::gateway().layer(DefaultBodyLimit::max(
+    let (routes, _spec) = routes::gateway::gateway().split_for_parts();
+    let routes = routes.layer(DefaultBodyLimit::max(
         state.parts().settings.gateway.max_body_bytes,
     ));
     #[cfg(feature = "testkit")]

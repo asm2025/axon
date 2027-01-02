@@ -443,12 +443,21 @@ impl TestApp {
         }
     }
 
-    async fn send(&self, peer: SocketAddr, mut request: Request<Body>) -> TestResponse {
+    /// Sends `request` as if it came from `peer` and returns the response with its body unread.
+    pub async fn send_raw(
+        &self,
+        peer: SocketAddr,
+        mut request: Request<Body>,
+    ) -> axum::response::Response {
         request.extensions_mut().insert(ConnectInfo(peer));
-        let response = match self.router.clone().oneshot(request).await {
+        match self.router.clone().oneshot(request).await {
             Ok(response) => response,
             Err(never) => match never {},
-        };
+        }
+    }
+
+    async fn send(&self, peer: SocketAddr, request: Request<Body>) -> TestResponse {
+        let response = self.send_raw(peer, request).await;
         let (parts, body) = response.into_parts();
         let bytes = axum::body::to_bytes(body, usize::MAX)
             .await

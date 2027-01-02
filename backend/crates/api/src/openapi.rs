@@ -16,7 +16,8 @@ use axum::extract::State;
 use axum::routing::get;
 use url::Url;
 use utoipa::openapi::security::{
-    AuthorizationCode, Flow, Http, HttpAuthScheme, OAuth2, Scopes, SecurityScheme,
+    ApiKey, ApiKeyValue, AuthorizationCode, Flow, Http, HttpAuthScheme, OAuth2, Scopes,
+    SecurityScheme,
 };
 use utoipa::openapi::{ComponentsBuilder, InfoBuilder, OpenApi, OpenApiBuilder, RefOr};
 use utoipa_axum::router::OpenApiRouter;
@@ -45,6 +46,9 @@ const OIDC_SCHEME: &str = "oidc";
 
 /// The name of the bearer scheme of the handlers' `security(...)`.
 const BEARER_SCHEME: &str = "bearer";
+
+/// The name of the `x-api-key` scheme of the gateway handlers' `security(...)`.
+const API_KEY_SCHEME: &str = "api_key";
 
 /// The file Swagger UI sends the identity provider back to, relative to `server.public_url`.
 const REDIRECT_FILE: &str = "docs/oauth2-redirect.html";
@@ -77,6 +81,7 @@ fn build() -> OpenApi {
                     ),
                 )
                 .security_scheme(BEARER_SCHEME, bearer_scheme())
+                .security_scheme(API_KEY_SCHEME, api_key_scheme())
                 .build(),
         ))
         .build();
@@ -88,6 +93,7 @@ fn build() -> OpenApi {
     OpenApiRouter::<ApiState>::with_openapi(base)
         .merge(routes::probes())
         .nest("/api/v1", api)
+        .nest("/v1", routes::gateway::gateway())
         .into_openapi()
 }
 
@@ -128,6 +134,10 @@ fn scope_description(scope: &str) -> String {
 
 fn bearer_scheme() -> SecurityScheme {
     SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer))
+}
+
+fn api_key_scheme() -> SecurityScheme {
+    SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new("x-api-key")))
 }
 
 /// `document()` with the endpoints of the identity provider and the scopes of `auth.oidc.scopes`

@@ -1,0 +1,18 @@
+{
+  "model": "test-model",
+  "messages": [
+    {
+      "role": "developer",
+      "content": "You are a concise assistant."
+    },
+    {
+      "role": "user",
+      "content": "Say hello in one sentence."
+    }
+  ],
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "reasoning_effort": "medium"
+}

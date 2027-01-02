@@ -19,7 +19,40 @@ const CREATED_AT: &str = "1970-01-01T00:00:00Z";
 /// # Errors
 ///
 /// What the model catalog answers: 503 `service_unavailable` when the database cannot be asked.
-pub(crate) async fn list_models(
+#[utoipa::path(
+    get,
+    path = "/models",
+    tag = "gateway",
+    description = "The owner's aliases and the models of the providers it can use, in OpenAI form or, with anthropic-version, in Anthropic form.",
+    responses(
+        (
+            status = 200,
+            description = "The model list in OpenAI or Anthropic form.",
+            body = serde_json::Value,
+            content_type = "application/json"
+        ),
+        (
+            status = 401,
+            description = "The credential is missing or refused.",
+            body = axon_core::wire::Problem,
+            content_type = "application/problem+json"
+        ),
+        (
+            status = 404,
+            description = "The selected X-Axon-Owner team does not exist or the user is not a member.",
+            body = axon_core::wire::Problem,
+            content_type = "application/problem+json"
+        ),
+        (
+            status = 503,
+            description = "The database cannot be asked.",
+            body = axon_core::wire::Problem,
+            content_type = "application/problem+json"
+        )
+    ),
+    security(("oidc" = []), ("bearer" = []), ("api_key" = []))
+)]
+pub(crate) async fn list_gateway_models(
     State(state): State<ApiState>,
     GatewayAuth { scope, .. }: GatewayAuth,
     headers: HeaderMap,
