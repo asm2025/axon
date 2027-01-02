@@ -502,7 +502,8 @@ fn litellm_reasoning_effort_levels_are_read_and_validated() {
     let json = br#"{
         "groq/a": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "high"]},
         "groq/b": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": []},
-        "groq/c": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "turbo"]}
+        "groq/c": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["low", "turbo"]},
+        "groq/e": {"mode": "chat", "litellm_provider": "groq", "reasoning_effort_levels": ["turbo"]}
     }"#;
     let file = parse_litellm_catalog(json, "c", date).unwrap();
     let levels = |id: &str| {
@@ -526,10 +527,9 @@ fn litellm_reasoning_effort_levels_are_read_and_validated() {
         levels("c"),
         Some([ReasoningEffort::Low].into_iter().collect())
     );
+    // Only names axon does not know: that says nothing about the levels it does know.
+    assert_eq!(levels("e"), None);
     let json_out = render_models_json(&file).unwrap();
-    let back = parse_litellm_catalog(json_out.as_bytes(), "c", date);
-    // models.json is not a LiteLLM file; round-trip through CatalogFile instead.
-    assert!(back.is_err() || back.is_ok());
     let parsed: CatalogFile = serde_json::from_str(&json_out).unwrap();
     assert_eq!(
         parsed.models[0].capabilities.reasoning_efforts,

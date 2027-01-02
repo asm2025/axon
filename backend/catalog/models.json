@@ -1649,6 +1649,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -1661,6 +1666,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3571,6 +3581,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3607,6 +3622,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3619,6 +3639,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3631,6 +3656,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3643,6 +3673,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3655,6 +3690,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3667,6 +3707,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3679,6 +3724,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3691,6 +3741,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3703,6 +3758,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -3748,6 +3808,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -4144,6 +4209,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -4156,6 +4226,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -4168,6 +4243,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -4946,6 +5026,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 256000,
         "max_output_tokens": 256000
       }
@@ -4957,6 +5041,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 256000,
         "max_output_tokens": 256000
       }
@@ -4968,6 +5056,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 256000,
         "max_output_tokens": 256000
       }
@@ -4979,6 +5071,15 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -4990,6 +5091,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -5026,6 +5132,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5038,6 +5148,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5149,6 +5263,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 256000
       }
@@ -5161,6 +5280,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 256000
       }
@@ -5173,6 +5297,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 256000
       }
@@ -5185,6 +5314,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 256000
       }
@@ -5196,6 +5330,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 256000,
         "max_output_tokens": 256000
       }
@@ -5250,6 +5388,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 262144
       }
@@ -5262,6 +5405,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 262144
       }
@@ -5274,6 +5422,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 262144
       }
@@ -5286,6 +5439,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5298,6 +5455,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5310,6 +5471,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5322,6 +5487,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5334,6 +5503,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5346,6 +5519,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5357,6 +5534,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 32000,
         "max_output_tokens": 8191
       }
@@ -5369,6 +5550,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5381,6 +5566,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5402,6 +5591,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5414,6 +5607,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5426,6 +5623,10 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "high"
+        ],
         "context_window": 262144,
         "max_output_tokens": 262144
       }
@@ -5477,6 +5678,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -5488,6 +5694,15 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -5499,6 +5714,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -5511,6 +5731,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -5523,6 +5748,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 128000
       }
@@ -5534,6 +5764,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 131072
       }
@@ -6140,6 +6375,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 1048576
       }
@@ -6152,6 +6392,11 @@
         "tools": true,
         "json_schema": true,
         "reasoning": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
         "context_window": 1048576,
         "max_output_tokens": 1048576
       }

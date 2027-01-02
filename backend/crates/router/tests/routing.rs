@@ -3788,3 +3788,190 @@ async fn key_settings_choose_the_value_of_each_step(pool: PgPool) {
         EffortChoice::Dropped
     );
 }
+
+/// The settings `json` on the key `id`.
+async fn set_settings(
+    store: &KeyStore,
+    scope: OwnerScope,
+    id: axon_core::ProviderCredentialId,
+    json: serde_json::Value,
+) {
+    let settings: axon_core::gateway::KeySettings = serde_json::from_value(json).unwrap();
+    store
+        .update(
+            scope,
+            id,
+            &axon_keys::UpdateStoredKey {
+                label: None,
+                is_default: None,
+                config: None,
+                settings: Some(&settings),
+                secret: None,
+                status: None,
+                checked_at: None,
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn key_settings_apply_to_every_provider_and_give_way_to_the_catalog(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let gemini = fake(descriptor(api_key(), "gemini"));
+    let registry = registry_of(vec![Arc::clone(&groq), Arc::clone(&gemini)]);
+    enable_provider(&pool, "groq").await;
+    enable_provider(&pool, "gemini").await;
+    let store = shared.store(&pool);
+    let router = shared.router(&pool, &store, &registry, default_options());
+    let ada = insert_user(&pool, "ada").await;
+    let scope = OwnerScope::personal(actor(&ada));
+    let groq_key = create_key(&store, scope, "groq", "g", KeyStatus::Valid).await;
+    let gemini_key = create_key(&store, scope, "gemini", "ge", KeyStatus::Valid).await;
+    seed_model(
+        &pool,
+        "groq",
+        "m",
+        ModelCapabilities {
+            reasoning: Some(true),
+            reasoning_efforts: Some(
+                [ReasoningEffort::Low, ReasoningEffort::High]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..ModelCapabilities::default()
+        },
+    )
+    .await;
+
+    let level = RequestedEffort::Level;
+    let own = |name: &str| RequestedEffort::Other(EffortValue::Text(name.into()));
+    let text = |value: &str| EffortChoice::Value(EffortValue::Text(value.into()));
+    let provider_levels = serde_json::json!({"high": "provider-high", "low": null, "ultra": 9});
+    let cases = [
+        // The dictionary of the model, then the one of the provider.
+        (
+            serde_json::json!({
+                "reasoning_efforts": provider_levels,
+                "models": {"m": {"reasoning_efforts": {"high": true}}}
+            }),
+            level(ReasoningEffort::High),
+            Some(EffortChoice::Value(EffortValue::Bool(true))),
+        ),
+        (
+            serde_json::json!({"reasoning_efforts": provider_levels}),
+            level(ReasoningEffort::High),
+            Some(text("provider-high")),
+        ),
+        // No value means the name; a level that is not defined becomes a defined one.
+        (
+            serde_json::json!({"reasoning_efforts": provider_levels}),
+            level(ReasoningEffort::Low),
+            Some(text("low")),
+        ),
+        (
+            serde_json::json!({"reasoning_efforts": provider_levels}),
+            level(ReasoningEffort::Minimal),
+            Some(text("low")),
+        ),
+        // `none` is never replaced, and neither own names nor an empty dictionary take a level.
+        (
+            serde_json::json!({"reasoning_efforts": provider_levels}),
+            level(ReasoningEffort::None),
+            Some(EffortChoice::Dropped),
+        ),
+        (
+            serde_json::json!({"reasoning_efforts": {"ultra": 9, "turbo": null}}),
+            level(ReasoningEffort::Medium),
+            Some(EffortChoice::Dropped),
+        ),
+        (
+            serde_json::json!({"reasoning_efforts": {}}),
+            level(ReasoningEffort::High),
+            Some(EffortChoice::Dropped),
+        ),
+        // An own name works on a provider other than `custom`, and only with an entry.
+        (
+            serde_json::json!({"reasoning_efforts": provider_levels}),
+            own("ultra"),
+            Some(EffortChoice::Value(EffortValue::Number(9.into()))),
+        ),
+        (
+            serde_json::json!({
+                "reasoning_efforts": provider_levels,
+                "models": {"m": {"reasoning_efforts": {"high": true}}}
+            }),
+            own("ultra"),
+            None,
+        ),
+        // Without a dictionary the catalog decides again.
+        (
+            serde_json::json!({}),
+            level(ReasoningEffort::Medium),
+            Some(EffortChoice::Level(ReasoningEffort::High)),
+        ),
+        (serde_json::json!({}), own("ultra"), None),
+    ];
+    for (settings, requested, expected) in cases {
+        let case = format!("{settings} {expected:?}");
+        set_settings(&store, scope, groq_key.id, settings).await;
+        let calls = groq.recorded_calls().len();
+        if expected.is_some() {
+            groq.push_call_outcome(ok_outcome("ok"));
+        }
+        let result = router
+            .route(
+                scope,
+                &with_effort(with_text(request("groq/m"), "hi"), requested),
+            )
+            .await;
+        if let Some(expected) = expected {
+            assert!(result.is_ok(), "{case}");
+            assert_eq!(
+                groq.recorded_calls().last().unwrap().effort,
+                expected,
+                "{case}"
+            );
+        } else {
+            assert!(matches!(result, Err(RouteError::InvalidEffort)), "{case}");
+            assert_eq!(groq.recorded_calls().len(), calls, "{case}");
+        }
+    }
+
+    // An alias with two keys: each step gets the value of its own key.
+    for (id, value) in [(groq_key.id, "of groq"), (gemini_key.id, "of gemini")] {
+        let settings = serde_json::json!({"reasoning_efforts": {"high": value}});
+        set_settings(&store, scope, id, settings).await;
+    }
+    saved_route(
+        &pool,
+        scope.owner(),
+        "both",
+        &[("groq", "m"), ("gemini", "m")],
+        ada.id,
+    )
+    .await;
+    groq.push_call_outcome(CallOutcome::Error(ProviderError::Transient {
+        status: Some(500),
+        retry_after: None,
+    }));
+    gemini.push_call_outcome(ok_outcome("ok"));
+    router
+        .route(
+            scope,
+            &with_effort(
+                with_text(request("both"), "hi"),
+                level(ReasoningEffort::High),
+            ),
+        )
+        .await
+        .unwrap();
+    for (provider, value) in [(&groq, "of groq"), (&gemini, "of gemini")] {
+        assert_eq!(
+            provider.recorded_calls().last().unwrap().effort,
+            text(value)
+        );
+    }
+}

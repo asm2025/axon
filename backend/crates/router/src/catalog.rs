@@ -413,8 +413,8 @@ fn read_limit(
     Err(invalid())
 }
 
-/// Reads `LiteLLM`'s `reasoning_effort_levels`: a missing or empty array is unknown, unknown level
-/// names are skipped, and a non-array or non-string item is refused.
+/// Reads `LiteLLM`'s `reasoning_effort_levels`: unknown level names are skipped, a missing array or
+/// one without a known name is unknown, and a non-array or non-string item is refused.
 fn read_litellm_efforts(
     entry: &serde_json::Map<String, serde_json::Value>,
     provider_id: &str,
@@ -428,9 +428,6 @@ fn read_litellm_efforts(
             "reasoning_effort_levels of {provider_id}/{model_id} must be an array of strings"
         )));
     };
-    if items.is_empty() {
-        return Ok(None);
-    }
     let mut efforts = ReasoningEfforts::EMPTY;
     for item in items {
         let serde_json::Value::String(name) = item else {
@@ -442,7 +439,7 @@ fn read_litellm_efforts(
             efforts = efforts.iter().chain([level]).collect();
         }
     }
-    Ok(Some(efforts))
+    Ok((efforts != ReasoningEfforts::EMPTY).then_some(efforts))
 }
 
 /// Parses the pinned `LiteLLM` `model_prices_and_context_window.json`.

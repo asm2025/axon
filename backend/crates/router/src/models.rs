@@ -360,10 +360,6 @@ impl ModelCatalog {
     ///
     /// [`RouterError`] when the database fails.
     #[tracing::instrument(skip_all)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "aliases, usable providers, catalog models and the custom host list in one pass"
-    )]
     pub async fn list_for_gateway(
         &self,
         scope: OwnerScope,
@@ -456,20 +452,13 @@ impl ModelCatalog {
                             );
                         }
                     }
-                    Ok(Err(error)) => {
-                        tracing::debug!(error = %error, "custom model listing failed");
-                        let mut state = lock(&self.state);
-                        state.custom_failures.insert(cache_key, now);
-                        state
-                            .custom_failures
-                            .retain(|_, at| now < *at + OLLAMA_FAILURE_HOLD);
-                    }
-                    Err(_) => {
-                        let mut state = lock(&self.state);
-                        state.custom_failures.insert(cache_key, now);
-                        state
-                            .custom_failures
-                            .retain(|_, at| now < *at + OLLAMA_FAILURE_HOLD);
+                    failed => {
+                        if let Ok(Err(error)) = failed {
+                            tracing::debug!(error = %error, "custom model listing failed");
+                        }
+                        // The hold counts from now, not from before the wait.
+                        let now = self.clock.now();
+                        hold_failure(&mut lock(&self.state).custom_failures, cache_key, now);
                     }
                 }
             }
@@ -719,6 +708,50 @@ fn enforce_cache_cap(cache: &mut HashMap<CacheKey, CacheEntry>) {
     }
 }
 
+/// Remembers that the list of `key` failed at `now`, for [`OLLAMA_FAILURE_HOLD`]. At the cap, the
+/// oldest failure is forgotten first.
+fn hold_failure(
+    failures: &mut HashMap<CacheKey, OffsetDateTime>,
+    key: CacheKey,
+    now: OffsetDateTime,
+) {
+    failures.insert(key, now);
+    failures.retain(|_, at| now < *at + OLLAMA_FAILURE_HOLD);
+    while failures.len() > MAX_CACHE_ENTRIES {
+        let oldest = failures
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(key, _)| *key);
+        let Some(oldest) = oldest else {
+            break;
+        };
+        failures.remove(&oldest);
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_failures_expire_and_stay_under_the_cap() {
+        let start = OffsetDateTime::UNIX_EPOCH;
+        let id = "00000000-0000-0000-0000-000000000000"
+            .parse::<ProviderCredentialId>()
+            .unwrap();
+        let mut failures = HashMap::new();
+        for revision in 0..=i64::try_from(MAX_CACHE_ENTRIES).unwrap() {
+            let at = start + time::Duration::milliseconds(revision);
+            hold_failure(&mut failures, (id, revision), at);
+        }
+        assert_eq!(failures.len(), MAX_CACHE_ENTRIES);
+        assert!(!failures.contains_key(&(id, 0)), "the oldest goes first");
+
+        hold_failure(&mut failures, (id, -1), start + OLLAMA_FAILURE_HOLD * 2);
+        assert_eq!(failures.len(), 1);
+    }
 }

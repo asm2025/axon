@@ -210,14 +210,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-- **models.dev reasoning effort data** — Copyright (c) 2025 the models.dev contributors. Upstream: https://github.com/anomalyco/models.dev, served at https://models.dev/api.json. License: MIT. axon adapts its `reasoning_options` into `backend/catalog/reasoning_efforts.json` (extract dated 2027-01-01).
+- **models.dev reasoning effort data** — Copyright (c) 2025 models.dev. Upstream: https://github.com/anomalyco/models.dev, served at https://models.dev/api.json. License: MIT. axon adapts its `reasoning_options` into `backend/catalog/reasoning_efforts.json` (extract dated 2027-01-01).
 
 The full license text follows.
 
 ```text
 MIT License
 
-Copyright (c) 2025 the models.dev contributors
+Copyright (c) 2025 models.dev
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

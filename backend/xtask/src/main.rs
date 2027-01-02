@@ -31,7 +31,7 @@ use axon_http::{HttpClient, HttpOptions, RootSource};
 use time::OffsetDateTime;
 use url::Url;
 
-const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask catalog [--check] [--source <path>]\n       cargo xtask tokens [--check]\n       cargo xtask bridge [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
+const USAGE: &str = "usage: cargo xtask openapi [--check] [--rust-only]\n       cargo xtask catalog [--check] [--source <path>]\n       cargo xtask catalog --efforts [--source <path>]\n       cargo xtask tokens [--check]\n       cargo xtask bridge [--check]\n       cargo xtask zitadel-bootstrap [--issuer <url>] [--key <path>] [--ca <path>] [--output <path>]";
 const DEFAULT_ISSUER: &str = "https://axongw.local:44400";
 
 fn main() -> ExitCode {
