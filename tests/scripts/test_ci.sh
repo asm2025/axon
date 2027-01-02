@@ -468,17 +468,23 @@ ci_cancels_only_pull_requests() {
 }
 
 ci_tests_the_server_alone() {
-  local wf="$REPO/.github/workflows/ci.yml" server_lines ws_lines line
+  local wf="$REPO/.github/workflows/ci.yml" server_lines ws_lines line plain=0 all=0
   t_file "$wf"
   [ -f "$wf" ] || return 0
   server_lines=$(grep -En 'cargo test.*-p axon-server' "$wf" || true)
   t_true "ci.yml runs cargo test -p axon-server" test -n "$server_lines"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    t_match ':[[:space:]]*(run:[[:space:]]*)?cargo test -p axon-server[[:space:]]*$' "$line" "axon-server runs alone: $line"
+    t_match ':[[:space:]]*(run:[[:space:]]*)?cargo test -p axon-server([[:space:]]+--all-features)?[[:space:]]*$' "$line" "axon-server runs alone: $line"
+    case "$line" in
+      *--all-features*) all=$((all + 1)) ;;
+      *) plain=$((plain + 1)) ;;
+    esac
   done <<EOF_SERVER
 $server_lines
 EOF_SERVER
+  t_true "ci.yml runs cargo test -p axon-server without features" test "$plain" -ge 1
+  t_true "ci.yml runs cargo test -p axon-server --all-features" test "$all" -ge 1
   ws_lines=$(grep -En 'cargo test.*--workspace' "$wf" || true)
   t_true "ci.yml runs cargo test --workspace" test -n "$ws_lines"
   while IFS= read -r line; do

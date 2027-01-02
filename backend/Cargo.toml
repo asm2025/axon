@@ -41,6 +41,8 @@ axon-router = { path = "crates/router" }
 axon-auth = { path = "crates/auth" }
 axon-api = { path = "crates/api" }
 axon-client = { path = "crates/client" }
+axon-provider-generic = { path = "crates/providers/generic" }
+axon-provider-groq = { path = "crates/providers/groq" }
 
 uuid = { version = "1.29", features = ["v7", "serde"] }
 httpdate = "1.0"

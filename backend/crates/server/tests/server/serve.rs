@@ -2,7 +2,7 @@
 //! shutdown deadline and the healthcheck. The router is the one a release builds: `axon-api`
 //! without its `testkit` feature.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 use axon_auth::testkit::LOCAL_KEY;
 use axon_config::{AuthMode, Environment};
+use axon_core::gateway::{Content, FinishReason, StreamEvent, TokenUsage};
 use axon_data::{providers, worker_tasks};
-use axon_http::testkit::{test_client, test_options};
+use axon_http::testkit::{capture_logs, test_client, test_options};
 use axon_http::{HttpClient, Method, StatusCode, Url};
 use axon_router::ProviderRegistry;
-use axon_router::testkit::{FakeProvider, api_key, optional_secret_with_notice};
+use axon_router::testkit::{
+    CallOutcome, CallStep, FakeProvider, api_key, optional_secret_with_notice,
+};
 use axon_server::{Role, Running, ServerConfig, check_health, start, start_with_registry};
 use axum::http::Version;
 use rcgen::{
@@ -633,5 +636,316 @@ async fn startup_syncs_compiled_catalog_without_downgrading_newer_rows(pool: PgP
         "the overrides apply on top of the newer rows"
     );
     drop(connection);
+    running.shutdown().await;
+}
+
+fn quick_stream() -> CallOutcome {
+    CallOutcome::events(vec![
+        Ok(StreamEvent::Start {
+            id: Some("resp-1".to_owned()),
+            model: Some("m1".to_owned()),
+        }),
+        Ok(StreamEvent::TextDelta {
+            text: Content::new("ok"),
+            opaque: None,
+        }),
+        Ok(StreamEvent::Usage(TokenUsage {
+            input_tokens: 3,
+            output_tokens: 1,
+            cached_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            reasoning_tokens: None,
+            estimated: false,
+        })),
+        Ok(StreamEvent::Finish {
+            reason: FinishReason::Stop,
+        }),
+    ])
+}
+
+async fn post_json(
+    client: &HttpClient,
+    url: &str,
+    bearer: &str,
+    body: serde_json::Value,
+) -> crate::support::Answer {
+    let request = client
+        .request(Method::POST, Url::parse(url).unwrap())
+        .bearer_auth(bearer)
+        .json(&body);
+    let response = client.send(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let text = axon_http::read_text(response).await.unwrap();
+    crate::support::Answer {
+        status,
+        headers,
+        body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+    }
+}
+
+async fn save_groq_key(client: &HttpClient, addr: SocketAddr) {
+    let key = post_json(
+        client,
+        &url(Some(addr), "/api/v1/keys"),
+        LOCAL_KEY,
+        serde_json::json!({
+            "provider_id": "groq",
+            "label": "groq",
+            "secret": "sk-test-groq-key"
+        }),
+    )
+    .await;
+    assert_eq!(key.status, StatusCode::CREATED, "{:?}", key.body);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn shutdown_drains_pending_usage_events_before_closing_pool(pool: PgPool) {
+    let groq = Arc::new(FakeProvider::new(api_key()));
+    groq.set_call_outcome(quick_stream());
+    let mut registry = ProviderRegistry::new();
+    registry.register(groq).unwrap();
+    let running = start_with_registry(
+        config(Role::Api, settings(AuthMode::ApiKey, &[])),
+        pool.clone(),
+        Arc::new(registry),
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+    let addr = running.api_addr().unwrap();
+    let client = test_client().unwrap();
+    save_groq_key(&client, addr).await;
+    let answer = post_json(
+        &client,
+        &url(Some(addr), "/v1/chat/completions"),
+        LOCAL_KEY,
+        serde_json::json!({
+            "model": "groq/m1",
+            "messages": [{ "role": "user", "content": "hi" }]
+        }),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+
+    let observer = sqlx::postgres::PgPoolOptions::new()
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    running.shutdown().await;
+
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM usage_events WHERE requested_model = 'groq/m1' AND outcome = 'succeeded'",
+    )
+    .fetch_one(&observer)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows, 1,
+        "the usage event was not drained before the pool closed"
+    );
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn shutdown_records_an_open_stream_as_canceled(pool: PgPool) {
+    let groq = Arc::new(FakeProvider::new(api_key()));
+    groq.set_call_outcome(CallOutcome::Stream {
+        steps: vec![
+            CallStep::Event(Ok(StreamEvent::Start {
+                id: None,
+                model: None,
+            })),
+            CallStep::Event(Ok(StreamEvent::TextDelta {
+                text: Content::new("first"),
+                opaque: None,
+            })),
+            CallStep::Hang,
+        ],
+        rate_limit: None,
+        dropped_params: Vec::new(),
+    });
+    let mut registry = ProviderRegistry::new();
+    registry.register(groq).unwrap();
+    let mut settings = settings(AuthMode::ApiKey, &[]);
+    settings.server.shutdown_timeout = Duration::from_secs(2);
+    let running = start_with_registry(
+        config(Role::Api, settings),
+        pool.clone(),
+        Arc::new(registry),
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+    let addr = running.api_addr().unwrap();
+    let client = test_client().unwrap();
+    save_groq_key(&client, addr).await;
+
+    let body = r#"{"model":"groq/m1","messages":[{"role":"user","content":"hi"}],"stream":true}"#;
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {LOCAL_KEY}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.flush().unwrap();
+    // Read on a thread of its own so that the test's runtime still drives the server; the clone
+    // goes away after the first chunk while `stream` keeps the connection open.
+    let reader = stream.try_clone().unwrap();
+    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel();
+    let reader_handle = std::thread::spawn(move || {
+        let mut reader = reader;
+        let mut seen = String::new();
+        let mut buffer = [0_u8; 1024];
+        let mut how = "ok";
+        while !seen.contains("first") {
+            match reader.read(&mut buffer) {
+                Ok(0) => {
+                    how = "eof";
+                    break;
+                }
+                Ok(read) => seen.push_str(&String::from_utf8_lossy(&buffer[..read])),
+                Err(error) => {
+                    let _ = error;
+                    how = "err";
+                    break;
+                }
+            }
+        }
+        let _ = seen_tx.send((seen, how));
+    });
+    let (seen, how) = match tokio::time::timeout(Duration::from_secs(4), seen_rx).await {
+        Ok(Ok(value)) => value,
+        _ => (String::new(), "timeout"),
+    };
+    assert!(
+        seen.contains("first"),
+        "the stream did not start: {seen:?} {how}"
+    );
+
+    let observer = sqlx::postgres::PgPoolOptions::new()
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let (buffer, _guard) = capture_logs();
+    let began = Instant::now();
+    running.shutdown().await;
+    let took = began.elapsed();
+    drop(stream);
+    let _ = reader_handle.join();
+
+    assert!(took < Duration::from_secs(3), "shutdown took {took:?}");
+    let outcome: Option<String> = sqlx::query_scalar(
+        "SELECT outcome FROM usage_events WHERE requested_model = 'groq/m1' ORDER BY occurred_at DESC LIMIT 1",
+    )
+    .fetch_optional(&observer)
+    .await
+    .unwrap();
+    assert_eq!(outcome.as_deref(), Some("canceled"));
+    let log = buffer.text();
+    assert!(!log.contains("abandoned"), "{log}");
+}
+
+#[cfg(all(feature = "provider-generic", feature = "provider-groq"))]
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn compiled_providers_sync_and_serve_chat_completions_through_custom_key(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let stream = concat!(
+        "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(stream),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "object": "list",
+            "data": [{ "id": "m", "object": "model", "created": 0, "owned_by": "custom" }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut settings = settings(AuthMode::ApiKey, &[]);
+    settings.gateway.allowed_private_hosts = vec!["127.0.0.1".parse().unwrap()];
+    let running = start(config(Role::Api, settings), pool.clone(), Vec::new())
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let rows = providers::list(&mut connection).await.unwrap();
+    let synced: std::collections::BTreeSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        synced,
+        std::collections::BTreeSet::from([
+            "abacus",
+            "cerebras",
+            "custom",
+            "deepseek",
+            "fireworks",
+            "groq",
+            "mistral",
+            "together",
+        ])
+    );
+    drop(connection);
+
+    let addr = running.api_addr().unwrap();
+    let client = test_client().unwrap();
+    let base_url = format!("{}/v1", server.uri());
+    let key = post_json(
+        &client,
+        &url(Some(addr), "/api/v1/keys"),
+        LOCAL_KEY,
+        serde_json::json!({
+            "provider_id": "custom",
+            "label": "local",
+            "config": { "base_url": base_url }
+        }),
+    )
+    .await;
+    assert_eq!(key.status, StatusCode::CREATED, "{:?}", key.body);
+
+    let models = get(&client, &url(Some(addr), "/v1/models"), Some(LOCAL_KEY)).await;
+    assert_eq!(models.status, StatusCode::OK, "{:?}", models.body);
+    let ids: Vec<&str> = models.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"custom/m"), "{ids:?}");
+
+    let request = client
+        .request(
+            Method::POST,
+            Url::parse(&url(Some(addr), "/v1/chat/completions")).unwrap(),
+        )
+        .bearer_auth(LOCAL_KEY)
+        .json(&serde_json::json!({
+            "model": "custom/m",
+            "messages": [{ "role": "user", "content": "hi" }],
+            "stream": true,
+            "stream_options": { "include_usage": true }
+        }));
+    let response = client.send(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = axon_http::read_text(response).await.unwrap();
+    assert!(text.contains("\"content\":\"hi\""), "{text}");
+    assert!(text.contains("[DONE]"), "{text}");
+
     running.shutdown().await;
 }

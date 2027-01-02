@@ -4,11 +4,11 @@ axon is a self-hosted AI gateway and agent-CLI manager: one server speaks the Op
 
 ## Layout
 
-- `backend/`: the Rust workspace, `config/`, `catalog/` (the synced model catalog `models.json`, `reasoning_efforts.json`, `overrides.toml` and `aliases.toml`), the SQLx offline cache and the generated `openapi.json`. Rust is pinned in `rust-toolchain.toml` (edition 2024); tokio, axum, sqlx on PostgreSQL 18, utoipa.
+- `backend/`: the Rust workspace, `config/`, `catalog/` (the synced model catalog `models.json`, `reasoning_efforts.json`, `overrides.toml` and `aliases.toml`), the SQLx offline cache and the generated `openapi.json`. Gateway providers live in `backend/crates/providers/{generic,groq}`; `axon-data` owns `usage_events`, the metrics-only row each admitted gateway call records. Rust is pinned in `rust-toolchain.toml` (edition 2024); tokio, axum, sqlx on PostgreSQL 18, utoipa.
 - `web/`: the web client: React, strict TypeScript, Vite, Tailwind CSS, shadcn/ui. Agent guide: [`web/AGENTS.md`](web/AGENTS.md).
 - `app/`: the Flutter client (Windows, macOS, Linux, Android, iOS), its `rust/` bridge crate (`axon_app_bridge`), `rust_builder/` (vendored Cargokit), configs, l10n, assets and generated bridge/theme files. Agent guide: [`app/AGENTS.md`](app/AGENTS.md).
 - `docs/design/system/`: the design system. `assets/` and `web/src/assets/fonts/` are copies of its files, checked by `cargo xtask tokens --check`.
-- `docker/`: Compose files, images, nginx and the Zitadel seed.
+- `docker/`: Compose files, images, nginx (whose `/v1/` location mirrors the gateway limits) and the Zitadel seed.
 - `scripts/lib/`: helpers shared by the root scripts. `scripts/ci/`: CI checks. `tests/scripts/`: tests of the root scripts, run against `fakes/`.
 - `!ref/`: the vault. `!tmp/`: git-ignored scratch space.
 
@@ -43,6 +43,7 @@ From the repository root (Git Bash on Windows for the `bash` lines):
 ./db.sh test -p axon-server
 # Regenerate backend/.sqlx after changing a query.
 ./db.sh prepare
+./db.sh test -p axon-server --all-features
 
 ./js.sh install
 ./js.sh check   # typecheck, lint, format, all tests, build

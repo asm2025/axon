@@ -80,6 +80,9 @@ jobs:
       - name: Run axon-server tests
         working-directory: backend
         run: cargo test -p axon-server
+      - name: Run axon-server tests with all features
+        working-directory: backend
+        run: cargo test -p axon-server --all-features
 
   server-windows:
     runs-on: windows-2025

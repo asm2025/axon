@@ -670,6 +670,8 @@ dependencies = [
  "axon-data",
  "axon-http",
  "axon-keys",
+ "axon-provider-generic",
+ "axon-provider-groq",
  "axon-router",
  "axum",
  "axum-server",
@@ -688,6 +690,7 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

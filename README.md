@@ -12,7 +12,7 @@ axon is personal-first, open-source software (MIT) for individuals and flat team
 
 axon is under active development, and some of the features below are not available yet.
 
-- **One gateway across wire formats.** Serves OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Anthropic Messages (`/v1/messages`) over one normalized model, with capability-aware routing and fallback across providers (Groq, Google AI Studio, OpenRouter, Cloudflare Workers AI, Cohere, AI Horde, Ollama, OpenAI-compatible endpoints, and experimental Kaggle T4 compute, off by default).
+- **One gateway across wire formats.** Serves OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Anthropic Messages (`/v1/messages`) over one normalized model, with capability-aware routing and fallback across providers (Groq, DeepSeek, Mistral, Together, Fireworks, Cerebras, Abacus and custom OpenAI-compatible endpoints, plus Google AI Studio, OpenRouter, Cloudflare Workers AI, Cohere, AI Horde, Ollama, and experimental Kaggle T4 compute, off by default). `GET /v1/models` lists the owner's aliases and usable provider models, and every admitted call records one metrics-only `usage_events` row.
 - **A manager for installed agent CLIs.** Detects Claude Code, Codex, OpenCode, Gemini CLI, and Qwen Code on your machine, runs them side by side in PTY tabs with isolated git worktrees, tracks per-CLI login profiles, follows your limit policy on `usage_limited` threads, hands threads across CLIs with budgeted history, and teleports sessions between devices.
 - **Native coding agent and chat clients.** `axon code` is a coding agent in the terminal. The React web client and the Flutter client (Windows, macOS, Linux, Android, iOS) are for chat, with a read-only view of coding sessions. The CLI and Flutter share the `axon-client` Rust crate; the web client is TypeScript.
 - **Security by construction.** Authenticates with OIDC or local `api_key` mode, issues hashed `axk_` gateway tokens scoped to `/v1/*`, seals provider credentials and agent transcripts with versioned AES-256-GCM envelope encryption, and scopes every query on owned content through `OwnerScope`.
@@ -229,11 +229,13 @@ Dependencies point strictly downward; each concern has a single owner.
 | `axon-data`   | PostgreSQL 18 pool, migrations, repositories, and `AuditLog`.                                                                           |
 | `axon-auth`   | OIDC JWT/JWKS verification, `axk_` gateway tokens, `api_key` mode, teams.                                                               |
 | `axon-keys`   | Sealed provider keys: storage, hints, default keys, and the master-key re-wrap.                                                         |
-| `axon-router` | `Provider` trait, provider registry, key checks, and the admin provider switches.                                                       |
+| `axon-router` | `Provider` trait, provider registry, key checks, routing, the shared OpenAI Chat wire code, and the admin provider switches.             |
 | `axon-api`    | Axum HTTP surface, RFC 9457 `problem+json`, rate limiting, `utoipa` OpenAPI.                                                            |
 | `axon-server` | Server composition root (`api`, `worker`, or `all` process roles).                                                                      |
 | `axon-client` | Shared typed API client, sign-in flows, and token storage contract.                                                                     |
 | `axon-cli`    | CLI composition library.                                                                                                                |
+| `axon-provider-generic` | DeepSeek, Mistral, Together, Fireworks, Cerebras, Abacus and custom OpenAI-compatible providers.                               |
+| `axon-provider-groq` | Groq provider over the shared OpenAI Chat wire code.                                                                               |
 | `axon`        | Unified binary with `server` and `cli` Cargo features.                                                                                  |
 | `xtask`       | OpenAPI document and TypeScript types (`openapi`), model catalog (`catalog`), design tokens and shared assets (`tokens`), and dev IdP setup (`zitadel-bootstrap`). |
 

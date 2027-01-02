@@ -12,8 +12,10 @@ path = "src/main.rs"
 
 [features]
 default = ["server", "cli"]
-server = ["dep:axon-server"]
+server = ["dep:axon-server", "provider-generic", "provider-groq"]
 cli = ["dep:axon-cli"]
+provider-generic = ["axon-server?/provider-generic"]
+provider-groq = ["axon-server?/provider-groq"]
 
 [dependencies]
 clap.workspace = true

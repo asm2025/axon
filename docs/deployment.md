@@ -75,6 +75,8 @@ app.example.com {
 
 Replace the host names and upstream addresses with the deployment's `server.public_url` and `server.web_url` origins and the addresses of the axon listeners. The proxy is also the right place for connection limits and any per-client limits that should apply across restarts.
 
+For `/v1/`, the proxy must let axon answer and stream itself. Disable response buffering (`flush_interval -1` in Caddy, `proxy_buffering off` in nginx), pass request bodies on as they arrive (the default of Caddy; `proxy_request_buffering off` and `client_body_timeout 130s` in nginx), and raise the body limit above `gateway.max_body_bytes` (default 32 MiB, e.g. `33m`) and the read timeout above `gateway.total_timeout` (default 15m, e.g. `930s`). The bundled nginx configuration in `docker/shared/nginx/app.conf` sets these on its `location /v1/` block. Otherwise the proxy's own error page or buffered silence reaches the client before axon's error, with its format `error` object and CORS headers.
+
 ## Trusted proxy address
 
 `server.trusted_proxies` lists only the reverse proxy's address as axon sees it on the connection. Do not list client networks, private ranges or wildcards: a peer in that list can claim any client address in `X-Forwarded-For`, and the per-IP and provisioning rate limits and the forwarded client address in logs follow that claim. A peer not listed is treated as the client and its `X-Forwarded-For` header is ignored.

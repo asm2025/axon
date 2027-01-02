@@ -70,6 +70,8 @@ This is the domain glossary for axon. Contract 01 is the authority when the two 
 
 **route**: The data row for an alias and its ordered steps (`provider_id`, `model_id`, `credential_id`). ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 
+**usage event**: One metrics-only row per admitted gateway call in `usage_events` (times, token counts, estimate flag, steps tried, outcome and error code, ids), never prompts, answers or keys; a call that is canceled or failed still records one. ([05 Usage](docs/contracts/05.%20Gateway%20and%20providers.md#usage))
+
 **route step**: One entry in a route's ordered fallback chain, naming a `provider_id`, `model_id` and `credential_id`. ([01 Data model](docs/contracts/01.%20Vision%20and%20architecture.md#data-model))
 
 ## Agents and the CLI manager

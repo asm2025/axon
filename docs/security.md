@@ -29,6 +29,12 @@ Operator advice:
 - Leave `gateway.use_system_proxy` off unless the network requires it. When it does, set the proxy by IP address and do not list it. If it has only a hostname, list it with its port; the resolver cannot see the proxy's port, so any entry for that hostname lets the proxy connection through, while user URLs to the host stay port-checked before sending.
 - **Warning:** behind a proxy, axon cannot see the final address, so a hostname that resolves to a private address is not refused by axon. Configure the proxy itself to refuse loopback, private and link-local destinations, cloud metadata addresses included.
 
+### Gateway front doors and usage data
+
+- A provider's rejected message is included in `provider_rejected` only after it is cleaned: the key used by the call is removed wherever it appears (the router knows the opened secret), secret-looking text such as `sk-…`, `gsk_…`, `axk_…`, `Bearer …`, `key=…`, `api_key=…` and `token=…` becomes `[REDACTED]`, control characters become spaces, and the text is cut on a character boundary to 512 bytes plus `...`. It is never logged. A provider's error code and message inside a 200 stream after the first chunk are neither sent nor logged.
+- A key's `settings` (the reasoning effort dictionaries) are stored as plain JSON in `provider_credentials.settings`. They are no place for secrets; axon never sends them to a provider except the effort value of the chosen level. Members of a team who are not owners do not see them.
+- `usage_events` stores only metrics and ids: the times, token counts, `tokens_estimated`, `steps_tried`, the outcome and error code, and the requested, provider and model ids. Prompts, answers, tool arguments and keys never enter it. Rows are written asynchronously from a bounded queue that drains before the database pool closes on shutdown.
+
 ## Teams and administrators
 
 A team keeps at least one active owner through its members' own actions: its last active owner cannot leave, be demoted, be removed or be deleted, except when the team goes back to the local user of `api_key` mode in `oidc` mode (below). Disabling a user is never refused because of a team, so it can leave a team without an active owner.

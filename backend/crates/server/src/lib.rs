@@ -42,12 +42,15 @@
 //! its task or with no reason, [`Running::failure`] returns why: the listener is gone for good, so
 //! the server shuts down in the same way and exits 1 with that error.
 //!
-//! [`Running::shutdown`] works inside one deadline, `server.shutdown_timeout`, for all of it. In
-//! this order: the listeners stop accepting and the worker loops stop claiming; requests in
-//! flight and running ticks finish; the JWKS refresh and the limiter pruning are aborted; the
-//! user-change listener stops; the pool closes (it waits for every connection to come back, so
-//! the listener goes first). A step that passes the deadline is abandoned with a warning and what
-//! it left running is aborted. A second signal during the shutdown stops waiting and exits 1.
+//! [`Running::shutdown`] works inside one deadline, `server.shutdown_timeout`, for all of it,
+//! keeping `min(2 s, timeout / 4)` at the end for what follows the connections. In this order: the
+//! listeners stop accepting and the worker loops stop claiming; requests in flight and running
+//! ticks finish (the listeners get the rest of the timeout minus that reserve as their grace
+//! period); the JWKS refresh and the limiter pruning are aborted; the queued usage events are
+//! drained, so a stream that a cut connection canceled still records its row; the user-change
+//! listener stops; the pool closes (it waits for every connection to come back, so the listener
+//! goes first). A step that passes the deadline is abandoned with a warning and what it left
+//! running is aborted. A second signal during the shutdown stops waiting and exits 1.
 //!
 //! # `healthcheck`
 //!

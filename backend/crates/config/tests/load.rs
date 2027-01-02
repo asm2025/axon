@@ -827,3 +827,35 @@ fn configuration_md_lists_every_setting_and_default() {
     let expected: BTreeSet<String> = expected.into_keys().collect();
     assert_eq!(documented, expected);
 }
+
+/// nginx must let axon refuse a body or end a call itself, so that the client gets axon's error
+/// and not nginx's HTML page.
+#[test]
+fn nginx_allows_more_than_the_gateway_limits() {
+    let conf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docker/shared/nginx/app.conf");
+    let conf = fs::read_to_string(conf).unwrap();
+    let (_, block) = conf.split_once("location /v1/ {").unwrap();
+    let (block, _) = block.split_once('}').unwrap();
+    let number = |directive: &str, unit: &str| -> u64 {
+        block
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(directive)?.strip_suffix(';'))
+            .and_then(|value| value.trim().strip_suffix(unit)?.parse().ok())
+            .unwrap_or_else(|| panic!("location /v1/ needs `{directive} <number>{unit};`"))
+    };
+    let body_bytes = number("client_max_body_size", "m") * 1024 * 1024;
+    let read_timeout = Duration::from_secs(number("proxy_read_timeout", "s"));
+
+    let dir = config_dir();
+    let gateway = loaded(&base_vars(&dir)).settings.gateway;
+    assert!(body_bytes > u64::try_from(gateway.max_body_bytes).unwrap());
+    assert!(read_timeout > gateway.total_timeout);
+    // 120 s is the `body_read_timeout` of `axon-api`, which is no setting.
+    assert!(number("client_body_timeout", "s") > 120);
+    // Otherwise nginx keeps a slow body to itself, and axon can neither time it out nor refuse it.
+    assert!(
+        block
+            .lines()
+            .any(|line| line.trim() == "proxy_request_buffering off;")
+    );
+}

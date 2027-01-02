@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+provider-generic = ["dep:axon-provider-generic"]
+provider-groq = ["dep:axon-provider-groq"]
+
 [dependencies]
 anyhow.workspace = true
 # Without `testkit`: the server builds the router a release ships.
@@ -17,6 +22,8 @@ axon-crypto.workspace = true
 axon-data.workspace = true
 axon-http.workspace = true
 axon-keys.workspace = true
+axon-provider-generic = { workspace = true, optional = true }
+axon-provider-groq = { workspace = true, optional = true }
 axon-router.workspace = true
 axum.workspace = true
 axum-server.workspace = true
@@ -40,6 +47,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tracing-log.workspace = true
 uuid.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true

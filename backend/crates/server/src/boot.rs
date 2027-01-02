@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use axon_api::{ApiParts, RateLimiters};
+use axon_api::{ApiParts, RateLimiters, UsageWriterHandle};
 use axon_auth::oidc::{OidcDiscovery, OidcVerifier, VerifierConfig};
 use axon_auth::{AuthContext, ListenerHandle, PrincipalCache, spawn_listener, startup_admin_check};
-use axon_config::{AuthMode, BuildProfile, Environment, Settings, load};
+use axon_config::{
+    AuthMode, BuildProfile, Environment, GatewaySettings, HttpSettings, Settings, load,
+};
 use axon_core::{Clock, IdGenerator, SystemClock, SystemIdGenerator};
 use axon_crypto::Keyring;
 use axon_data::audit::AuditLog;
@@ -58,6 +60,8 @@ pub struct Running {
     /// The JWKS refresh and the pruning of the limiters.
     background: Vec<Task<()>>,
     changes: Option<ListenerHandle>,
+    /// Drains the queued usage events of the API listener before the pool closes.
+    usage_writer: Option<UsageWriterHandle>,
     pool: PgPool,
     /// What the listeners report to the `failures` of `lifecycle` when they end before the
     /// shutdown.
@@ -91,11 +95,15 @@ impl Running {
 
     /// Stops everything inside `server.shutdown_timeout`, which is one deadline for all of it, in
     /// this order: the HTTP listeners stop accepting and the worker loops stop claiming; the
-    /// requests in flight and the running ticks finish; the JWKS refresh and the pruning of the
-    /// limiters are aborted; the user-change listener stops; the pool closes (it waits for every
-    /// connection to come back, so the listener goes first). A step that would pass the deadline is
-    /// abandoned with a warning, and what it left running is aborted: a tick that never ends does
-    /// not hold the process.
+    /// requests in flight and the running ticks finish, with a reserve at the end for what
+    /// follows; the JWKS refresh and the pruning of the limiters are aborted; the queued usage
+    /// events are drained; the user-change listener stops; the pool closes (it waits for every
+    /// connection to come back, so the listener goes first). The reserve is `min(2 s, timeout /
+    /// 4)`: the listeners get `timeout - reserve` as their grace period and are awaited until
+    /// `timeout - reserve + reserve / 4`, so that a cut connection's stream task can record
+    /// `canceled` while the queue is drained. A step that would pass the deadline is abandoned
+    /// with a warning, and what it left running is aborted: a tick that never ends does not hold
+    /// the process.
     pub async fn shutdown(self) {
         let Self {
             shutdown_timeout,
@@ -104,17 +112,21 @@ impl Running {
             worker,
             background,
             changes,
+            usage_writer,
             pool,
             ..
         } = self;
         let deadline = Instant::now() + shutdown_timeout;
+        let reserve = (shutdown_timeout / 4).min(Duration::from_secs(2));
+        let listener_deadline = deadline - reserve + reserve / 4;
         info!("shutting down");
 
         stop.cancel();
-        control.graceful_shutdown(Some(shutdown_timeout));
+        control.graceful_shutdown(Some(shutdown_timeout.saturating_sub(reserve)));
         let listening = async {
             for mut listener in listeners {
-                let ended = within(deadline, "an HTTP listener", &mut listener.task.0).await;
+                let ended =
+                    within(listener_deadline, "an HTTP listener", &mut listener.task.0).await;
                 if ended.is_none() {
                     // Connections that still run are cut; the task is aborted as it drops.
                     control.shutdown();
@@ -124,12 +136,15 @@ impl Running {
         let working = async {
             if let Some(worker) = worker {
                 // A join that is dropped at the deadline aborts the loops and their ticks.
-                within(deadline, "the worker", worker.join()).await;
+                within(listener_deadline, "the worker", worker.join()).await;
             }
         };
         tokio::join!(listening, working);
 
         drop(background);
+        if let Some(writer) = usage_writer {
+            within(deadline, "draining usage events", writer.drain()).await;
+        }
         if let Some(changes) = changes {
             within(deadline, "the user-change listener", changes.stop()).await;
         }
@@ -171,8 +186,7 @@ struct Parts {
 
 /// Builds the services and starts the role's listeners, worker and background tasks, as `axon-auth`'s
 /// crate doc says ("What F6 wires at boot"). `pool` is migrated; `extra_tasks` join the worker's.
-/// The providers are those this build compiled in: [`start`] passes an empty
-/// [`ProviderRegistry`].
+/// The providers are those this build compiled in: [`start`] passes [`default_registry`].
 ///
 /// `crypto.keys` is parsed and the bootstrap check (`startup_admin_check`) runs for every role,
 /// `worker` included: the spec asks for the check once at boot, with no role qualifier. Every
@@ -190,7 +204,41 @@ pub async fn start(
     pool: PgPool,
     extra_tasks: Vec<TaskSpec>,
 ) -> anyhow::Result<Running> {
-    start_with_registry(config, pool, Arc::new(ProviderRegistry::new()), extra_tasks).await
+    let registry = default_registry(
+        &config.settings.http,
+        &config.settings.gateway,
+        Arc::new(SystemClock),
+    )?;
+    start_with_registry(config, pool, Arc::new(registry), extra_tasks).await
+}
+
+/// The providers this build compiled in, registered over one HTTP client built from `http` and
+/// `gateway`.
+///
+/// # Errors
+///
+/// When the provider HTTP client cannot be built or a provider cannot be registered.
+pub(crate) fn default_registry(
+    http: &HttpSettings,
+    gateway: &GatewaySettings,
+    clock: Arc<dyn Clock>,
+) -> anyhow::Result<ProviderRegistry> {
+    let mut registry = ProviderRegistry::new();
+    #[cfg(any(feature = "provider-generic", feature = "provider-groq"))]
+    let client = HttpClient::new(&http.to_provider_options(gateway))
+        .context("cannot build the provider HTTP client")?;
+    #[cfg(feature = "provider-generic")]
+    axon_provider_generic::register_all(&mut registry, client.clone(), Arc::clone(&clock))
+        .context("cannot register the generic providers")?;
+    #[cfg(feature = "provider-groq")]
+    registry
+        .register(Arc::new(axon_provider_groq::GroqProvider::new(
+            client, clock,
+        )))
+        .context("cannot register the groq provider")?;
+    #[cfg(not(any(feature = "provider-generic", feature = "provider-groq")))]
+    let _ = (http, gateway, clock);
+    Ok(registry)
 }
 
 /// As [`start`], with `registry` as the providers this build compiled in: they are synced into
@@ -265,6 +313,7 @@ pub async fn start_with_registry(
         worker: None,
         background: Vec::new(),
         changes: None,
+        usage_writer: None,
         pool,
         failures,
     };
@@ -347,6 +396,7 @@ async fn start_api(running: &mut Running, parts: &Parts) -> anyhow::Result<()> {
     running
         .background
         .push(Task::spawn(prune_limiters(api.limiters)));
+    running.usage_writer = Some(api.usage_writer);
 
     let listener = Listener::serve(
         "API",
@@ -545,6 +595,7 @@ mod tests {
             worker: None,
             background: Vec::new(),
             changes: None,
+            usage_writer: None,
             pool: PgPoolOptions::new()
                 .connect_lazy("postgres://nobody:none@127.0.0.1:1/none")
                 .unwrap(),
