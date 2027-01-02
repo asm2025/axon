@@ -8,19 +8,37 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axon_core::SystemClock;
 use axon_core::gateway::{
     Content, ContentPart, EffortChoice, EffortValue, FinishReason, FunctionTool, GatewayRequest,
     JsonContent, Message, MessageRole, ReasoningEffort, ReasoningPart, ResponseFormat,
     SamplingSettings, StreamEvent, ToolCallKind, ToolCallPart, ToolChoice, ToolDefinition,
     ToolResultContent, ToolResultPart, WireFormat,
 };
-use axon_provider_generic::{GenericPreset, GenericProvider, join_path};
-use axon_router::openai_chat::build_chat_request;
+use axon_core::{ManualClock, SystemClock};
+use axon_http::AddressPolicy;
+use axon_provider_generic::{GenericPreset, GenericProvider};
+use axon_router::openai_chat::{build_chat_request, join_path};
 use axon_router::provider_testkit::{ProviderSuiteAdapter, run_provider_suite};
-use axon_router::{OpenedCredential, Provider};
+use axon_router::{MAX_COLLECTED_BYTES, OpenedCredential, Provider, ProviderError};
 use secrecy::SecretString;
+use time::{Duration, OffsetDateTime};
 use url::Url;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// A body that streams, and whose assistant messages carry their reasoning in `field`.
+fn check_body(body: &serde_json::Value, field: &str) -> Result<(), String> {
+    if body["stream"] != true {
+        return Err("it does not stream".to_owned());
+    }
+    let messages = body["messages"].as_array().ok_or("it has no messages")?;
+    for message in messages.iter().filter(|m| m["role"] == "assistant") {
+        if message[field] != "thinking" {
+            return Err(format!("the assistant message has no {field}"));
+        }
+    }
+    Ok(())
+}
 
 struct Adapter {
     preset: GenericPreset,
@@ -42,6 +60,10 @@ impl ProviderSuiteAdapter for Adapter {
             secret: Some(SecretString::from("sk-SENTINEL_KEY_VALUE".to_owned())),
             config: BTreeMap::new(),
         }
+    }
+
+    fn check_request(&self, body: &serde_json::Value) -> Result<(), String> {
+        check_body(body, "reasoning_content")
     }
 }
 
@@ -486,7 +508,7 @@ fn extra_fields_follow_each_preset() {
 }
 
 #[test]
-fn custom_keyless_omits_authorization_and_presets_join_paths() {
+fn custom_base_url_works_with_and_without_a_trailing_slash() {
     for base in ["https://host/v1", "https://host/v1/"] {
         let url = Url::parse(base).unwrap();
         assert_eq!(
@@ -499,8 +521,6 @@ fn custom_keyless_omits_authorization_and_presets_join_paths() {
 
 #[tokio::test]
 async fn custom_endpoint_reads_non_streaming_json_fallback() {
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
     let server = MockServer::start().await;
     let body = serde_json::json!({
         "id": "r1", "model": "m",
@@ -565,6 +585,477 @@ fn capabilities_lists_are_consistent() {
         assert_eq!(
             descriptor.capabilities.any_effort_value,
             preset == GenericPreset::Custom
+        );
+    }
+}
+
+/// Every preset with what it sends for each level of a model whose levels axon does not know, in
+/// the order of `ReasoningEffort::ALL`.
+const EFFORT_TABLE: [(GenericPreset, [Option<&str>; 7]); 7] = {
+    const SAME: [Option<&str>; 7] = [
+        Some("none"),
+        Some("minimal"),
+        Some("low"),
+        Some("medium"),
+        Some("high"),
+        Some("xhigh"),
+        Some("max"),
+    ];
+    [
+        (
+            GenericPreset::DeepSeek,
+            [
+                Some("none"),
+                Some("low"),
+                Some("low"),
+                Some("high"),
+                Some("high"),
+                Some("high"),
+                Some("max"),
+            ],
+        ),
+        (GenericPreset::Mistral, SAME),
+        (
+            GenericPreset::Together,
+            [
+                None,
+                Some("low"),
+                Some("low"),
+                Some("medium"),
+                Some("high"),
+                Some("high"),
+                Some("max"),
+            ],
+        ),
+        (
+            GenericPreset::Fireworks,
+            [
+                Some("none"),
+                Some("low"),
+                Some("low"),
+                Some("medium"),
+                Some("high"),
+                Some("xhigh"),
+                Some("max"),
+            ],
+        ),
+        (GenericPreset::Cerebras, SAME),
+        (GenericPreset::Abacus, [None; 7]),
+        (GenericPreset::Custom, SAME),
+    ]
+};
+
+#[test]
+fn every_level_of_every_preset_follows_the_table() {
+    let levels = [
+        ReasoningEffort::None,
+        ReasoningEffort::Minimal,
+        ReasoningEffort::Low,
+        ReasoningEffort::Medium,
+        ReasoningEffort::High,
+        ReasoningEffort::XHigh,
+        ReasoningEffort::Max,
+    ];
+    for (preset, expected) in EFFORT_TABLE {
+        for (level, expected) in levels.into_iter().zip(expected) {
+            let (body, dropped) = build_chat_request(
+                &request("m"),
+                "m",
+                &EffortChoice::Unknown(level),
+                &preset.profile(),
+            );
+            let sent = body.get("reasoning_effort").and_then(|v| v.as_str());
+            assert_eq!(sent, expected, "{preset:?} {level:?}");
+            assert_eq!(
+                dropped.contains(&"reasoning_effort".to_owned()),
+                expected.is_none(),
+                "{preset:?} {level:?}"
+            );
+        }
+    }
+}
+
+fn keyless() -> OpenedCredential {
+    OpenedCredential {
+        secret: None,
+        config: BTreeMap::new(),
+    }
+}
+
+fn provider_at(preset: GenericPreset, server: &MockServer) -> GenericProvider {
+    GenericProvider::with_base_url(
+        preset,
+        Url::parse(&server.uri()).unwrap(),
+        axon_http::testkit::test_client().unwrap(),
+        Arc::new(SystemClock),
+    )
+}
+
+/// A server that answers every request with `answer`.
+async fn answering(answer: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn sse(body: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_raw(body.to_owned(), "text/event-stream")
+}
+
+#[tokio::test]
+async fn custom_keyless_omits_authorization_and_refuses_blocked_private_host() {
+    let server = answering(sse("data: [DONE]\n\n")).await;
+    provider_at(GenericPreset::Custom, &server)
+        .call(&request("m"), "m", &keyless(), &EffortChoice::Unset)
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0].headers.contains_key("authorization"));
+
+    // The real path of a user's URL: from the key's configuration, through the address rule.
+    let options = axon_http::testkit::test_options().with_address_policy(AddressPolicy::default());
+    let provider = GenericProvider::new(
+        GenericPreset::Custom,
+        axon_http::HttpClient::new(&options).unwrap(),
+        Arc::new(SystemClock),
+    );
+    let mut credential = keyless();
+    credential
+        .config
+        .insert("base_url".into(), "http://10.1.2.3:8080/v1".into());
+    let refused = ProviderError::Rejected {
+        message: Content::new("the address of this provider is not allowed"),
+    };
+    let error = provider
+        .call(&request("m"), "m", &credential, &EffortChoice::Unset)
+        .await
+        .err();
+    assert_eq!(error, Some(refused.clone()));
+    assert_eq!(provider.check_key(&credential).await, Err(refused));
+}
+
+#[tokio::test]
+async fn a_check_fails_a_key_only_when_it_is_refused() {
+    for status in [400_u16, 401, 403, 404, 405, 500] {
+        let server = answering(ResponseTemplate::new(status)).await;
+        let error = provider_at(GenericPreset::Custom, &server)
+            .check_key(&keyless())
+            .await
+            .unwrap_err();
+        match status {
+            401 | 403 => assert_eq!(error, ProviderError::AuthFailed { status }),
+            _ => assert!(
+                !matches!(
+                    error,
+                    ProviderError::AuthFailed { .. } | ProviderError::Rejected { .. }
+                ),
+                "{status}: {error:?}"
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_limited_check_and_model_list_keep_the_wait_and_the_window() {
+    let server = answering(
+        ResponseTemplate::new(429)
+            .insert_header("retry-after", "7")
+            .insert_header("x-ratelimit-remaining-requests", "0"),
+    )
+    .await;
+    let provider = provider_at(GenericPreset::Custom, &server);
+    for error in [
+        provider.check_key(&keyless()).await.unwrap_err(),
+        provider.list_models(&keyless()).await.unwrap_err(),
+    ] {
+        let ProviderError::RateLimited {
+            retry_after,
+            rate_limit,
+        } = error
+        else {
+            unreachable!("{error:?}")
+        };
+        assert_eq!(retry_after, Some(std::time::Duration::from_secs(7)));
+        assert_eq!(rate_limit.unwrap().remaining_requests, Some(0));
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_is_no_model_list_does_not_validate_a_key() {
+    for answer in [
+        ResponseTemplate::new(200).set_body_raw("<html>maintenance</html>", "text/html"),
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "ok"})),
+    ] {
+        let server = answering(answer).await;
+        let provider = provider_at(GenericPreset::Custom, &server);
+        let transient = ProviderError::Transient {
+            status: None,
+            retry_after: None,
+        };
+        assert_eq!(provider.check_key(&keyless()).await, Err(transient.clone()));
+        assert_eq!(
+            provider.list_models(&keyless()).await.unwrap_err(),
+            transient
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_model_list_over_one_mebibyte_is_read() {
+    let padding = "x".repeat(1024);
+    let data: Vec<_> = (0..2048)
+        .map(|index| serde_json::json!({"id": format!("m{index}"), "description": padding}))
+        .collect();
+    let server =
+        answering(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": data})))
+            .await;
+    let provider = provider_at(GenericPreset::Custom, &server);
+    assert_eq!(provider.list_models(&keyless()).await.unwrap().len(), 2048);
+    assert_eq!(provider.check_key(&keyless()).await, Ok(()));
+}
+
+#[tokio::test]
+async fn usage_on_the_finish_chunk_is_read() {
+    let server = answering(sse(concat!(
+        r#"data: {"id":"1","model":"m","choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":2,"prompt_cache_hit_tokens":4}}"#,
+        "\n\ndata: [DONE]\n\n"
+    )))
+    .await;
+    let mut call = provider_at(GenericPreset::DeepSeek, &server)
+        .call(&request("m"), "m", &keyless(), &EffortChoice::Unset)
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    while let Some(item) = call.stream.next().await {
+        events.push(item.unwrap());
+    }
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::Usage(usage) if usage.input_tokens == 9 && usage.output_tokens == 2
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::Finish {
+            reason: FinishReason::Stop
+        }
+    )));
+}
+
+/// A whole answer with `size` bytes of text.
+fn completion(size: usize) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "choices": [{"message": {"content": "x".repeat(size)}, "finish_reason": "stop"}]
+    }))
+}
+
+#[tokio::test]
+async fn a_json_answer_is_read_up_to_the_collected_limit() {
+    let size = 2 * 1024 * 1024;
+    let server = answering(completion(size)).await;
+    let mut call = provider_at(GenericPreset::Custom, &server)
+        .call(&request("m"), "m", &keyless(), &EffortChoice::Unset)
+        .await
+        .unwrap();
+    let mut read = 0;
+    while let Some(item) = call.stream.next().await {
+        if let StreamEvent::TextDelta { text, .. } = item.unwrap() {
+            read += text.as_str().len();
+        }
+    }
+    assert_eq!(read, size);
+
+    let server = answering(completion(MAX_COLLECTED_BYTES + 1)).await;
+    let error = provider_at(GenericPreset::Custom, &server)
+        .call(&request("m"), "m", &keyless(), &EffortChoice::Unset)
+        .await
+        .err();
+    assert_eq!(error, Some(ProviderError::AnswerTooLarge));
+}
+
+/// Headers, then the remaining requests and tokens, and when each resets.
+type LimitCase = (
+    &'static [(&'static str, &'static str)],
+    (Option<u64>, Option<u64>),
+    (Option<Duration>, Option<Duration>),
+);
+
+#[tokio::test]
+async fn rate_limit_header_parsing_handles_standard_mistral_and_cerebras_headers() {
+    let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+    let cases: [LimitCase; 5] = [
+        (
+            &[
+                ("x-ratelimit-remaining-requests", "9"),
+                ("x-ratelimit-remaining-tokens", "1000"),
+                ("x-ratelimit-reset-requests", "2m30s"),
+                ("x-ratelimit-reset-tokens", "500ms"),
+            ],
+            (Some(9), Some(1000)),
+            (
+                Some(Duration::seconds(150)),
+                Some(Duration::milliseconds(500)),
+            ),
+        ),
+        (
+            &[
+                ("x-ratelimit-remaining-req-minute", "3"),
+                ("x-ratelimit-remaining-tokens-minute", "70"),
+            ],
+            (Some(3), Some(70)),
+            (None, None),
+        ),
+        (
+            &[
+                ("x-ratelimit-remaining-requests-day", "5"),
+                ("x-ratelimit-remaining-tokens-minute", "60"),
+                ("x-ratelimit-reset-requests-day", "33011.5"),
+                ("x-ratelimit-reset-tokens-minute", "11"),
+            ],
+            (Some(5), Some(60)),
+            (
+                Some(Duration::milliseconds(33_011_500)),
+                Some(Duration::seconds(11)),
+            ),
+        ),
+        (
+            &[("x-ratelimit-reset-requests", "2027-01-15T08:01:00Z")],
+            (None, None),
+            (Some(Duration::seconds(60)), None),
+        ),
+        (
+            &[
+                ("x-ratelimit-remaining-requests", "many"),
+                ("x-ratelimit-remaining-tokens", "1"),
+            ],
+            (None, Some(1)),
+            (None, None),
+        ),
+    ];
+    for (headers, (requests, tokens), (reset_requests, reset_tokens)) in cases {
+        let mut answer = sse("data: [DONE]\n\n");
+        for (name, value) in headers {
+            answer = answer.insert_header(*name, *value);
+        }
+        let server = answering(answer).await;
+        let provider = GenericProvider::with_base_url(
+            GenericPreset::Custom,
+            Url::parse(&server.uri()).unwrap(),
+            axon_http::testkit::test_client().unwrap(),
+            Arc::new(ManualClock::new(now)),
+        );
+        let window = provider
+            .call(&request("m"), "m", &keyless(), &EffortChoice::Unset)
+            .await
+            .unwrap()
+            .rate_limit
+            .unwrap();
+        assert_eq!(window.remaining_requests, requests, "{headers:?}");
+        assert_eq!(window.remaining_tokens, tokens, "{headers:?}");
+        assert_eq!(
+            window.reset_requests_at,
+            reset_requests.map(|wait| now + wait),
+            "{headers:?}"
+        );
+        assert_eq!(
+            window.reset_tokens_at,
+            reset_tokens.map(|wait| now + wait),
+            "{headers:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_retry_after_date_is_counted_from_the_clock() {
+    let server = answering(
+        ResponseTemplate::new(429).insert_header("retry-after", "Fri, 15 Jan 2027 08:01:00 GMT"),
+    )
+    .await;
+    let provider = GenericProvider::with_base_url(
+        GenericPreset::Custom,
+        Url::parse(&server.uri()).unwrap(),
+        axon_http::testkit::test_client().unwrap(),
+        Arc::new(ManualClock::new(
+            OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+        )),
+    );
+    let error = provider
+        .call(&request("m"), "m", &keyless(), &EffortChoice::Unset)
+        .await
+        .err();
+    assert!(
+        matches!(
+            &error,
+            Some(ProviderError::RateLimited { retry_after: Some(wait), .. }) if wait.as_secs() == 60
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn only_mistral_takes_media_in_a_tool_message() {
+    let mut req = thread_with_reasoning();
+    let ContentPart::ToolResult(result) = &mut req.messages[2].parts[0] else {
+        unreachable!("the third message is a tool result");
+    };
+    result.content.push(ToolResultContent::Image {
+        source: axon_core::gateway::MediaSource::Base64 {
+            media_type: "image/png".into(),
+            data: Content::new("AAAA"),
+        },
+        detail: None,
+    });
+    for preset in GenericPreset::ALL {
+        let (body, _) = build_chat_request(&req, "m", &EffortChoice::Unset, &preset.profile());
+        let messages = body["messages"].as_array().unwrap();
+        assert!(body.to_string().contains("image/png"), "{preset:?}");
+        assert_eq!(
+            messages.len() == 3,
+            preset == GenericPreset::Mistral,
+            "{preset:?}"
+        );
+    }
+}
+
+#[test]
+fn only_deepseek_turns_thinking_off_for_a_forced_tool() {
+    let mut req = thread_with_reasoning();
+    let sent = |req: &GatewayRequest, effort: &EffortChoice, preset: GenericPreset| {
+        let (body, dropped) = build_chat_request(req, "m", effort, &preset.profile());
+        (
+            body.get("reasoning_effort").cloned(),
+            dropped.contains(&"reasoning_effort".to_owned()),
+        )
+    };
+    let high = EffortChoice::Level(ReasoningEffort::High);
+    for choice in [
+        ToolChoice::Required,
+        ToolChoice::Specific {
+            name: "read".into(),
+            namespace: None,
+        },
+    ] {
+        req.tool_choice = choice;
+        for effort in [&high, &EffortChoice::Unset] {
+            assert_eq!(
+                sent(&req, effort, GenericPreset::DeepSeek),
+                (Some("none".into()), true)
+            );
+        }
+        for preset in GenericPreset::ALL {
+            if preset != GenericPreset::DeepSeek {
+                assert_eq!(sent(&req, &high, preset), (Some("high".into()), false));
+            }
+        }
+    }
+    for choice in [ToolChoice::Auto, ToolChoice::None] {
+        req.tool_choice = choice;
+        assert_eq!(
+            sent(&req, &high, GenericPreset::DeepSeek),
+            (Some("high".into()), false)
         );
     }
 }

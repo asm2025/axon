@@ -7,29 +7,27 @@
 
 mod rate_limit;
 
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
-use std::time::SystemTime;
+use std::time::Duration;
 
 use axon_core::Clock;
 use axon_core::gateway::{
     Content, EffortChoice, GatewayRequest, ModelCapabilities, ProviderCapabilities,
-    ReasoningEffort, StreamEvent, WireFormat,
+    ReasoningEffort, WireFormat,
 };
 use axon_http::{
     CallTimeouts, DEFAULT_MAX_SSE_EVENT_BYTES, HttpClient, HttpError, Method, Url, header,
-    read_bytes_limit, read_json_limit,
+    read_bytes_limit, read_json_limit, retry_after,
 };
 use axon_router::openai_chat::{
     self, ChatProfile, ExtraFields, MAX_MODEL_LIST_BYTES, ReasoningHistory, StreamUsage,
-    build_chat_request, chat_stream, classify_check_error, classify_error,
+    ToolResultMedia, build_chat_request, chat_stream, classify_check_error, classify_error,
+    join_path, parse_model_list, ready_stream,
 };
 use axon_router::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
-    ProviderDescriptor, ProviderError, ProviderModel, ProviderStream, RateLimitWindow,
+    ProviderDescriptor, ProviderError, ProviderModel, RateLimitWindow,
 };
-use futures_core::Stream;
 use secrecy::ExposeSecret as _;
 use serde_json::Value;
 
@@ -50,6 +48,7 @@ const PROFILE: ChatProfile = ChatProfile {
     reasoning_effort: groq_effort,
     reasoning_history: ReasoningHistory::Field("reasoning"),
     forced_tool_ends_thinking: false,
+    tool_result_media: ToolResultMedia::UserMessage,
     extra_fields: ExtraFields::Except(&["logit_bias"]),
 };
 
@@ -96,6 +95,9 @@ fn descriptor() -> ProviderDescriptor {
         },
     }
 }
+
+/// [`classify_error`] or [`classify_check_error`].
+type Classify = fn(u16, &[u8], Option<Duration>, Option<RateLimitWindow>) -> ProviderError;
 
 /// The Groq provider.
 pub struct GroqProvider {
@@ -151,15 +153,35 @@ impl GroqProvider {
         }
         builder
     }
-}
 
-fn join_path(base: &Url, path: &str) -> Url {
-    let mut joined = base.clone();
-    let prefix = base.path().trim_end_matches('/');
-    joined.set_path(&format!("{prefix}/{path}"));
-    joined.set_query(None);
-    joined.set_fragment(None);
-    joined
+    /// The models of `GET /models`. `classify` names an error answer.
+    async fn models(
+        &self,
+        credential: &OpenedCredential,
+        classify: Classify,
+    ) -> Result<Vec<ProviderModel>, ProviderError> {
+        let url = join_path(&self.base_url()?, "models");
+        let builder = self.request(Method::GET, url, credential);
+        let response = self.http.send(builder).await.map_err(map_http_error)?;
+        let status = response.status().as_u16();
+        if status >= 400 {
+            let now = self.clock.now();
+            let rate_limit = rate_limit::from_headers(response.headers(), now);
+            let retry_after = rate_limit::retry_after(response.headers())
+                .or_else(|| retry_after(&response, now.into()));
+            let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_default();
+            return Err(classify(status, &body, retry_after, rate_limit));
+        }
+        let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
+            .await
+            .map_err(|_| ProviderError::Transient {
+                status: None,
+                retry_after: None,
+            })?;
+        parse_model_list(&value, listed_capabilities)
+    }
 }
 
 fn map_http_error(error: HttpError) -> ProviderError {
@@ -192,41 +214,13 @@ fn is_json_response(headers: &header::HeaderMap) -> bool {
         .is_some_and(|value| value.to_ascii_lowercase().starts_with("application/json"))
 }
 
-fn parse_models(value: &Value) -> Result<Vec<ProviderModel>, ProviderError> {
-    let Some(data) = value.get("data").and_then(Value::as_array) else {
-        return Err(ProviderError::Transient {
-            status: None,
-            retry_after: None,
-        });
-    };
-    let mut models = Vec::new();
-    for entry in data {
-        let Some(id) = entry.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        if entry.get("active").and_then(Value::as_bool) == Some(false) {
-            continue;
-        }
-        let display_name = entry
-            .get("display_name")
-            .or_else(|| entry.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let capabilities = entry
-            .get("context_window")
-            .and_then(Value::as_u64)
-            .and_then(|window| u32::try_from(window).ok())
-            .map(|window| ModelCapabilities {
-                context_window: Some(window),
-                ..ModelCapabilities::default()
-            });
-        models.push(ProviderModel {
-            id: id.to_owned(),
-            display_name,
-            capabilities,
-        });
-    }
-    Ok(models)
+/// The context window that Groq's model list names.
+fn listed_capabilities(entry: &Value) -> Option<ModelCapabilities> {
+    let window = entry.get("context_window")?.as_u64()?;
+    Some(ModelCapabilities {
+        context_window: Some(u32::try_from(window).ok()?),
+        ..ModelCapabilities::default()
+    })
 }
 
 fn is_token_rate_limit(message: &str) -> bool {
@@ -272,7 +266,7 @@ impl Provider for GroqProvider {
                 let now = self.clock.now();
                 let rate_limit = rate_limit::from_headers(response.headers(), now);
                 let retry_after = rate_limit::retry_after(response.headers())
-                    .or_else(|| response.retry_after(SystemTime::now()));
+                    .or_else(|| response.retry_after(now.into()));
                 let error_body = response
                     .read_bytes(MAX_ERROR_BODY_BYTES)
                     .await
@@ -299,9 +293,7 @@ impl Provider for GroqProvider {
                     })?;
                 let events = openai_chat::parse_chat_completion(&bytes)?;
                 return Ok(ProviderCall {
-                    stream: ProviderStream::new(VecStream {
-                        items: events.into_iter().map(Ok).collect(),
-                    }),
+                    stream: ready_stream(events),
                     rate_limit,
                     dropped_params,
                 });
@@ -324,24 +316,7 @@ impl Provider for GroqProvider {
         credential: &'a OpenedCredential,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async move {
-            let base = self.base_url()?;
-            let url = join_path(&base, "models");
-            let builder = self.request(Method::GET, url, credential);
-            let response = self.http.send(builder).await.map_err(map_http_error)?;
-            let status = response.status().as_u16();
-            if status >= 400 {
-                let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
-                    .await
-                    .unwrap_or_default();
-                return Err(classify_check_error(status, &body));
-            }
-            let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
-                .await
-                .map_err(|_| ProviderError::Transient {
-                    status: None,
-                    retry_after: None,
-                })?;
-            parse_models(&value)?;
+            self.models(credential, classify_check_error).await?;
             Ok(())
         })
     }
@@ -350,38 +325,7 @@ impl Provider for GroqProvider {
         &'a self,
         credential: &'a OpenedCredential,
     ) -> BoxFuture<'a, Result<Vec<ProviderModel>, ProviderError>> {
-        Box::pin(async move {
-            let base = self.base_url()?;
-            let url = join_path(&base, "models");
-            let builder = self.request(Method::GET, url, credential);
-            let response = self.http.send(builder).await.map_err(map_http_error)?;
-            let status = response.status().as_u16();
-            if status >= 400 {
-                let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
-                    .await
-                    .unwrap_or_default();
-                return Err(classify_error(status, &body, None, None));
-            }
-            let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
-                .await
-                .map_err(|_| ProviderError::Transient {
-                    status: None,
-                    retry_after: None,
-                })?;
-            parse_models(&value)
-        })
-    }
-}
-
-struct VecStream {
-    items: std::collections::VecDeque<Result<StreamEvent, ProviderError>>,
-}
-
-impl Stream for VecStream {
-    type Item = Result<StreamEvent, ProviderError>;
-
-    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Poll::Ready(self.items.pop_front())
+        Box::pin(self.models(credential, classify_error))
     }
 }
 

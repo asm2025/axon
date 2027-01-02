@@ -9,25 +9,22 @@
 mod presets;
 mod rate_limit;
 
-use std::pin::Pin;
-use std::task::{Context, Poll};
-use std::time::SystemTime;
+use std::time::Duration;
 
 use axon_core::Clock;
-use axon_core::gateway::{EffortChoice, GatewayRequest, StreamEvent};
+use axon_core::gateway::{EffortChoice, GatewayRequest};
 use axon_http::{
     CallTimeouts, DEFAULT_MAX_SSE_EVENT_BYTES, HttpClient, HttpError, Method, Url, header,
-    read_bytes_limit, read_json_limit,
+    read_bytes_limit, read_json_limit, retry_after,
 };
 use axon_router::openai_chat::{
     self, MAX_MODEL_LIST_BYTES, build_chat_request, chat_stream, classify_check_error,
-    classify_error,
+    classify_error, join_path, parse_model_list, ready_stream,
 };
 use axon_router::{
     BoxFuture, OpenedCredential, Provider, ProviderCall, ProviderDescriptor, ProviderError,
-    ProviderModel, ProviderRegistry, ProviderStream, RegistryError,
+    ProviderModel, ProviderRegistry, RateLimitWindow, RegistryError,
 };
-use futures_core::Stream;
 use secrecy::ExposeSecret as _;
 use serde_json::Value;
 
@@ -38,9 +35,13 @@ use rate_limit::from_headers;
 const ADDRESS_REFUSED: &str = "the address of this provider is not allowed";
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 
+/// [`classify_error`] or [`classify_check_error`].
+type Classify = fn(u16, &[u8], Option<Duration>, Option<RateLimitWindow>) -> ProviderError;
+
 /// A provider of one generic preset.
 pub struct GenericProvider {
     preset: GenericPreset,
+    descriptor: ProviderDescriptor,
     base_url: Option<Url>,
     http: HttpClient,
     clock: std::sync::Arc<dyn Clock>,
@@ -52,6 +53,7 @@ impl GenericProvider {
     pub fn new(preset: GenericPreset, http: HttpClient, clock: std::sync::Arc<dyn Clock>) -> Self {
         Self {
             preset,
+            descriptor: preset.descriptor(),
             base_url: preset.base_url(),
             http,
             clock,
@@ -68,6 +70,7 @@ impl GenericProvider {
     ) -> Self {
         Self {
             preset,
+            descriptor: preset.descriptor(),
             base_url: Some(base_url),
             http,
             clock,
@@ -104,18 +107,34 @@ impl GenericProvider {
         }
         builder
     }
-}
 
-/// Joins `path` onto the base URL path, with or without a trailing slash.
-#[must_use]
-pub fn join_path(base: &Url, path: &str) -> Url {
-    let mut joined = base.clone();
-    let prefix = base.path().trim_end_matches('/');
-    let joined_path = format!("{prefix}/{path}");
-    joined.set_path(&joined_path);
-    joined.set_query(None);
-    joined.set_fragment(None);
-    joined
+    /// The models of `GET /models`. `classify` names an error answer.
+    async fn models(
+        &self,
+        credential: &OpenedCredential,
+        classify: Classify,
+    ) -> Result<Vec<ProviderModel>, ProviderError> {
+        let url = join_path(&self.base_url(credential)?, "models");
+        let builder = self.request(Method::GET, url, credential);
+        let response = self.http.send(builder).await.map_err(map_http_error)?;
+        let status = response.status().as_u16();
+        if status >= 400 {
+            let now = self.clock.now();
+            let rate_limit = from_headers(response.headers(), now);
+            let retry_after = retry_after(&response, now.into());
+            let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_default();
+            return Err(classify(status, &body, retry_after, rate_limit));
+        }
+        let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
+            .await
+            .map_err(|_| ProviderError::Transient {
+                status: None,
+                retry_after: None,
+            })?;
+        parse_model_list(&value, |_| None)
+    }
 }
 
 fn map_http_error(error: HttpError) -> ProviderError {
@@ -148,40 +167,9 @@ fn is_json_response(headers: &header::HeaderMap) -> bool {
         .is_some_and(|value| value.to_ascii_lowercase().starts_with("application/json"))
 }
 
-fn parse_models(value: &Value) -> Result<Vec<ProviderModel>, ProviderError> {
-    let Some(data) = value.get("data").and_then(Value::as_array) else {
-        return Err(ProviderError::Transient {
-            status: None,
-            retry_after: None,
-        });
-    };
-    let mut models = Vec::new();
-    for entry in data {
-        let Some(id) = entry.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        if entry.get("active").and_then(Value::as_bool) == Some(false) {
-            continue;
-        }
-        let display_name = entry
-            .get("display_name")
-            .or_else(|| entry.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        models.push(ProviderModel {
-            id: id.to_owned(),
-            display_name,
-            capabilities: None,
-        });
-    }
-    Ok(models)
-}
-
 impl Provider for GenericProvider {
     fn descriptor(&self) -> &ProviderDescriptor {
-        // The descriptor is recomputed once per provider; cache-free is fine because the registry
-        // only calls it during registration, so store it on the provider instead.
-        self.descriptor_ref()
+        &self.descriptor
     }
 
     fn call<'a>(
@@ -206,7 +194,7 @@ impl Provider for GenericProvider {
             if status >= 400 {
                 let now = self.clock.now();
                 let rate_limit = from_headers(response.headers(), now);
-                let retry_after = response.retry_after(SystemTime::now());
+                let retry_after = response.retry_after(now.into());
                 let body = response
                     .read_bytes(MAX_ERROR_BODY_BYTES)
                     .await
@@ -224,12 +212,7 @@ impl Provider for GenericProvider {
                     })?;
                 let events = openai_chat::parse_chat_completion(&bytes)?;
                 return Ok(ProviderCall {
-                    stream: ProviderStream::new(VecStream {
-                        items: events
-                            .into_iter()
-                            .map(Ok)
-                            .collect::<std::collections::VecDeque<_>>(),
-                    }),
+                    stream: ready_stream(events),
                     rate_limit,
                     dropped_params,
                 });
@@ -252,24 +235,7 @@ impl Provider for GenericProvider {
         credential: &'a OpenedCredential,
     ) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async move {
-            let base = self.base_url(credential)?;
-            let url = join_path(&base, "models");
-            let builder = self.request(Method::GET, url, credential);
-            let response = self.http.send(builder).await.map_err(map_check_transport)?;
-            let status = response.status().as_u16();
-            if status >= 400 {
-                let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
-                    .await
-                    .unwrap_or_default();
-                return Err(classify_check_error(status, &body));
-            }
-            let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
-                .await
-                .map_err(|_| ProviderError::Transient {
-                    status: None,
-                    retry_after: None,
-                })?;
-            parse_models(&value)?;
+            self.models(credential, classify_check_error).await?;
             Ok(())
         })
     }
@@ -278,65 +244,7 @@ impl Provider for GenericProvider {
         &'a self,
         credential: &'a OpenedCredential,
     ) -> BoxFuture<'a, Result<Vec<ProviderModel>, ProviderError>> {
-        Box::pin(async move {
-            let base = self.base_url(credential)?;
-            let url = join_path(&base, "models");
-            let builder = self.request(Method::GET, url, credential);
-            let response = self.http.send(builder).await.map_err(map_http_error)?;
-            let status = response.status().as_u16();
-            if status >= 400 {
-                let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
-                    .await
-                    .unwrap_or_default();
-                return Err(classify_error(status, &body, None, None));
-            }
-            let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
-                .await
-                .map_err(|_| ProviderError::Transient {
-                    status: None,
-                    retry_after: None,
-                })?;
-            parse_models(&value)
-        })
-    }
-}
-
-impl GenericProvider {
-    fn descriptor_ref(&self) -> &ProviderDescriptor {
-        // Each preset's descriptor is static data; leak-free storage is kept in a static table.
-        static DESCRIPTORS: std::sync::OnceLock<[ProviderDescriptor; 7]> =
-            std::sync::OnceLock::new();
-        let table = DESCRIPTORS.get_or_init(|| GenericPreset::ALL.map(GenericPreset::descriptor));
-        let index = GenericPreset::ALL
-            .iter()
-            .position(|preset| *preset == self.preset)
-            .unwrap_or(0);
-        &table[index]
-    }
-}
-
-fn map_check_transport(error: HttpError) -> ProviderError {
-    match error {
-        HttpError::AddressRefused { .. } => ProviderError::Rejected {
-            message: axon_core::gateway::Content::new(ADDRESS_REFUSED),
-        },
-        HttpError::Timeout { .. } => ProviderError::Timeout,
-        _ => ProviderError::Transient {
-            status: None,
-            retry_after: None,
-        },
-    }
-}
-
-struct VecStream {
-    items: std::collections::VecDeque<Result<StreamEvent, ProviderError>>,
-}
-
-impl Stream for VecStream {
-    type Item = Result<StreamEvent, ProviderError>;
-
-    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Poll::Ready(self.items.pop_front())
+        Box::pin(self.models(credential, classify_error))
     }
 }
 

@@ -7,15 +7,16 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axon_core::gateway::{
-    Content, ContentPart, EffortChoice, EffortValue, FinishReason, GatewayRequest, MessageRole,
-    ReasoningEffort, StreamEvent, TokenUsage, ToolCallStartKind, ToolChoice, ToolDefinition,
-    ToolResultContent, WireFormat,
+    Content, ContentPart, EffortChoice, EffortValue, FinishReason, GatewayRequest, ImageDetail,
+    MediaSource, MessageRole, ModelCapabilities, ReasoningEffort, StreamEvent, TokenUsage,
+    ToolCallStartKind, ToolChoice, ToolDefinition, ToolResultContent, ToolResultPart, WireFormat,
 };
 use futures_core::Stream;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
+use url::Url;
 
-use crate::provider::{ProviderError, ProviderStream, RateLimitWindow};
+use crate::provider::{ProviderError, ProviderModel, ProviderStream, RateLimitWindow};
 
 /// How a provider takes `stream_options.include_usage`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,15 @@ impl ExtraFields {
     }
 }
 
+/// Where the images and documents of a tool result go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolResultMedia {
+    /// In the `content` of the tool message, next to its text.
+    ToolMessage,
+    /// In a user message after the tool results, for a provider whose tool messages take text only.
+    UserMessage,
+}
+
 /// What differs between OpenAI-compatible providers.
 #[derive(Clone, Copy, Debug)]
 pub struct ChatProfile {
@@ -62,6 +72,7 @@ pub struct ChatProfile {
     pub reasoning_effort: fn(ReasoningEffort) -> Option<&'static str>,
     pub reasoning_history: ReasoningHistory,
     pub forced_tool_ends_thinking: bool,
+    pub tool_result_media: ToolResultMedia,
     pub extra_fields: ExtraFields,
 }
 
@@ -91,6 +102,7 @@ pub fn build_chat_request(
     let has_tools = !request.tools.is_empty();
     let mut assistant_lost_reasoning = false;
     let mut messages: Vec<Value> = Vec::new();
+    let mut tool_media: Vec<Value> = Vec::new();
     for instruction in &request.instructions {
         messages.push(json!({"role": "system", "content": instruction.text.as_str()}));
     }
@@ -99,21 +111,16 @@ pub fn build_chat_request(
             MessageRole::Tool => {
                 for part in &message.parts {
                     if let ContentPart::ToolResult(result) = part {
-                        let mut text = String::new();
-                        for content in &result.content {
-                            if let ToolResultContent::Text { text: content } = content {
-                                text.push_str(content.as_str());
-                            }
-                        }
-                        messages.push(json!({
-                            "role": "tool",
-                            "tool_call_id": result.tool_call_id,
-                            "content": text,
-                        }));
+                        messages.push(tool_message(
+                            result,
+                            profile.tool_result_media,
+                            &mut tool_media,
+                        ));
                     }
                 }
             }
             role => {
+                push_tool_media(&mut messages, &mut tool_media);
                 let role_name = match role {
                     MessageRole::System => "system",
                     MessageRole::User => "user",
@@ -123,6 +130,7 @@ pub fn build_chat_request(
                 let mut texts: Vec<String> = Vec::new();
                 let mut reasoning_text = String::new();
                 let mut reasoning_present = false;
+                let mut reasoning_lost = false;
                 let mut tool_calls: Vec<Value> = Vec::new();
                 let mut extra_content_parts: Vec<Value> = Vec::new();
                 let mut saw_image_or_doc = false;
@@ -135,51 +143,22 @@ pub fn build_chat_request(
                         }
                         ContentPart::Image { source, detail, .. } => {
                             saw_image_or_doc = true;
-                            {
-                                let mut image_url = Map::new();
-                                image_url.insert("url".into(), Value::String(media_url(source)));
-                                if let Some(detail) = detail {
-                                    image_url.insert(
-                                        "detail".into(),
-                                        Value::String(
-                                            match detail {
-                                                axon_core::gateway::ImageDetail::Auto => "auto",
-                                                axon_core::gateway::ImageDetail::Low => "low",
-                                                axon_core::gateway::ImageDetail::High => "high",
-                                            }
-                                            .to_owned(),
-                                        ),
-                                    );
-                                }
-                                extra_content_parts.push(json!({
-                                    "type": "image_url",
-                                    "image_url": Value::Object(image_url),
-                                }));
-                            }
+                            extra_content_parts.push(image_part(source, *detail));
                         }
                         ContentPart::Document {
                             source, filename, ..
                         } => {
                             saw_image_or_doc = true;
-                            {
-                                let mut file = Map::new();
-                                file.insert("file_data".into(), Value::String(media_url(source)));
-                                if let Some(name) = filename {
-                                    file.insert(
-                                        "filename".into(),
-                                        Value::String(name.as_str().to_owned()),
-                                    );
-                                }
-                                extra_content_parts
-                                    .push(json!({"type": "file", "file": Value::Object(file)}));
-                            }
+                            extra_content_parts.push(document_part(source, filename.as_ref()));
                         }
                         ContentPart::Reasoning(reasoning) => {
-                            if let Some(text) = &reasoning.text
-                                && !text.is_empty()
-                            {
-                                reasoning_present = true;
-                                reasoning_text.push_str(text.as_str());
+                            match &reasoning.text {
+                                Some(text) if !text.is_empty() => {
+                                    reasoning_present = true;
+                                    reasoning_text.push_str(text.as_str());
+                                }
+                                // Redacted, or from a provider that keeps its text.
+                                _ => reasoning_lost = true,
                             }
                         }
                         ContentPart::ToolCall(call) => {
@@ -203,7 +182,7 @@ pub fn build_chat_request(
                 let mut object = Map::new();
                 object.insert("role".into(), Value::String(role_name.to_owned()));
                 if role == MessageRole::Assistant {
-                    if has_tools && !reasoning_present {
+                    if has_tools && (reasoning_lost || !reasoning_present) {
                         assistant_lost_reasoning = true;
                     }
                     if let ReasoningHistory::Field(name) | ReasoningHistory::RequiredField(name) =
@@ -231,6 +210,8 @@ pub fn build_chat_request(
             }
         }
     }
+
+    push_tool_media(&mut messages, &mut tool_media);
 
     if required_history && has_tools && assistant_lost_reasoning {
         turn_thinking_off = true;
@@ -360,16 +341,16 @@ pub fn build_chat_request(
     if let Some(max) = request.max_output_tokens {
         body.insert(profile.max_tokens_field.into(), json!(max));
     }
-    if request.stream {
-        body.insert("stream".into(), Value::Bool(true));
-        let include = match profile.stream_usage {
-            StreamUsage::Always => true,
-            StreamUsage::WhenRequested => request.include_usage,
-            StreamUsage::Never => false,
-        };
-        if include {
-            body.insert("stream_options".into(), json!({"include_usage": true}));
-        }
+    // Also for a client that does not stream: the timeouts, the circuit and the collector all work on
+    // events.
+    body.insert("stream".into(), Value::Bool(true));
+    let include_usage = match profile.stream_usage {
+        StreamUsage::Always => true,
+        StreamUsage::WhenRequested => request.include_usage,
+        StreamUsage::Never => false,
+    };
+    if include_usage {
+        body.insert("stream_options".into(), json!({"include_usage": true}));
     }
     if request
         .reasoning
@@ -391,30 +372,88 @@ pub fn build_chat_request(
     let openai_source = request.source_format == Some(WireFormat::OpenAiChat);
     for (name, value) in &request.extra_fields {
         let name = name.as_str();
-        if !openai_source || !profile.extra_fields.takes(name) || body.contains_key(name) {
-            if !(name == "thinking" && turn_thinking_off) {
-                dropped.push(name.to_owned());
-            }
-            continue;
-        }
-        if turn_thinking_off && name == "thinking" {
+        if !openai_source
+            || !profile.extra_fields.takes(name)
+            || body.contains_key(name)
+            // The profile decided against it when the builder left it out.
+            || name == "stream_options"
+            || (turn_thinking_off && name == "thinking")
+        {
             dropped.push(name.to_owned());
             continue;
         }
         body.insert(name.to_owned(), value.as_value().clone());
-    }
-    if turn_thinking_off {
-        body.remove("thinking");
     }
     dropped.sort();
     dropped.dedup();
     (Value::Object(body), dropped)
 }
 
-fn media_url(source: &axon_core::gateway::MediaSource) -> String {
+/// The `tool` message of `result`. Its images and documents go into the message or to `media`, as
+/// `place` says.
+fn tool_message(result: &ToolResultPart, place: ToolResultMedia, media: &mut Vec<Value>) -> Value {
+    let mut text = String::new();
+    let mut files = Vec::new();
+    for content in &result.content {
+        match content {
+            ToolResultContent::Text { text: content } => text.push_str(content.as_str()),
+            ToolResultContent::Image { source, detail } => files.push(image_part(source, *detail)),
+            ToolResultContent::Document { source, filename } => {
+                files.push(document_part(source, filename.as_ref()));
+            }
+        }
+    }
+    let content = if files.is_empty() {
+        Value::String(text)
+    } else if place == ToolResultMedia::ToolMessage {
+        if !text.is_empty() {
+            files.insert(0, json!({"type": "text", "text": text}));
+        }
+        Value::Array(files)
+    } else {
+        let label = format!("Files of the tool result {}:", result.tool_call_id);
+        media.push(json!({"type": "text", "text": label}));
+        media.append(&mut files);
+        Value::String(text)
+    };
+    json!({"role": "tool", "tool_call_id": result.tool_call_id, "content": content})
+}
+
+/// Sends the collected media of tool results as one user message. It follows the last result,
+/// because no other message may stand between the results of one assistant message.
+fn push_tool_media(messages: &mut Vec<Value>, media: &mut Vec<Value>) {
+    if !media.is_empty() {
+        messages.push(json!({"role": "user", "content": std::mem::take(media)}));
+    }
+}
+
+fn image_part(source: &MediaSource, detail: Option<ImageDetail>) -> Value {
+    let mut image_url = Map::new();
+    image_url.insert("url".into(), Value::String(media_url(source)));
+    if let Some(detail) = detail {
+        let detail = match detail {
+            ImageDetail::Auto => "auto",
+            ImageDetail::Low => "low",
+            ImageDetail::High => "high",
+        };
+        image_url.insert("detail".into(), Value::String(detail.to_owned()));
+    }
+    json!({"type": "image_url", "image_url": image_url})
+}
+
+fn document_part(source: &MediaSource, filename: Option<&Content>) -> Value {
+    let mut file = Map::new();
+    file.insert("file_data".into(), Value::String(media_url(source)));
+    if let Some(name) = filename {
+        file.insert("filename".into(), Value::String(name.as_str().to_owned()));
+    }
+    json!({"type": "file", "file": file})
+}
+
+fn media_url(source: &MediaSource) -> String {
     match source {
-        axon_core::gateway::MediaSource::Url { url } => url.as_str().to_owned(),
-        axon_core::gateway::MediaSource::Base64 { media_type, data } => {
+        MediaSource::Url { url } => url.as_str().to_owned(),
+        MediaSource::Base64 { media_type, data } => {
             format!("data:{media_type};base64,{}", data.as_str())
         }
     }
@@ -511,10 +550,6 @@ impl ChatStreamParser {
     /// # Errors
     ///
     /// Returns [`ProviderError::Rejected`] for a top-level error object.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one parser handles every chunk field"
-    )]
     pub fn push(&mut self, data: &str) -> Result<Vec<StreamEvent>, ProviderError> {
         let mut events = Vec::new();
         if self.done || data.trim().is_empty() {
@@ -527,7 +562,7 @@ impl ChatStreamParser {
         let Ok(value) = serde_json::from_str::<Value>(data) else {
             return Ok(events);
         };
-        if let Some(error) = value.get("error") {
+        if let Some(error) = reported_error(&value) {
             let message = error
                 .get("message")
                 .and_then(Value::as_str)
@@ -550,67 +585,7 @@ impl ChatStreamParser {
         if let Some(choices) = value.get("choices").and_then(Value::as_array) {
             for choice in choices {
                 if let Some(delta) = choice.get("delta") {
-                    if let Some(text) = delta.get("reasoning_content").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
-                        events.push(StreamEvent::ReasoningDelta {
-                            text: Content::new(text),
-                            redacted: false,
-                            opaque: None,
-                        });
-                    } else if let Some(text) = delta.get("reasoning").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
-                        events.push(StreamEvent::ReasoningDelta {
-                            text: Content::new(text),
-                            redacted: false,
-                            opaque: None,
-                        });
-                    }
-                    match delta.get("content") {
-                        Some(Value::String(text)) if !text.is_empty() => {
-                            events.push(StreamEvent::TextDelta {
-                                text: Content::new(text.clone()),
-                                opaque: None,
-                            });
-                        }
-                        Some(Value::Array(parts)) => {
-                            for part in parts {
-                                match part.get("type").and_then(Value::as_str) {
-                                    Some("text") => {
-                                        if let Some(text) = part.get("text").and_then(Value::as_str)
-                                            && !text.is_empty()
-                                        {
-                                            events.push(StreamEvent::TextDelta {
-                                                text: Content::new(text),
-                                                opaque: None,
-                                            });
-                                        }
-                                    }
-                                    Some("thinking") => {
-                                        let thinking = part
-                                            .get("thinking")
-                                            .and_then(Value::as_array)
-                                            .and_then(|items| items.first())
-                                            .and_then(|item| item.get("text"))
-                                            .and_then(Value::as_str)
-                                            .or_else(|| part.get("text").and_then(Value::as_str));
-                                        if let Some(text) = thinking
-                                            && !text.is_empty()
-                                        {
-                                            events.push(StreamEvent::ReasoningDelta {
-                                                text: Content::new(text),
-                                                redacted: false,
-                                                opaque: None,
-                                            });
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+                    push_content_events(delta, &mut events);
                     if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                         for call in calls {
                             let index = u32::try_from(
@@ -658,13 +633,7 @@ impl ChatStreamParser {
                 }
             }
         }
-        let usage_value = value.get("usage").filter(|v| !v.is_null()).or_else(|| {
-            value
-                .get("x_groq")
-                .and_then(|g| g.get("usage"))
-                .filter(|v| !v.is_null())
-        });
-        if let Some(usage) = usage_value {
+        if let Some(usage) = reported_usage(&value) {
             events.push(StreamEvent::Usage(parse_usage(usage)));
         }
         Ok(events)
@@ -677,6 +646,68 @@ impl Default for ChatStreamParser {
     }
 }
 
+/// The error a chunk or an answer reports. Some servers send `"error": null` with every answer.
+fn reported_error(value: &Value) -> Option<&Value> {
+    value.get("error").filter(|error| !error.is_null())
+}
+
+/// Adds the reasoning and the text of a `delta` or a whole `message` to `events`.
+fn push_content_events(message: &Value, events: &mut Vec<StreamEvent>) {
+    let field = |name: &str| {
+        message
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    if let Some(text) = field("reasoning_content").or_else(|| field("reasoning")) {
+        events.push(reasoning_event(text));
+    }
+    match message.get("content") {
+        Some(Value::String(text)) if !text.is_empty() => events.push(text_event(text)),
+        Some(Value::Array(parts)) => {
+            for part in parts {
+                let text = part.get("text").and_then(Value::as_str);
+                match part.get("type").and_then(Value::as_str) {
+                    Some("text") => events.extend(text.filter(|t| !t.is_empty()).map(text_event)),
+                    Some("thinking") => {
+                        let thinking: String = part
+                            .get("thinking")
+                            .and_then(Value::as_array)
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                                    .collect()
+                            })
+                            .or_else(|| text.map(str::to_owned))
+                            .unwrap_or_default();
+                        if !thinking.is_empty() {
+                            events.push(reasoning_event(&thinking));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn text_event(text: &str) -> StreamEvent {
+    StreamEvent::TextDelta {
+        text: Content::new(text),
+        opaque: None,
+    }
+}
+
+fn reasoning_event(text: &str) -> StreamEvent {
+    StreamEvent::ReasoningDelta {
+        text: Content::new(text),
+        redacted: false,
+        opaque: None,
+    }
+}
+
 fn finish_reason(reason: &str) -> FinishReason {
     match reason {
         "length" => FinishReason::Length,
@@ -684,6 +715,15 @@ fn finish_reason(reason: &str) -> FinishReason {
         "content_filter" => FinishReason::ContentFilter,
         _ => FinishReason::Stop,
     }
+}
+
+/// The usage of a chunk or an answer; Groq can send it in `x_groq`.
+fn reported_usage(value: &Value) -> Option<&Value> {
+    let usage = |value: &'_ Value| value.get("usage").is_some_and(|usage| !usage.is_null());
+    if usage(value) {
+        return value.get("usage");
+    }
+    value.get("x_groq").filter(|groq| usage(groq))?.get("usage")
 }
 
 fn parse_usage(value: &Value) -> TokenUsage {
@@ -728,6 +768,22 @@ where
         pending: VecDeque::new(),
         ended: false,
     })
+}
+
+/// A stream of events that are all known already, from [`parse_chat_completion`].
+#[must_use]
+pub fn ready_stream(events: Vec<StreamEvent>) -> ProviderStream {
+    ProviderStream::new(ReadyStream(events.into()))
+}
+
+struct ReadyStream(VecDeque<StreamEvent>);
+
+impl Stream for ReadyStream {
+    type Item = Result<StreamEvent, ProviderError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(self.0.pop_front().map(Ok))
+    }
 }
 
 struct ChatStream<S, F> {
@@ -792,7 +848,7 @@ pub fn parse_chat_completion(bytes: &[u8]) -> Result<Vec<StreamEvent>, ProviderE
         status: None,
         retry_after: None,
     })?;
-    if let Some(error) = value.get("error") {
+    if let Some(error) = reported_error(&value) {
         return Err(ProviderError::Rejected {
             message: Content::new(
                 error
@@ -820,34 +876,7 @@ pub fn parse_chat_completion(bytes: &[u8]) -> Result<Vec<StreamEvent>, ProviderE
             retry_after: None,
         })?;
     let message = choice.get("message").cloned().unwrap_or(Value::Null);
-    if let Some(reasoning) = message.get("reasoning_content").and_then(Value::as_str)
-        && !reasoning.is_empty()
-    {
-        events.push(StreamEvent::ReasoningDelta {
-            text: Content::new(reasoning),
-            redacted: false,
-            opaque: None,
-        });
-    }
-    match message.get("content") {
-        Some(Value::String(text)) if !text.is_empty() => events.push(StreamEvent::TextDelta {
-            text: Content::new(text.clone()),
-            opaque: None,
-        }),
-        Some(Value::Array(parts)) => {
-            for part in parts {
-                if let Some(text) = part.get("text").and_then(Value::as_str)
-                    && !text.is_empty()
-                {
-                    events.push(StreamEvent::TextDelta {
-                        text: Content::new(text),
-                        opaque: None,
-                    });
-                }
-            }
-        }
-        _ => {}
-    }
+    push_content_events(&message, &mut events);
     if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
         for (index, call) in calls.iter().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
@@ -878,20 +907,66 @@ pub fn parse_chat_completion(bytes: &[u8]) -> Result<Vec<StreamEvent>, ProviderE
             }
         }
     }
-    if let Some(usage) = value.get("usage").filter(|v| !v.is_null()) {
-        events.push(StreamEvent::Usage(parse_usage(usage)));
-    }
     events.push(StreamEvent::Finish {
         reason: choice
             .get("finish_reason")
             .and_then(Value::as_str)
             .map_or(FinishReason::Stop, finish_reason),
     });
+    if let Some(usage) = reported_usage(&value) {
+        events.push(StreamEvent::Usage(parse_usage(usage)));
+    }
     Ok(events)
 }
 
 /// The largest model list axon reads from a provider.
 pub const MAX_MODEL_LIST_BYTES: usize = 8 * 1024 * 1024;
+
+/// Joins `path` onto the path of `base`, with or without a trailing slash.
+#[must_use]
+pub fn join_path(base: &Url, path: &str) -> Url {
+    let mut joined = base.clone();
+    joined.set_path(&format!("{}/{path}", base.path().trim_end_matches('/')));
+    joined.set_query(None);
+    joined.set_fragment(None);
+    joined
+}
+
+/// The active models of a `GET /models` answer. `capabilities` reads what the provider tells about
+/// one model.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Transient`] for an answer that is no model list, such as a maintenance
+/// page: it says nothing about the key.
+pub fn parse_model_list(
+    value: &Value,
+    capabilities: fn(&Value) -> Option<ModelCapabilities>,
+) -> Result<Vec<ProviderModel>, ProviderError> {
+    let data = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or(ProviderError::Transient {
+            status: None,
+            retry_after: None,
+        })?;
+    Ok(data
+        .iter()
+        .filter(|entry| entry.get("active").and_then(Value::as_bool) != Some(false))
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(Value::as_str)?;
+            Some(ProviderModel {
+                id: id.to_owned(),
+                display_name: entry
+                    .get("display_name")
+                    .or_else(|| entry.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                capabilities: capabilities(entry),
+            })
+        })
+        .collect())
+}
 
 /// The largest provider error message axon keeps.
 const MAX_ERROR_MESSAGE_BYTES: usize = 4096;
@@ -976,11 +1051,16 @@ pub fn classify_error(
 /// Classifies a failed provider answer for `check_key`: what would be `Rejected` is `Transient`,
 /// so a 400 or 405 for `GET /models` never marks a key as refused.
 #[must_use]
-pub fn classify_check_error(status: u16, body: &[u8]) -> ProviderError {
-    match classify_error(status, body, None, None) {
+pub fn classify_check_error(
+    status: u16,
+    body: &[u8],
+    retry_after: Option<Duration>,
+    rate_limit: Option<RateLimitWindow>,
+) -> ProviderError {
+    match classify_error(status, body, retry_after, rate_limit) {
         ProviderError::Rejected { .. } => ProviderError::Transient {
             status: Some(status),
-            retry_after: None,
+            retry_after,
         },
         other => other,
     }

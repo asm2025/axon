@@ -11,6 +11,7 @@
 //! [`ProviderSuiteAdapter`] and call [`run_provider_suite`] from a current-thread `#[tokio::test]`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axon_core::gateway::{
     Content, ContentPart, FinishReason, GatewayRequest, MediaSource, Message, MessageRole,
@@ -19,7 +20,11 @@ use axon_core::gateway::{
 };
 use axon_core::gateway::{EffortChoice, JsonContent, ReasoningEffort, ResponseFormat};
 use axon_http::testkit::capture_logs;
+use secrecy::ExposeSecret;
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -31,7 +36,7 @@ pub trait ProviderSuiteAdapter: Sync {
     /// A provider whose calls go to `base_url`.
     fn provider(&self, base_url: Url) -> Arc<dyn Provider>;
 
-    /// A credential for the provider, whose secret contains `axk_suite_secret_sentinel`.
+    /// A credential for the provider with a secret, which the suite looks for in every output.
     fn credential(&self) -> OpenedCredential;
 
     /// Checks a request body the provider built, for the fields its API requires.
@@ -114,6 +119,39 @@ async fn collect(
     items
 }
 
+/// A server that sends one text event and then nothing, and tells when its caller hangs up.
+async fn slow_stream_server() -> (Url, oneshot::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let (closed, receiver) = oneshot::channel();
+    tokio::spawn(async move {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buffer = [0_u8; 4096];
+        let mut seen = Vec::new();
+        while !seen.windows(4).any(|end| end == b"\r\n\r\n") {
+            match stream.read(&mut buffer).await {
+                Ok(0) | Err(_) => return,
+                Ok(read) => seen.extend_from_slice(&buffer[..read]),
+            }
+        }
+        let event = "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{event}\r\n",
+            event.len()
+        );
+        if stream.write_all(answer.as_bytes()).await.is_err() {
+            return;
+        }
+        // What is left of the request, then the end of the connection.
+        while matches!(stream.read(&mut buffer).await, Ok(read) if read > 0) {}
+        let _ = closed.send(());
+    });
+    let url = Url::parse(&format!("http://{address}")).expect("server url");
+    (url, receiver)
+}
+
 /// Runs every compliance scenario for `adapter`.
 ///
 /// # Panics
@@ -122,7 +160,12 @@ async fn collect(
 pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
     axon_http::testkit::bridge_log_records();
     let (logs, _guard) = capture_logs();
-    let secret = "axk_suite_secret_sentinel";
+    let credential = adapter.credential();
+    let secret = credential
+        .secret
+        .as_ref()
+        .map_or("", ExposeSecret::expose_secret);
+    assert!(!secret.is_empty(), "the credential has no secret");
 
     // 1. Plain text stream.
     let server = MockServer::start().await;
@@ -159,6 +202,14 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         "finish: {items:?}"
     );
     let requests = server.received_requests().await.unwrap_or_default();
+    // Otherwise the searches for the secret below would prove nothing.
+    assert!(
+        requests.first().is_some_and(|request| request
+            .headers
+            .values()
+            .any(|value| value.to_str().is_ok_and(|value| value.contains(secret)))),
+        "the provider did not send the secret"
+    );
     if let Some(body) = requests.first()
         && let Ok(value) = serde_json::from_slice::<Value>(&body.body)
     {
@@ -166,6 +217,39 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             assert!(false, "request body: {problem}: {value}");
         }
     }
+
+    // 1b. An answer that repeats the key: the events hold it, and their Debug output does not.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(stream_body(
+                    serde_json::json!({
+                        "content": secret,
+                        "tool_calls": [{"index": 0, "id": "c", "type": "function", "function": {"name": "read", "arguments": secret}}]
+                    }),
+                    "stop",
+                )),
+        )
+        .mount(&server)
+        .await;
+    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let call = provider
+        .call(&request(true), "m", &credential, &EffortChoice::Unset)
+        .await
+        .expect("echo call");
+    let items = collect(call.stream).await;
+    assert!(
+        items.iter().any(
+            |item| matches!(item, Ok(StreamEvent::TextDelta { text, .. }) if text.as_str() == secret)
+        ),
+        "the echoed text is missing"
+    );
+    assert!(
+        !format!("{items:?}").contains(secret),
+        "the Debug output of an event shows content"
+    );
 
     // 2. Multimodal image.
     let server = MockServer::start().await;
@@ -402,12 +486,13 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         );
     }
 
-    // 7. 429 rate limit with Retry-After.
+    // 7. 429 rate limit with Retry-After and rate-limit headers.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(
             ResponseTemplate::new(429)
                 .insert_header("retry-after", "2")
+                .insert_header("x-ratelimit-remaining-requests", "0")
                 .set_body_json(serde_json::json!({"error": {"message": "slow down"}})),
         )
         .mount(&server)
@@ -423,11 +508,19 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         .await
         .err()
         .expect("rate limit");
-    let ProviderError::RateLimited { retry_after, .. } = error else {
+    let ProviderError::RateLimited {
+        retry_after,
+        rate_limit,
+    } = error
+    else {
         assert!(false, "expected RateLimited, got {error:?}");
         return;
     };
-    assert_eq!(retry_after, Some(std::time::Duration::from_secs(2)));
+    assert_eq!(retry_after, Some(Duration::from_secs(2)));
+    assert_eq!(
+        rate_limit.and_then(|window| window.remaining_requests),
+        Some(0)
+    );
 
     // 8. 5xx transient.
     for status in [500_u16, 502, 503] {
@@ -452,6 +545,45 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             "{status}: {error:?}"
         );
     }
+
+    // 8b. A refused connection. Windows retries it for about 2 s, so a connect timeout can win.
+    let closed = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = closed.local_addr().expect("address");
+    drop(closed);
+    let provider = adapter.provider(Url::parse(&format!("http://{address}")).expect("closed url"));
+    let error = provider
+        .call(&request(true), "m", &credential, &EffortChoice::Unset)
+        .await
+        .err()
+        .expect("refused connection");
+    assert!(
+        matches!(
+            error,
+            ProviderError::Transient { status: None, .. } | ProviderError::Timeout
+        ),
+        "{error:?}"
+    );
+
+    // 8c. Dropping a stream that waits for its next event cancels the upstream call.
+    let (url, closed) = slow_stream_server().await;
+    let provider = adapter.provider(url);
+    let mut call = provider
+        .call(&request(true), "m", &credential, &EffortChoice::Unset)
+        .await
+        .expect("slow stream call");
+    while let Some(item) = call.stream.next().await {
+        if matches!(item, Ok(StreamEvent::TextDelta { .. })) {
+            break;
+        }
+    }
+    let waiting = tokio::time::timeout(Duration::from_millis(50), call.stream.next()).await;
+    assert!(waiting.is_err(), "the slow stream did not wait");
+    drop(call);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), closed).await,
+        Ok(Ok(())),
+        "the upstream connection stayed open"
+    );
 
     // 9. 404 model not found and 400 context length exceeded.
     let server = MockServer::start().await;

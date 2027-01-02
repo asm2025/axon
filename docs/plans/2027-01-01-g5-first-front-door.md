@@ -240,7 +240,7 @@ Checked on 2027-01-01 at `628a1da`, on Windows (`stage` branch):
   - `axon_config::GatewaySettings::{max_body_bytes: usize, max_concurrent_calls: NonZeroU32}`
   - `axon_api::ApiError::{with_detail(impl Into<Cow<'static, str>>), with_capability(String), with_resets_at(OffsetDateTime, now: OffsetDateTime), with_attempts(Vec<ProblemAttempt>), with_should_retry(bool)}`
 
-- [ ] **Step 1: Switch to work branch**
+- [x] **Step 1: Switch to work branch**
 
 Check `git status`. Changes to this plan and to contracts 01 and 05 that are not committed yet are planning work: commit them on `stage` first, so that no later `git add` of a contract mixes them into a code commit:
 ```bash
@@ -252,7 +252,7 @@ Then create work branch `feat/g5-first-front-door` from `stage`:
 git switch -c feat/g5-first-front-door
 ```
 
-- [ ] **Step 2: Write failing tests for the new `ErrorCode`s, `Problem` structured fields, `estimate_response_tokens`, and config limits**
+- [x] **Step 2: Write failing tests for the new `ErrorCode`s, `Problem` structured fields, `estimate_response_tokens`, and config limits**
 
 In `backend/crates/core/tests/wire.rs`:
 - Add the 7 new `ErrorCode` variants to `known_values_round_trip` and assert their exact `snake_case` spellings (`"unsupported_parameter"`, `"context_length_exceeded"`, `"provider_rejected"`, `"model_not_found"`, `"capability_unsupported"`, `"quota_exceeded"`, `"no_capable_provider"`).
@@ -268,7 +268,7 @@ In `backend/crates/config/tests/load.rs` and `backend/crates/config/tests/valida
 Run: `cargo test -p axon-core --test wire --test gateway_capabilities && cargo test -p axon-config`
 Expected: FAIL to compile (`ErrorCode::UnsupportedParameter` / `ProblemAttempt` / `max_body_bytes` not found).
 
-- [ ] **Step 3: Implement `axon-core` and `axon-config` additions + `docs/configuration.md`**
+- [x] **Step 3: Implement `axon-core` and `axon-config` additions + `docs/configuration.md`**
 
 - `backend/crates/core/src/gateway/mod.rs`: add `WireFormat::as_str(self) -> &'static str` returning `"openai_chat"`, `"openai_responses"`, `"anthropic_messages"`.
 - `backend/crates/core/src/gateway/capabilities.rs`: add `estimate_response_tokens(parts: &[ContentPart]) -> u64`, which adds up the bytes of `Text`, `Reasoning.text`, and `ToolCall` (`name` + `arguments`/`input`) and divides once by 4, rounded up, re-exported from `gateway/mod.rs`.
@@ -279,7 +279,7 @@ Expected: FAIL to compile (`ErrorCode::UnsupportedParameter` / `ProblemAttempt` 
 - `backend/config/default.toml`: add `max_body_bytes = 33554432` and `max_concurrent_calls = 32` under `[gateway]`.
 - `docs/configuration.md`: add rows for `gateway.max_body_bytes` (`AXON__GATEWAY__MAX_BODY_BYTES`, default `33554432`) and `gateway.max_concurrent_calls` (`AXON__GATEWAY__MAX_CONCURRENT_CALLS`, default `32`).
 
-- [ ] **Step 4: Update `axon-api` `ApiError` and sync `web/` and `app/`**
+- [x] **Step 4: Update `axon-api` `ApiError` and sync `web/` and `app/`**
 
 - `backend/crates/api/src/error.rs`:
   - Change `detail` to `Option<Cow<'static, str>>`; add `capability: Option<String>`, `resets_at: Option<OffsetDateTime>`, `attempts: Option<Vec<ProblemAttempt>>`, and `should_retry: Option<bool>`.
@@ -306,7 +306,7 @@ Expected: FAIL to compile (`ErrorCode::UnsupportedParameter` / `ProblemAttempt` 
   cd ../app && flutter gen-l10n --suppress-analytics
   ```
 
-- [ ] **Step 5: Run scoped tests and checks, then commit**
+- [x] **Step 5: Run scoped tests and checks, then commit**
 
 Run:
 ```bash
@@ -356,7 +356,7 @@ git commit -m "feat(core,config,api): add gateway error codes, problem fields, a
   - `axon_router::TRAILING_USAGE_WAIT` (now `pub`)
   - `axon_router::ModelCatalog::list_for_gateway(&self, scope: OwnerScope, routes: &Routes) -> Result<Vec<GatewayModelEntry>, RouterError>` (returns owner's aliases + concrete `provider/model` entries for the owner's usable providers, including cached/best-effort `custom` default key models)
 
-- [ ] **Step 1: Add `usage_events` to `0001_InitialSchema.sql` and write failing `axon-data` tests**
+- [x] **Step 1: Add `usage_events` to `0001_InitialSchema.sql` and write failing `axon-data` tests**
 
 In `backend/crates/data/migrations/0001_InitialSchema.sql`, add `usage_events` right before `audit_log`:
 ```sql
@@ -398,7 +398,7 @@ In `backend/crates/data/tests/repos/usage_events.rs` (and `main.rs`, `schema.rs`
 Run: `./db.sh test -p axon-data --test repos`
 Expected: FAIL (`usage_events` module not found).
 
-- [ ] **Step 2: Implement `axon_data::usage_events`, update `users::delete` and `teams::delete`, and run `./db.sh prepare`**
+- [x] **Step 2: Implement `axon_data::usage_events`, update `users::delete` and `teams::delete`, and run `./db.sh prepare`**
 
 - Create `backend/crates/data/src/usage_events.rs` with `UsageOutcome::{Succeeded, Failed, Canceled}` (`as_str`/`FromStr`), `NewUsageEvent` (every column of the table, `occurred_at` included: the caller sets it), `UsageEventRow`, `insert(conn, &NewUsageEvent) -> Result<UsageEventRow, DataError>`, and `list_for_owner(conn, OwnerId, limit: i64) -> Result<Vec<UsageEventRow>, DataError>` (ordered `occurred_at DESC, id DESC`).
 - In `backend/crates/data/src/users.rs::delete`, after re-pointing `routes`:
@@ -410,7 +410,7 @@ Expected: FAIL (`usage_events` module not found).
 - Run `./db.sh prepare` and `./db.sh test -p axon-data --test repos`.
 Expected: PASS.
 
-- [ ] **Step 3: Write failing tests for `dropped_params`, `ttft`, `route_recorded`, and `ModelCatalog::list_for_gateway`**
+- [x] **Step 3: Write failing tests for `dropped_params`, `ttft`, `route_recorded`, and `ModelCatalog::list_for_gateway`**
 
 - In `backend/crates/router/tests/routing.rs`:
   - Add `route_recorded_propagates_dropped_params_ttft_and_steps_tried`:
@@ -430,7 +430,7 @@ Expected: PASS.
 Run: `./db.sh test -p axon-router`
 Expected: FAIL to compile (`dropped_params` / `RouteProgress` / `list_for_gateway` not found).
 
-- [ ] **Step 4: Implement `axon-router` plumbing**
+- [x] **Step 4: Implement `axon-router` plumbing**
 
 - `backend/crates/router/src/provider.rs`: add `pub dropped_params: Vec<String>` to `ProviderCall`, and `AnswerTooLarge` to `ProviderError`. `settle_failure` answers it like the router's own bound: `permit.answered()`, then `Stop(RouteError::AnswerTooLarge)`. `provider_failure` in `models.rs` maps it to `ProviderFailed`.
 - `backend/crates/router/src/fake.rs`: add `dropped_params: Vec<String>` to `CallOutcome::Stream` (default empty in `CallOutcome::events` / `hang`, plus `CallOutcome::with_dropped_params`). `tests/routing.rs` builds the variant directly in six places, which need the field.
@@ -453,7 +453,7 @@ Expected: FAIL to compile (`dropped_params` / `RouteProgress` / `list_for_gatewa
     5. Returns aliases sorted by `id` first, then concrete models sorted by `id` (deduplicated).
 - Re-export `RouteProgress`, `TRAILING_USAGE_WAIT`, `header_text` and `GatewayModelEntry` from `backend/crates/router/src/lib.rs`.
 
-- [ ] **Step 5: Run tests, lint, and commit**
+- [x] **Step 5: Run tests, lint, and commit**
 
 Run:
 ```bash
@@ -499,7 +499,7 @@ git commit -m "feat(data,router): add usage_events repo, tombstoning, and gatewa
   - `axon_router::catalog::{parse_models_dev_efforts, render_efforts_json, EffortsFile}`; `validate_catalog_files` takes the text of `reasoning_efforts.json` as a fourth file
   - `cargo xtask catalog --efforts [--source <path>]`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 - `core/tests/gateway_capabilities.rs`:
   - `choose_follows_the_rules_for_every_set_and_level` (Review Focus): a loop over all 128 sets and 7 levels checks the invariants (the result is in the set; a level in the set is returned unchanged; `none` only ever gives `none` or nothing; a level that reasons never gives `none`, and gives nothing only when the set has no level that reasons). Then a table of cases: `{low, medium, high}` turns `xhigh` and `max` into `high`, `minimal` into `low`, and drops `none`; `{low, high, max}` turns `medium` and `xhigh` into `high`; `{low, medium, xhigh}` turns `high` into `medium`; `{none, high}` turns every other level into `high`; `{none}` drops every other level; the empty set drops all.
@@ -519,7 +519,7 @@ git commit -m "feat(data,router): add usage_events repo, tombstoning, and gatewa
 Run: `cargo test -p axon-core --test gateway_capabilities`
 Expected: FAIL to compile (`ReasoningEfforts` not found).
 
-- [ ] **Step 2: Implement the type, the column and the sources**
+- [x] **Step 2: Implement the type, the column and the sources**
 
 - `core`: add the types above. `choose` follows the four rules under **Decisions**. `wire/routes.rs` destructures the new field and ignores it until Task 4 adds it to the API.
 - `0001_InitialSchema.sql`, table `models`, after `reasoning`:
@@ -536,7 +536,7 @@ Expected: FAIL to compile (`ReasoningEfforts` not found).
 - `overrides.toml`: add, with the page as a comment, `groq` `meta-models/muse-spark-open` (`low`, `medium`, `high`, `xhigh`; `https://console.groq.com/docs/reasoning`) and `cerebras` `gemma-4-31b` (`none`, `low`, `medium`, `high`; `https://inference-docs.cerebras.ai/capabilities/reasoning`). Add any other step that `built_in_aliases_know_their_efforts` names, from the provider's own documentation only.
 - `overrides.toml`, same commit: `json_schema = false` for every `deepseek` model of `models.json` (ten: six have `true`, four have no value), with `https://api-docs.deepseek.com/api/create-chat-completion` as a comment. LiteLLM says `true` for most of them, the steps of `auto` and `coder` included, so the router would send a format that DeepSeek does not have, and a 400 would stop the alias.
 
-- [ ] **Step 3: Pass the levels to the provider**
+- [x] **Step 3: Pass the levels to the provider**
 
 - `core/src/gateway/capabilities.rs`: add `any_effort_value` to `ProviderCapabilities`; of the test descriptors in `fake.rs`, only `custom()` sets it.
 - `provider.rs`: add `effort: &EffortChoice` to `Provider::call`. The doc comment of `call` says what a provider does with each choice, that it never reads `request.reasoning.effort`, and that it uses its own table for `Unknown` only.
@@ -544,14 +544,14 @@ Expected: FAIL to compile (`ReasoningEfforts` not found).
 - `api/src/error.rs` has no `From<RouteError>` yet, so the new variant gets its answer in Task 7.
 - `fake.rs`: record the argument.
 
-- [ ] **Step 4: Update the notices and the guides**
+- [x] **Step 4: Update the notices and the guides**
 
 - `THIRD_PARTY_NOTICES.md`: credit models.dev next to LiteLLM, with the copyright line and the MIT text of its `LICENSE` file, the date of the extract and the name of the file made from it.
 - `AGENTS.md`: `cargo xtask catalog --efforts` in the commands, `reasoning_efforts.json` in the layout and in the list of generated files.
 - `CONTEXT.md`: the second source in the **catalog** entry.
 - The contracts already describe this (05, *Capabilities*, *Model catalog* and the `Provider` contract; 01, the catalog decision and the `models` table). Correct them if the code has to differ.
 
-- [ ] **Step 5: Run tests, lint, and commit**
+- [x] **Step 5: Run tests, lint, and commit**
 
 Run:
 ```bash
@@ -595,7 +595,7 @@ git commit -m "feat(catalog,router): know the reasoning effort levels of each mo
   - `wire::ModelCapabilities::reasoning_efforts: Option<Vec<String>>`, the catalog's levels in their order (`null` when unknown, empty when the model takes none); the conversion back skips a name that it does not know
   - `settings` on `wire::ProviderKey` (`null` for members who are not owners), `CreateKeyRequest` and `UpdateKeyRequest` (both optional), `CredentialRow`, `CreateKeyInput`, `UpdateKeyInput`, `CreateStoredKey`, `UpdateStoredKey`, `NewCredential` and `CredentialPatch`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 - `core/tests/wire.rs`: the JSON under **Decisions** round-trips with its types, `null` included; an unknown field, and an object or an array as a value, are refused, and a level name of the owner's own is not; the capabilities of a model carry its levels both ways; `settings` can be left out of both requests; the `Debug` of the three key types shows no value; `key_schemas_are_present_and_omit_unknown` also expects `settings`.
 - `credentials.rs`: a stored setting with an unknown field is read without it.
@@ -610,7 +610,7 @@ git commit -m "feat(catalog,router): know the reasoning effort levels of each mo
 Run: `cargo test -p axon-core --test wire`
 Expected: FAIL to compile (`KeySettings` not found).
 
-- [ ] **Step 2: Implement**
+- [x] **Step 2: Implement**
 
 - `0001_InitialSchema.sql`, table `provider_credentials`, after `config`:
   ```sql
@@ -624,7 +624,7 @@ Expected: FAIL to compile (`KeySettings` not found).
 - `convert.rs` and `routes/keys.rs`: map the field, and set it to `None` in `provider_key_for_member`.
 - Run `./db.sh prepare` and `cargo xtask openapi`.
 
-- [ ] **Step 3: Run tests, lint, and commit**
+- [x] **Step 3: Run tests, lint, and commit**
 
 Run:
 ```bash
@@ -662,7 +662,7 @@ git commit -m "feat(keys,router,api): let a key define the reasoning effort leve
 - Produces:
   - `axon_http::SseStream::into_stream(self) -> SseEvents`, where `SseEvents` is `Send + Unpin` and a `Stream<Item = Result<SseEvent, HttpError>>`
   - `axon_router::openai_chat` (always compiled, no HTTP types):
-    - `ChatProfile { stream_usage: StreamUsage, max_tokens_field: &'static str, seed_field: Option<&'static str>, top_k: bool, reasoning_effort: fn(ReasoningEffort) -> Option<&'static str>, reasoning_history: ReasoningHistory, forced_tool_ends_thinking: bool, extra_fields: ExtraFields }`, `StreamUsage::{Always, WhenRequested, Never}`, `ReasoningHistory::{Field(&'static str), RequiredField(&'static str), ThinkingChunks, Omitted}`, `ExtraFields::{All, Except(&'static [&'static str]), Only(&'static [&'static str])}`
+    - `ChatProfile { stream_usage: StreamUsage, max_tokens_field: &'static str, seed_field: Option<&'static str>, top_k: bool, reasoning_effort: fn(ReasoningEffort) -> Option<&'static str>, reasoning_history: ReasoningHistory, forced_tool_ends_thinking: bool, tool_result_media: ToolResultMedia, extra_fields: ExtraFields }`, `ToolResultMedia::{ToolMessage, UserMessage}`, `StreamUsage::{Always, WhenRequested, Never}`, `ReasoningHistory::{Field(&'static str), RequiredField(&'static str), ThinkingChunks, Omitted}`, `ExtraFields::{All, Except(&'static [&'static str]), Only(&'static [&'static str])}`
     - `build_chat_request(&GatewayRequest, model: &str, effort: &EffortChoice, &ChatProfile) -> (serde_json::Value, Vec<String> /* dropped_params */)`
     - `ChatStreamParser::{new, push(&mut self, data: &str) -> Result<Vec<StreamEvent>, ProviderError>, is_done}`
     - `chat_stream(source: S, data: F) -> ProviderStream`, where `S` is any `Stream + Send + Unpin + 'static` and `F: FnMut(S::Item) -> Result<String, ProviderError> + Send + Unpin + 'static` takes the data out of one of its items
@@ -676,7 +676,7 @@ git commit -m "feat(keys,router,api): let a key define the reasoning effort leve
     - `register_all(registry: &mut ProviderRegistry, http: HttpClient, clock: Arc<dyn Clock>) -> Result<(), RegistryError>` registers all 7 providers: `deepseek`, `mistral`, `together`, `fireworks`, `cerebras`, `abacus`, `custom`.
     - `GenericProvider::with_base_url(preset: GenericPreset, base_url: Url, http: HttpClient, clock: Arc<dyn Clock>) -> Self` (for wiremock tests).
 
-- [ ] **Step 1: Write `axon_router::openai_chat` test-first**
+- [x] **Step 1: Write `axon_router::openai_chat` test-first**
 
 First check the facts marked *unconfirmed* under **Checked before planning** against the providers' docs again, and correct the profiles of Step 4 where they differ. An option that no official source documents stays unsent.
 
@@ -702,7 +702,7 @@ In `docs/contracts/01. Vision and architecture.md`, add the OpenAI Chat wire cod
 Run: `cargo test -p axon-http --lib sse && cargo test -p axon-router --test openai_chat`
 Expected: PASS.
 
-- [ ] **Step 2: Add `provider-testkit` feature to `axon-router` and create `provider_testkit.rs`**
+- [x] **Step 2: Add `provider-testkit` feature to `axon-router` and create `provider_testkit.rs`**
 
 In `backend/crates/router/Cargo.toml`:
 ```toml
@@ -726,7 +726,7 @@ Create `backend/crates/router/src/provider_testkit.rs` defining `trait ProviderS
 
   The module lives in `src/`, so the workspace lints apply to it: no `unwrap`, `expect` or `panic!`, only `assert!` with a message, and a `# Panics` section. `capture_logs` captures the current thread only, so the suite runs in a plain `#[tokio::test]` (current-thread runtime), which its doc comment says. It calls `bridge_log_records()` first, so that `reqwest`'s own records are searched too.
 
-- [ ] **Step 3: Scaffold `axon-provider-generic` and write failing tests**
+- [x] **Step 3: Scaffold `axon-provider-generic` and write failing tests**
 
 - Add `"crates/providers/generic"` to `[workspace] members` in `backend/Cargo.toml`. Its `[workspace.dependencies]` entry comes in Task 9, because cargo warns about an entry that no crate uses.
 - Create `backend/crates/providers/generic/Cargo.toml` inheriting `[lints]\nworkspace = true`, depending ONLY on `axon-core`, `axon-http`, `axon-router`, `futures-core`, `secrecy`, `serde`, `serde_json`, `time`, `tokio`, `tracing`, `url` (and `axon-http = { workspace = true, features = ["testkit"] }`, `axon-router = { workspace = true, features = ["provider-testkit"] }`, `wiremock`, `proptest` in `[dev-dependencies]`).
@@ -752,7 +752,7 @@ Create `backend/crates/router/src/provider_testkit.rs` defining `trait ProviderS
 Run: `cargo test -p axon-provider-generic`
 Expected: FAIL to compile (module stubs missing).
 
-- [ ] **Step 4: Implement `axon-provider-generic`**
+- [x] **Step 4: Implement `axon-provider-generic`**
 
 - `presets.rs`: define `GenericPreset` (`DeepSeek`, `Mistral`, `Together`, `Fireworks`, `Cerebras`, `Abacus`, `Custom`) with exact id, display name, base URL (`None` for `Custom`), the `ChatProfile` below, `remote_media: bool` (`false` for `DeepSeek`/`Cerebras`, `true` for the rest), `freeform_tools: false`, `tool_namespaces: false`, no hosted tools, `any_effort_value: true` for `Custom` only, `mid_conversation_instructions: true`, `native_format: Some(WireFormat::OpenAiChat)`, and `key_fields` (`api_key` required secret for presets; `base_url` required URL with `recheck_on_change: true, require_secret_on_change: true` + `api_key` optional secret for `Custom`).
 
@@ -774,7 +774,7 @@ Expected: FAIL to compile (module stubs missing).
   | `cerebras` | `Field("reasoning")` | `All` |
   | `abacus` | `Omitted` | `All` |
 
-  `forced_tool_ends_thinking` is `true` for `deepseek` and `false` for every other preset.
+  `forced_tool_ends_thinking` is `true` for `deepseek` and `false` for every other preset. `tool_result_media` is `ToolMessage` for `mistral`, whose tool messages take the same chunks as a user message (its SDK), and `UserMessage` for every other preset.
 
   In the first table, a level that the last column does not name goes out under its own name (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
 
@@ -785,7 +785,7 @@ Expected: FAIL to compile (module stubs missing).
   - `HttpError::AddressRefused` becomes `Rejected` with the fixed text `the address of this provider is not allowed`, never the text of the `HttpError`, which holds the URL.
 - Refresh `app/rust/Cargo.lock` (`cd app/rust && cargo metadata --format-version 1 > /dev/null` then verify with `--locked`).
 
-- [ ] **Step 5: Run tests, lint, and commit**
+- [x] **Step 5: Run tests, lint, and commit**
 
 Run:
 ```bash
@@ -821,7 +821,7 @@ git commit -m "feat(providers): add shared provider suite and axon-provider-gene
 - Produces:
   - `axon_provider_groq::GroqProvider::{new(http: HttpClient, clock: Arc<dyn Clock>), with_base_url(base_url: Url, http: HttpClient, clock: Arc<dyn Clock>)}`
 
-- [ ] **Step 1: Scaffold `axon-provider-groq` and write failing tests**
+- [x] **Step 1: Scaffold `axon-provider-groq` and write failing tests**
 
 - Add `"crates/providers/groq"` to `[workspace] members` in `backend/Cargo.toml`; its `[workspace.dependencies]` entry comes in Task 9.
 - Create `backend/crates/providers/groq/Cargo.toml` inheriting `[lints]\nworkspace = true` with NO dependency on `axon-provider-generic` or `reqwest`.
@@ -838,12 +838,12 @@ git commit -m "feat(providers): add shared provider suite and axon-provider-gene
 Run: `cargo test -p axon-provider-groq`
 Expected: FAIL to compile.
 
-- [ ] **Step 2: Implement `axon-provider-groq`**
+- [x] **Step 2: Implement `axon-provider-groq`**
 
 - `rate_limit.rs`: parse Groq's `x-ratelimit-remaining-requests`, `x-ratelimit-remaining-tokens`, `x-ratelimit-reset-requests`, `x-ratelimit-reset-tokens` (through `openai_chat::parse_reset`), and `Retry-After`.
-- `lib.rs`: implement `Provider` for `GroqProvider` (base URL `https://api.groq.com/openai/v1`, descriptor id `"groq"`, display name `"Groq"`, required `api_key` secret field, `remote_media: true`, `native_format: Some(WireFormat::OpenAiChat)`, `mid_conversation_instructions: true`) over `openai_chat` with the profile `stream_usage: Always`, `max_completion_tokens`, `seed`, no `top_k`, `reasoning_history: Field("reasoning")`, `forced_tool_ends_thinking: false`, `extra_fields: Except(&["logit_bias"])`, and a `reasoning_effort` for unknown models that sends `minimal` as `low`, `max` as `xhigh`, and every other level unchanged. A `413` whose message is about the token rate limit is `RateLimited`, checked before `classify_error`; `reasoning_format` is added to the built body as under **Decisions**; `check_key` uses `classify_check_error`; `list_models` skips inactive models and reads `context_window`. As in Task 5, the stream goes through `SseStream::into_stream` and `openai_chat::chat_stream`, and the model list is read with `MAX_MODEL_LIST_BYTES`.
+- `lib.rs`: implement `Provider` for `GroqProvider` (base URL `https://api.groq.com/openai/v1`, descriptor id `"groq"`, display name `"Groq"`, required `api_key` secret field, `remote_media: true`, `native_format: Some(WireFormat::OpenAiChat)`, `mid_conversation_instructions: true`) over `openai_chat` with the profile `stream_usage: Always`, `max_completion_tokens`, `seed`, no `top_k`, `reasoning_history: Field("reasoning")`, `forced_tool_ends_thinking: false`, `tool_result_media: UserMessage`, `extra_fields: Except(&["logit_bias"])`, and a `reasoning_effort` for unknown models that sends `minimal` as `low`, `max` as `xhigh`, and every other level unchanged. A `413` whose message is about the token rate limit is `RateLimited`, checked before `classify_error`; `reasoning_format` is added to the built body as under **Decisions**; `check_key` uses `classify_check_error`; `list_models` skips inactive models and reads `context_window`. As in Task 5, the stream goes through `SseStream::into_stream` and `openai_chat::chat_stream`, and the model list is read with `MAX_MODEL_LIST_BYTES`.
 
-- [ ] **Step 3: Run tests, lint, and commit**
+- [x] **Step 3: Run tests, lint, and commit**
 
 Run:
 ```bash

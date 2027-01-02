@@ -28,10 +28,9 @@ pub fn from_headers(headers: &HeaderMap, now: OffsetDateTime) -> Option<RateLimi
     .then_some(window)
 }
 
-/// The wait in a `Retry-After` header, if it is a number of seconds.
+/// The wait in a `Retry-After` header, if it is a number of seconds. Groq also sends fractions.
 #[must_use]
 pub fn retry_after(headers: &HeaderMap) -> Option<std::time::Duration> {
     let text = headers.get("retry-after")?.to_str().ok()?.trim();
-    let seconds: f64 = text.parse().ok()?;
-    (seconds.is_finite() && seconds >= 0.0).then(|| std::time::Duration::from_secs_f64(seconds))
+    std::time::Duration::try_from_secs_f64(text.parse().ok()?).ok()
 }

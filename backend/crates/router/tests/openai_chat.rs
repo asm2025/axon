@@ -5,15 +5,17 @@ use std::time::Duration;
 
 use axon_core::gateway::ContentPart;
 use axon_core::gateway::{
-    Content, EffortChoice, EffortValue, GatewayRequest, Message, MessageRole, ReasoningEffort,
-    ReasoningEfforts, ReasoningPart, ReasoningSettings, RequestedEffort, ResponseFormat,
-    SamplingSettings, StreamEvent, ToolChoice,
+    Content, EffortChoice, EffortValue, FinishReason, GatewayRequest, JsonContent, MediaSource,
+    Message, MessageRole, ReasoningEffort, ReasoningPart, ReasoningSettings, RequestedEffort,
+    ResponseFormat, SamplingSettings, StreamEvent, ToolChoice, ToolResultContent, ToolResultPart,
+    WireFormat,
 };
-use axon_router::ProviderError;
 use axon_router::openai_chat::{
-    ChatProfile, ChatStreamParser, ExtraFields, ReasoningHistory, StreamUsage, build_chat_request,
-    classify_check_error, classify_error, parse_chat_completion, parse_reset,
+    ChatProfile, ChatStreamParser, ExtraFields, ReasoningHistory, StreamUsage, ToolResultMedia,
+    build_chat_request, classify_check_error, classify_error, parse_chat_completion, parse_reset,
 };
+use axon_router::{ProviderError, RateLimitWindow};
+use proptest::prelude::*;
 use time::OffsetDateTime;
 
 const PROFILE: ChatProfile = ChatProfile {
@@ -24,6 +26,7 @@ const PROFILE: ChatProfile = ChatProfile {
     reasoning_effort: |level| Some(level.as_str()),
     reasoning_history: ReasoningHistory::Field("reasoning_content"),
     forced_tool_ends_thinking: false,
+    tool_result_media: ToolResultMedia::UserMessage,
     extra_fields: ExtraFields::All,
 };
 
@@ -222,7 +225,7 @@ fn classify_error_and_check_error_follow_the_status_table() {
     let rejected = classify_error(400, br#"{"error":{"message":"bad"}}"#, None, None);
     assert!(matches!(rejected, ProviderError::Rejected { .. }));
     assert!(!format!("{rejected:?}").contains("bad"));
-    let check = classify_check_error(405, b"");
+    let check = classify_check_error(405, b"", None, None);
     assert!(matches!(
         check,
         ProviderError::Transient {
@@ -231,7 +234,7 @@ fn classify_error_and_check_error_follow_the_status_table() {
         }
     ));
     assert!(matches!(
-        classify_check_error(401, b""),
+        classify_check_error(401, b"", None, None),
         ProviderError::AuthFailed { status: 401 }
     ));
 }
@@ -256,8 +259,379 @@ fn parse_reset_reads_compound_durations_and_timestamps() {
         OffsetDateTime::parse(timestamp, &time::format_description::well_known::Rfc3339).unwrap();
     assert_eq!(parse_reset(timestamp, now), Some(expected));
     assert_eq!(parse_reset("bogus", now), None);
-    let _ = (
-        ReasoningEfforts::EMPTY,
-        parse_chat_completion(b"{}").is_ok(),
+}
+
+/// The text and the reasoning of `events`, in order.
+fn texts(events: &[StreamEvent]) -> Vec<(&'static str, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::TextDelta { text, .. } => Some(("text", text.as_str().to_owned())),
+            StreamEvent::ReasoningDelta { text, .. } => {
+                Some(("reasoning", text.as_str().to_owned()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_call_always_streams_from_the_provider() {
+    let mut req = request();
+    for stream in [true, false] {
+        req.stream = stream;
+        let (body, _) = build_chat_request(
+            &req,
+            "m",
+            &EffortChoice::Unset,
+            &ChatProfile {
+                stream_usage: StreamUsage::Always,
+                ..PROFILE
+            },
+        );
+        assert_eq!(body["stream"], true, "client stream: {stream}");
+        assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+}
+
+#[test]
+fn a_null_error_is_no_error() {
+    let events = ChatStreamParser::new()
+        .push(r#"{"id":"1","error":null,"choices":[{"delta":{"content":"hi"}}]}"#)
+        .unwrap();
+    assert_eq!(texts(&events), [("text", "hi".to_owned())]);
+    let events = parse_chat_completion(
+        br#"{"id":"1","error":null,"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(texts(&events), [("text", "hi".to_owned())]);
+}
+
+#[test]
+fn a_whole_answer_keeps_its_reasoning() {
+    let expected = [("reasoning", "why".to_owned()), ("text", "hi".to_owned())];
+    for message in [
+        r#"{"reasoning_content":"why","content":"hi"}"#,
+        r#"{"reasoning":"why","content":"hi"}"#,
+        r#"{"content":[{"type":"thinking","thinking":[{"type":"text","text":"why"}]},{"type":"text","text":"hi"}]}"#,
+    ] {
+        let body = format!(r#"{{"choices":[{{"message":{message},"finish_reason":"stop"}}]}}"#);
+        let events = parse_chat_completion(body.as_bytes()).unwrap();
+        assert_eq!(texts(&events), expected, "{message}");
+    }
+}
+
+#[test]
+fn every_text_of_a_thinking_chunk_is_read() {
+    let events = ChatStreamParser::new()
+        .push(r#"{"choices":[{"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}]}}]}"#)
+        .unwrap();
+    let joined: String = texts(&events).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(joined, "ab");
+}
+
+#[test]
+fn finish_comes_before_usage_from_one_chunk() {
+    let events = ChatStreamParser::new()
+        .push(r#"{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#)
+        .unwrap();
+    let finish = events.iter().position(|event| {
+        matches!(
+            event,
+            StreamEvent::Finish {
+                reason: FinishReason::Stop
+            }
+        )
+    });
+    let usage = events
+        .iter()
+        .position(|event| matches!(event, StreamEvent::Usage(_)));
+    assert!(finish.unwrap() < usage.unwrap(), "{events:?}");
+}
+
+fn tool_result(id: &str, content: Vec<ToolResultContent>) -> ContentPart {
+    ContentPart::ToolResult(ToolResultPart {
+        tool_call_id: id.into(),
+        name: None,
+        content,
+        is_error: false,
+        cache_control: None,
+        opaque: None,
+    })
+}
+
+/// Two tool results in two messages, the first with an image and a document, then a user text.
+fn request_with_tool_media() -> GatewayRequest {
+    let mut req = request();
+    let user = req.messages.remove(0);
+    req.messages = vec![
+        Message {
+            role: MessageRole::Tool,
+            parts: vec![tool_result(
+                "c1",
+                vec![
+                    ToolResultContent::Text {
+                        text: Content::new("shot"),
+                    },
+                    ToolResultContent::Image {
+                        source: MediaSource::Base64 {
+                            media_type: "image/png".into(),
+                            data: Content::new("AAAA"),
+                        },
+                        detail: None,
+                    },
+                    ToolResultContent::Document {
+                        source: MediaSource::Base64 {
+                            media_type: "application/pdf".into(),
+                            data: Content::new("BBBB"),
+                        },
+                        filename: Some(Content::new("a.pdf")),
+                    },
+                ],
+            )],
+        },
+        Message {
+            role: MessageRole::Tool,
+            parts: vec![tool_result(
+                "c2",
+                vec![ToolResultContent::Text {
+                    text: Content::new("two"),
+                }],
+            )],
+        },
+        user,
+    ];
+    req
+}
+
+#[test]
+fn media_of_tool_results_follows_them_in_a_user_message() {
+    let mut req = request_with_tool_media();
+    let (body, _) = build_chat_request(&req, "m", &EffortChoice::Unset, &PROFILE);
+    let messages = body["messages"].as_array().unwrap();
+    let roles: Vec<&str> = messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    // No message may stand between the results of one assistant message.
+    assert_eq!(roles, ["tool", "tool", "user", "user"]);
+    assert_eq!(messages[0]["content"], "shot");
+    let media = messages[2]["content"].as_array().unwrap();
+    assert!(media[0]["text"].as_str().unwrap().contains("c1"), "{body}");
+    assert_eq!(media[1]["image_url"]["url"], "data:image/png;base64,AAAA");
+    assert_eq!(
+        media[2]["file"]["file_data"],
+        "data:application/pdf;base64,BBBB"
     );
+    assert_eq!(media[2]["file"]["filename"], "a.pdf");
+
+    // Also when the tool results are the last messages.
+    req.messages.pop();
+    let (body, _) = build_chat_request(&req, "m", &EffortChoice::Unset, &PROFILE);
+    assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(body["messages"][2]["role"], "user");
+}
+
+#[test]
+fn media_of_tool_results_stays_in_the_tool_message_when_the_provider_takes_it() {
+    let (body, _) = build_chat_request(
+        &request_with_tool_media(),
+        "m",
+        &EffortChoice::Unset,
+        &ChatProfile {
+            tool_result_media: ToolResultMedia::ToolMessage,
+            ..PROFILE
+        },
+    );
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3, "{body}");
+    assert_eq!(messages[0]["content"][0]["text"], "shot");
+    assert_eq!(messages[0]["content"][1]["type"], "image_url");
+    assert_eq!(messages[0]["content"][2]["type"], "file");
+    assert_eq!(messages[1]["content"], "two");
+}
+
+#[test]
+fn a_thinking_field_left_out_is_listed_for_every_source() {
+    let mut req = request();
+    req.tool_choice = ToolChoice::Required;
+    req.extra_fields.insert(
+        "thinking".into(),
+        JsonContent::new(serde_json::json!({"type": "enabled"})),
+    );
+    for source in [WireFormat::OpenAiChat, WireFormat::AnthropicMessages] {
+        req.source_format = Some(source);
+        let (body, dropped) = build_chat_request(
+            &req,
+            "m",
+            &EffortChoice::Unset,
+            &ChatProfile {
+                forced_tool_ends_thinking: true,
+                ..PROFILE
+            },
+        );
+        assert!(body.get("thinking").is_none(), "{source:?}");
+        assert_eq!(dropped, ["reasoning_effort", "thinking"], "{source:?}");
+    }
+}
+
+#[test]
+fn a_rate_limited_check_keeps_its_wait_and_window() {
+    let window = RateLimitWindow {
+        remaining_requests: Some(0),
+        remaining_tokens: None,
+        reset_requests_at: None,
+        reset_tokens_at: None,
+    };
+    let wait = Some(Duration::from_secs(7));
+    assert_eq!(
+        classify_check_error(429, b"", wait, Some(window)),
+        classify_error(429, b"", wait, Some(window))
+    );
+}
+
+/// JSON of any shape, with the field names that the parser reads.
+fn any_json() -> impl Strategy<Value = serde_json::Value> {
+    let leaf = prop_oneof![
+        Just(serde_json::Value::Null),
+        any::<bool>().prop_map(serde_json::Value::from),
+        any::<i64>().prop_map(serde_json::Value::from),
+        any::<f64>().prop_map(serde_json::Value::from),
+        "(text|thinking|stop|length|[a-z]{0,4})".prop_map(serde_json::Value::from),
+    ];
+    leaf.prop_recursive(6, 64, 6, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..4).prop_map(serde_json::Value::from),
+            prop::collection::btree_map(
+                "(choices|delta|message|content|reasoning|reasoning_content|thinking|text|type|tool_calls|function|index|name|arguments|finish_reason|usage|x_groq|prompt_tokens|error)",
+                inner,
+                0..5,
+            )
+            .prop_map(|map| serde_json::Value::Object(map.into_iter().collect())),
+        ]
+    })
+}
+
+proptest! {
+    #[test]
+    fn prop_any_json_never_panics(chunks in prop::collection::vec(any_json(), 0..4)) {
+        let mut parser = ChatStreamParser::new();
+        for chunk in chunks {
+            let text = chunk.to_string();
+            let _ = parser.push(&text);
+            let _ = parse_chat_completion(text.as_bytes());
+            let _ = parser.push(&serde_json::json!({"choices": [{"delta": chunk}]}).to_string());
+        }
+    }
+
+    #[test]
+    fn prop_broken_json_never_panics(text in ".{0,64}", cut in 0_usize..200) {
+        let chunk = r#"{"id":"1","choices":[{"delta":{"content":"h\u00e9","tool_calls":[{"index":0,"function":{"name":"f","arguments":"{}"}}]},"finish_reason":"stop"}],"usage":{"prompt_tokens":1}}"#;
+        let cut = cut.min(chunk.len());
+        for broken in [text.as_str(), &chunk[..cut], &chunk[cut..]] {
+            let _ = ChatStreamParser::new().push(broken);
+            let _ = parse_chat_completion(broken.as_bytes());
+        }
+    }
+
+    #[test]
+    fn prop_split_arguments_and_text_join_to_the_whole(
+        text in "[a-z\u{e9} \"\\\\]{0,24}",
+        cuts in prop::collection::vec(0_usize..32, 0..5),
+    ) {
+        let chars: Vec<char> = text.chars().collect();
+        let mut bounds: Vec<usize> = cuts.into_iter().map(|cut| cut.min(chars.len())).collect();
+        bounds.extend([0, chars.len()]);
+        bounds.sort_unstable();
+        let mut parser = ChatStreamParser::new();
+        let (mut content, mut arguments, mut starts) = (String::new(), String::new(), 0);
+        for pair in bounds.windows(2) {
+            let piece: String = chars[pair[0]..pair[1]].iter().collect();
+            let chunk = serde_json::json!({"choices": [{"delta": {
+                "content": piece,
+                "tool_calls": [{"index": 0, "id": "c", "function": {"name": "f", "arguments": piece}}],
+            }}]});
+            for event in parser.push(&chunk.to_string()).unwrap() {
+                match event {
+                    StreamEvent::TextDelta { text, .. } => content.push_str(text.as_str()),
+                    StreamEvent::ToolCallDelta { arguments_delta, .. } => {
+                        arguments.push_str(arguments_delta.as_str());
+                    }
+                    StreamEvent::ToolCallStart { .. } => starts += 1,
+                    _ => {}
+                }
+            }
+        }
+        prop_assert_eq!(&content, &text);
+        prop_assert_eq!(&arguments, &text);
+        prop_assert_eq!(starts, 1);
+    }
+}
+
+#[test]
+fn a_reasoning_part_without_text_counts_as_lost() {
+    let mut req = request();
+    req.tools = vec![axon_core::gateway::ToolDefinition::Function(
+        axon_core::gateway::FunctionTool {
+            name: "read".into(),
+            namespace: None,
+            description: None,
+            parameters: JsonContent::new(serde_json::json!({"type": "object"})),
+            strict: None,
+            deferred: false,
+            cache_control: None,
+        },
+    )];
+    let part = |text: Option<&str>| {
+        ContentPart::Reasoning(ReasoningPart {
+            text: text.map(Content::new),
+            redacted: text.is_none(),
+            cache_control: None,
+            opaque: None,
+        })
+    };
+    let profile = ChatProfile {
+        reasoning_history: ReasoningHistory::RequiredField("reasoning_content"),
+        ..PROFILE
+    };
+    for (parts, lost) in [
+        (vec![part(Some("a")), part(Some("b"))], false),
+        (vec![part(Some("a")), part(None)], true),
+    ] {
+        req.messages.push(Message {
+            role: MessageRole::Assistant,
+            parts,
+        });
+        let (body, _) = build_chat_request(&req, "m", &EffortChoice::Unset, &profile);
+        assert_eq!(body.get("reasoning_effort").is_some(), lost, "{body}");
+        req.messages.pop();
+    }
+}
+
+#[test]
+fn extra_fields_never_replace_what_axon_decides() {
+    let mut req = request();
+    req.source_format = Some(WireFormat::OpenAiChat);
+    for name in ["model", "messages", "stream", "stream_options"] {
+        req.extra_fields.insert(
+            name.into(),
+            JsonContent::new(serde_json::json!("from the client")),
+        );
+    }
+    req.extra_fields
+        .insert("store".into(), JsonContent::new(serde_json::json!(true)));
+    for stream_usage in [StreamUsage::Always, StreamUsage::Never] {
+        let (body, dropped) = build_chat_request(
+            &req,
+            "m",
+            &EffortChoice::Unset,
+            &ChatProfile {
+                stream_usage,
+                ..PROFILE
+            },
+        );
+        assert!(!body.to_string().contains("from the client"), "{body}");
+        assert_eq!(body["store"], true);
+        assert_eq!(dropped, ["messages", "model", "stream", "stream_options"]);
+    }
 }

@@ -7,16 +7,16 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axon_core::SystemClock;
 use axon_core::gateway::{
     Content, ContentPart, EffortChoice, FinishReason, GatewayRequest, Message, MessageRole,
     ReasoningEffort, ReasoningPart, ResponseFormat, SamplingSettings, StreamEvent, ToolChoice,
     WireFormat,
 };
+use axon_core::{ManualClock, SystemClock};
 use axon_http::header::HeaderMap;
 use axon_provider_groq::GroqProvider;
-use axon_router::openai_chat::build_chat_request;
 use axon_router::provider_testkit::{ProviderSuiteAdapter, run_provider_suite};
 use axon_router::{OpenedCredential, Provider, ProviderError, RateLimitWindow, RoutingOptions};
 use secrecy::SecretString;
@@ -42,6 +42,19 @@ impl ProviderSuiteAdapter for Adapter {
             secret: Some(SecretString::from("gsk_SENTINEL_VALUE".to_owned())),
             config: BTreeMap::new(),
         }
+    }
+
+    fn check_request(&self, body: &serde_json::Value) -> Result<(), String> {
+        if body["stream"] != true {
+            return Err("it does not stream".to_owned());
+        }
+        let messages = body["messages"].as_array().ok_or("it has no messages")?;
+        for message in messages.iter().filter(|m| m["role"] == "assistant") {
+            if message["reasoning"] != "thinking" || message.get("reasoning_content").is_some() {
+                return Err("the assistant message has its reasoning elsewhere".to_owned());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -85,70 +98,51 @@ fn request(model: &str) -> GatewayRequest {
     }
 }
 
-fn profile() -> axon_router::openai_chat::ChatProfile {
-    static PROFILE: std::sync::OnceLock<axon_router::openai_chat::ChatProfile> =
-        std::sync::OnceLock::new();
-    *PROFILE.get_or_init(|| {
-        let provider = GroqProvider::new(
-            axon_http::testkit::test_client().unwrap(),
-            Arc::new(SystemClock),
-        );
-        let _ = provider;
-        axon_router::openai_chat::ChatProfile {
-            stream_usage: axon_router::openai_chat::StreamUsage::Always,
-            max_tokens_field: "max_completion_tokens",
-            seed_field: Some("seed"),
-            top_k: false,
-            reasoning_effort: groq_effort,
-            reasoning_history: axon_router::openai_chat::ReasoningHistory::Field("reasoning"),
-            forced_tool_ends_thinking: false,
-            extra_fields: axon_router::openai_chat::ExtraFields::Except(&["logit_bias"]),
-        }
-    })
+/// The body and the dropped parameters of a call that `GroqProvider` really sends.
+async fn sent(req: &GatewayRequest, effort: &EffortChoice) -> (serde_json::Value, Vec<String>) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("data: [DONE]\n\n", "text/event-stream"),
+        )
+        .mount(&server)
+        .await;
+    let call = provider_with(&server)
+        .call(req, &req.model, &credential(), effort)
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    (
+        serde_json::from_slice(&requests[0].body).unwrap(),
+        call.dropped_params,
+    )
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the profile function type returns Option"
-)]
-fn groq_effort(level: ReasoningEffort) -> Option<&'static str> {
-    Some(match level {
-        ReasoningEffort::Minimal => "low",
-        ReasoningEffort::Max => "xhigh",
-        other => other.as_str(),
-    })
-}
-
-#[test]
-fn groq_maps_reasoning_effort() {
-    let (body, _dropped) = build_chat_request(
-        &request("m"),
-        "m",
-        &EffortChoice::Level(ReasoningEffort::High),
-        &profile(),
-    );
+#[tokio::test]
+async fn groq_maps_reasoning_effort() {
+    let req = request("m");
+    let (body, _) = sent(&req, &EffortChoice::Level(ReasoningEffort::High)).await;
     assert_eq!(body["reasoning_effort"], "high");
-    let (body, dropped2) =
-        build_chat_request(&request("m"), "m", &EffortChoice::Dropped, &profile());
+    let (body, dropped) = sent(&req, &EffortChoice::Dropped).await;
     assert!(body.get("reasoning_effort").is_none());
-    assert!(dropped2.contains(&"reasoning_effort".to_owned()));
+    assert_eq!(dropped, ["reasoning_effort"]);
     for (level, name) in [
+        (ReasoningEffort::None, "none"),
         (ReasoningEffort::Minimal, "low"),
-        (ReasoningEffort::Max, "xhigh"),
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "medium"),
+        (ReasoningEffort::High, "high"),
         (ReasoningEffort::XHigh, "xhigh"),
+        (ReasoningEffort::Max, "xhigh"),
     ] {
-        let (body, _) = build_chat_request(
-            &request("m"),
-            "m",
-            &EffortChoice::Unknown(level),
-            &profile(),
-        );
-        assert_eq!(body["reasoning_effort"], name);
+        let (body, dropped) = sent(&req, &EffortChoice::Unknown(level)).await;
+        assert_eq!(body["reasoning_effort"], name, "{level:?}");
+        assert!(dropped.is_empty(), "{level:?}");
     }
 }
 
-#[test]
-fn groq_sends_earlier_reasoning_as_reasoning() {
+#[tokio::test]
+async fn groq_sends_earlier_reasoning_as_reasoning() {
     let mut req = request("m");
     req.messages.push(Message {
         role: MessageRole::Assistant,
@@ -170,11 +164,49 @@ fn groq_sends_earlier_reasoning_as_reasoning() {
         "logit_bias".into(),
         axon_core::gateway::JsonContent::new(serde_json::json!({"1": 2})),
     );
-    let (body, dropped) = build_chat_request(&req, "m", &EffortChoice::Unset, &profile());
+    let (body, dropped) = sent(&req, &EffortChoice::Unset).await;
     assert_eq!(body["messages"][1]["reasoning"], "thought");
     assert!(body["messages"][1].get("reasoning_content").is_none());
     assert!(body.get("logit_bias").is_none());
-    assert!(dropped.contains(&"logit_bias".to_owned()));
+    assert_eq!(dropped, ["logit_bias"]);
+}
+
+#[tokio::test]
+async fn groq_reads_retry_after_without_trusting_it() {
+    let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+    for (value, expected) in [
+        ("1.5", Some(Duration::from_millis(1500))),
+        (
+            "Fri, 15 Jan 2027 08:01:00 GMT",
+            Some(Duration::from_secs(60)),
+        ),
+        ("1e30", None),
+        ("-1", None),
+        ("NaN", None),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", value))
+            .mount(&server)
+            .await;
+        let provider = GroqProvider::with_base_url(
+            Url::parse(&server.uri()).unwrap(),
+            axon_http::testkit::test_client().unwrap(),
+            Arc::new(ManualClock::new(now)),
+        );
+        let error = provider
+            .call(&request("m"), "m", &credential(), &EffortChoice::Unset)
+            .await
+            .err();
+        assert_eq!(
+            error,
+            Some(ProviderError::RateLimited {
+                retry_after: expected,
+                rate_limit: None
+            }),
+            "{value}"
+        );
+    }
 }
 
 fn provider_with(server: &MockServer) -> GroqProvider {
