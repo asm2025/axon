@@ -20,6 +20,11 @@
 
 **Retest (2026-12-27).** Ubuntu WSL curl returned the expected issuer over trusted TLS. The developer UID is 1000. Docker was unavailable, and NSS certutil, p11-kit trust and Google Chrome were absent.
 
+**Retest (2027-01-02, b82ee01).** Ubuntu WSL curl returned the expected issuer
+without a CA override. The user still has UID 1000. The `trust` command is now
+installed, but Google Chrome and NSS certutil were absent. The separate p11-kit
+distribution check remains open.
+
 ## macOS trust
 
 - **Item:** `./cert.sh trust` on macOS (System keychain) adds the CA, and Chrome trusts `https://axongw.local:44400`.

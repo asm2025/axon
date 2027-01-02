@@ -146,3 +146,17 @@ dialog theme changes and audible screen reader checks remain open.
   restored the theme and called sign-out. The full approval, team and account
   flows, real invite handoff, live theme changes inside dialogs, broader target
   inspection and TalkBack speech remain open.
+
+## Retest (2027-01-02, b82ee01)
+
+The Windows smoke test passed against the isolated G5 server in API key mode.
+The Android API 35 smoke test reported a bootstrap network error after 29 seconds.
+The emulator setup script confirmed the hosts mapping and installed the development
+CA. The unchanged test passed on retry in 46 seconds. The cause of the first
+failure remains unknown. Both runs omitted the optional sign-in key.
+
+All 139 regular Flutter tests passed. The separate capture test produced 66 fixture
+images. At 360 px, Tokens, Team Detail, Users and Invite showed readable actions
+without horizontal clipping. These checks leave the authenticated flows, native
+clipboard and window behavior, invite handoff, dialog theme changes and screen
+reader checks from the previous entry open.

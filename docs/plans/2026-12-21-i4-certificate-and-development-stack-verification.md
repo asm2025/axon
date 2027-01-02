@@ -74,3 +74,17 @@ issuer and admin email matched, with no scopes override. LocalMachine Root conta
 one matching CA. Both seeded users signed in through Chrome. This existing Windows
 session was unelevated. Fresh setup, the first password change, repeated trust and
 forced CA replacement remain open.
+
+## Retest (2027-01-02, b82ee01)
+
+Development doctor passed 15 of 16 checks. Only migration 1 differed after G5.
+Chrome, Invoke-RestMethod and Schannel curl with `--ssl-revoke-best-effort` returned the
+expected issuer. LocalMachine Root contained one matching CA. The local issuer and
+admin email matched, with no scopes override. This existing, unelevated installation
+leaves fresh setup, first password change, repeated trust and CA replacement open.
+
+## After the development reset (2027-01-02, b82ee01)
+
+All 16 doctor checks passed after `cargo serve` applied migration 1. The API
+returned ready in OIDC mode. Fresh installation, the initial password change
+and elevated trust checks remain open.

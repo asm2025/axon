@@ -87,3 +87,10 @@ With the recreated development stack running and seeded accounts from the README
 - **Remaining.** Audible Narrator and TalkBack announcements and a full manual
   touch-target pass remain open. The live checks used widget and DOM assertions.
   They did not test the native clipboard or prove memory erasure.
+
+## Retest (2027-01-02, b82ee01)
+
+The Flutter owner table and phone list test passed as part of the 139 regular
+tests. The dark 360 px Tokens capture showed the Personal owner and a wrapped
+long token name. The team row was below the fold. This fixture check leaves
+the manual touch-target pass and Narrator and TalkBack announcements open.

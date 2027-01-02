@@ -130,3 +130,9 @@ These checks need a person, a real browser session, and a running development st
 
 Both Windows automation entry points failed to start the helper with OS error 2.
 The Windows smoke test passed. Item 5 remains open for audible Narrator output.
+
+## Retest (2027-01-02, b82ee01)
+
+The Windows and Android smoke tests passed against the isolated G5 server.
+See the [C6 results](2026-12-28-c6-flutter-screens-verification.md) for the
+Android retry. Audible Narrator output remains open for item 5.

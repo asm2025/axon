@@ -214,7 +214,7 @@ Checked on 2027-01-01 at `628a1da`, on Windows (`stage` branch):
 | `backend/crates/server/{Cargo.toml,src/boot.rs}`, `backend/crates/axon/Cargo.toml`, `backend/crates/server/tests/server/serve.rs` | `provider-generic`/`provider-groq` feature gates, `default_registry`, shutdown usage drain, and end-to-end server tests |
 | `backend/openapi.json`, `web/src/{api/{schema.d.ts,problem.ts,problem.test.ts,query-client.test.ts},i18n/locales/en-US.json}`, `app/{rust/{Cargo.lock,src/{api/types.rs,frb_generated.rs}},lib/{bridge/**,ui/widgets/problem_alert.dart,l10n/{app_en.arb,generated/**}}}` | Synced OpenAPI, TypeScript types, web retry policy & translations, Flutter bridge mirror, `ProblemAlert`, l10n, and lockfile |
 | `.github/workflows/ci.yml`, `tests/scripts/test_ci.sh` | The `axon-server` tests with its provider features in CI |
-| `docker/shared/nginx/app.conf`, `backend/crates/config/tests/load.rs`, `docs/{deployment,security,contracts/01. Vision and architecture,contracts/05. Gateway and providers}.md`, `AGENTS.md`, `README.md`, `CONTEXT.md`, `docs/plans/2027-01-01-g5-first-front-door-verification.md` | Nginx `/v1/` body limit & read timeout with the test that keeps them above the gateway limits, proxy & security docs, contract updates, and G5 human verification companion |
+| `docker/shared/nginx/app.conf`, `backend/crates/config/tests/load.rs`, `docs/{deployment,security,contracts/01. Vision and architecture,contracts/05. Gateway and providers}.md`, `AGENTS.md`, `README.md`, `CONTEXT.md`, `docs/plans/2027-01-01-g5-first-front-door-verification-done.md` | Nginx `/v1/` body limit & read timeout with the test that keeps them above the gateway limits, proxy & security docs, contract updates, and G5 human verification companion |
 
 ---
 
@@ -1051,7 +1051,7 @@ git commit -m "feat(api): add /v1/chat/completions front door, streaming, and Op
 - Modify: `backend/crates/axon/Cargo.toml`
 - Modify: `docker/shared/nginx/app.conf`, `backend/crates/config/tests/load.rs`, `.github/workflows/ci.yml`, `tests/scripts/test_ci.sh`
 - Modify: `docs/deployment.md`, `docs/security.md`, `docs/contracts/05. Gateway and providers.md`, `AGENTS.md`, `README.md`, `CONTEXT.md`
-- Create: `docs/plans/2027-01-01-g5-first-front-door-verification.md`
+- Create: `docs/plans/2027-01-01-g5-first-front-door-verification-done.md`
 
 **Interfaces:**
 - Consumes: `axon_provider_generic::register_all`, `axon_provider_groq::GroqProvider`, `axon_api::Api::usage_writer` (Tasks 5–8)
@@ -1146,7 +1146,7 @@ Expected: PASS.
 - `docs/contracts/05. Gateway and providers.md`: record `RouteError::AnswerTooLarge` -> `502 provider_failed` (`x-should-retry: false`), the values and rules under **Decisions** that clients can see (the `error.type` table, attempt reasons, `created` values, header encoding, refused and dropped fields, the length of `model`, the end of a stream, a client that stops reading, what a canceled call records), add `x-should-retry` and `Retry-After` to the response headers that CORS exposes, and update the G5 `Provider facts` / `Client traffic` notes under **Risks and checks at phase start** with what was confirmed on 2027-01-01.
 - `AGENTS.md`: add `./db.sh test -p axon-server --all-features` to the commands.
 - `AGENTS.md`, `README.md`, `CONTEXT.md`: note `backend/crates/providers/{generic,groq}`, `/v1/chat/completions`, `/v1/models`, and `usage_events`.
-- Create `docs/plans/2027-01-01-g5-first-front-door-verification.md` with three human checks, each with why an agent cannot do it and the trigger **G5 exit**:
+- Create `docs/plans/2027-01-01-g5-first-front-door-verification-done.md` with three human checks, each with why an agent cannot do it and the trigger **G5 exit**:
   1. **Recreate local development database** (`./db.sh drop development`, `./compose.sh up development`, `cargo serve`, verify `/ready` and 8 providers synced).
   2. **OpenCode on a real key** (G5 exit criterion: configure OpenCode against `https://axongw.local:44410/v1` with a gateway token and real Groq or preset key, verify `GET /v1/models` and a real streamed + tool-calling turn, check `X-Gateway-Provider`, `X-Gateway-Model`, and `usage_events`).
   3. **Fallback on rate-limited first step** (G5 exit criterion: create an alias whose first step hits a rate-limited/failing endpoint and whose second step is a real key, run OpenCode against the alias, confirm the turn succeeds via fallback and `X-Gateway-Attempts` + `usage_events.steps_tried == 2` record the fallback).
