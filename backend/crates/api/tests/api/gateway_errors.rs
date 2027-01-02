@@ -124,6 +124,38 @@ async fn gateway_pre_handler_errors_carry_format_envelopes(pool: PgPool) {
         answer.body["request_id"].as_str()
     );
 
+    // Invalid credentials, in both formats, carry the envelope too.
+    for headers in [
+        vec![("authorization", "Bearer not-a-valid-token")],
+        vec![("x-api-key", "not-a-valid-key")],
+    ] {
+        let answer = get(&app, "/v1/models", &headers).await;
+        assert_openai_envelope(
+            &answer,
+            401,
+            "unauthenticated",
+            "Unauthenticated",
+            "authentication_error",
+            "unauthenticated",
+        );
+    }
+    let answer = get(
+        &app,
+        "/v1/models",
+        &[
+            ("x-api-key", "not-a-valid-key"),
+            ("anthropic-version", "2023-06-01"),
+        ],
+    )
+    .await;
+    assert_anthropic_envelope(
+        &answer,
+        401,
+        "unauthenticated",
+        "Unauthenticated",
+        "authentication_error",
+    );
+
     // 400 header_not_allowed: a gateway token with X-Axon-Owner.
     let answer = get(
         &app,
@@ -193,7 +225,7 @@ async fn gateway_pre_handler_errors_carry_format_envelopes(pool: PgPool) {
         },
         ..TestOptions::default()
     };
-    let app = start(pool, options).await;
+    let mut app = start(pool.clone(), options).await;
     let (_alice, jwt) = active_user(&app, "alice").await;
     let bearer = format!("Bearer {jwt}");
     let first = get(&app, "/v1/models", &[("authorization", &bearer)]).await;
@@ -208,6 +240,38 @@ async fn gateway_pre_handler_errors_carry_format_envelopes(pool: PgPool) {
         "rate_limited",
     );
     assert!(header(&answer, "retry-after").is_some());
+
+    // 413 payload_too_large carries the OpenAI envelope, the request id and CORS headers.
+    app.stop_listener().await;
+    drop(app);
+    let options = TestOptions {
+        max_body_bytes: Some(256),
+        ..TestOptions::default()
+    };
+    let app = start(pool, options).await;
+    let (_alice, jwt) = active_user(&app, "alice").await;
+    let oversized = serde_json::json!({
+        "model": "groq/m1",
+        "messages": [{ "role": "user", "content": "x".repeat(2000) }]
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header("authorization", format!("Bearer {jwt}"))
+        .header("content-type", "application/json")
+        .header("origin", ORIGIN)
+        .header("x-request-id", "id-413")
+        .body(Body::from(oversized.to_string()))
+        .unwrap();
+    let answer = app.call_from(crate::auth::loopback(), request).await;
+    assert_eq!(answer.status, 413, "{:?}", answer.body);
+    assert_eq!(answer.body["code"], "payload_too_large");
+    assert_eq!(answer.body["error"]["code"], "payload_too_large");
+    assert_eq!(answer.body["error"]["type"], "invalid_request_error");
+    assert_eq!(answer.body["error"]["message"], "Payload too large");
+    assert_eq!(header(&answer, "x-request-id"), Some("id-413"));
+    assert_eq!(answer.body["request_id"], "id-413");
+    assert_eq!(header(&answer, "access-control-allow-origin"), Some(ORIGIN));
 }
 
 /// A router that answers `error` on the `OpenAI` and Anthropic front doors, under the outer layers.
@@ -424,6 +488,21 @@ async fn provider_rejected_redacts_secrets_and_truncates() {
     assert_eq!(error_object(&body)["type"], "invalid_request_error");
     let log = buffer.text();
     assert!(!log.contains(sentinel), "{log}");
+
+    // An empty or blank provider message falls back to the fixed title.
+    for empty in ["", "  \r\n  "] {
+        let error = ApiError::from(RouteError::ProviderRejected {
+            message: Content::new(empty),
+        });
+        let router = error_router(error);
+        let body = post_to(&router, "/v1/chat/completions").await.json();
+        assert_eq!(body["code"], "provider_rejected");
+        assert!(body.get("detail").is_none(), "{empty:?}: {body}");
+        assert_eq!(
+            error_object(&body)["message"],
+            "Provider rejected the request"
+        );
+    }
 
     // A message of exactly 512 bytes is kept whole.
     let exact = "a".repeat(512);

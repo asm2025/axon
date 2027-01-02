@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axon_core::gateway::{
-    Content, ContentPart, EffortChoice, FinishReason, GatewayRequest, Message, MessageRole,
-    ReasoningEffort, ReasoningPart, ResponseFormat, SamplingSettings, StreamEvent, ToolChoice,
-    WireFormat,
+    Content, ContentPart, EffortChoice, FinishReason, FunctionTool, GatewayRequest, JsonContent,
+    Message, MessageRole, ReasoningEffort, ReasoningPart, ResponseFormat, SamplingSettings,
+    StreamEvent, ToolChoice, ToolDefinition, WireFormat,
 };
 use axon_core::{ManualClock, SystemClock};
 use axon_http::header::HeaderMap;
@@ -227,55 +227,51 @@ fn credential() -> OpenedCredential {
 
 #[tokio::test]
 async fn groq_asks_for_parsed_reasoning() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string("data: [DONE]\n\n"),
-        )
-        .mount(&server)
-        .await;
-    let provider = provider_with(&server);
-    for (model, _expected) in [
-        ("qwen/qwen3.8-27b", true),
-        ("openai/gpt-oss-120b", false),
-        ("unknown-model", false),
-    ] {
-        let call = provider
-            .call(&request(model), model, &credential(), &EffortChoice::Unset)
-            .await
-            .unwrap();
-        let _ = call;
-    }
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 3);
-    let bodies: Vec<serde_json::Value> = requests
-        .iter()
-        .map(|req| serde_json::from_slice(&req.body).unwrap())
-        .collect();
-    assert_eq!(bodies[0]["reasoning_format"], "parsed");
-    assert!(bodies[1].get("reasoning_format").is_none());
-    assert!(bodies[2].get("reasoning_format").is_none());
+    let (body, _) = sent(&request("qwen/qwen3.8-27b"), &EffortChoice::Unset).await;
+    assert_eq!(body["reasoning_format"], "parsed");
 
-    // A client's own reasoning_format is sent alone.
-    let mut req = request("qwen/qwen3.8-27b");
-    req.extra_fields.insert(
+    // The parameter stays for a request with tools.
+    let mut with_tools = request("qwen/qwen3.8-27b");
+    with_tools
+        .tools
+        .push(ToolDefinition::Function(FunctionTool {
+            name: "lookup".to_owned(),
+            namespace: None,
+            description: None,
+            parameters: JsonContent::new(serde_json::json!({
+                "type": "object",
+                "properties": {}
+            })),
+            strict: None,
+            deferred: false,
+            cache_control: None,
+        }));
+    let (body, _) = sent(&with_tools, &EffortChoice::Unset).await;
+    assert_eq!(body["reasoning_format"], "parsed");
+    assert_eq!(body["tools"][0]["function"]["name"], "lookup");
+
+    for model in ["openai/gpt-oss-120b", "unknown-model"] {
+        let (body, _) = sent(&request(model), &EffortChoice::Unset).await;
+        assert!(body.get("reasoning_format").is_none(), "{model}: {body}");
+    }
+
+    // A client's own reasoning_format or include_reasoning is sent alone.
+    let mut own_format = request("qwen/qwen3.8-27b");
+    own_format.extra_fields.insert(
         "reasoning_format".into(),
-        axon_core::gateway::JsonContent::new(serde_json::json!("raw")),
+        JsonContent::new(serde_json::json!("raw")),
     );
-    let _ = provider
-        .call(
-            &req,
-            "qwen/qwen3.8-27b",
-            &credential(),
-            &EffortChoice::Unset,
-        )
-        .await
-        .unwrap();
-    let requests = server.received_requests().await.unwrap();
-    let body: serde_json::Value = serde_json::from_slice(&requests[3].body).unwrap();
+    let (body, _) = sent(&own_format, &EffortChoice::Unset).await;
     assert_eq!(body["reasoning_format"], "raw");
+
+    let mut own_include = request("qwen/qwen3.8-27b");
+    own_include.extra_fields.insert(
+        "include_reasoning".into(),
+        JsonContent::new(serde_json::json!(true)),
+    );
+    let (body, _) = sent(&own_include, &EffortChoice::Unset).await;
+    assert_eq!(body["include_reasoning"], true);
+    assert!(body.get("reasoning_format").is_none(), "{body}");
 }
 
 #[test]
@@ -347,6 +343,11 @@ async fn groq_maps_400_and_413_context_and_rate_limits() {
         (
             400,
             serde_json::json!({"error":{"code":"context_length_exceeded","message":"too long"}}),
+            "context",
+        ),
+        (
+            413,
+            serde_json::json!({"error":{"message":"Request too large: context length exceeded"}}),
             "context",
         ),
         (

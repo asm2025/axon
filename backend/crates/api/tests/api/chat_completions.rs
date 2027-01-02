@@ -1372,6 +1372,27 @@ async fn model_names_are_bounded_recorded_and_safe_in_headers(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn compiled_catalog_chooses_effort_for_gpt_oss(pool: PgPool) {
+    let session = setup(pool, |_| {}).await;
+    let model = "groq/openai/gpt-oss-120b";
+    for (requested, expected) in [
+        (json!("high"), EffortChoice::Level(ReasoningEffort::High)),
+        (json!("xhigh"), EffortChoice::Level(ReasoningEffort::High)),
+        (json!("none"), EffortChoice::Dropped),
+    ] {
+        let mut body = chat_body(model);
+        body["reasoning_effort"] = requested.clone();
+        let answer = chat(&session.app, &session.token, body).await;
+        assert_eq!(answer.status, 200, "{requested}: {:?}", answer.body);
+        assert_eq!(
+            session.groq.recorded_calls().last().unwrap().effort,
+            expected,
+            "{requested}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
 async fn fields_without_a_place_are_refused_or_listed(pool: PgPool) {
     let session = setup(pool, |_| {}).await;
 
@@ -1622,6 +1643,7 @@ async fn chat_completions_enforces_owner_isolation_and_fallback_headers(pool: Pg
     registry.register(p1.clone()).unwrap();
     registry.register(p2.clone()).unwrap();
     let session = session(pool, Arc::new(registry), |_| {}).await;
+    let mut p1_key_id = String::new();
     for provider in ["p1", "p2"] {
         let key = create_key(
             &session.app,
@@ -1630,6 +1652,9 @@ async fn chat_completions_enforces_owner_isolation_and_fallback_headers(pool: Pg
         )
         .await;
         assert_eq!(key.status, 201, "{provider}: {:?}", key.body);
+        if provider == "p1" {
+            p1_key_id = key.body["id"].as_str().unwrap().to_owned();
+        }
     }
     let route = create_route(
         &session.app,
@@ -1690,6 +1715,44 @@ async fn chat_completions_enforces_owner_isolation_and_fallback_headers(pool: Pg
     assert_eq!(answer.status, 200, "{:?}", answer.body);
     assert_eq!(p1.recorded_calls().len(), p1_calls);
     assert_eq!(p2.recorded_calls().len(), p2_calls + 1);
+
+    // A team with its own key uses it and never one of the personal keys.
+    let team_key = crate::support::call_as(
+        &session.app,
+        Method::POST,
+        &format!("/api/v1/teams/{team}/keys"),
+        &session.jwt,
+        Some(json!({ "provider_id": "p1", "label": "team p1", "secret": SECRET })),
+    )
+    .await;
+    assert_eq!(team_key.status, 201, "{:?}", team_key.body);
+    let deleted = crate::support::call_as(
+        &session.app,
+        Method::DELETE,
+        &format!("/api/v1/keys/{p1_key_id}"),
+        &session.jwt,
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, 204, "{:?}", deleted.body);
+    let p1_calls = p1.recorded_calls().len();
+    let p2_calls = p2.recorded_calls().len();
+
+    let answer = chat(&session.app, &team_token, chat_body("p1/m1")).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(response_header(&answer, "x-gateway-provider"), Some("p1"));
+    assert_eq!(p1.recorded_calls().len(), p1_calls + 1);
+    assert_eq!(p2.recorded_calls().len(), p2_calls);
+
+    let answer = chat(&session.app, &session.token, chat_body("p1/m1")).await;
+    assert_eq!(answer.status, 503, "{:?}", answer.body);
+    assert_eq!(answer.body["attempts"][0]["reason"], "no_key");
+    assert_eq!(p1.recorded_calls().len(), p1_calls + 1);
+
+    let answer = chat(&session.app, &team_token, chat_body("p2/m1")).await;
+    assert_eq!(answer.status, 503, "{:?}", answer.body);
+    assert_eq!(answer.body["attempts"][0]["reason"], "no_key");
+    assert_eq!(p2.recorded_calls().len(), p2_calls);
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

@@ -366,8 +366,9 @@ fn gateway_error_object(
 fn gateway_error_message(problem: &Problem, envelope: GatewayEnvelope) -> String {
     let message = problem
         .detail
-        .clone()
-        .unwrap_or_else(|| problem.title.clone());
+        .as_deref()
+        .filter(|detail| !detail.trim().is_empty())
+        .map_or_else(|| problem.title.clone(), str::to_owned);
     if envelope == GatewayEnvelope::Anthropic
         && problem.code == ErrorCode::ContextLengthExceeded
         && !message.starts_with("prompt is too long")
@@ -573,8 +574,15 @@ impl From<RouteError> for ApiError {
             RouteError::InvalidEffort => Self::new(ErrorCode::ValidationFailed)
                 .with_param("reasoning_effort")
                 .with_detail(INVALID_EFFORT_DETAIL),
-            RouteError::ProviderRejected { message } => Self::new(ErrorCode::ProviderRejected)
-                .with_detail(sanitize_provider_message(message.as_str())),
+            RouteError::ProviderRejected { message } => {
+                let error = Self::new(ErrorCode::ProviderRejected);
+                let cleaned = sanitize_provider_message(message.as_str());
+                if cleaned.trim().is_empty() {
+                    error
+                } else {
+                    error.with_detail(cleaned)
+                }
+            }
             RouteError::Internal(source) => {
                 let mut error = Self::new(ErrorCode::Internal);
                 error.source = Some(Arc::from(source));

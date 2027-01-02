@@ -611,12 +611,20 @@ async fn sync_adds_the_extract_to_a_newer_refresh_and_overrides_keep_working(poo
     let catalog = Catalog::from_parts(
         d1,
         Vec::new(),
-        vec![OverrideEntry {
-            provider_id: "groq".to_owned(),
-            model_id: "m1".to_owned(),
-            reasoning_efforts: Some(vec!["max".to_owned()]),
-            ..OverrideEntry::default()
-        }],
+        vec![
+            OverrideEntry {
+                provider_id: "groq".to_owned(),
+                model_id: "m1".to_owned(),
+                reasoning_efforts: Some(vec!["max".to_owned()]),
+                ..OverrideEntry::default()
+            },
+            OverrideEntry {
+                provider_id: "groq".to_owned(),
+                model_id: "only".to_owned(),
+                display_name: Some("Only".to_owned()),
+                ..OverrideEntry::default()
+            },
+        ],
         Vec::new(),
         EffortsFile {
             source_url: MODELS_DEV_URL.to_owned(),
@@ -631,6 +639,11 @@ async fn sync_adds_the_extract_to_a_newer_refresh_and_overrides_keep_working(poo
                     provider_id: "groq".to_owned(),
                     model_id: "missing".to_owned(),
                     efforts: vec!["low".to_owned()],
+                },
+                EffortsModel {
+                    provider_id: "groq".to_owned(),
+                    model_id: "only".to_owned(),
+                    efforts: vec!["low".to_owned(), "high".to_owned()],
                 },
             ],
         },
@@ -648,6 +661,58 @@ async fn sync_adds_the_extract_to_a_newer_refresh_and_overrides_keep_working(poo
             .await
             .unwrap()
             .is_none()
+    );
+    let only = models::get(&mut conn, "groq", "only")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(only.display_name.as_deref(), Some("Only"));
+    assert_eq!(
+        only.capabilities.reasoning_efforts,
+        Some(
+            [ReasoningEffort::Low, ReasoningEffort::High]
+                .into_iter()
+                .collect()
+        ),
+        "an override-only model takes the extract's levels"
+    );
+}
+
+#[test]
+fn merged_models_applies_extract_efforts_to_override_only_models() {
+    let catalog = Catalog::from_parts(
+        pinned_date(),
+        Vec::new(),
+        vec![OverrideEntry {
+            provider_id: "groq".to_owned(),
+            model_id: "only".to_owned(),
+            display_name: Some("Only".to_owned()),
+            ..OverrideEntry::default()
+        }],
+        Vec::new(),
+        EffortsFile {
+            source_url: MODELS_DEV_URL.to_owned(),
+            source_date: pinned_date(),
+            models: vec![EffortsModel {
+                provider_id: "groq".to_owned(),
+                model_id: "only".to_owned(),
+                efforts: vec!["low".to_owned(), "high".to_owned()],
+            }],
+        },
+    );
+    let only = catalog
+        .merged_models()
+        .into_iter()
+        .find(|model| model.provider_id == "groq" && model.model_id == "only")
+        .unwrap();
+    assert_eq!(only.display_name.as_deref(), Some("Only"));
+    assert_eq!(
+        only.capabilities.reasoning_efforts,
+        Some(
+            [ReasoningEffort::Low, ReasoningEffort::High]
+                .into_iter()
+                .collect()
+        )
     );
 }
 

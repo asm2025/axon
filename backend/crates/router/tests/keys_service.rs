@@ -14,7 +14,7 @@ use axon_config::{AddressPolicy, AllowedHost};
 use axon_core::gateway::Content;
 use axon_core::{
     Actor, Clock, IdGenerator, KeyStatus, ManualClock, OwnerScope, SequentialIdGenerator,
-    SystemIdGenerator, TeamId, UserId, UserRole, UserStatus,
+    SystemIdGenerator, TeamId, TeamRole, UserId, UserRole, UserStatus,
 };
 use axon_crypto::Keyring;
 use axon_data::audit::AuditLog;
@@ -1634,6 +1634,85 @@ async fn settings_change_without_a_check_or_a_new_revision(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(rotated.revision, row.revision + 1);
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn concurrent_settings_and_secret_changes_by_two_team_owners_keep_both(pool: PgPool) {
+    let shared = Shared::new();
+    let groq = fake(api_key());
+    let registry = registry_of(vec![Arc::clone(&groq)]);
+    enable_provider(&pool, "groq").await;
+    let bob = insert_user(&pool, "bob", UserRole::Member, UserStatus::Active).await;
+    let alice = insert_user(&pool, "alice", UserRole::Member, UserStatus::Active).await;
+    let team = create_team(&pool, "eng", bob.id).await;
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        teams::add_member(&mut conn, team.id, alice.id, TeamRole::Owner)
+            .await
+            .unwrap()
+    );
+    drop(conn);
+    let scope = team_scope(actor(&bob), team.id);
+    let keys = shared.keys(&pool, &registry, v1(), AddressPolicy::default());
+    let config = BTreeMap::new();
+    let first = secret("sk-first-1234567890abcdef");
+    let second = secret("sk-second-1234567890abcde");
+    let row = create_key(&keys, scope, "groq", "team", Some(&first), &config)
+        .await
+        .unwrap();
+    let before: Vec<u8> =
+        sqlx::query_scalar("SELECT secret FROM provider_credentials WHERE id = $1")
+            .bind(row.id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let settings = key_settings(serde_json::json!({
+        "reasoning_efforts": {"high": null}
+    }));
+    let settings_input = UpdateKeyInput {
+        label: None,
+        is_default: None,
+        config: None,
+        settings: Some(&settings),
+        secret: None,
+    };
+    let (settings_result, secret_result) = tokio::join!(
+        keys.update(scope, row.id, &settings_input),
+        keys.rotate(scope, row.id, &second),
+    );
+    assert!(
+        settings_result.is_ok(),
+        "settings change refused: {:?}",
+        settings_result.err()
+    );
+    assert!(
+        secret_result.is_ok(),
+        "secret change refused or lost: {:?}",
+        secret_result.err()
+    );
+    let stored = keys.get(scope, row.id).await.unwrap();
+    assert_eq!(
+        stored.revision,
+        row.revision + 1,
+        "only the secret change raises the revision"
+    );
+    assert_eq!(stored.status, KeyStatus::Valid);
+    assert!(
+        stored
+            .settings
+            .reasoning_efforts
+            .as_ref()
+            .is_some_and(|levels| levels.contains_key("high")),
+        "the settings change was lost"
+    );
+    let after: Vec<u8> =
+        sqlx::query_scalar("SELECT secret FROM provider_credentials WHERE id = $1")
+            .bind(row.id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_ne!(after, before, "the secret change was lost");
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]

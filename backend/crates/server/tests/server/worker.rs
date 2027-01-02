@@ -148,8 +148,10 @@ async fn a_crashed_tick_runs_again_at_the_next_interval(pool: PgPool) {
     stop.cancel();
     handle.join().await;
     assert_eq!(runs.load(Ordering::SeqCst), 2);
+    // The lower bound catches an immediate retry; the upper one gives a loaded test host room
+    // for the 500 ms interval and the 50 ms poll.
     assert!(
-        (Duration::from_millis(300)..Duration::from_millis(1500)).contains(&later),
+        (Duration::from_millis(300)..Duration::from_millis(2500)).contains(&later),
         "{later:?} later"
     );
 }

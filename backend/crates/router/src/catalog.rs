@@ -1029,21 +1029,10 @@ impl Catalog {
                 )
             })
             .collect();
-        for extracted in &self.efforts.models {
-            let key = (extracted.provider_id.clone(), extracted.model_id.clone());
-            if let Some(model) = merged.get_mut(&key) {
-                model.capabilities.reasoning_efforts = Some(
-                    extracted
-                        .efforts
-                        .iter()
-                        .filter_map(|level| ReasoningEffort::parse(level))
-                        .collect(),
-                );
-            }
-        }
+        let mut override_levels: BTreeSet<(String, String)> = BTreeSet::new();
         for entry in &self.overrides {
             let key = (entry.provider_id.clone(), entry.model_id.clone());
-            let model = merged.entry(key).or_insert_with(|| CatalogModel {
+            let model = merged.entry(key.clone()).or_insert_with(|| CatalogModel {
                 provider_id: entry.provider_id.clone(),
                 model_id: entry.model_id.clone(),
                 display_name: None,
@@ -1069,6 +1058,7 @@ impl Catalog {
                 capabilities.reasoning = entry.reasoning;
             }
             if let Some(levels) = &entry.reasoning_efforts {
+                override_levels.insert(key);
                 capabilities.reasoning_efforts = Some(
                     levels
                         .iter()
@@ -1081,6 +1071,22 @@ impl Catalog {
             }
             if entry.max_output_tokens.is_some() {
                 capabilities.max_output_tokens = entry.max_output_tokens;
+            }
+        }
+        // The dated extract fills the levels that no override set, override-only models included.
+        for extracted in &self.efforts.models {
+            let key = (extracted.provider_id.clone(), extracted.model_id.clone());
+            if override_levels.contains(&key) {
+                continue;
+            }
+            if let Some(model) = merged.get_mut(&key) {
+                model.capabilities.reasoning_efforts = Some(
+                    extracted
+                        .efforts
+                        .iter()
+                        .filter_map(|level| ReasoningEffort::parse(level))
+                        .collect(),
+                );
             }
         }
         merged.into_values().collect()
@@ -1113,10 +1119,19 @@ impl Catalog {
                 .collect();
             models::replace_compiled(&mut tx, &inputs, self.source_date).await?;
         } else {
+            let override_levels: BTreeSet<(String, String)> = self
+                .overrides
+                .iter()
+                .filter(|entry| entry.reasoning_efforts.is_some())
+                .map(|entry| (entry.provider_id.clone(), entry.model_id.clone()))
+                .collect();
             let extract: Vec<(String, String, Vec<ReasoningEffort>)> = self
                 .efforts
                 .models
                 .iter()
+                .filter(|model| {
+                    !override_levels.contains(&(model.provider_id.clone(), model.model_id.clone()))
+                })
                 .map(|model| {
                     (
                         model.provider_id.clone(),
@@ -1129,17 +1144,6 @@ impl Catalog {
                     )
                 })
                 .collect();
-            let inputs: Vec<models::ModelEffortsInput<'_>> = extract
-                .iter()
-                .map(
-                    |(provider_id, model_id, efforts)| models::ModelEffortsInput {
-                        provider_id,
-                        model_id,
-                        efforts,
-                    },
-                )
-                .collect();
-            models::apply_efforts(&mut tx, &inputs).await?;
             let parsed: Vec<Option<Vec<ReasoningEffort>>> = self
                 .overrides
                 .iter()
@@ -1171,6 +1175,17 @@ impl Catalog {
                 })
                 .collect();
             models::apply_overrides(&mut tx, &overrides, self.source_date).await?;
+            let inputs: Vec<models::ModelEffortsInput<'_>> = extract
+                .iter()
+                .map(
+                    |(provider_id, model_id, efforts)| models::ModelEffortsInput {
+                        provider_id,
+                        model_id,
+                        efforts,
+                    },
+                )
+                .collect();
+            models::apply_efforts(&mut tx, &inputs).await?;
         }
         tx.commit().await.map_err(DataError::from)?;
         Ok(())
