@@ -157,6 +157,32 @@ impl fmt::Debug for UpdateKeyRequest {
     }
 }
 
+/// What a provider takes for one effort level: a text, a number or a boolean. `null` sends the name
+/// of the level. Only the schema of the `Option<EffortValue>` in the dictionaries below, because
+/// `utoipa` has none for a map with optional values.
+#[cfg(feature = "openapi")]
+pub struct EffortSetting;
+
+#[cfg(feature = "openapi")]
+impl utoipa::PartialSchema for EffortSetting {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Type};
+
+        [Type::String, Type::Number, Type::Boolean, Type::Null]
+            .into_iter()
+            .fold(OneOfBuilder::new(), |one_of, kind| {
+                one_of.item(ObjectBuilder::new().schema_type(kind))
+            })
+            .description(Some(
+                "What the provider takes for this effort level; null sends the name of the level.",
+            ))
+            .into()
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl utoipa::ToSchema for EffortSetting {}
+
 /// The settings of a key as the API sees them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -164,7 +190,7 @@ impl fmt::Debug for UpdateKeyRequest {
 pub struct KeySettings {
     /// The effort levels defined for every model of the provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<BTreeMap<String, EffortSetting>>))]
     pub reasoning_efforts: Option<BTreeMap<String, Option<EffortValue>>>,
     /// Per-model settings, keyed by model id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -178,7 +204,7 @@ pub struct KeySettings {
 pub struct ModelSettings {
     /// The effort levels defined for this model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<BTreeMap<String, EffortSetting>>))]
     pub reasoning_efforts: Option<BTreeMap<String, Option<EffortValue>>>,
 }
 

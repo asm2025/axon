@@ -6958,6 +6958,23 @@
           }
         }
       },
+      "EffortSetting": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What the provider takes for this effort level; null sends the name of the level."
+      },
       "ErrorCode": {
         "type": "string",
         "description": "The stable `code` of a problem document.",
@@ -7108,8 +7125,17 @@
             }
           },
           "reasoning_efforts": {
-            "type": "object",
-            "description": "The effort levels defined for every model of the provider."
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The effort levels defined for every model of the provider.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EffortSetting"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -7274,8 +7300,17 @@
         "description": "The settings of one model on a key.",
         "properties": {
           "reasoning_efforts": {
-            "type": "object",
-            "description": "The effort levels defined for this model."
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The effort levels defined for this model.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EffortSetting"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false

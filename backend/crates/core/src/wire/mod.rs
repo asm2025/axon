@@ -27,6 +27,8 @@ pub use account::{
 pub use enums::{
     AuditKind, AuthMode, ErrorCode, KeyStatus, TeamRole, UnknownValue, UserRole, UserStatus,
 };
+#[cfg(feature = "openapi")]
+pub use keys::EffortSetting;
 pub use keys::{
     AdminProvider, CreateKeyRequest, KeySettings, ModelSettings, ProviderKey, RotateKeyRequest,
     UpdateAdminProviderRequest, UpdateKeyRequest,

@@ -702,6 +702,32 @@ fn key_schemas_are_present_and_omit_unknown() {
     }
 }
 
+#[cfg(feature = "openapi")]
+#[test]
+fn effort_dictionaries_name_the_types_of_their_values() {
+    use axon_core::wire::{EffortSetting, KeySettings, ModelSettings};
+    use utoipa::PartialSchema;
+
+    let value = serde_json::to_value(EffortSetting::schema()).unwrap();
+    let types: Vec<&str> = value["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["string", "number", "boolean", "null"]);
+    for schema in [
+        serde_json::to_value(KeySettings::schema()).unwrap(),
+        serde_json::to_value(ModelSettings::schema()).unwrap(),
+    ] {
+        let values = &schema["properties"]["reasoning_efforts"]["additionalProperties"];
+        assert_eq!(
+            values["$ref"], "#/components/schemas/EffortSetting",
+            "{schema}"
+        );
+    }
+}
+
 #[test]
 fn key_settings_round_trip_validate_and_redact() {
     use axon_core::gateway::{EffortValue, KeySettings as GatewayKeySettings};

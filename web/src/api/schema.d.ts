@@ -824,6 +824,8 @@ export interface components {
             /** @description The current name of the team, to confirm the deletion. */
             confirm_name: string;
         };
+        /** @description What the provider takes for this effort level; null sends the name of the level. */
+        EffortSetting: string | number | boolean | null;
         /**
          * @description The stable `code` of a problem document.
          * @enum {string}
@@ -884,7 +886,9 @@ export interface components {
                 [key: string]: components["schemas"]["ModelSettings"];
             };
             /** @description The effort levels defined for every model of the provider. */
-            reasoning_efforts?: Record<string, never>;
+            reasoning_efforts?: {
+                [key: string]: components["schemas"]["EffortSetting"];
+            } | null;
         };
         /**
          * @description Whether a provider key was accepted by its provider.
@@ -946,7 +950,9 @@ export interface components {
         /** @description The settings of one model on a key. */
         ModelSettings: {
             /** @description The effort levels defined for this model. */
-            reasoning_efforts?: Record<string, never>;
+            reasoning_efforts?: {
+                [key: string]: components["schemas"]["EffortSetting"];
+            } | null;
         };
         /** @description The identity provider settings a client needs. */
         OidcConfig: {
