@@ -7,55 +7,63 @@
     },
     {
       "role": "user",
-      "content": "List the files in the project."
+      "content": "Read sample.txt."
     },
     {
       "role": "assistant",
-      "content": "I will list the files.",
-      "reasoning_content": "The user wants the file list; the list_dir tool does that.",
+      "content": null,
       "tool_calls": [
         {
-          "id": "call_list",
+          "id": "call_read",
           "type": "function",
           "function": {
-            "name": "list_dir",
-            "arguments": "{\"path\":\".\"}"
+            "name": "read",
+            "arguments": "{\"path\":\"sample.txt\"}"
           }
         }
       ]
     },
     {
       "role": "tool",
-      "tool_call_id": "call_list",
-      "content": "README.md\nCargo.toml"
+      "tool_call_id": "call_read",
+      "content": "Read file sample.txt, lines 1-1\n1: Example"
     }
   ],
   "tools": [
     {
       "type": "function",
       "function": {
-        "name": "list_dir",
-        "description": "Lists the files in a directory.",
+        "name": "read",
+        "description": "Reads a file or directory.",
         "parameters": {
           "type": "object",
           "properties": {
             "path": {
               "type": "string",
-              "description": "Directory path."
+              "description": "File or directory to read"
+            },
+            "offset": {
+              "type": "integer",
+              "description": "The line or directory entry to start reading from (1-based)"
+            },
+            "limit": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "description": "The maximum number of lines or directory entries to read (defaults to and capped at 2000)"
             }
           },
           "required": [
             "path"
           ],
           "additionalProperties": false
-        }
+        },
+        "strict": false
       }
     }
   ],
-  "tool_choice": "auto",
-  "parallel_tool_calls": true,
   "stream": true,
   "stream_options": {
     "include_usage": true
-  }
+  },
+  "max_completion_tokens": 32000
 }

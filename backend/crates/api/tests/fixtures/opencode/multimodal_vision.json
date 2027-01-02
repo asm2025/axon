@@ -2,6 +2,10 @@
   "model": "test-model",
   "messages": [
     {
+      "role": "system",
+      "content": "You can call tools."
+    },
+    {
       "role": "user",
       "content": [
         {
@@ -11,15 +15,47 @@
         {
           "type": "image_url",
           "image_url": {
-            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-            "detail": "high"
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
           }
         }
       ]
     }
   ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read",
+        "description": "Reads a file or directory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "File or directory to read"
+            },
+            "offset": {
+              "type": "integer",
+              "description": "The line or directory entry to start reading from (1-based)"
+            },
+            "limit": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "description": "The maximum number of lines or directory entries to read (defaults to and capped at 2000)"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "strict": false
+      }
+    }
+  ],
   "stream": true,
   "stream_options": {
     "include_usage": true
-  }
+  },
+  "max_completion_tokens": 32000
 }

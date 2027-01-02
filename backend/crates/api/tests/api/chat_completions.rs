@@ -467,10 +467,8 @@ async fn opencode_fixtures_round_trip_through_chat_completions(pool: PgPool) {
     );
     assert!(basic.stream);
     assert!(basic.include_usage);
-    assert_eq!(
-        basic.reasoning.as_ref().and_then(|r| r.effort.clone()),
-        Some(RequestedEffort::Level(ReasoningEffort::Medium))
-    );
+    assert_eq!(basic.max_output_tokens, Some(32_000));
+    assert!(basic.reasoning.is_none());
     assert_eq!(basic.source_format, Some(WireFormat::OpenAiChat));
 
     // tool_roundtrip.json
@@ -481,40 +479,33 @@ async fn opencode_fixtures_round_trip_through_chat_completions(pool: PgPool) {
     assert_eq!(tool.messages[0].role, MessageRole::User);
     assert_eq!(tool.messages[1].role, MessageRole::Assistant);
     let parts = &tool.messages[1].parts;
-    assert!(parts.iter().any(|part| matches!(
-        part,
-        ContentPart::Reasoning(reasoning)
-            if reasoning.text.as_ref().is_some_and(|text| text.as_str().contains("list_dir"))
-    )));
-    assert!(parts.iter().any(|part| matches!(
-        part,
-        ContentPart::Text { text, .. } if text.as_str() == "I will list the files."
-    )));
+    assert_eq!(parts.len(), 1);
     assert!(parts.iter().any(|part| matches!(
         part,
         ContentPart::ToolCall(call)
-            if call.id == "call_list"
-                && call.name == "list_dir"
-                && matches!(&call.kind, ToolCallKind::Function { arguments } if arguments.as_str() == "{\"path\":\".\"}")
+            if call.id == "call_read"
+                && call.name == "read"
+                && matches!(&call.kind, ToolCallKind::Function { arguments } if arguments.as_str() == "{\"path\":\"sample.txt\"}")
     )));
     assert_eq!(tool.messages[2].role, MessageRole::Tool);
     assert!(matches!(
         &tool.messages[2].parts[0],
         ContentPart::ToolResult(result)
-            if result.tool_call_id == "call_list"
+            if result.tool_call_id == "call_read"
                 && result.content.len() == 1
     ));
     assert_eq!(tool.tools.len(), 1);
     let ToolDefinition::Function(function) = &tool.tools[0] else {
         unreachable!("a function tool");
     };
-    assert_eq!(function.name, "list_dir");
+    assert_eq!(function.name, "read");
     assert_eq!(function.parameters.as_value()["required"], json!(["path"]));
     assert_eq!(tool.tool_choice, ToolChoice::Auto);
-    assert_eq!(tool.parallel_tool_calls, Some(true));
+    assert_eq!(tool.parallel_tool_calls, None);
 
     // multimodal_vision.json
     let vision = &recorded[2];
+    assert_eq!(vision.instructions.len(), 1);
     assert_eq!(vision.messages.len(), 1);
     let parts = &vision.messages[0].parts;
     assert_eq!(parts.len(), 2);
@@ -526,10 +517,53 @@ async fn opencode_fixtures_round_trip_through_chat_completions(pool: PgPool) {
         &parts[1],
         ContentPart::Image {
             source: MediaSource::Base64 { media_type, data },
-            detail: Some(ImageDetail::High),
+            detail: None,
             ..
         } if media_type == "image/png" && data.as_str().starts_with("iVBORw0KGgo")
     ));
+}
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn explicit_chat_options_and_assistant_history_survive_normalization(pool: PgPool) {
+    let (session, requests) = recording_session(pool).await;
+    let body = json!({
+        "model": "groq/m1",
+        "reasoning_effort": "medium",
+        "parallel_tool_calls": true,
+        "messages": [
+            {"role": "user", "content": [{"type": "image_url", "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgo=", "detail": "high"
+            }}]},
+            {"role": "assistant", "reasoning_content": "inspect the image", "content": "A pixel."},
+            {"role": "user", "content": "What color?"}
+        ]
+    });
+    let answer = chat(&session.app, &session.token, body).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    let recorded = requests.lock().unwrap();
+    let request = &recorded[0];
+    assert_eq!(request.parallel_tool_calls, Some(true));
+    assert_eq!(
+        request.reasoning.as_ref().and_then(|r| r.effort.clone()),
+        Some(RequestedEffort::Level(ReasoningEffort::Medium))
+    );
+    assert!(matches!(
+        request.messages[0].parts[0],
+        ContentPart::Image {
+            detail: Some(ImageDetail::High),
+            ..
+        }
+    ));
+    let parts = &request.messages[1].parts;
+    assert!(parts.iter().any(|part| matches!(
+        part,
+        ContentPart::Reasoning(reasoning)
+            if reasoning.text.as_ref().is_some_and(|text| text.as_str() == "inspect the image")
+    )));
+    assert!(parts.iter().any(|part| matches!(
+        part,
+        ContentPart::Text { text, .. } if text.as_str() == "A pixel."
+    )));
 }
 
 #[sqlx::test(migrator = "axon_data::MIGRATOR")]
