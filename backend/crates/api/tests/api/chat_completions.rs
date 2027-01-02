@@ -1166,7 +1166,12 @@ async fn stream_ends_with_done_when_the_provider_stays_open_after_finish(pool: P
     assert!(error_payloads(&text_out).is_empty(), "{text_out}");
 
     let rows = usage_rows(&session.app, personal(&session.user)).await;
-    for model in ["after-hang", "after-error", "after-usage", "after-streaming"] {
+    for model in [
+        "after-hang",
+        "after-error",
+        "after-usage",
+        "after-streaming",
+    ] {
         let row = rows
             .iter()
             .find(|row| row.model_id.as_deref() == Some(model))

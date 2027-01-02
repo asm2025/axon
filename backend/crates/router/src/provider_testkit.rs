@@ -577,7 +577,8 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
     let closed = TcpListener::bind("127.0.0.1:0").await.required("bind");
     let address = closed.local_addr().required("address");
     drop(closed);
-    let provider = adapter.provider(Url::parse(&format!("http://{address}")).required("closed url"));
+    let provider =
+        adapter.provider(Url::parse(&format!("http://{address}")).required("closed url"));
     let error = provider
         .call(&request(true), "m", &credential, &EffortChoice::Unset)
         .await

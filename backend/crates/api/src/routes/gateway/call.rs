@@ -580,8 +580,6 @@ fn late_route_error(error: ProviderError) -> RouteError {
 mod tests {
     use std::task::{Context, Poll};
 
-    use futures_core::Stream as _;
-
     use super::*;
 
     /// A provider stream that never yields Pending: every poll is an immediate text delta.
@@ -613,7 +611,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(5)).await;
 
         assert!(
-            matches!(receive_next(&mut stream, &tx, deadline).await, Recv::TimedOut),
+            matches!(
+                receive_next(&mut stream, &tx, deadline).await,
+                Recv::TimedOut
+            ),
             "a ready stream starved the elapsed deadline"
         );
         let (outcome, item) = send_item(&tx, deadline, late_event()).await;
