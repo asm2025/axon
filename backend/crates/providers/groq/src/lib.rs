@@ -20,9 +20,9 @@ use axon_http::{
     read_bytes_limit, read_json_limit, retry_after,
 };
 use axon_router::openai_chat::{
-    self, ChatProfile, ExtraFields, MAX_MODEL_LIST_BYTES, ReasoningHistory, StreamUsage,
-    ToolResultMedia, build_chat_request, chat_stream, classify_check_error, classify_error,
-    join_path, parse_model_list, ready_stream,
+    self, ChatProfile, DocumentChunk, ExtraFields, MAX_MODEL_LIST_BYTES, ReasoningHistory,
+    StreamUsage, ToolResultMedia, build_chat_request, chat_stream, classify_check_error,
+    classify_error, join_path, parse_model_list, ready_stream,
 };
 use axon_router::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
@@ -49,6 +49,7 @@ const PROFILE: ChatProfile = ChatProfile {
     reasoning_history: ReasoningHistory::Field("reasoning"),
     forced_tool_ends_thinking: false,
     tool_result_media: ToolResultMedia::UserMessage,
+    documents: DocumentChunk::File,
     extra_fields: ExtraFields::Except(&["logit_bias"]),
 };
 

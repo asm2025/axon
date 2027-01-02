@@ -2,7 +2,7 @@
 
 use axon_core::gateway::{ProviderCapabilities, ReasoningEffort, WireFormat};
 use axon_router::openai_chat::{
-    ChatProfile, ExtraFields, ReasoningHistory, StreamUsage, ToolResultMedia,
+    ChatProfile, DocumentChunk, ExtraFields, ReasoningHistory, StreamUsage, ToolResultMedia,
 };
 use axon_router::{KeyFieldKind, KeyFieldSpec, ProviderDescriptor};
 use url::Url;
@@ -161,6 +161,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::RequiredField("reasoning_content"),
                 forced_tool_ends_thinking: true,
                 tool_result_media: ToolResultMedia::UserMessage,
+                documents: DocumentChunk::File,
                 extra_fields: ExtraFields::All,
             },
             Self::Mistral => ChatProfile {
@@ -172,6 +173,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::ThinkingChunks,
                 forced_tool_ends_thinking: false,
                 tool_result_media: ToolResultMedia::ToolMessage,
+                documents: DocumentChunk::DocumentUrl,
                 extra_fields: ExtraFields::Only(MISTRAL_FIELDS),
             },
             Self::Together => ChatProfile {
@@ -183,6 +185,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::Field("reasoning_content"),
                 forced_tool_ends_thinking: false,
                 tool_result_media: ToolResultMedia::UserMessage,
+                documents: DocumentChunk::File,
                 extra_fields: ExtraFields::All,
             },
             Self::Fireworks => ChatProfile {
@@ -194,6 +197,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::Field("reasoning_content"),
                 forced_tool_ends_thinking: false,
                 tool_result_media: ToolResultMedia::UserMessage,
+                documents: DocumentChunk::File,
                 extra_fields: ExtraFields::All,
             },
             Self::Cerebras => ChatProfile {
@@ -205,6 +209,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::Field("reasoning"),
                 forced_tool_ends_thinking: false,
                 tool_result_media: ToolResultMedia::UserMessage,
+                documents: DocumentChunk::File,
                 extra_fields: ExtraFields::All,
             },
             Self::Abacus => ChatProfile {
@@ -216,6 +221,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::Omitted,
                 forced_tool_ends_thinking: false,
                 tool_result_media: ToolResultMedia::UserMessage,
+                documents: DocumentChunk::File,
                 extra_fields: ExtraFields::All,
             },
             Self::Custom => ChatProfile {
@@ -227,6 +233,7 @@ impl GenericPreset {
                 reasoning_history: ReasoningHistory::Field("reasoning_content"),
                 forced_tool_ends_thinking: false,
                 tool_result_media: ToolResultMedia::UserMessage,
+                documents: DocumentChunk::File,
                 extra_fields: ExtraFields::All,
             },
         }

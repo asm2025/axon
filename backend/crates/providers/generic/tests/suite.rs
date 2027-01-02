@@ -1059,3 +1059,43 @@ fn only_deepseek_turns_thinking_off_for_a_forced_tool() {
         );
     }
 }
+
+#[test]
+fn documents_follow_each_preset_in_user_and_tool_messages() {
+    let source = || axon_core::gateway::MediaSource::Base64 {
+        media_type: "application/pdf".into(),
+        data: Content::new("AAAA"),
+    };
+    let mut req = thread_with_reasoning();
+    req.messages[0].parts.push(ContentPart::Document {
+        source: source(),
+        filename: Some(Content::new("a.pdf")),
+        cache_control: None,
+        opaque: None,
+    });
+    let ContentPart::ToolResult(result) = &mut req.messages[2].parts[0] else {
+        unreachable!("the third message is a tool result");
+    };
+    result.content.push(ToolResultContent::Document {
+        source: source(),
+        filename: Some(Content::new("a.pdf")),
+    });
+    let data = "data:application/pdf;base64,AAAA";
+    for preset in GenericPreset::ALL {
+        let expected = if preset == GenericPreset::Mistral {
+            serde_json::json!({"type": "document_url", "document_url": data, "document_name": "a.pdf"})
+        } else {
+            serde_json::json!({"type": "file", "file": {"file_data": data, "filename": "a.pdf"}})
+        };
+        let (body, _) = build_chat_request(&req, "m", &EffortChoice::Unset, &preset.profile());
+        let chunks = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .filter(|chunk| **chunk == expected)
+            .count();
+        assert_eq!(chunks, 2, "{preset:?}: {body}");
+    }
+}

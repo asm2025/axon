@@ -11,8 +11,9 @@ use axon_core::gateway::{
     WireFormat,
 };
 use axon_router::openai_chat::{
-    ChatProfile, ChatStreamParser, ExtraFields, ReasoningHistory, StreamUsage, ToolResultMedia,
-    build_chat_request, classify_check_error, classify_error, parse_chat_completion, parse_reset,
+    ChatProfile, ChatStreamParser, DocumentChunk, ExtraFields, ReasoningHistory, StreamUsage,
+    ToolResultMedia, build_chat_request, classify_check_error, classify_error,
+    parse_chat_completion, parse_reset,
 };
 use axon_router::{ProviderError, RateLimitWindow};
 use proptest::prelude::*;
@@ -27,6 +28,7 @@ const PROFILE: ChatProfile = ChatProfile {
     reasoning_history: ReasoningHistory::Field("reasoning_content"),
     forced_tool_ends_thinking: false,
     tool_result_media: ToolResultMedia::UserMessage,
+    documents: DocumentChunk::File,
     extra_fields: ExtraFields::All,
 };
 

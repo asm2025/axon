@@ -62,6 +62,15 @@ pub enum ToolResultMedia {
     UserMessage,
 }
 
+/// How a provider takes a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentChunk {
+    /// `{"type": "file", "file": {"file_data", "filename"}}`, as `OpenAI` defines it.
+    File,
+    /// `{"type": "document_url", "document_url", "document_name"}`, as Mistral defines it.
+    DocumentUrl,
+}
+
 /// What differs between OpenAI-compatible providers.
 #[derive(Clone, Copy, Debug)]
 pub struct ChatProfile {
@@ -73,6 +82,7 @@ pub struct ChatProfile {
     pub reasoning_history: ReasoningHistory,
     pub forced_tool_ends_thinking: bool,
     pub tool_result_media: ToolResultMedia,
+    pub documents: DocumentChunk,
     pub extra_fields: ExtraFields,
 }
 
@@ -111,11 +121,7 @@ pub fn build_chat_request(
             MessageRole::Tool => {
                 for part in &message.parts {
                     if let ContentPart::ToolResult(result) = part {
-                        messages.push(tool_message(
-                            result,
-                            profile.tool_result_media,
-                            &mut tool_media,
-                        ));
+                        messages.push(tool_message(result, profile, &mut tool_media));
                     }
                 }
             }
@@ -149,7 +155,11 @@ pub fn build_chat_request(
                             source, filename, ..
                         } => {
                             saw_image_or_doc = true;
-                            extra_content_parts.push(document_part(source, filename.as_ref()));
+                            extra_content_parts.push(document_part(
+                                source,
+                                filename.as_ref(),
+                                profile.documents,
+                            ));
                         }
                         ContentPart::Reasoning(reasoning) => {
                             match &reasoning.text {
@@ -390,8 +400,8 @@ pub fn build_chat_request(
 }
 
 /// The `tool` message of `result`. Its images and documents go into the message or to `media`, as
-/// `place` says.
-fn tool_message(result: &ToolResultPart, place: ToolResultMedia, media: &mut Vec<Value>) -> Value {
+/// the profile says.
+fn tool_message(result: &ToolResultPart, profile: &ChatProfile, media: &mut Vec<Value>) -> Value {
     let mut text = String::new();
     let mut files = Vec::new();
     for content in &result.content {
@@ -399,13 +409,13 @@ fn tool_message(result: &ToolResultPart, place: ToolResultMedia, media: &mut Vec
             ToolResultContent::Text { text: content } => text.push_str(content.as_str()),
             ToolResultContent::Image { source, detail } => files.push(image_part(source, *detail)),
             ToolResultContent::Document { source, filename } => {
-                files.push(document_part(source, filename.as_ref()));
+                files.push(document_part(source, filename.as_ref(), profile.documents));
             }
         }
     }
     let content = if files.is_empty() {
         Value::String(text)
-    } else if place == ToolResultMedia::ToolMessage {
+    } else if profile.tool_result_media == ToolResultMedia::ToolMessage {
         if !text.is_empty() {
             files.insert(0, json!({"type": "text", "text": text}));
         }
@@ -441,13 +451,23 @@ fn image_part(source: &MediaSource, detail: Option<ImageDetail>) -> Value {
     json!({"type": "image_url", "image_url": image_url})
 }
 
-fn document_part(source: &MediaSource, filename: Option<&Content>) -> Value {
-    let mut file = Map::new();
-    file.insert("file_data".into(), Value::String(media_url(source)));
-    if let Some(name) = filename {
-        file.insert("filename".into(), Value::String(name.as_str().to_owned()));
+fn document_part(source: &MediaSource, filename: Option<&Content>, form: DocumentChunk) -> Value {
+    let (data, name) = match form {
+        DocumentChunk::File => ("file_data", "filename"),
+        DocumentChunk::DocumentUrl => ("document_url", "document_name"),
+    };
+    let mut document = Map::new();
+    document.insert(data.into(), Value::String(media_url(source)));
+    if let Some(filename) = filename {
+        document.insert(name.into(), Value::String(filename.as_str().to_owned()));
     }
-    json!({"type": "file", "file": file})
+    match form {
+        DocumentChunk::File => json!({"type": "file", "file": document}),
+        DocumentChunk::DocumentUrl => {
+            document.insert("type".into(), Value::String("document_url".to_owned()));
+            Value::Object(document)
+        }
+    }
 }
 
 fn media_url(source: &MediaSource) -> String {
