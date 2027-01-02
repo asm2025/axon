@@ -458,7 +458,7 @@ async fn provider_rejected_redacts_secrets_and_truncates() {
     let (buffer, _guard) = capture_logs();
     let sentinel = "axk_live_secret_0123456789";
     let message = format!(
-        "bad request {sentinel} sk-proj-abc123 gsk_xyz789 Bearer bearer-secret api_key=qv key=kvv token=tv\r\n\tsecond line"
+        "bad request {sentinel} sk-proj-abc123 gsk_xyz789 Bearer bearer-secret api_key=qv key=kvv token=tv access_token=atv SECRET_KEY=skv\r\n\tsecond line"
     );
     let error = ApiError::from(RouteError::ProviderRejected {
         message: Content::new(message.clone()),
@@ -478,6 +478,7 @@ async fn provider_rejected_redacts_secrets_and_truncates() {
         "qv",
         "kvv",
         "tv",
+        "skv",
     ] {
         assert!(!rendered.contains(secret), "{secret} is in {rendered}");
     }

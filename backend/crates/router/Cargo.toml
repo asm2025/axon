@@ -12,7 +12,6 @@ testkit = []
 # The shared provider compliance suite over wiremock. Never enabled by axon-api/testkit or releases.
 provider-testkit = [
     "testkit",
-    "dep:axon-http",
     "axon-http/testkit",
     "dep:wiremock",
     "tokio/io-util",
@@ -22,7 +21,7 @@ provider-testkit = [
 
 [dependencies]
 axon-config.workspace = true
-axon-http = { workspace = true, optional = true }
+axon-http.workspace = true
 wiremock = { workspace = true, optional = true }
 axon-core.workspace = true
 axon-data.workspace = true

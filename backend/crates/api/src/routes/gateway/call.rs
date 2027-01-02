@@ -376,7 +376,6 @@ pub(crate) fn spawn_stream(
 enum Ending {
     Finished { carry_finish: Option<FinishReason> },
     Failed(RouteError),
-    TimedOut,
     Canceled,
 }
 
@@ -408,7 +407,7 @@ async fn run_stream(
                 break;
             }
             Recv::TimedOut => {
-                ending = Ending::TimedOut;
+                ending = Ending::Failed(RouteError::ProviderTimeout);
                 break;
             }
             Recv::Ended | Recv::Event(StreamEvent::Error { .. }) => {
@@ -444,7 +443,7 @@ async fn run_stream(
                         break;
                     }
                     SendOutcome::TimedOut => {
-                        ending = Ending::TimedOut;
+                        ending = Ending::Failed(RouteError::ProviderTimeout);
                         break;
                     }
                 }
@@ -461,59 +460,37 @@ async fn run_stream(
     };
     let final_usage = usage.unwrap_or(estimated);
     let counts = UsageCounts::from_tokens(&final_usage);
-    let provider = Some(provider_id);
-    let model = Some(model_id);
-    match ending {
-        Ending::Finished { carry_finish } => {
-            let _ = end_permit.send(StreamItem::End(StreamEnd::Done {
+    let (end, outcome, error_code) = match ending {
+        Ending::Finished { carry_finish } => (
+            Some(StreamEnd::Done {
                 usage: final_usage,
                 finish_reason: carry_finish,
-            }));
-            admitted.finish(CallRecord {
-                provider_id: provider,
-                model_id: model,
-                usage: counts,
-                ttft: Some(ttft),
-                outcome: UsageOutcome::Succeeded,
-                error_code: None,
-            });
-        }
+            }),
+            UsageOutcome::Succeeded,
+            None,
+        ),
         Ending::Failed(error) => {
-            let api = ApiError::from(error);
-            let code = code_name(api.code());
-            let _ = end_permit.send(StreamItem::End(StreamEnd::Failed { error: api }));
-            admitted.finish(CallRecord {
-                provider_id: provider,
-                model_id: model,
-                usage: counts,
-                ttft: Some(ttft),
-                outcome: UsageOutcome::Failed,
-                error_code: Some(code),
-            });
+            let error = ApiError::from(error);
+            let code = code_name(error.code());
+            (
+                Some(StreamEnd::Failed { error }),
+                UsageOutcome::Failed,
+                Some(code),
+            )
         }
-        Ending::TimedOut => {
-            let api = ApiError::from(RouteError::ProviderTimeout);
-            let code = code_name(api.code());
-            let _ = end_permit.send(StreamItem::End(StreamEnd::Failed { error: api }));
-            admitted.finish(CallRecord {
-                provider_id: provider,
-                model_id: model,
-                usage: counts,
-                ttft: Some(ttft),
-                outcome: UsageOutcome::Failed,
-                error_code: Some(code),
-            });
-        }
-        Ending::Canceled => {
-            admitted.finish(CallRecord {
-                provider_id: provider,
-                model_id: model,
-                usage: counts,
-                ttft: Some(ttft),
-                outcome: UsageOutcome::Canceled,
-                error_code: None,
-            });
-        }
+        Ending::Canceled => (None, UsageOutcome::Canceled, None),
+    };
+    // The place is freed first, so a client that calls again at the end of the stream gets it.
+    admitted.finish(CallRecord {
+        provider_id: Some(provider_id),
+        model_id: Some(model_id),
+        usage: counts,
+        ttft: Some(ttft),
+        outcome,
+        error_code,
+    });
+    if let Some(end) = end {
+        let _ = end_permit.send(StreamItem::End(end));
     }
 }
 
@@ -578,9 +555,13 @@ fn late_route_error(error: ProviderError) -> RouteError {
 
 #[cfg(test)]
 mod tests {
-    use std::task::{Context, Poll};
+    use std::sync::Mutex;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    use axon_core::SystemIdGenerator;
 
     use super::*;
+    use crate::layers::concurrency::ConcurrencyTracker;
 
     /// A provider stream that never yields Pending: every poll is an immediate text delta.
     struct AlwaysReady;
@@ -622,5 +603,113 @@ mod tests {
             matches!(outcome, SendOutcome::TimedOut) && item.is_some(),
             "a ready channel permit starved the elapsed deadline"
         );
+    }
+
+    /// A provider stream that the test feeds.
+    struct Fed(mpsc::UnboundedReceiver<StreamEvent>);
+
+    impl Stream for Fed {
+        type Item = Result<StreamEvent, ProviderError>;
+
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            self.0.poll_recv(cx).map(|event| event.map(Ok))
+        }
+    }
+
+    /// A waker that notes, each time the client is woken, whether the user's only place is free.
+    struct PlaceProbe {
+        tracker: ConcurrencyTracker,
+        user: UserId,
+        free: Mutex<Vec<bool>>,
+    }
+
+    impl Wake for PlaceProbe {
+        fn wake(self: Arc<Self>) {
+            let free = self.tracker.acquire(self.user).is_ok();
+            self.free.lock().unwrap().push(free);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_place_is_free_when_the_end_of_a_stream_arrives() {
+        let usage = TokenUsage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            reasoning_tokens: None,
+            estimated: false,
+        };
+        for (finishes, timeout) in [
+            (true, Duration::from_mins(1)),
+            (false, Duration::from_mins(1)),
+            (false, Duration::from_millis(20)),
+        ] {
+            let user = UserId::generate(&SystemIdGenerator);
+            let tracker = ConcurrencyTracker::new(1);
+            let admitted = AdmittedCall::new(
+                tracker.acquire(user).unwrap(),
+                UsageRecorder::discarding(),
+                RouteProgress::default(),
+                user,
+                OwnerId::from_uuid(user.as_uuid()),
+                WireFormat::OpenAiChat,
+                "groq/m1".to_owned(),
+                OffsetDateTime::UNIX_EPOCH,
+                Instant::now(),
+                Arc::new(SystemIdGenerator),
+            );
+            let (feed, events) = mpsc::unbounded_channel();
+            let mut items = spawn_stream(
+                ProviderStream::new(Fed(events)),
+                admitted,
+                StreamMeta {
+                    provider_id: "groq".to_owned(),
+                    model_id: "m1".to_owned(),
+                    ttft: Duration::ZERO,
+                    estimated_input_tokens: 1,
+                    total_deadline: Instant::now() + timeout,
+                },
+            );
+            if finishes {
+                feed.send(StreamEvent::Finish {
+                    reason: FinishReason::Stop,
+                })
+                .unwrap();
+                let item = std::future::poll_fn(|cx| Pin::new(&mut items).poll_next(cx)).await;
+                assert!(matches!(item, Some(StreamItem::Event(_))));
+            }
+
+            let probe = Arc::new(PlaceProbe {
+                tracker,
+                user,
+                free: Mutex::new(Vec::new()),
+            });
+            let waker = Waker::from(Arc::clone(&probe));
+            let mut cx = Context::from_waker(&waker);
+            assert!(Pin::new(&mut items).poll_next(&mut cx).is_pending());
+            let open = if finishes {
+                feed.send(StreamEvent::Usage(usage.clone())).unwrap();
+                Some(feed)
+            } else if timeout > Duration::from_secs(1) {
+                drop(feed);
+                None
+            } else {
+                Some(feed)
+            };
+            while probe.free.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(
+                *probe.free.lock().unwrap(),
+                [true],
+                "finishes: {finishes}, timeout: {timeout:?}"
+            );
+            assert!(matches!(
+                Pin::new(&mut items).poll_next(&mut cx),
+                Poll::Ready(Some(StreamItem::End(_)))
+            ));
+            drop(open);
+        }
     }
 }

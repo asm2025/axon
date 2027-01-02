@@ -544,6 +544,7 @@ fn effort_value(
 /// Parses the SSE JSON chunks of an `OpenAI` Chat stream.
 pub struct ChatStreamParser {
     started: bool,
+    content_started: bool,
     done: bool,
     tool_indexes: BTreeSet<u32>,
 }
@@ -554,12 +555,13 @@ impl ChatStreamParser {
     pub fn new() -> Self {
         Self {
             started: false,
+            content_started: false,
             done: false,
             tool_indexes: BTreeSet::new(),
         }
     }
 
-    /// Whether `[DONE]` arrived.
+    /// Whether the answer is over: `[DONE]` or an error arrived.
     #[must_use]
     pub fn is_done(&self) -> bool {
         self.done
@@ -569,7 +571,8 @@ impl ChatStreamParser {
     ///
     /// # Errors
     ///
-    /// Returns [`ProviderError::Rejected`] for a top-level error object.
+    /// Returns [`ProviderError::ContextLengthExceeded`] or [`ProviderError::Rejected`] for a
+    /// top-level error object that blames the request. Any other one is a [`StreamEvent::Error`].
     pub fn push(&mut self, data: &str) -> Result<Vec<StreamEvent>, ProviderError> {
         let mut events = Vec::new();
         if self.done || data.trim().is_empty() {
@@ -583,14 +586,9 @@ impl ChatStreamParser {
             return Ok(events);
         };
         if let Some(error) = reported_error(&value) {
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("the provider reported an error")
-                .to_owned();
-            return Err(ProviderError::Rejected {
-                message: Content::new(message),
-            });
+            self.done = true;
+            events.push(read_error(error, self.content_started)?);
+            return Ok(events);
         }
         if !self.started {
             self.started = true;
@@ -656,6 +654,7 @@ impl ChatStreamParser {
         if let Some(usage) = reported_usage(&value) {
             events.push(StreamEvent::Usage(parse_usage(usage)));
         }
+        self.content_started |= events.iter().any(StreamEvent::is_content_start);
         Ok(events)
     }
 }
@@ -669,6 +668,56 @@ impl Default for ChatStreamParser {
 /// The error a chunk or an answer reports. Some servers send `"error": null` with every answer.
 fn reported_error(value: &Value) -> Option<&Value> {
     value.get("error").filter(|error| !error.is_null())
+}
+
+/// The codes of an `invalid_request_error` that do not blame the request itself, so another
+/// provider may still serve it.
+const NOT_THE_REQUEST: [&str; 4] = [
+    "insufficient_quota",
+    "invalid_api_key",
+    "model_not_found",
+    "rate_limit_exceeded",
+];
+
+/// Classifies an error that a 200 answer reports. Only a fault of the request is an `Err`, which
+/// ends an alias; anything else is a [`StreamEvent::Error`], after which the router may take the
+/// next step. Once content has arrived the provider has accepted the request, so its message is
+/// never passed on as a rejection.
+fn read_error(error: &Value, content_started: bool) -> Result<StreamEvent, ProviderError> {
+    let text = |name: &str| error.get(name).and_then(Value::as_str).unwrap_or_default();
+    let message = error.as_str().unwrap_or_else(|| text("message"));
+    let kind = text("type");
+    let code = match error.get("code") {
+        Some(Value::String(code)) if !code.is_empty() => code.clone(),
+        Some(Value::Number(code)) => code.to_string(),
+        _ => kind.to_owned(),
+    };
+    // Some servers put the HTTP status in `code`; other numbers are codes of their own.
+    let status = code
+        .parse::<u16>()
+        .ok()
+        .filter(|status| (100..600).contains(status));
+    let blames_request = match status {
+        Some(status) => matches!(status, 400 | 413 | 422),
+        None => {
+            (kind.eq_ignore_ascii_case("invalid_request_error")
+                || kind.eq_ignore_ascii_case("BadRequestError"))
+                && !NOT_THE_REQUEST.contains(&code.as_str())
+        }
+    };
+    let may_be_length = blames_request || (status.is_none() && !code.contains("rate_limit"));
+    if may_be_length && is_context_length(message, &code) {
+        return Err(ProviderError::ContextLengthExceeded);
+    }
+    if blames_request && !content_started {
+        return Err(ProviderError::Rejected {
+            message: truncate_message(message),
+        });
+    }
+    Ok(StreamEvent::Error {
+        code,
+        message: Content::new(message),
+    })
 }
 
 /// Adds the reasoning and the text of a `delta` or a whole `message` to `events`.
@@ -862,22 +911,15 @@ where
 ///
 /// # Errors
 ///
-/// Returns [`ProviderError::Rejected`] when the object is not a chat completion.
+/// Returns [`ProviderError::Transient`] when the body is not a chat completion, and what
+/// [`ChatStreamParser::push`] returns for an error object.
 pub fn parse_chat_completion(bytes: &[u8]) -> Result<Vec<StreamEvent>, ProviderError> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| ProviderError::Transient {
         status: None,
         retry_after: None,
     })?;
     if let Some(error) = reported_error(&value) {
-        return Err(ProviderError::Rejected {
-            message: Content::new(
-                error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("the provider rejected the request")
-                    .to_owned(),
-            ),
-        });
+        return read_error(error, false).map(|event| vec![event]);
     }
     let mut events = Vec::new();
     events.push(StreamEvent::Start {

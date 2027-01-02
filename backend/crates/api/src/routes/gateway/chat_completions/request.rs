@@ -1,6 +1,6 @@
 //! The `OpenAI` Chat Completions request DTO and its mapping to the normalized request.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axon_core::gateway::{
     Content, ContentPart, FunctionTool, GatewayRequest, HostedTool, ImageDetail, Instruction,
@@ -51,7 +51,7 @@ pub(crate) struct ChatCompletionsRequest {
     #[serde(default)]
     pub reasoning_effort: Option<Value>,
     #[serde(default)]
-    pub stream: bool,
+    pub stream: Option<bool>,
     #[serde(default)]
     pub stream_options: Option<StreamOptions>,
     #[serde(default)]
@@ -76,6 +76,8 @@ pub(crate) struct ChatCompletionsRequest {
 pub(crate) struct StreamOptions {
     #[serde(default)]
     pub include_usage: Option<bool>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +97,8 @@ pub(crate) struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +118,8 @@ pub(crate) struct ContentPartDto {
     pub image_url: Option<ImageUrlDto>,
     #[serde(default)]
     pub file: Option<FileDto>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +127,8 @@ pub(crate) struct ImageUrlDto {
     pub url: String,
     #[serde(default)]
     pub detail: Option<String>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +139,8 @@ pub(crate) struct FileDto {
     pub file_data: Option<String>,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +151,8 @@ pub(crate) struct ToolCallDto {
     pub function: ToolCallFunctionDto,
     #[serde(default)]
     pub extra_content: Option<Value>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +160,8 @@ pub(crate) struct ToolCallFunctionDto {
     pub name: String,
     #[serde(default)]
     pub arguments: String,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +183,8 @@ pub(crate) struct FunctionToolDto {
     pub parameters: Option<Value>,
     #[serde(default)]
     pub strict: Option<bool>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 impl ChatCompletionsRequest {
@@ -182,49 +198,22 @@ impl ChatCompletionsRequest {
         if !(1..=MAX_MODEL_CHARS).contains(&chars) || self.model.chars().any(char::is_control) {
             return Err(validation_failed());
         }
-        match self.n {
-            None | Some(1) => {}
-            Some(0) => return Err(validation_failed()),
-            Some(_) => return Err(unsupported_parameter("n")),
-        }
-        if self.audio.as_ref().is_some_and(|value| !value.is_null()) {
-            return Err(unsupported_parameter("audio"));
-        }
-        if self
-            .modalities
-            .as_ref()
-            .is_some_and(|modalities| modalities.iter().any(|kind| kind != "text"))
-        {
-            return Err(unsupported_parameter("modalities"));
-        }
-        if self
-            .functions
-            .as_ref()
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(unsupported_parameter("functions"));
-        }
-        if self
-            .function_call
-            .as_ref()
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(unsupported_parameter("function_call"));
-        }
+        self.refuse_unsupported()?;
 
-        let mut dropped = Vec::new();
+        let mut dropped = self.nested_fields_left_out();
         if self.logprobs == Some(true) {
-            dropped.push("logprobs".to_owned());
+            dropped.insert("logprobs".to_owned());
         }
         if self.top_logprobs.is_some() {
-            dropped.push("top_logprobs".to_owned());
+            dropped.insert("top_logprobs".to_owned());
         }
 
         let max_output_tokens = self.max_completion_tokens.or(self.max_tokens);
         if max_output_tokens == Some(0) {
             return Err(validation_failed());
         }
-        let include_usage = self.stream
+        let stream = self.stream.unwrap_or(false);
+        let include_usage = stream
             && self
                 .stream_options
                 .as_ref()
@@ -276,12 +265,106 @@ impl ChatCompletionsRequest {
             },
             max_output_tokens,
             reasoning,
-            stream: self.stream,
+            stream,
             include_usage,
             source_format: Some(WireFormat::OpenAiChat),
             extra_fields,
         };
-        Ok((request, dropped))
+        Ok((request, dropped.into_iter().collect()))
+    }
+
+    /// Refuses what the answer or the normalized request could not carry.
+    fn refuse_unsupported(&self) -> Result<(), ApiError> {
+        match self.n {
+            None | Some(1) => {}
+            Some(0) => return Err(validation_failed()),
+            Some(_) => return Err(unsupported_parameter("n")),
+        }
+        if self.audio.as_ref().is_some_and(|value| !value.is_null()) {
+            return Err(unsupported_parameter("audio"));
+        }
+        if self
+            .modalities
+            .as_ref()
+            .is_some_and(|modalities| modalities.iter().any(|kind| kind != "text"))
+        {
+            return Err(unsupported_parameter("modalities"));
+        }
+        if self
+            .functions
+            .as_ref()
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(unsupported_parameter("functions"));
+        }
+        if self
+            .function_call
+            .as_ref()
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(unsupported_parameter("function_call"));
+        }
+
+        // Both hold content, which is never dropped.
+        for field in ["function_call", "audio"] {
+            if self.messages.iter().any(|message| {
+                message
+                    .rest
+                    .get(field)
+                    .is_some_and(|value| !value.is_null())
+            }) {
+                return Err(unsupported_parameter(&format!("messages.{field}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// The fields inside messages, tools and `stream_options` that have no place in the normalized
+    /// request, by path. Those at the top level are `extra_fields`, which a provider may take.
+    fn nested_fields_left_out(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut note = |path: &str, rest: &BTreeMap<String, Value>| {
+            for (name, _) in rest.iter().filter(|(_, value)| !value.is_null()) {
+                out.insert(format!("{path}.{name}"));
+            }
+        };
+        if let Some(options) = &self.stream_options {
+            note("stream_options", &options.rest);
+        }
+        for message in &self.messages {
+            note("messages", &message.rest);
+            if let Some(MessageContent::Parts(parts)) = &message.content {
+                for part in parts {
+                    note("messages.content", &part.rest);
+                    if let Some(image) = &part.image_url {
+                        note("messages.content.image_url", &image.rest);
+                    }
+                    if let Some(file) = &part.file {
+                        note("messages.content.file", &file.rest);
+                    }
+                }
+            }
+            for call in message.tool_calls.iter().flatten() {
+                note("messages.tool_calls", &call.rest);
+                note("messages.tool_calls.function", &call.function.rest);
+            }
+        }
+        // The rest of a hosted tool goes into its configuration.
+        for tool in self.tools.iter().flatten() {
+            if let Some(function) = tool.function.as_ref().filter(|_| tool.kind == "function") {
+                note("tools", &tool.rest);
+                note("tools.function", &function.rest);
+            }
+        }
+        // The name of a tool result is kept.
+        if self
+            .messages
+            .iter()
+            .any(|message| message.name.is_some() && message.role != "tool")
+        {
+            out.insert("messages.name".to_owned());
+        }
+        out
     }
 }
 
@@ -672,5 +755,111 @@ fn parse_stop(value: Option<&Value>) -> Result<Vec<Content>, ApiError> {
             })
             .collect(),
         _ => Err(validation_failed()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(body: Value) -> Result<(GatewayRequest, Vec<String>), ApiError> {
+        serde_json::from_value::<ChatCompletionsRequest>(body)
+            .expect("a well-formed body")
+            .into_gateway_request()
+    }
+
+    #[test]
+    fn a_null_stream_is_as_if_left_out() {
+        let (request, _) = read(json!({
+            "model": "groq/m1",
+            "messages": [{ "role": "user", "content": "hi" }],
+            "stream": null
+        }))
+        .unwrap();
+        assert!(!request.stream);
+    }
+
+    #[test]
+    fn fields_left_out_inside_messages_and_tools_are_listed() {
+        let (_, dropped) = read(json!({
+            "model": "groq/m1",
+            "stream_options": { "include_obfuscation": false },
+            "messages": [
+                { "role": "system", "name": "rules", "content": "be brief" },
+                {
+                    "role": "user",
+                    "name": "ada",
+                    "content": [
+                        { "type": "text", "text": "hi", "cache_control": { "type": "ephemeral" } },
+                        {
+                            "type": "image_url",
+                            "image_url": { "url": "https://example.com/a.png", "format": "png" }
+                        },
+                        {
+                            "type": "file",
+                            "file": { "file_data": "data:application/pdf;base64,AAAA", "pages": 2 }
+                        }
+                    ]
+                },
+                {
+                    "role": "assistant",
+                    "content": "ok",
+                    "refusal": null,
+                    "annotations": [],
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "c1",
+                        "type": "function",
+                        "function": { "name": "f", "arguments": "{}", "output": "x" }
+                    }]
+                },
+                { "role": "tool", "tool_call_id": "c1", "name": "f", "content": "done" }
+            ],
+            "tools": [{
+                "type": "function",
+                "cache_control": { "type": "ephemeral" },
+                "function": { "name": "f", "returns": {} }
+            }]
+        }))
+        .unwrap();
+        assert_eq!(
+            dropped,
+            [
+                "messages.annotations",
+                "messages.content.cache_control",
+                "messages.content.file.pages",
+                "messages.content.image_url.format",
+                "messages.name",
+                "messages.tool_calls.function.output",
+                "messages.tool_calls.index",
+                "stream_options.include_obfuscation",
+                "tools.cache_control",
+                "tools.function.returns",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plain_request_and_a_named_tool_result_list_nothing() {
+        let (_, dropped) = read(json!({
+            "model": "groq/m1",
+            "messages": [
+                { "role": "user", "name": null, "content": "hi" },
+                { "role": "tool", "tool_call_id": "c1", "name": "f", "content": "done" }
+            ],
+            "tools": [{ "type": "web_search", "user_location": "here" }]
+        }))
+        .unwrap();
+        assert!(dropped.is_empty(), "{dropped:?}");
+    }
+
+    #[test]
+    fn content_in_a_legacy_message_field_is_refused() {
+        for field in ["function_call", "audio"] {
+            let mut message = json!({ "role": "assistant", "content": null });
+            message[field] = json!({ "id": "x" });
+            let error = read(json!({ "model": "groq/m1", "messages": [message] })).unwrap_err();
+            assert_eq!(error.code(), ErrorCode::UnsupportedParameter, "{field}");
+        }
     }
 }

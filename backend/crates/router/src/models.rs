@@ -315,6 +315,8 @@ impl ModelCatalog {
                                 },
                             );
                             enforce_cache_cap(&mut state.cache);
+                            // The host answers again, so the gateway list need not skip it.
+                            state.custom_failures.remove(&(key_id, revision));
                         }
                         sender.send_replace(Some(outcome.clone()));
                     }

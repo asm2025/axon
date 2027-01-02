@@ -594,8 +594,7 @@ impl From<RouteError> for ApiError {
 
 /// How long a provider's rejected message may be, in bytes, before `...` replaces its end.
 const MAX_PROVIDER_MESSAGE_BYTES: usize = 512;
-/// How much of a provider's rejected message is kept before it is redacted and cut: the raw text
-/// is bounded by the provider crate, but a cut here keeps the work small.
+/// What replaces secret-looking text in a provider's rejected message.
 const REDACTED: &str = "[REDACTED]";
 
 /// Cleans a provider's rejected message for the client: control characters become spaces,
@@ -624,10 +623,8 @@ fn redact_secrets(text: &str) -> String {
     let mut index = 0;
     while index < text.len() {
         let rest = &text[index..];
-        let boundary = text[..index]
-            .chars()
-            .next_back()
-            .is_none_or(|prev| !(prev.is_ascii_alphanumeric() || prev == '_'));
+        let previous = text[..index].chars().next_back();
+        let boundary = previous.is_none_or(|prev| !(prev.is_ascii_alphanumeric() || prev == '_'));
         if boundary {
             if starts_with_word(rest, "bearer") {
                 let after = &rest["bearer".len()..];
@@ -652,15 +649,17 @@ fn redact_secrets(text: &str) -> String {
                     continue;
                 }
             }
-            if let Some(name) = ASSIGNMENTS.iter().find(|name| starts_with_ci(rest, name)) {
-                let after = &rest[name.len()..];
-                let value_len = assignment_value_len(after);
-                if value_len > 0 {
-                    out.push_str(&rest[..name.len()]);
-                    out.push_str(REDACTED);
-                    index += name.len() + value_len;
-                    continue;
-                }
+        }
+        // A longer name that ends in one of these counts too, such as `access_token=`.
+        if (boundary || previous == Some('_'))
+            && let Some(name) = ASSIGNMENTS.iter().find(|name| starts_with_ci(rest, name))
+        {
+            let value_len = assignment_value_len(&rest[name.len()..]);
+            if value_len > 0 {
+                out.push_str(&rest[..name.len()]);
+                out.push_str(REDACTED);
+                index += name.len() + value_len;
+                continue;
             }
         }
         let character = rest.chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);

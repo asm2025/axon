@@ -1,6 +1,5 @@
 //! Rate-limit headers of the generic presets.
 
-use axon_core::gateway::ReasoningEffort;
 use axon_http::header::HeaderMap;
 use axon_router::RateLimitWindow;
 use axon_router::openai_chat::parse_reset;
@@ -59,14 +58,4 @@ pub fn from_headers(headers: &HeaderMap, now: OffsetDateTime) -> Option<RateLimi
         || reset_requests_at.is_some()
         || reset_tokens_at.is_some())
     .then_some(window)
-}
-
-/// The identity mapping of reasoning effort levels.
-#[must_use]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the profile function type returns Option"
-)]
-pub fn identity_effort(level: ReasoningEffort) -> Option<&'static str> {
-    Some(level.as_str())
 }

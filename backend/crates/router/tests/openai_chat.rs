@@ -188,14 +188,112 @@ fn chat_stream_parser_reads_reasoning_tools_usage_and_errors() {
     assert_eq!(usage.input_tokens, 4, "input is never below cached");
     assert_eq!(usage.cached_input_tokens, 4);
     assert_eq!(usage.output_tokens, 3);
-    assert!(matches!(
-        parser.push(r#"{"error":{"message":"LEAK"}}"#),
-        Err(ProviderError::Rejected { .. })
-    ));
     assert!(!parser.is_done());
     let _ = parser.push("data ignored").unwrap();
     parser.push("[DONE]").unwrap();
     assert!(parser.is_done());
+}
+
+/// What an error inside a 200 answer is, before any content.
+#[derive(Debug, PartialEq)]
+enum Reported {
+    StreamError(&'static str),
+    Rejected,
+    ContextLength,
+}
+
+#[test]
+fn errors_inside_an_answer_stop_only_for_a_faulty_request() {
+    use Reported::{ContextLength, Rejected, StreamError};
+    for (error, expected) in [
+        (
+            r#"{"message":"m","type":"server_error","code":"overloaded"}"#,
+            StreamError("overloaded"),
+        ),
+        (
+            r#"{"message":"m","type":"overloaded_error"}"#,
+            StreamError("overloaded_error"),
+        ),
+        (r#"{"message":"m","code":503}"#, StreamError("503")),
+        (r#"{"message":"m","code":"429"}"#, StreamError("429")),
+        (
+            r#"{"message":"too many tokens per minute","type":"tokens","code":"rate_limit_exceeded"}"#,
+            StreamError("rate_limit_exceeded"),
+        ),
+        (
+            r#"{"message":"m","type":"invalid_request_error","code":"rate_limit_exceeded"}"#,
+            StreamError("rate_limit_exceeded"),
+        ),
+        (
+            r#"{"message":"m","type":"invalid_request_error","code":"invalid_api_key"}"#,
+            StreamError("invalid_api_key"),
+        ),
+        (
+            r#"{"message":"m","type":"invalid_request_error","code":"model_not_found"}"#,
+            StreamError("model_not_found"),
+        ),
+        (r#"{"message":"m"}"#, StreamError("")),
+        (r#""down for maintenance""#, StreamError("")),
+        (
+            r#"{"message":"m","type":"invalid_request_error"}"#,
+            Rejected,
+        ),
+        (
+            r#"{"message":"m","type":"BadRequestError","code":400}"#,
+            Rejected,
+        ),
+        (r#"{"message":"m","code":"422"}"#, Rejected),
+        (
+            r#"{"message":"m","type":"invalid_request_error","code":"context_length_exceeded"}"#,
+            ContextLength,
+        ),
+        (
+            r#"{"message":"maximum context length is 8192 tokens"}"#,
+            ContextLength,
+        ),
+    ] {
+        let body = format!(r#"{{"error":{error}}}"#);
+        let mut parser = ChatStreamParser::new();
+        for (path, result) in [
+            ("stream", parser.push(&body)),
+            ("json", parse_chat_completion(body.as_bytes())),
+        ] {
+            match &expected {
+                StreamError(expected) => {
+                    let events = result.unwrap();
+                    assert!(
+                        matches!(&events[..], [StreamEvent::Error { code, .. }] if code == expected),
+                        "{path} {error}: {events:?}"
+                    );
+                }
+                Rejected => assert!(
+                    matches!(result, Err(ProviderError::Rejected { .. })),
+                    "{path} {error}: {result:?}"
+                ),
+                ContextLength => assert_eq!(
+                    result,
+                    Err(ProviderError::ContextLengthExceeded),
+                    "{path} {error}"
+                ),
+            }
+        }
+        assert!(parser.is_done(), "{error}: nothing follows an error");
+    }
+}
+
+#[test]
+fn a_late_error_never_carries_the_text_of_the_provider_as_a_rejection() {
+    let mut parser = ChatStreamParser::new();
+    parser
+        .push(r#"{"id":"1","choices":[{"delta":{"content":"hi"}}]}"#)
+        .unwrap();
+    let events = parser
+        .push(r#"{"error":{"message":"m","type":"invalid_request_error"}}"#)
+        .unwrap();
+    assert!(
+        matches!(&events[..], [StreamEvent::Error { .. }]),
+        "{events:?}"
+    );
 }
 
 #[test]

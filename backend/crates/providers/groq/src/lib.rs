@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use axon_core::Clock;
 use axon_core::gateway::{
-    Content, EffortChoice, GatewayRequest, ModelCapabilities, ProviderCapabilities,
-    ReasoningEffort, WireFormat,
+    EffortChoice, GatewayRequest, ModelCapabilities, ProviderCapabilities, ReasoningEffort,
+    WireFormat,
 };
 use axon_http::{
     CallTimeouts, DEFAULT_MAX_SSE_EVENT_BYTES, HttpClient, HttpError, Method, Url, header,
@@ -24,15 +24,15 @@ use axon_router::openai_chat::{
     StreamUsage, ToolResultMedia, build_chat_request, chat_stream, classify_check_error,
     classify_error, join_path, parse_model_list, ready_stream,
 };
+use axon_router::provider_http::{
+    MAX_ERROR_BODY_BYTES, address_refused, is_json_response, request as http_request,
+};
 use axon_router::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
     ProviderDescriptor, ProviderError, ProviderModel, RateLimitWindow,
 };
-use secrecy::ExposeSecret as _;
 use serde_json::Value;
 
-const ADDRESS_REFUSED: &str = "the address of this provider is not allowed";
-const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 const BASE_URL: &str = "https://api.groq.com/openai/v1";
 const PARSED_REASONING_MODELS: &[&str] = &[
     "qwen/qwen3.8-27b",
@@ -132,27 +132,7 @@ impl GroqProvider {
     }
 
     fn base_url(&self) -> Result<Url, ProviderError> {
-        Url::parse(&self.base_url).map_err(|_| ProviderError::Rejected {
-            message: Content::new(ADDRESS_REFUSED),
-        })
-    }
-
-    fn request(
-        &self,
-        method: Method,
-        url: Url,
-        credential: &OpenedCredential,
-    ) -> axon_http::RequestBuilder {
-        let mut builder = self.http.request(method, url);
-        if let Some(secret) = &credential.secret
-            && !secret.expose_secret().is_empty()
-        {
-            builder = builder.header(
-                header::AUTHORIZATION,
-                format!("Bearer {}", secret.expose_secret()),
-            );
-        }
-        builder
+        Url::parse(&self.base_url).map_err(|_| address_refused())
     }
 
     /// The models of `GET /models`. `classify` names an error answer.
@@ -162,8 +142,8 @@ impl GroqProvider {
         classify: Classify,
     ) -> Result<Vec<ProviderModel>, ProviderError> {
         let url = join_path(&self.base_url()?, "models");
-        let builder = self.request(Method::GET, url, credential);
-        let response = self.http.send(builder).await.map_err(map_http_error)?;
+        let builder = http_request(&self.http, Method::GET, url, credential);
+        let response = self.http.send(builder).await?;
         let status = response.status().as_u16();
         if status >= 400 {
             let now = self.clock.now();
@@ -183,36 +163,6 @@ impl GroqProvider {
             })?;
         parse_model_list(&value, listed_capabilities)
     }
-}
-
-fn map_http_error(error: HttpError) -> ProviderError {
-    match error {
-        HttpError::AddressRefused { .. } => ProviderError::Rejected {
-            message: Content::new(ADDRESS_REFUSED),
-        },
-        HttpError::Timeout { .. } => ProviderError::Timeout,
-        _ => ProviderError::Transient {
-            status: None,
-            retry_after: None,
-        },
-    }
-}
-
-fn map_sse_error(error: HttpError) -> ProviderError {
-    match error {
-        HttpError::Timeout { .. } => ProviderError::Timeout,
-        _ => ProviderError::Transient {
-            status: None,
-            retry_after: None,
-        },
-    }
-}
-
-fn is_json_response(headers: &header::HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.to_ascii_lowercase().starts_with("application/json"))
 }
 
 /// The context window that Groq's model list names.
@@ -256,12 +206,11 @@ impl Provider for GroqProvider {
             {
                 object.insert("reasoning_format".into(), Value::String("parsed".into()));
             }
-            let builder = self.request(Method::POST, url, credential).json(&body);
+            let builder = http_request(&self.http, Method::POST, url, credential).json(&body);
             let response = self
                 .http
                 .send_with_timeouts(builder, CallTimeouts::default())
-                .await
-                .map_err(map_http_error)?;
+                .await?;
             let status = response.status().as_u16();
             if status >= 400 {
                 let now = self.clock.now();
@@ -290,7 +239,7 @@ impl Provider for GroqProvider {
                     .await
                     .map_err(|error| match error {
                         HttpError::TooLarge { .. } => ProviderError::AnswerTooLarge,
-                        other => map_http_error(other),
+                        other => other.into(),
                     })?;
                 let events = openai_chat::parse_chat_completion(&bytes)?;
                 return Ok(ProviderCall {
@@ -302,7 +251,7 @@ impl Provider for GroqProvider {
             let source = response.into_sse(DEFAULT_MAX_SSE_EVENT_BYTES).into_stream();
             let stream = chat_stream(source, |item| match item {
                 Ok(event) => Ok(event.data),
-                Err(error) => Err(map_sse_error(error)),
+                Err(error) => Err(error.into()),
             });
             Ok(ProviderCall {
                 stream,

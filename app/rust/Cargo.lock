@@ -341,6 +341,7 @@ dependencies = [
  "axon-config",
  "axon-core",
  "axon-data",
+ "axon-http",
  "axon-keys",
  "futures-core",
  "secrecy",

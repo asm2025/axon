@@ -681,6 +681,56 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         assert!(!text.contains(secret), "rejected leaked the key: {text}");
     }
 
+    // 10b. An error inside a 200 answer is a stream error, before and after the first content, so
+    // an alias can still fall back. It ends the stream.
+    let failure = serde_json::json!({"error": {"message": "busy", "type": "server_error", "code": "overloaded"}});
+    let text = serde_json::json!({"id": "1", "choices": [{"delta": {"content": "hi"}}]});
+    for (name, answer, content) in [
+        (
+            "before the content",
+            ResponseTemplate::new(200)
+                .set_body_raw(sse(std::slice::from_ref(&failure)), "text/event-stream"),
+            false,
+        ),
+        (
+            "after the content",
+            ResponseTemplate::new(200).set_body_raw(
+                sse(&[text.clone(), failure.clone(), text]),
+                "text/event-stream",
+            ),
+            true,
+        ),
+        (
+            "as JSON",
+            ResponseTemplate::new(200).set_body_json(failure.clone()),
+            false,
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
+        let call = provider
+            .call(&request(true), "m", &credential, &EffortChoice::Unset)
+            .await
+            .required("a 200 answer with an error");
+        let items = collect(call.stream).await;
+        assert!(
+            matches!(items.last(), Some(Ok(StreamEvent::Error { code, .. })) if code == "overloaded"),
+            "error {name}: {items:?}"
+        );
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| matches!(item, Ok(StreamEvent::TextDelta { .. })))
+                .count(),
+            usize::from(content),
+            "error {name}: {items:?}"
+        );
+    }
+
     // 11. check_key: OK, 401, and 405 (not a refusal).
     let server = MockServer::start().await;
     Mock::given(method("GET"))

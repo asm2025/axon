@@ -11,6 +11,7 @@ mod keys;
 mod models;
 pub mod openai_chat;
 mod provider;
+pub mod provider_http;
 #[cfg(feature = "provider-testkit")]
 pub mod provider_testkit;
 mod registry;

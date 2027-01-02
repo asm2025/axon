@@ -26,6 +26,13 @@ pub struct UsageRecorder {
 }
 
 impl UsageRecorder {
+    /// A recorder without a writer, which drops every event.
+    #[cfg(test)]
+    pub(crate) fn discarding() -> Self {
+        let (tx, _) = mpsc::channel(1);
+        Self { tx }
+    }
+
     /// Queues `event` for the writer. A full or closed queue drops it with a warning; the call
     /// never waits and never fails on it.
     pub fn record(&self, event: NewUsageEvent) {

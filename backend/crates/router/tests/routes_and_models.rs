@@ -1105,3 +1105,42 @@ async fn list_for_gateway_returns_owner_aliases_and_usable_provider_models(pool:
     );
     assert!(team_ids.contains(&"groq/m1"), "{team_ids:?}");
 }
+
+#[sqlx::test(migrator = "axon_data::MIGRATOR")]
+async fn a_list_that_works_again_ends_the_hold_of_a_custom_key(pool: PgPool) {
+    let shared = Shared::new();
+    let custom_fake = fake(axon_router::testkit::custom());
+    let registry = registry_of(vec![Arc::clone(&custom_fake)]);
+    enable_provider(&pool, "custom").await;
+    let store = shared.store(&pool);
+    let ada = insert_user(&pool, "ada", UserRole::Member, UserStatus::Active).await;
+    let personal = OwnerScope::personal(actor(&ada));
+    let key = create_store_key(&store, personal, "custom", "custom", None).await;
+    let routes = Routes::new(
+        pool.clone(),
+        store.clone(),
+        Arc::clone(&registry),
+        shared.ids.clone(),
+        Arc::new(Catalog::compiled().unwrap()),
+    );
+    let catalog = ModelCatalog::new(
+        pool.clone(),
+        Arc::clone(&registry),
+        store.clone(),
+        shared.clock(),
+    );
+
+    custom_fake.set_list_models_behavior(ListModelsBehavior::Err(ProviderError::Timeout));
+    let listed = catalog.list_for_gateway(personal, &routes).await.unwrap();
+    assert!(!listed.iter().any(|entry| entry.owned_by == "custom"));
+
+    // The same key lists its models elsewhere before the 30 s are over.
+    custom_fake.set_list_models_behavior(ListModelsBehavior::Ok(vec![ProviderModel {
+        id: "m".to_owned(),
+        display_name: None,
+        capabilities: None,
+    }]));
+    catalog.list_for_key(personal, key.id).await.unwrap();
+    let listed = catalog.list_for_gateway(personal, &routes).await.unwrap();
+    assert!(listed.iter().any(|entry| entry.id == "custom/m"));
+}

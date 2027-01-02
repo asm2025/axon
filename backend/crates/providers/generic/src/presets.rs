@@ -7,8 +7,6 @@ use axon_router::openai_chat::{
 use axon_router::{KeyFieldKind, KeyFieldSpec, ProviderDescriptor};
 use url::Url;
 
-use crate::rate_limit::identity_effort;
-
 /// The generic presets axon ships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenericPreset {
@@ -275,4 +273,14 @@ impl GenericPreset {
             },
         }
     }
+}
+
+/// The identity mapping of reasoning effort levels.
+#[must_use]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the profile function type returns Option"
+)]
+fn identity_effort(level: ReasoningEffort) -> Option<&'static str> {
+    Some(level.as_str())
 }

@@ -1762,17 +1762,19 @@ async fn collect_response(
 }
 
 /// Collects the usage that OpenAI-compatible services send after `Finish`. The answer is complete
-/// by then, so whatever else happens to the stream is ignored.
+/// by then, so whatever else the stream sends is ignored, and its end or an error ends the wait.
 async fn collect_trailing_usage(
     stream: &mut ProviderStream,
     collector: &mut StreamCollector,
     deadline: Instant,
 ) {
-    if Instant::now() < deadline
-        && let Ok(Some(Ok(event @ StreamEvent::Usage(_)))) =
-            tokio::time::timeout_at(deadline, stream.next()).await
+    while Instant::now() < deadline
+        && let Ok(Some(Ok(event))) = tokio::time::timeout_at(deadline, stream.next()).await
     {
-        let _ = collector.push(event);
+        if matches!(event, StreamEvent::Usage(_)) {
+            let _ = collector.push(event);
+            return;
+        }
     }
 }
 
@@ -1812,23 +1814,24 @@ impl Redactor {
         }
         ProviderStream::new(RedactingStream {
             inner: stream,
-            secret: self.0.clone(),
+            redactor: Self(self.0.clone()),
         })
     }
 }
 
 struct RedactingStream {
     inner: ProviderStream,
-    secret: Option<SecretString>,
+    redactor: Redactor,
 }
 
 impl Stream for RedactingStream {
     type Item = Result<StreamEvent, ProviderError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let redactor = Redactor::new(self.secret.clone());
         match Pin::new(&mut self.inner).poll_next(cx) {
-            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(redactor.redact_error(error)))),
+            Poll::Ready(Some(Err(error))) => {
+                Poll::Ready(Some(Err(self.redactor.redact_error(error))))
+            }
             other => other,
         }
     }
@@ -2127,6 +2130,24 @@ mod tests {
             panic!("expected complete");
         };
         assert_eq!(response.usage.expect("usage").output_tokens, 4);
+        assert_eq!(now.elapsed(), Duration::ZERO);
+
+        // Finish, Finish, Usage: an event in between does not hide the usage.
+        let now = Instant::now();
+        let stream = ProviderStream::new(SilenceStream {
+            items: vec![
+                text_event("hi"),
+                finish_event(),
+                finish_event(),
+                Ok(usage(3)),
+            ]
+            .into(),
+        });
+        let outcome = collect_response(stream, &limits(now), || {}).await;
+        let CollectedOutcome::Complete { response, .. } = outcome else {
+            panic!("expected complete");
+        };
+        assert_eq!(response.usage.expect("usage").output_tokens, 3);
         assert_eq!(now.elapsed(), Duration::ZERO);
 
         // Usage, Finish, then silence: completes after TRAILING_USAGE_WAIT with the first one.
