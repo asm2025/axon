@@ -1,5 +1,4 @@
 #![expect(
-    clippy::expect_used,
     clippy::too_many_lines,
     clippy::collapsible_if,
     clippy::assertions_on_constants,
@@ -30,6 +29,34 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::provider::{OpenedCredential, Provider, ProviderError};
+
+/// What the suite needs from a result or an option: the value, or an assertion failure naming the
+/// step that failed.
+trait Required<T> {
+    fn required(self, message: &'static str) -> T;
+}
+
+impl<T, E> Required<T> for Result<T, E> {
+    fn required(self, message: &'static str) -> T {
+        if let Ok(value) = self {
+            value
+        } else {
+            assert!(false, "{message}");
+            unreachable!()
+        }
+    }
+}
+
+impl<T> Required<T> for Option<T> {
+    fn required(self, message: &'static str) -> T {
+        if let Some(value) = self {
+            value
+        } else {
+            assert!(false, "{message}");
+            unreachable!()
+        }
+    }
+}
 
 /// What the suite needs from a provider crate.
 pub trait ProviderSuiteAdapter: Sync {
@@ -121,8 +148,8 @@ async fn collect(
 
 /// A server that sends one text event and then nothing, and tells when its caller hangs up.
 async fn slow_stream_server() -> (Url, oneshot::Receiver<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let address = listener.local_addr().expect("address");
+    let listener = TcpListener::bind("127.0.0.1:0").await.required("bind");
+    let address = listener.local_addr().required("address");
     let (closed, receiver) = oneshot::channel();
     tokio::spawn(async move {
         let Ok((mut stream, _)) = listener.accept().await else {
@@ -148,7 +175,7 @@ async fn slow_stream_server() -> (Url, oneshot::Receiver<()>) {
         while matches!(stream.read(&mut buffer).await, Ok(read) if read > 0) {}
         let _ = closed.send(());
     });
-    let url = Url::parse(&format!("http://{address}")).expect("server url");
+    let url = Url::parse(&format!("http://{address}")).required("server url");
     (url, receiver)
 }
 
@@ -177,7 +204,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let call = provider
         .call(
             &request(true),
@@ -186,7 +213,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             &EffortChoice::Unset,
         )
         .await
-        .expect("text stream call");
+        .required("text stream call");
     let items = collect(call.stream).await;
     assert!(
         items.iter().any(|item| matches!(item, Ok(StreamEvent::TextDelta { text, .. }) if text.as_str() == "hello")),
@@ -234,11 +261,11 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let call = provider
         .call(&request(true), "m", &credential, &EffortChoice::Unset)
         .await
-        .expect("echo call");
+        .required("echo call");
     let items = collect(call.stream).await;
     assert!(
         items.iter().any(
@@ -261,7 +288,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let mut multimodal = request(true);
     multimodal.messages = vec![Message {
         role: MessageRole::User,
@@ -290,7 +317,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             &EffortChoice::Unset,
         )
         .await
-        .expect("multimodal call");
+        .required("multimodal call");
     let items = collect(call.stream).await;
     assert!(
         items
@@ -311,7 +338,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let call = provider
         .call(
             &request(true),
@@ -320,7 +347,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             &EffortChoice::Unset,
         )
         .await
-        .expect("tool call");
+        .required("tool call");
     let items = collect(call.stream).await;
     assert!(items.iter().any(|item| matches!(item, Ok(StreamEvent::ToolCallStart { name, kind: ToolCallStartKind::Function, .. }) if name == "read")), "{items:?}");
     assert!(
@@ -345,7 +372,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let call = provider
         .call(
             &request(true),
@@ -354,7 +381,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             &EffortChoice::Unset,
         )
         .await
-        .expect("parallel tools");
+        .required("parallel tools");
     let items = collect(call.stream).await;
     let starts = items
         .iter()
@@ -372,7 +399,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let mut second_turn = request(true);
     second_turn.tools = vec![ToolDefinition::Function(axon_core::gateway::FunctionTool {
         name: "read".into(),
@@ -442,7 +469,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             &EffortChoice::Level(ReasoningEffort::High),
         )
         .await
-        .expect("second turn");
+        .required("second turn");
     let items = collect(call.stream).await;
     assert!(
         items
@@ -468,7 +495,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             )
             .mount(&server)
             .await;
-        let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+        let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
         let error = provider
             .call(
                 &request(false),
@@ -478,7 +505,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             )
             .await
             .err()
-            .expect("auth failure");
+            .required("auth failure");
         assert_eq!(
             error,
             ProviderError::AuthFailed { status },
@@ -497,7 +524,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let error = provider
         .call(
             &request(false),
@@ -507,7 +534,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .await
         .err()
-        .expect("rate limit");
+        .required("rate limit");
     let ProviderError::RateLimited {
         retry_after,
         rate_limit,
@@ -529,7 +556,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             .respond_with(ResponseTemplate::new(status).set_body_string("boom"))
             .mount(&server)
             .await;
-        let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+        let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
         let error = provider
             .call(
                 &request(false),
@@ -539,7 +566,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
             )
             .await
             .err()
-            .expect("transient");
+            .required("transient");
         assert!(
             matches!(error, ProviderError::Transient { status: Some(s), .. } if s == status),
             "{status}: {error:?}"
@@ -547,15 +574,15 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
     }
 
     // 8b. A refused connection. Windows retries it for about 2 s, so a connect timeout can win.
-    let closed = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let address = closed.local_addr().expect("address");
+    let closed = TcpListener::bind("127.0.0.1:0").await.required("bind");
+    let address = closed.local_addr().required("address");
     drop(closed);
-    let provider = adapter.provider(Url::parse(&format!("http://{address}")).expect("closed url"));
+    let provider = adapter.provider(Url::parse(&format!("http://{address}")).required("closed url"));
     let error = provider
         .call(&request(true), "m", &credential, &EffortChoice::Unset)
         .await
         .err()
-        .expect("refused connection");
+        .required("refused connection");
     assert!(
         matches!(
             error,
@@ -570,7 +597,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
     let mut call = provider
         .call(&request(true), "m", &credential, &EffortChoice::Unset)
         .await
-        .expect("slow stream call");
+        .required("slow stream call");
     while let Some(item) = call.stream.next().await {
         if matches!(item, Ok(StreamEvent::TextDelta { .. })) {
             break;
@@ -594,7 +621,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     assert_eq!(
         provider
             .call(
@@ -613,7 +640,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({"error": {"code": "context_length_exceeded", "message": "too long"}})))
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     assert_eq!(
         provider
             .call(
@@ -637,7 +664,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let error = provider
         .call(
             &request(false),
@@ -647,7 +674,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .await
         .err()
-        .expect("rejected");
+        .required("rejected");
     assert!(matches!(error, ProviderError::Rejected { .. }));
     for text in [error.to_string(), format!("{error:?}")] {
         assert!(!text.contains(secret), "rejected leaked the key: {text}");
@@ -660,7 +687,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": []})))
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     assert!(provider.check_key(&adapter.credential()).await.is_ok());
 
     let server = MockServer::start().await;
@@ -668,7 +695,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     assert!(matches!(
         provider.check_key(&adapter.credential()).await,
         Err(ProviderError::AuthFailed { status: 401 })
@@ -679,7 +706,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         .respond_with(ResponseTemplate::new(405))
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let error = provider
         .check_key(&adapter.credential())
         .await
@@ -704,11 +731,11 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         )
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     let models = provider
         .list_models(&adapter.credential())
         .await
-        .expect("models");
+        .required("models");
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].id, "m1");
 
@@ -717,7 +744,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
-    let provider = adapter.provider(Url::parse(&server.uri()).expect("server url"));
+    let provider = adapter.provider(Url::parse(&server.uri()).required("server url"));
     assert!(matches!(
         provider.list_models(&adapter.credential()).await,
         Err(ProviderError::AuthFailed { status: 401 })

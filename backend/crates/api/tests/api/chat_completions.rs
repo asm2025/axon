@@ -1128,8 +1128,45 @@ async fn stream_ends_with_done_when_the_provider_stays_open_after_finish(pool: P
     assert_eq!(usage_chunk["usage"]["prompt_tokens"], 7);
     assert_eq!(usage_chunk["usage"]["completion_tokens"], 3);
 
+    // A provider that keeps sending content after the Finish does not hold the stream open past
+    // the trailing usage wait.
+    let mut late_steps = vec![
+        ev(StreamEvent::Start {
+            id: None,
+            model: None,
+        }),
+        text("hi"),
+        ev(StreamEvent::Finish {
+            reason: FinishReason::Stop,
+        }),
+    ];
+    for _ in 0..14 {
+        late_steps.push(CallStep::Sleep(Duration::from_millis(300)));
+        late_steps.push(text("late"));
+    }
+    groq.push_call_outcome(stream_outcome(late_steps, vec![]));
+    let body = json!({
+        "model": "groq/after-streaming",
+        "messages": [{ "role": "user", "content": "hi" }],
+        "stream": true
+    });
+    let started = Instant::now();
+    let response = chat_raw(&session.app, &session.token, &body).await;
+    let (_, mut stream) = response.into_parts();
+    let mut text_out = String::new();
+    assert!(
+        read_finished(&mut stream, &mut text_out, Duration::from_secs(4)).await,
+        "{text_out}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(3400),
+        "the stream stayed open past the trailing usage wait: {:?}",
+        started.elapsed()
+    );
+    assert!(error_payloads(&text_out).is_empty(), "{text_out}");
+
     let rows = usage_rows(&session.app, personal(&session.user)).await;
-    for model in ["after-hang", "after-error", "after-usage"] {
+    for model in ["after-hang", "after-error", "after-usage", "after-streaming"] {
         let row = rows
             .iter()
             .find(|row| row.model_id.as_deref() == Some(model))

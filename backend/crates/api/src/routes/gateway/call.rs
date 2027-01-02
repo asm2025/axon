@@ -250,6 +250,9 @@ async fn receive_next(
     tx: &Sender<StreamItem>,
     deadline: Instant,
 ) -> Recv {
+    if Instant::now() >= deadline {
+        return Recv::TimedOut;
+    }
     let sleep = tokio::time::sleep_until(deadline);
     tokio::pin!(sleep);
     tokio::select! {
@@ -285,6 +288,9 @@ async fn send_item(
     deadline: Instant,
     item: StreamItem,
 ) -> (SendOutcome, Option<StreamItem>) {
+    if Instant::now() >= deadline {
+        return (SendOutcome::TimedOut, Some(item));
+    }
     let reserve = tx.reserve();
     tokio::pin!(reserve);
     let sleep = tokio::time::sleep_until(deadline);
@@ -521,6 +527,9 @@ async fn wait_for_usage(
 ) {
     let wait_until = (Instant::now() + TRAILING_USAGE_WAIT).min(deadline);
     loop {
+        if Instant::now() >= wait_until {
+            break;
+        }
         let sleep = tokio::time::sleep_until(wait_until);
         tokio::pin!(sleep);
         let next = tokio::select! {
@@ -564,5 +573,53 @@ fn late_route_error(error: ProviderError) -> RouteError {
         ProviderError::ContextLengthExceeded => RouteError::ContextLengthExceeded,
         ProviderError::Rejected { message } => RouteError::ProviderRejected { message },
         ProviderError::AnswerTooLarge => RouteError::AnswerTooLarge,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Poll};
+
+    use futures_core::Stream as _;
+
+    use super::*;
+
+    /// A provider stream that never yields Pending: every poll is an immediate text delta.
+    struct AlwaysReady;
+
+    impl Stream for AlwaysReady {
+        type Item = Result<StreamEvent, ProviderError>;
+
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(Some(Ok(StreamEvent::TextDelta {
+                text: axon_core::gateway::Content::new("late"),
+                opaque: None,
+            })))
+        }
+    }
+
+    fn late_event() -> StreamItem {
+        StreamItem::Event(StreamEvent::TextDelta {
+            text: axon_core::gateway::Content::new("late"),
+            opaque: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn an_elapsed_deadline_wins_over_always_ready_events_and_reserve() {
+        let mut stream = ProviderStream::new(AlwaysReady);
+        let (tx, _rx) = mpsc::channel(2);
+        let deadline = Instant::now();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+
+        assert!(
+            matches!(receive_next(&mut stream, &tx, deadline).await, Recv::TimedOut),
+            "a ready stream starved the elapsed deadline"
+        );
+        let (outcome, item) = send_item(&tx, deadline, late_event()).await;
+        assert!(
+            matches!(outcome, SendOutcome::TimedOut) && item.is_some(),
+            "a ready channel permit starved the elapsed deadline"
+        );
     }
 }

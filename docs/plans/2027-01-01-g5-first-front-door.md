@@ -882,7 +882,7 @@ git commit -m "feat(providers): add axon-provider-groq"
   - `axon_api::ApiError::from(RouteError)` + `normalize` format-aware OpenAI/Anthropic gateway error envelopes
   - `GET /v1/models` handler (OpenAI list by default, Anthropic list when `anthropic-version` header is present)
 
-- [ ] **Step 1: Write failing tests for gateway error envelopes, `ConcurrencyTracker`, `UsageRecorder`, CORS, and `GET /v1/models`**
+- [x] **Step 1: Write failing tests for gateway error envelopes, `ConcurrencyTracker`, `UsageRecorder`, CORS, and `GET /v1/models`**
 
 - In `backend/crates/api/tests/api/gateway_errors.rs`:
   - `gateway_pre_handler_errors_carry_format_envelopes` (Review Focus): tests 401 (no auth), 400 `header_not_allowed` (gateway token + `X-Axon-Owner`), 429 `rate_limited`, and 404 on `/v1/models` without `anthropic-version` (OpenAI `error: { message, type, param, code }` + `type: "urn:axon:problem:..."`) and with `anthropic-version: 2023-06-01` (Anthropic `type: "error"` + `error: { type, message }` + axon `code`).
@@ -898,7 +898,7 @@ git commit -m "feat(providers): add axon-provider-groq"
 Run: `./db.sh test -p axon-api --test api gateway_errors`
 Expected: FAIL to compile.
 
-- [ ] **Step 2: Implement gateway error envelopes, `ConcurrencyTracker`, `UsageRecorder`, CORS updates, and `GET /v1/models`**
+- [x] **Step 2: Implement gateway error envelopes, `ConcurrencyTracker`, `UsageRecorder`, CORS updates, and `GET /v1/models`**
 
 - `backend/crates/api/Cargo.toml`: add `bytes.workspace = true` and `futures-core.workspace = true`, and the feature `rt` to `tokio`, for the tasks of the usage writer and of streamed calls; refresh `app/rust/Cargo.lock`.
 - `backend/crates/api/src/error.rs`:
@@ -919,7 +919,7 @@ Expected: FAIL to compile.
 - `backend/crates/api/src/routes/gateway/models.rs` and `mod.rs`:
   - Implement `GET /models` (nested under `/v1`) using `GatewayAuth`, calling `state.parts().models.list_for_gateway(scope, &state.parts().routes)` and formatting OpenAI or Anthropic JSON based on `anthropic-version`, with `created` and `created_at` as under **Decisions**. It enters the OpenAPI document in Task 8, with the chat route.
 
-- [ ] **Step 3: Run scoped tests, lint, and commit**
+- [x] **Step 3: Run scoped tests, lint, and commit**
 
 Run:
 ```bash
@@ -957,7 +957,7 @@ git commit -m "feat(api): add gateway error envelopes, concurrency guard, usage 
 - Produces:
   - `POST /v1/chat/completions` (streaming SSE and non-streaming JSON) mounted under `/v1` and documented in `openapi.json` alongside `GET /v1/models` with `api_key` (`X-Api-Key`), `bearer`, and `oidc` security schemes.
 
-- [ ] **Step 1: Add scrubbed OpenCode fixtures and write failing `/v1/chat/completions` integration & golden-stream tests**
+- [x] **Step 1: Add scrubbed OpenCode fixtures and write failing `/v1/chat/completions` integration & golden-stream tests**
 
 Record what the current OpenCode really sends (Contract 05, *Client traffic*):
 - In `!tmp/g5-opencode/`, write a small capture server on `127.0.0.1` that saves each request body and answers with scripted OpenAI SSE: one plain answer, and one tool call followed by an answer.
@@ -996,7 +996,7 @@ Create `backend/crates/api/tests/api/chat_completions.rs`:
 Run: `./db.sh test -p axon-api --test api chat_completions`
 Expected: FAIL (route returns 404 / fixtures missing).
 
-- [ ] **Step 2: Implement `POST /v1/chat/completions`, wire OpenAPI, and regenerate specs**
+- [x] **Step 2: Implement `POST /v1/chat/completions`, wire OpenAPI, and regenerate specs**
 
 - Create `backend/crates/api/src/routes/gateway/call.rs`, which G6's front doors reuse:
   - `AdmittedCall`: the `CallGuard`, the `UsageRecorder`, the `RouteProgress`, the admission time (`Clock` and `Instant`), actor, owner, front door and requested model. `finish(self, CallOutcome)` records the row; `Drop` without it records `Canceled` with what is known, and frees the slot.
@@ -1025,7 +1025,7 @@ Expected: FAIL (route returns 404 / fixtures missing).
   cd backend && cargo xtask openapi
   ```
 
-- [ ] **Step 3: Run tests, lint, and commit**
+- [x] **Step 3: Run tests, lint, and commit**
 
 Run:
 ```bash
@@ -1060,7 +1060,7 @@ git commit -m "feat(api): add /v1/chat/completions front door, streaming, and Op
   - `axon-server` features `provider-generic`, `provider-groq` (`default = []`)
   - `axon` bin features `provider-generic`, `provider-groq`, enabled by `server = ["dep:axon-server", "provider-generic", "provider-groq"]`
 
-- [ ] **Step 1: Add provider feature gates and wire `default_registry` + shutdown usage drain in `axon-server` and `axon`**
+- [x] **Step 1: Add provider feature gates and wire `default_registry` + shutdown usage drain in `axon-server` and `axon`**
 
 - `backend/Cargo.toml`: add `axon-provider-generic = { path = "crates/providers/generic" }` and `axon-provider-groq = { path = "crates/providers/groq" }` to `[workspace.dependencies]`.
 - `backend/crates/server/Cargo.toml`:
@@ -1086,7 +1086,7 @@ git commit -m "feat(api): add /v1/chat/completions front door, streaming, and Op
   - Store `usage_writer: Option<UsageWriterHandle>` on `Running`; in `Running::shutdown`, after `tokio::join!(listening, working)` finishes and before `pool.close()`, await `within(deadline, "draining usage events", writer.drain())`.
   - Time the steps as under **Decisions**: `control.graceful_shutdown(Some(shutdown_timeout - reserve))`; the listeners and the worker are awaited until `deadline - reserve + reserve / 4`, and a listener that is still not done gets `control.shutdown()` as today; the drain, the user-change listener and the pool get `deadline`. The listeners, and with them the router and its `UsageRecorder`, are dropped before the drain. Update the doc comments of `shutdown` and of `crates/server/src/lib.rs`.
 
-- [ ] **Step 2: Add server integration tests in `backend/crates/server/tests/server/serve.rs`**
+- [x] **Step 2: Add server integration tests in `backend/crates/server/tests/server/serve.rs`**
 
 - Add `shutdown_drains_pending_usage_events_before_closing_pool`: makes a `/v1/chat/completions` call against a `FakeProvider` through `start_with_registry`, shuts down `Running`, and asserts the `usage_events` row is committed in PostgreSQL before `shutdown()` returns.
 - Add `shutdown_records_an_open_stream_as_canceled` (Review Focus): with `shutdown_timeout = 2 s`, opens a stream that hangs after its first chunk and keeps the client connected, shuts down, and asserts a `canceled` row, a shutdown of under 3 s, and no "abandoned" warning in the log.
@@ -1104,7 +1104,7 @@ CI runs only `cargo test -p axon-server`, without features, so the last test wou
 Run: `bash tests/scripts/run.sh ci`
 Expected: PASS.
 
-- [ ] **Step 3: Update nginx config, docs, contracts, and write the G5 human verification companion**
+- [x] **Step 3: Update nginx config, docs, contracts, and write the G5 human verification companion**
 
 - Add this test to `backend/crates/config/tests/load.rs` first. It keeps nginx above axon's limits when somebody raises a default, and reads only files of the repository: no Docker, no running nginx, no new crate.
 
@@ -1151,7 +1151,7 @@ Expected: PASS.
   2. **OpenCode on a real key** (G5 exit criterion: configure OpenCode against `https://axongw.local:44410/v1` with a gateway token and real Groq or preset key, verify `GET /v1/models` and a real streamed + tool-calling turn, check `X-Gateway-Provider`, `X-Gateway-Model`, and `usage_events`).
   3. **Fallback on rate-limited first step** (G5 exit criterion: create an alias whose first step hits a rate-limited/failing endpoint and whose second step is a real key, run OpenCode against the alias, confirm the turn succeeds via fallback and `X-Gateway-Attempts` + `usage_events.steps_tried == 2` record the fallback).
 
-- [ ] **Step 4: Run the full Definition of Done verification suite and commit**
+- [x] **Step 4: Run the full Definition of Done verification suite and commit**
 
 Run every check (all must pass with zero warnings/errors):
 ```bash
