@@ -328,7 +328,10 @@ impl ChatCompletionsRequest {
                 out.insert(format!("{path}.{name}"));
             }
         };
-        if let Some(options) = &self.stream_options {
+        // Without a stream, `stream_options` is ignored as a whole.
+        if self.stream == Some(true)
+            && let Some(options) = &self.stream_options
+        {
             note("stream_options", &options.rest);
         }
         for message in &self.messages {
@@ -386,36 +389,17 @@ fn text_part(text: String) -> ContentPart {
     }
 }
 
-/// The text of a message whose content may only be text.
-fn join_text_only(content: Option<MessageContent>) -> Result<String, ApiError> {
-    match content {
-        None => Ok(String::new()),
-        Some(MessageContent::Text(text)) => Ok(text),
-        Some(MessageContent::Parts(parts)) => {
-            let mut joined = String::new();
-            for part in parts {
-                if part.kind != "text" {
-                    return Err(validation_failed());
-                }
-                joined.push_str(&part.text.ok_or_else(validation_failed)?);
-            }
-            Ok(joined)
-        }
-    }
-}
-
-/// The text parts of a message that takes only text parts.
-fn text_only_parts(content: Option<MessageContent>) -> Result<Vec<ContentPart>, ApiError> {
+/// The texts of a message whose content may only be text.
+fn text_only(content: Option<MessageContent>) -> Result<Vec<String>, ApiError> {
     match content {
         None => Ok(Vec::new()),
-        Some(MessageContent::Text(text)) => Ok(vec![text_part(text)]),
+        Some(MessageContent::Text(text)) => Ok(vec![text]),
         Some(MessageContent::Parts(parts)) => parts
             .into_iter()
             .map(|part| {
-                if part.kind != "text" {
-                    return Err(validation_failed());
-                }
-                Ok(text_part(part.text.ok_or_else(validation_failed)?))
+                part.text
+                    .filter(|_| part.kind == "text")
+                    .ok_or_else(validation_failed)
             })
             .collect(),
     }
@@ -433,17 +417,17 @@ fn parse_messages(
     for message in messages {
         match message.role.as_str() {
             "system" | "developer" if leading => {
-                let text = join_text_only(message.content)?;
+                let text = text_only(message.content)?.concat();
                 instructions.push(Instruction {
                     text: Content::new(text),
                     cache_control: None,
                 });
             }
             "system" | "developer" => {
-                let parts = text_only_parts(message.content)?;
+                let parts = text_only(message.content)?;
                 out.push(Message {
                     role: MessageRole::System,
-                    parts,
+                    parts: parts.into_iter().map(text_part).collect(),
                 });
             }
             "user" => {
@@ -556,7 +540,7 @@ fn parse_assistant(message: ChatMessage) -> Result<Vec<ContentPart>, ApiError> {
             opaque: Some(opaque),
         }));
     }
-    parts.extend(text_only_parts(message.content)?);
+    parts.extend(text_only(message.content)?.into_iter().map(text_part));
     if let Some(tool_calls) = message.tool_calls {
         for call in tool_calls {
             if call.kind.as_deref().is_some_and(|kind| kind != "function") {
@@ -599,23 +583,12 @@ fn decode_opaque(value: &Value) -> Option<OpaqueState> {
 
 fn parse_tool(message: ChatMessage) -> Result<Message, ApiError> {
     let tool_call_id = message.tool_call_id.ok_or_else(validation_failed)?;
-    let content = match message.content {
-        None => Vec::new(),
-        Some(MessageContent::Text(text)) => vec![ToolResultContent::Text {
+    let content = text_only(message.content)?
+        .into_iter()
+        .map(|text| ToolResultContent::Text {
             text: Content::new(text),
-        }],
-        Some(MessageContent::Parts(parts)) => parts
-            .into_iter()
-            .map(|part| {
-                if part.kind != "text" {
-                    return Err(validation_failed());
-                }
-                Ok(ToolResultContent::Text {
-                    text: Content::new(part.text.ok_or_else(validation_failed)?),
-                })
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?,
-    };
+        })
+        .collect();
     Ok(Message {
         role: MessageRole::Tool,
         parts: vec![ContentPart::ToolResult(ToolResultPart {
@@ -783,6 +756,7 @@ mod tests {
     fn fields_left_out_inside_messages_and_tools_are_listed() {
         let (_, dropped) = read(json!({
             "model": "groq/m1",
+            "stream": true,
             "stream_options": { "include_obfuscation": false },
             "messages": [
                 { "role": "system", "name": "rules", "content": "be brief" },
@@ -837,6 +811,20 @@ mod tests {
                 "tools.function.returns",
             ]
         );
+    }
+
+    #[test]
+    fn stream_options_count_only_for_a_stream() {
+        for stream in [json!(false), Value::Null] {
+            let (_, dropped) = read(json!({
+                "model": "groq/m1",
+                "stream": stream,
+                "stream_options": { "include_obfuscation": false },
+                "messages": [{ "role": "user", "content": "hi" }]
+            }))
+            .unwrap();
+            assert!(dropped.is_empty(), "{stream}: {dropped:?}");
+        }
     }
 
     #[test]

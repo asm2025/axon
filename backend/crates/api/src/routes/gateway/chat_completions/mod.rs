@@ -16,7 +16,8 @@ use tokio::time::Instant;
 use crate::GatewayAuth;
 use crate::error::{ApiError, code_name};
 use crate::routes::gateway::call::{
-    AdmittedCall, CallRecord, StreamMeta, UsageCounts, gateway_headers, read_body, spawn_stream,
+    AdmittedCall, CallMeta, CallRecord, StreamMeta, UsageCounts, gateway_headers, read_body,
+    spawn_stream,
 };
 use crate::state::ApiState;
 use response::OpenAiSse;
@@ -107,13 +108,15 @@ pub(crate) async fn chat_completions(
         guard,
         state.usage().clone(),
         progress.clone(),
-        principal.user_id,
-        scope.owner(),
-        WireFormat::OpenAiChat,
-        gateway_request.model.clone(),
-        occurred_at,
-        started,
         state.parts().ids.clone(),
+        CallMeta {
+            actor_id: principal.user_id,
+            owner_id: scope.owner(),
+            front_door: WireFormat::OpenAiChat,
+            requested_model: gateway_request.model.clone(),
+            occurred_at,
+            started,
+        },
     );
     let routed = match state
         .parts()

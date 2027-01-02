@@ -225,6 +225,15 @@ fn errors_inside_an_answer_stop_only_for_a_faulty_request() {
             StreamError("rate_limit_exceeded"),
         ),
         (
+            r#"{"message":"too many tokens per minute","code":413}"#,
+            StreamError("413"),
+        ),
+        (r#""too many tokens per minute""#, StreamError("")),
+        (
+            r#"{"message":"maximum context length is 8192 tokens","code":413}"#,
+            ContextLength,
+        ),
+        (
             r#"{"message":"m","type":"invalid_request_error","code":"invalid_api_key"}"#,
             StreamError("invalid_api_key"),
         ),
@@ -340,6 +349,26 @@ fn classify_error_and_check_error_follow_the_status_table() {
 }
 
 #[test]
+fn a_413_about_the_token_rate_is_a_rate_limit() {
+    let wait = Some(Duration::from_secs(7));
+    let classify = |message: &str| {
+        let body = serde_json::json!({"error": {"message": message}}).to_string();
+        classify_error(413, body.as_bytes(), wait, None)
+    };
+    assert_eq!(
+        classify("too many tokens per minute"),
+        ProviderError::RateLimited {
+            retry_after: wait,
+            rate_limit: None
+        }
+    );
+    assert_eq!(
+        classify("maximum context length is 8192 tokens"),
+        ProviderError::ContextLengthExceeded
+    );
+}
+
+#[test]
 fn parse_reset_reads_compound_durations_and_timestamps() {
     let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
     assert_eq!(
@@ -349,6 +378,10 @@ fn parse_reset_reads_compound_durations_and_timestamps() {
     assert_eq!(
         parse_reset("500ms", now),
         Some(now + time::Duration::milliseconds(500))
+    );
+    assert_eq!(
+        parse_reset("1h2m3.5s", now),
+        Some(now + time::Duration::milliseconds(3_723_500))
     );
     assert_eq!(
         parse_reset("7.66", now),

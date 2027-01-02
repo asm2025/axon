@@ -1,35 +1,23 @@
 //! `axon-provider-groq`: Groq's OpenAI-compatible API.
 
-#![expect(
-    clippy::needless_pass_by_value,
-    reason = "owned errors, clients and clocks are passed through to their callers"
-)]
-
 mod rate_limit;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axon_core::Clock;
 use axon_core::gateway::{
     EffortChoice, GatewayRequest, ModelCapabilities, ProviderCapabilities, ReasoningEffort,
     WireFormat,
 };
-use axon_http::{
-    CallTimeouts, DEFAULT_MAX_SSE_EVENT_BYTES, HttpClient, HttpError, Method, Url, header,
-    read_bytes_limit, read_json_limit, retry_after,
-};
+use axon_http::{HttpClient, Url};
 use axon_router::openai_chat::{
-    self, ChatProfile, DocumentChunk, ExtraFields, MAX_MODEL_LIST_BYTES, ReasoningHistory,
-    StreamUsage, ToolResultMedia, build_chat_request, chat_stream, classify_check_error,
-    classify_error, join_path, parse_model_list, ready_stream,
+    ChatProfile, DocumentChunk, ExtraFields, ReasoningHistory, StreamUsage, ToolResultMedia,
+    build_chat_request, classify_check_error, classify_error,
 };
-use axon_router::provider_http::{
-    MAX_ERROR_BODY_BYTES, address_refused, is_json_response, request as http_request,
-};
+use axon_router::provider_http::{ChatApi, Classify, address_refused};
 use axon_router::{
     BoxFuture, KeyFieldKind, KeyFieldSpec, OpenedCredential, Provider, ProviderCall,
-    ProviderDescriptor, ProviderError, ProviderModel, RateLimitWindow,
+    ProviderDescriptor, ProviderError, ProviderModel,
 };
 use serde_json::Value;
 
@@ -97,14 +85,10 @@ fn descriptor() -> ProviderDescriptor {
     }
 }
 
-/// [`classify_error`] or [`classify_check_error`].
-type Classify = fn(u16, &[u8], Option<Duration>, Option<RateLimitWindow>) -> ProviderError;
-
 /// The Groq provider.
 pub struct GroqProvider {
-    base_url: String,
-    http: HttpClient,
-    clock: Arc<dyn Clock>,
+    base_url: Option<Url>,
+    api: ChatApi,
     descriptor: ProviderDescriptor,
 }
 
@@ -113,9 +97,13 @@ impl GroqProvider {
     #[must_use]
     pub fn new(http: HttpClient, clock: Arc<dyn Clock>) -> Self {
         Self {
-            base_url: BASE_URL.to_owned(),
-            http,
-            clock,
+            base_url: Url::parse(BASE_URL).ok(),
+            api: ChatApi {
+                http,
+                clock,
+                rate_limit: rate_limit::from_headers,
+                retry_after: rate_limit::retry_after,
+            },
             descriptor: descriptor(),
         }
     }
@@ -124,15 +112,13 @@ impl GroqProvider {
     #[must_use]
     pub fn with_base_url(base_url: Url, http: HttpClient, clock: Arc<dyn Clock>) -> Self {
         Self {
-            base_url: base_url.to_string(),
-            http,
-            clock,
-            descriptor: descriptor(),
+            base_url: Some(base_url),
+            ..Self::new(http, clock)
         }
     }
 
-    fn base_url(&self) -> Result<Url, ProviderError> {
-        Url::parse(&self.base_url).map_err(|_| address_refused())
+    fn base_url(&self) -> Result<&Url, ProviderError> {
+        self.base_url.as_ref().ok_or_else(address_refused)
     }
 
     /// The models of `GET /models`. `classify` names an error answer.
@@ -141,27 +127,9 @@ impl GroqProvider {
         credential: &OpenedCredential,
         classify: Classify,
     ) -> Result<Vec<ProviderModel>, ProviderError> {
-        let url = join_path(&self.base_url()?, "models");
-        let builder = http_request(&self.http, Method::GET, url, credential);
-        let response = self.http.send(builder).await?;
-        let status = response.status().as_u16();
-        if status >= 400 {
-            let now = self.clock.now();
-            let rate_limit = rate_limit::from_headers(response.headers(), now);
-            let retry_after = rate_limit::retry_after(response.headers())
-                .or_else(|| retry_after(&response, now.into()));
-            let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
-                .await
-                .unwrap_or_default();
-            return Err(classify(status, &body, retry_after, rate_limit));
-        }
-        let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
+        self.api
+            .models(self.base_url()?, credential, classify, listed_capabilities)
             .await
-            .map_err(|_| ProviderError::Transient {
-                status: None,
-                retry_after: None,
-            })?;
-        parse_model_list(&value, listed_capabilities)
     }
 }
 
@@ -172,15 +140,6 @@ fn listed_capabilities(entry: &Value) -> Option<ModelCapabilities> {
         context_window: Some(u32::try_from(window).ok()?),
         ..ModelCapabilities::default()
     })
-}
-
-fn is_token_rate_limit(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("tokens per minute")
-        || (lower.contains("token")
-            && (lower.contains("rate limit")
-                || lower.contains("rate_limit")
-                || lower.contains("tpm")))
 }
 
 impl Provider for GroqProvider {
@@ -197,7 +156,6 @@ impl Provider for GroqProvider {
     ) -> BoxFuture<'a, Result<ProviderCall, ProviderError>> {
         Box::pin(async move {
             let base = self.base_url()?;
-            let url = join_path(&base, "chat/completions");
             let (mut body, dropped_params) = build_chat_request(request, model, effort, &PROFILE);
             if PARSED_REASONING_MODELS.contains(&model)
                 && let Some(object) = body.as_object_mut()
@@ -206,58 +164,9 @@ impl Provider for GroqProvider {
             {
                 object.insert("reasoning_format".into(), Value::String("parsed".into()));
             }
-            let builder = http_request(&self.http, Method::POST, url, credential).json(&body);
-            let response = self
-                .http
-                .send_with_timeouts(builder, CallTimeouts::default())
-                .await?;
-            let status = response.status().as_u16();
-            if status >= 400 {
-                let now = self.clock.now();
-                let rate_limit = rate_limit::from_headers(response.headers(), now);
-                let retry_after = rate_limit::retry_after(response.headers())
-                    .or_else(|| response.retry_after(now.into()));
-                let error_body = response
-                    .read_bytes(MAX_ERROR_BODY_BYTES)
-                    .await
-                    .unwrap_or_default();
-                if status == 413 {
-                    let message = String::from_utf8_lossy(&error_body);
-                    if is_token_rate_limit(&message) {
-                        return Err(ProviderError::RateLimited {
-                            retry_after,
-                            rate_limit,
-                        });
-                    }
-                }
-                return Err(classify_error(status, &error_body, retry_after, rate_limit));
-            }
-            let rate_limit = rate_limit::from_headers(response.headers(), self.clock.now());
-            if is_json_response(response.headers()) {
-                let bytes = response
-                    .read_bytes(axon_router::MAX_COLLECTED_BYTES)
-                    .await
-                    .map_err(|error| match error {
-                        HttpError::TooLarge { .. } => ProviderError::AnswerTooLarge,
-                        other => other.into(),
-                    })?;
-                let events = openai_chat::parse_chat_completion(&bytes)?;
-                return Ok(ProviderCall {
-                    stream: ready_stream(events),
-                    rate_limit,
-                    dropped_params,
-                });
-            }
-            let source = response.into_sse(DEFAULT_MAX_SSE_EVENT_BYTES).into_stream();
-            let stream = chat_stream(source, |item| match item {
-                Ok(event) => Ok(event.data),
-                Err(error) => Err(error.into()),
-            });
-            Ok(ProviderCall {
-                stream,
-                rate_limit,
-                dropped_params,
-            })
+            self.api
+                .complete(base, credential, &body, dropped_params)
+                .await
         })
     }
 
@@ -277,13 +186,4 @@ impl Provider for GroqProvider {
     ) -> BoxFuture<'a, Result<Vec<ProviderModel>, ProviderError>> {
         Box::pin(self.models(credential, classify_error))
     }
-}
-
-/// Exposes the rate-limit window parser for unit tests.
-#[must_use]
-pub fn parse_rate_limit_headers(
-    headers: &header::HeaderMap,
-    now: time::OffsetDateTime,
-) -> Option<RateLimitWindow> {
-    rate_limit::from_headers(headers, now)
 }

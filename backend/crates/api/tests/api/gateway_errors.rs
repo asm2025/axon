@@ -458,7 +458,7 @@ async fn provider_rejected_redacts_secrets_and_truncates() {
     let (buffer, _guard) = capture_logs();
     let sentinel = "axk_live_secret_0123456789";
     let message = format!(
-        "bad request {sentinel} sk-proj-abc123 gsk_xyz789 Bearer bearer-secret api_key=qv key=kvv token=tv access_token=atv SECRET_KEY=skv\r\n\tsecond line"
+        "bad request {sentinel} sk-proj-abc123 gsk_xyz789 Bearer bearer-secret api_key=qv key=kvv token=tv access_token=longname SECRET_KEY=skv api_key=\"dquoted\" token='squoted' Bearer \"bquoted\" key=\\\"escquoted\\\" token=\"two words\" Bearer base+sixty/four==\r\n\tsecond line"
     );
     let error = ApiError::from(RouteError::ProviderRejected {
         message: Content::new(message.clone()),
@@ -478,11 +478,21 @@ async fn provider_rejected_redacts_secrets_and_truncates() {
         "qv",
         "kvv",
         "tv",
+        "longname",
         "skv",
+        "dquoted",
+        "squoted",
+        "bquoted",
+        "escquoted",
+        "two",
+        "words",
+        "sixty",
+        "four",
     ] {
         assert!(!rendered.contains(secret), "{secret} is in {rendered}");
     }
     assert!(detail.contains("[REDACTED]"), "{detail}");
+    assert!(detail.contains("second line"), "{detail}");
     assert!(!detail.contains('\r') && !detail.contains('\n') && !detail.contains('\t'));
     assert_eq!(error_object(&body)["message"], detail);
     assert_eq!(error_object(&body)["code"], "provider_rejected");

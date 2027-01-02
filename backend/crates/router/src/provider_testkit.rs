@@ -1,7 +1,5 @@
 #![expect(
     clippy::too_many_lines,
-    clippy::collapsible_if,
-    clippy::assertions_on_constants,
     clippy::needless_pass_by_value,
     reason = "the shared compliance suite is test code compiled only with provider-testkit"
 )]
@@ -38,23 +36,17 @@ trait Required<T> {
 
 impl<T, E> Required<T> for Result<T, E> {
     fn required(self, message: &'static str) -> T {
-        if let Ok(value) = self {
-            value
-        } else {
-            assert!(false, "{message}");
-            unreachable!()
-        }
+        self.ok().required(message)
     }
 }
 
 impl<T> Required<T> for Option<T> {
     fn required(self, message: &'static str) -> T {
-        if let Some(value) = self {
-            value
-        } else {
-            assert!(false, "{message}");
-            unreachable!()
-        }
+        #[expect(
+            clippy::expect_used,
+            reason = "the suite fails the test of the provider crate that runs it"
+        )]
+        self.expect(message)
     }
 }
 
@@ -240,9 +232,11 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
     if let Some(body) = requests.first()
         && let Ok(value) = serde_json::from_slice::<Value>(&body.body)
     {
-        if let Err(problem) = adapter.check_request(&value) {
-            assert!(false, "request body: {problem}: {value}");
-        }
+        assert_eq!(
+            adapter.check_request(&value),
+            Ok(()),
+            "request body: {value}"
+        );
     }
 
     // 1b. An answer that repeats the key: the events hold it, and their Debug output does not.
@@ -480,9 +474,11 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
     if let Some(body) = requests.first()
         && let Ok(value) = serde_json::from_slice::<Value>(&body.body)
     {
-        if let Err(problem) = adapter.check_request(&value) {
-            assert!(false, "second turn body: {problem}: {value}");
-        }
+        assert_eq!(
+            adapter.check_request(&value),
+            Ok(()),
+            "second turn body: {value}"
+        );
     }
 
     // 6. 401 and 403 auth failures.
@@ -540,8 +536,7 @@ pub async fn run_provider_suite(adapter: &impl ProviderSuiteAdapter) {
         rate_limit,
     } = error
     else {
-        assert!(false, "expected RateLimited, got {error:?}");
-        return;
+        unreachable!("expected RateLimited, got {error:?}");
     };
     assert_eq!(retry_after, Some(Duration::from_secs(2)));
     assert_eq!(

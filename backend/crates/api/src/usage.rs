@@ -33,6 +33,13 @@ impl UsageRecorder {
         Self { tx }
     }
 
+    /// A recorder whose events the test reads.
+    #[cfg(test)]
+    pub(crate) fn collecting() -> (Self, CollectedEvents) {
+        let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+        (Self { tx }, CollectedEvents(rx))
+    }
+
     /// Queues `event` for the writer. A full or closed queue drops it with a warning; the call
     /// never waits and never fails on it.
     pub fn record(&self, event: NewUsageEvent) {
@@ -43,6 +50,22 @@ impl UsageRecorder {
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 tracing::warn!("the usage writer has stopped; a usage event was dropped");
+            }
+        }
+    }
+}
+
+/// What a [`UsageRecorder::collecting`] recorded.
+#[cfg(test)]
+pub(crate) struct CollectedEvents(Receiver<Message>);
+
+#[cfg(test)]
+impl CollectedEvents {
+    /// The next recorded event, or `None` when every recorder is gone.
+    pub(crate) async fn next(&mut self) -> Option<NewUsageEvent> {
+        loop {
+            if let Message::Event(event) = self.0.recv().await? {
+                return Some(event);
             }
         }
     }

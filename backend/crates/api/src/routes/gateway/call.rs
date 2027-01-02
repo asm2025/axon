@@ -70,52 +70,43 @@ impl UsageCounts {
     }
 }
 
+/// Who made an admitted call, what they asked for and when.
+pub(crate) struct CallMeta {
+    pub actor_id: UserId,
+    pub owner_id: OwnerId,
+    pub front_door: WireFormat,
+    pub requested_model: String,
+    pub occurred_at: OffsetDateTime,
+    pub started: Instant,
+}
+
 /// The guard of an admitted call: its concurrency place, the usage recorder, the route progress
 /// and the metrics it records when it ends.
 pub(crate) struct AdmittedCall {
     _guard: CallGuard,
     recorder: UsageRecorder,
     progress: RouteProgress,
-    actor_id: UserId,
-    owner_id: OwnerId,
-    front_door: WireFormat,
-    requested_model: String,
-    occurred_at: OffsetDateTime,
-    started: Instant,
     ids: Arc<dyn IdGenerator>,
+    meta: CallMeta,
     recorded: bool,
 }
 
 impl AdmittedCall {
     /// Admits a call that already holds its concurrency place and has a parsed body.
     #[must_use]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the admission holds everything the usage row needs"
-    )]
     pub(crate) fn new(
         guard: CallGuard,
         recorder: UsageRecorder,
         progress: RouteProgress,
-        actor_id: UserId,
-        owner_id: OwnerId,
-        front_door: WireFormat,
-        requested_model: String,
-        occurred_at: OffsetDateTime,
-        started: Instant,
         ids: Arc<dyn IdGenerator>,
+        meta: CallMeta,
     ) -> Self {
         Self {
             _guard: guard,
             recorder,
             progress,
-            actor_id,
-            owner_id,
-            front_door,
-            requested_model,
-            occurred_at,
-            started,
             ids,
+            meta,
             recorded: false,
         }
     }
@@ -127,14 +118,14 @@ impl AdmittedCall {
     }
 
     fn write(&self, record: CallRecord) {
-        let total_ms = i32::try_from(self.started.elapsed().as_millis()).unwrap_or(i32::MAX);
+        let total_ms = i32::try_from(self.meta.started.elapsed().as_millis()).unwrap_or(i32::MAX);
         let event = NewUsageEvent {
             id: UsageEventId::generate(self.ids.as_ref()),
-            occurred_at: self.occurred_at,
-            actor_id: self.actor_id,
-            owner_id: self.owner_id,
-            front_door: self.front_door,
-            requested_model: self.requested_model.clone(),
+            occurred_at: self.meta.occurred_at,
+            actor_id: self.meta.actor_id,
+            owner_id: self.meta.owner_id,
+            front_door: self.meta.front_door,
+            requested_model: self.meta.requested_model.clone(),
             provider_id: record.provider_id,
             model_id: record.model_id,
             input_tokens: i64::try_from(record.usage.input_tokens).unwrap_or(i64::MAX),
@@ -222,25 +213,19 @@ pub(crate) fn format_dropped_params(params: &[String]) -> Option<String> {
     let mut names: Vec<String> = params.iter().map(|name| header_text(name)).collect();
     names.sort();
     names.dedup();
+    let whole = names.join(",");
+    if whole.len() <= MAX_DROPPED_PARAMS_HEADER {
+        return Some(whole);
+    }
     let mut value = String::new();
-    for (index, name) in names.iter().enumerate() {
-        let last = index + 1 == names.len();
-        let separator = usize::from(!value.is_empty());
-        let candidate = value.len() + separator + name.len();
-        let fits = candidate <= MAX_DROPPED_PARAMS_HEADER
-            && (last || candidate + 4 <= MAX_DROPPED_PARAMS_HEADER);
-        if !fits {
-            return Some(if value.is_empty() {
-                "...".to_owned()
-            } else {
-                format!("{value},...")
-            });
-        }
-        if !value.is_empty() {
-            value.push(',');
+    for name in &names {
+        if value.len() + name.len() + ",...".len() > MAX_DROPPED_PARAMS_HEADER {
+            break;
         }
         value.push_str(name);
+        value.push(',');
     }
+    value.push_str("...");
     Some(value)
 }
 
@@ -358,17 +343,12 @@ pub(crate) fn spawn_stream(
     meta: StreamMeta,
 ) -> StreamReceiver {
     let (tx, rx) = mpsc::channel(2);
-    let span = tracing::Span::current();
+    // One of the two places is kept for the end of the stream, so a client that reads on after the
+    // limit still gets the matching end. It is taken here, where the channel is empty and open and
+    // this cannot fail: in the task, a client that left early would have closed the channel.
+    let end_permit = tx.clone().try_reserve_owned().ok();
     tokio::spawn(
-        async move {
-            // One of the two places is kept for the end of the stream, so a client that reads on
-            // after the limit still gets the matching end.
-            let Ok(end_permit) = tx.clone().reserve_owned().await else {
-                return;
-            };
-            run_stream(stream, admitted, meta, tx, end_permit).await;
-        }
-        .instrument(span),
+        run_stream(stream, admitted, meta, tx, end_permit).instrument(tracing::Span::current()),
     );
     StreamReceiver { rx }
 }
@@ -388,7 +368,7 @@ async fn run_stream(
     admitted: AdmittedCall,
     meta: StreamMeta,
     tx: Sender<StreamItem>,
-    end_permit: OwnedPermit<StreamItem>,
+    end_permit: Option<OwnedPermit<StreamItem>>,
 ) {
     let StreamMeta {
         provider_id,
@@ -489,7 +469,7 @@ async fn run_stream(
         outcome,
         error_code,
     });
-    if let Some(end) = end {
+    if let (Some(end), Some(end_permit)) = (end, end_permit) {
         let _ = end_permit.send(StreamItem::End(end));
     }
 }
@@ -630,6 +610,78 @@ mod tests {
         }
     }
 
+    fn admitted(
+        tracker: &ConcurrencyTracker,
+        user: UserId,
+        recorder: UsageRecorder,
+    ) -> AdmittedCall {
+        AdmittedCall::new(
+            tracker.acquire(user).unwrap(),
+            recorder,
+            RouteProgress::default(),
+            Arc::new(SystemIdGenerator),
+            CallMeta {
+                actor_id: user,
+                owner_id: OwnerId::from_uuid(user.as_uuid()),
+                front_door: WireFormat::OpenAiChat,
+                requested_model: "groq/m1".to_owned(),
+                occurred_at: OffsetDateTime::UNIX_EPOCH,
+                started: Instant::now(),
+            },
+        )
+    }
+
+    fn meta(timeout: Duration) -> StreamMeta {
+        StreamMeta {
+            provider_id: "groq".to_owned(),
+            model_id: "m1".to_owned(),
+            ttft: Duration::from_millis(5),
+            estimated_input_tokens: 7,
+            total_deadline: Instant::now() + timeout,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_that_leaves_before_the_task_starts_still_records_the_served_step() {
+        let user = UserId::generate(&SystemIdGenerator);
+        let (recorder, mut events) = UsageRecorder::collecting();
+        let (_feed, source) = mpsc::unbounded_channel();
+        let items = spawn_stream(
+            ProviderStream::new(Fed(source)),
+            admitted(&ConcurrencyTracker::new(1), user, recorder),
+            meta(Duration::from_mins(1)),
+        );
+        // This runtime has one thread, so the task has not run yet.
+        drop(items);
+
+        let event = events.next().await.unwrap();
+        assert_eq!(event.outcome, UsageOutcome::Canceled);
+        assert_eq!(event.provider_id.as_deref(), Some("groq"));
+        assert_eq!(event.model_id.as_deref(), Some("m1"));
+        assert_eq!(event.ttft_ms, Some(5));
+        assert_eq!(event.input_tokens, 7);
+        assert!(event.tokens_estimated);
+    }
+
+    #[test]
+    fn dropped_params_are_cut_only_when_they_do_not_fit() {
+        let format = |names: &[String]| format_dropped_params(names).unwrap();
+        let long = |length: usize| "a".repeat(length);
+        // Exactly the limit, although the first name leaves no room for an end.
+        assert_eq!(
+            format(&[long(4093), "bb".to_owned()]),
+            format!("{},bb", long(4093))
+        );
+        assert_eq!(format(&[long(4093), "bbb".to_owned()]), "...");
+        assert_eq!(
+            format(&[long(4092), "bbbb".to_owned()]),
+            format!("{},...", long(4092))
+        );
+        assert_eq!(format(&[long(4096)]), long(4096));
+        assert_eq!(format(&[long(4097)]), "...");
+        assert_eq!(format_dropped_params(&[]), None);
+    }
+
     #[tokio::test]
     async fn the_place_is_free_when_the_end_of_a_stream_arrives() {
         let usage = TokenUsage {
@@ -647,29 +699,11 @@ mod tests {
         ] {
             let user = UserId::generate(&SystemIdGenerator);
             let tracker = ConcurrencyTracker::new(1);
-            let admitted = AdmittedCall::new(
-                tracker.acquire(user).unwrap(),
-                UsageRecorder::discarding(),
-                RouteProgress::default(),
-                user,
-                OwnerId::from_uuid(user.as_uuid()),
-                WireFormat::OpenAiChat,
-                "groq/m1".to_owned(),
-                OffsetDateTime::UNIX_EPOCH,
-                Instant::now(),
-                Arc::new(SystemIdGenerator),
-            );
             let (feed, events) = mpsc::unbounded_channel();
             let mut items = spawn_stream(
                 ProviderStream::new(Fed(events)),
-                admitted,
-                StreamMeta {
-                    provider_id: "groq".to_owned(),
-                    model_id: "m1".to_owned(),
-                    ttft: Duration::ZERO,
-                    estimated_input_tokens: 1,
-                    total_deadline: Instant::now() + timeout,
-                },
+                admitted(&tracker, user, UsageRecorder::discarding()),
+                meta(timeout),
             );
             if finishes {
                 feed.send(StreamEvent::Finish {

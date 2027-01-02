@@ -100,10 +100,6 @@ pub fn build_chat_request(
 ) -> (Value, Vec<String>) {
     let mut dropped: Vec<String> = Vec::new();
     let mut turn_thinking_off = false;
-    let mut thinking_was_requested_none = false;
-    if let EffortChoice::Level(ReasoningEffort::None) = effort {
-        thinking_was_requested_none = true;
-    }
 
     let required_history = matches!(
         profile.reasoning_history,
@@ -369,13 +365,7 @@ pub fn build_chat_request(
     {
         dropped.push("reasoning_budget_tokens".into());
     }
-    if let Some(value) = effort_value(
-        effort,
-        profile,
-        turn_thinking_off,
-        thinking_was_requested_none,
-        &mut dropped,
-    ) {
+    if let Some(value) = effort_value(effort, profile, turn_thinking_off, &mut dropped) {
         body.insert("reasoning_effort".into(), value);
     }
     // Apply extra_fields.
@@ -509,13 +499,16 @@ fn effort_value(
     effort: &EffortChoice,
     profile: &ChatProfile,
     turn_thinking_off: bool,
-    requested_none: bool,
     dropped: &mut Vec<String>,
 ) -> Option<Value> {
     if turn_thinking_off {
-        let was_none = requested_none
-            || matches!(effort, EffortChoice::Level(ReasoningEffort::None))
-            || matches!(effort, EffortChoice::Value(EffortValue::Text(text)) if text == "none");
+        let was_none = match effort {
+            EffortChoice::Level(level) | EffortChoice::Unknown(level) => {
+                *level == ReasoningEffort::None
+            }
+            EffortChoice::Value(EffortValue::Text(text)) => text == "none",
+            _ => false,
+        };
         if !was_none {
             dropped.push("reasoning_effort".into());
         }
@@ -697,7 +690,10 @@ fn read_error(error: &Value, content_started: bool) -> Result<StreamEvent, Provi
         .parse::<u16>()
         .ok()
         .filter(|status| (100..600).contains(status));
+    // Passes by itself, although it can come with 413 and reads like a context that is too long.
+    let token_rate = is_token_rate_limit(&error.to_string());
     let blames_request = match status {
+        _ if token_rate => false,
         Some(status) => matches!(status, 400 | 413 | 422),
         None => {
             (kind.eq_ignore_ascii_case("invalid_request_error")
@@ -705,7 +701,8 @@ fn read_error(error: &Value, content_started: bool) -> Result<StreamEvent, Provi
                 && !NOT_THE_REQUEST.contains(&code.as_str())
         }
     };
-    let may_be_length = blames_request || (status.is_none() && !code.contains("rate_limit"));
+    let may_be_length =
+        blames_request || (status.is_none() && !token_rate && !code.contains("rate_limit"));
     if may_be_length && is_context_length(message, &code) {
         return Err(ProviderError::ContextLengthExceeded);
     }
@@ -1075,6 +1072,17 @@ fn is_context_length(message: &str, code: &str) -> bool {
         || combined.contains("prompt is too long")
 }
 
+/// Whether the error `text` is about the tokens that a key may use per minute, and not about the
+/// size of the request. Groq answers 413 for both.
+fn is_token_rate_limit(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("tokens per minute")
+        || (lower.contains("token")
+            && (lower.contains("rate limit")
+                || lower.contains("rate_limit")
+                || lower.contains("tpm")))
+}
+
 /// Classifies a failed provider answer for a call.
 #[must_use]
 pub fn classify_error(
@@ -1088,6 +1096,10 @@ pub fn classify_error(
         401 | 403 => ProviderError::AuthFailed { status },
         404 => ProviderError::ModelNotFound,
         429 => ProviderError::RateLimited {
+            retry_after,
+            rate_limit,
+        },
+        413 if is_token_rate_limit(&String::from_utf8_lossy(body)) => ProviderError::RateLimited {
             retry_after,
             rate_limit,
         },

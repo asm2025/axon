@@ -15,7 +15,6 @@ use axon_core::gateway::{
     StreamEvent, ToolChoice, ToolDefinition, WireFormat,
 };
 use axon_core::{ManualClock, SystemClock};
-use axon_http::header::HeaderMap;
 use axon_provider_groq::GroqProvider;
 use axon_router::provider_testkit::{ProviderSuiteAdapter, run_provider_suite};
 use axon_router::{OpenedCredential, Provider, ProviderError, RateLimitWindow, RoutingOptions};
@@ -274,26 +273,47 @@ async fn groq_asks_for_parsed_reasoning() {
     assert!(body.get("reasoning_format").is_none(), "{body}");
 }
 
-#[test]
-fn groq_parses_compound_rate_limit_reset_durations() {
-    let mut headers = HeaderMap::new();
-    headers.insert("x-ratelimit-remaining-requests", "9".parse().unwrap());
-    headers.insert("x-ratelimit-remaining-tokens", "1000".parse().unwrap());
-    headers.insert("x-ratelimit-reset-requests", "2m59.56s".parse().unwrap());
-    headers.insert("x-ratelimit-reset-tokens", "7.66s".parse().unwrap());
+#[tokio::test]
+async fn groq_parses_compound_rate_limit_reset_durations() {
     let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
-    let window = axon_provider_groq::parse_rate_limit_headers(&headers, now).unwrap();
-    assert_eq!(window.remaining_requests, Some(9));
-    assert_eq!(window.remaining_tokens, Some(1000));
-    assert_eq!(
-        window.reset_requests_at,
-        Some(now + time::Duration::seconds(179) + time::Duration::milliseconds(560))
-    );
-    assert_eq!(
-        window.reset_tokens_at,
-        Some(now + time::Duration::milliseconds(7660))
-    );
-    let _: Option<RateLimitWindow> = None;
+    for (requests, tokens, requests_ms, tokens_ms) in [
+        ("2m59.56s", "7.66s", 179_560, 7_660),
+        ("1h2m3.5s", "500ms", 3_723_500, 500),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("x-ratelimit-remaining-requests", "9")
+                    .insert_header("x-ratelimit-remaining-tokens", "1000")
+                    .insert_header("x-ratelimit-reset-requests", requests)
+                    .insert_header("x-ratelimit-reset-tokens", tokens),
+            )
+            .mount(&server)
+            .await;
+        let provider = GroqProvider::with_base_url(
+            Url::parse(&server.uri()).unwrap(),
+            axon_http::testkit::test_client().unwrap(),
+            Arc::new(ManualClock::new(now)),
+        );
+        let error = provider
+            .call(&request("m"), "m", &credential(), &EffortChoice::Unset)
+            .await
+            .err();
+        assert_eq!(
+            error,
+            Some(ProviderError::RateLimited {
+                retry_after: None,
+                rate_limit: Some(RateLimitWindow {
+                    remaining_requests: Some(9),
+                    remaining_tokens: Some(1000),
+                    reset_requests_at: Some(now + time::Duration::milliseconds(requests_ms)),
+                    reset_tokens_at: Some(now + time::Duration::milliseconds(tokens_ms)),
+                }),
+            }),
+            "{requests} {tokens}"
+        );
+    }
 }
 
 #[tokio::test]

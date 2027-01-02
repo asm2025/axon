@@ -228,7 +228,7 @@ pub(crate) fn default_registry(
     let client = HttpClient::new(&http.to_provider_options(gateway))
         .context("cannot build the provider HTTP client")?;
     #[cfg(feature = "provider-generic")]
-    axon_provider_generic::register_all(&mut registry, client.clone(), Arc::clone(&clock))
+    axon_provider_generic::register_all(&mut registry, &client, &clock)
         .context("cannot register the generic providers")?;
     #[cfg(feature = "provider-groq")]
     registry

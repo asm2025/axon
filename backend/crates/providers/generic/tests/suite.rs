@@ -6,6 +6,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 
 use axon_core::gateway::{
@@ -398,14 +399,18 @@ fn deepseek_turns_thinking_off_when_reasoning_is_lost() {
             "{effort:?}"
         );
     }
-    let (body, dropped) = build_chat_request(
-        &req,
-        "m",
-        &EffortChoice::Level(ReasoningEffort::None),
-        &profile,
-    );
-    assert_eq!(body["reasoning_effort"], "none");
-    assert!(!dropped.contains(&"reasoning_effort".to_owned()));
+    for none in [
+        EffortChoice::Level(ReasoningEffort::None),
+        EffortChoice::Value(EffortValue::Text("none".into())),
+        EffortChoice::Unknown(ReasoningEffort::None),
+    ] {
+        let (body, dropped) = build_chat_request(&req, "m", &none, &profile);
+        assert_eq!(body["reasoning_effort"], "none", "{none:?}");
+        assert!(
+            !dropped.contains(&"reasoning_effort".to_owned()),
+            "{none:?}"
+        );
+    }
     // Without tools the chosen effort goes out.
     req.tools.clear();
     let (body, _) = build_chat_request(
@@ -802,6 +807,32 @@ async fn a_page_that_is_no_model_list_does_not_validate_a_key() {
             transient
         );
     }
+}
+
+#[tokio::test]
+async fn a_model_list_that_stalls_is_a_timeout() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{")
+            .unwrap();
+        // The rest of the body never comes; this ends when the client hangs up.
+        let _ = stream.read_to_end(&mut Vec::new());
+    });
+    let mut options = axon_http::testkit::test_options();
+    options.request_timeout = std::time::Duration::from_millis(300);
+    let provider = GenericProvider::with_base_url(
+        GenericPreset::Custom,
+        url,
+        axon_http::HttpClient::new(&options).unwrap(),
+        Arc::new(SystemClock),
+    );
+    assert_eq!(
+        provider.list_models(&keyless()).await.unwrap_err(),
+        ProviderError::Timeout
+    );
 }
 
 #[tokio::test]

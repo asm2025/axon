@@ -1,61 +1,47 @@
-#![expect(
-    clippy::needless_pass_by_value,
-    reason = "owned errors, clients and clocks are passed through to their callers"
-)]
-
 //! The generic OpenAI-compatible providers: `deepseek`, `mistral`, `together`, `fireworks`,
 //! `cerebras`, `abacus` and `custom`.
 
 mod presets;
 mod rate_limit;
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use axon_core::Clock;
 use axon_core::gateway::{EffortChoice, GatewayRequest};
-use axon_http::{
-    CallTimeouts, DEFAULT_MAX_SSE_EVENT_BYTES, HttpClient, HttpError, Method, Url,
-    read_bytes_limit, read_json_limit, retry_after,
-};
-use axon_router::openai_chat::{
-    self, MAX_MODEL_LIST_BYTES, build_chat_request, chat_stream, classify_check_error,
-    classify_error, join_path, parse_model_list, ready_stream,
-};
-use axon_router::provider_http::{
-    MAX_ERROR_BODY_BYTES, address_refused, is_json_response, request as http_request,
-};
+use axon_http::{HttpClient, Url};
+use axon_router::openai_chat::{build_chat_request, classify_check_error, classify_error};
+use axon_router::provider_http::{ChatApi, Classify, address_refused};
 use axon_router::{
     BoxFuture, OpenedCredential, Provider, ProviderCall, ProviderDescriptor, ProviderError,
-    ProviderModel, ProviderRegistry, RateLimitWindow, RegistryError,
+    ProviderModel, ProviderRegistry, RegistryError,
 };
-use serde_json::Value;
 
 pub use presets::GenericPreset;
 
 use rate_limit::from_headers;
-
-/// [`classify_error`] or [`classify_check_error`].
-type Classify = fn(u16, &[u8], Option<Duration>, Option<RateLimitWindow>) -> ProviderError;
 
 /// A provider of one generic preset.
 pub struct GenericProvider {
     preset: GenericPreset,
     descriptor: ProviderDescriptor,
     base_url: Option<Url>,
-    http: HttpClient,
-    clock: std::sync::Arc<dyn Clock>,
+    api: ChatApi,
 }
 
 impl GenericProvider {
     /// A provider of `preset` over `http` and `clock`, with its built-in base URL.
     #[must_use]
-    pub fn new(preset: GenericPreset, http: HttpClient, clock: std::sync::Arc<dyn Clock>) -> Self {
+    pub fn new(preset: GenericPreset, http: HttpClient, clock: Arc<dyn Clock>) -> Self {
         Self {
             preset,
             descriptor: preset.descriptor(),
             base_url: preset.base_url(),
-            http,
-            clock,
+            api: ChatApi {
+                http,
+                clock,
+                rate_limit: from_headers,
+                retry_after: |_| None,
+            },
         }
     }
 
@@ -65,14 +51,11 @@ impl GenericProvider {
         preset: GenericPreset,
         base_url: Url,
         http: HttpClient,
-        clock: std::sync::Arc<dyn Clock>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            preset,
-            descriptor: preset.descriptor(),
             base_url: Some(base_url),
-            http,
-            clock,
+            ..Self::new(preset, http, clock)
         }
     }
 
@@ -93,26 +76,8 @@ impl GenericProvider {
         credential: &OpenedCredential,
         classify: Classify,
     ) -> Result<Vec<ProviderModel>, ProviderError> {
-        let url = join_path(&self.base_url(credential)?, "models");
-        let builder = http_request(&self.http, Method::GET, url, credential);
-        let response = self.http.send(builder).await?;
-        let status = response.status().as_u16();
-        if status >= 400 {
-            let now = self.clock.now();
-            let rate_limit = from_headers(response.headers(), now);
-            let retry_after = retry_after(&response, now.into());
-            let body = read_bytes_limit(response, MAX_ERROR_BODY_BYTES)
-                .await
-                .unwrap_or_default();
-            return Err(classify(status, &body, retry_after, rate_limit));
-        }
-        let value: Value = read_json_limit(response, MAX_MODEL_LIST_BYTES)
-            .await
-            .map_err(|_| ProviderError::Transient {
-                status: None,
-                retry_after: None,
-            })?;
-        parse_model_list(&value, |_| None)
+        let base = self.base_url(credential)?;
+        self.api.models(&base, credential, classify, |_| None).await
     }
 }
 
@@ -130,51 +95,11 @@ impl Provider for GenericProvider {
     ) -> BoxFuture<'a, Result<ProviderCall, ProviderError>> {
         Box::pin(async move {
             let base = self.base_url(credential)?;
-            let url = join_path(&base, "chat/completions");
             let profile = self.preset.profile();
             let (body, dropped_params) = build_chat_request(request, model, effort, &profile);
-            let builder = http_request(&self.http, Method::POST, url, credential).json(&body);
-            let response = self
-                .http
-                .send_with_timeouts(builder, CallTimeouts::default())
-                .await?;
-            let status = response.status().as_u16();
-            if status >= 400 {
-                let now = self.clock.now();
-                let rate_limit = from_headers(response.headers(), now);
-                let retry_after = response.retry_after(now.into());
-                let body = response
-                    .read_bytes(MAX_ERROR_BODY_BYTES)
-                    .await
-                    .unwrap_or_default();
-                return Err(classify_error(status, &body, retry_after, rate_limit));
-            }
-            let rate_limit = from_headers(response.headers(), self.clock.now());
-            if is_json_response(response.headers()) {
-                let bytes = response
-                    .read_bytes(axon_router::MAX_COLLECTED_BYTES)
-                    .await
-                    .map_err(|error| match error {
-                        HttpError::TooLarge { .. } => ProviderError::AnswerTooLarge,
-                        other => other.into(),
-                    })?;
-                let events = openai_chat::parse_chat_completion(&bytes)?;
-                return Ok(ProviderCall {
-                    stream: ready_stream(events),
-                    rate_limit,
-                    dropped_params,
-                });
-            }
-            let source = response.into_sse(DEFAULT_MAX_SSE_EVENT_BYTES).into_stream();
-            let stream = chat_stream(source, |item| match item {
-                Ok(event) => Ok(event.data),
-                Err(error) => Err(error.into()),
-            });
-            Ok(ProviderCall {
-                stream,
-                rate_limit,
-                dropped_params,
-            })
+            self.api
+                .complete(&base, credential, &body, dropped_params)
+                .await
         })
     }
 
@@ -203,14 +128,14 @@ impl Provider for GenericProvider {
 /// Returns the registry error when a provider cannot be registered.
 pub fn register_all(
     registry: &mut ProviderRegistry,
-    http: HttpClient,
-    clock: std::sync::Arc<dyn Clock>,
+    http: &HttpClient,
+    clock: &Arc<dyn Clock>,
 ) -> Result<(), RegistryError> {
     for preset in GenericPreset::ALL {
-        registry.register(std::sync::Arc::new(GenericProvider::new(
+        registry.register(Arc::new(GenericProvider::new(
             preset,
             http.clone(),
-            std::sync::Arc::clone(&clock),
+            Arc::clone(clock),
         )))?;
     }
     Ok(())

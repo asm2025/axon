@@ -629,16 +629,13 @@ fn redact_secrets(text: &str) -> String {
             if starts_with_word(rest, "bearer") {
                 let after = &rest["bearer".len()..];
                 let spaces = after.len() - after.trim_start().len();
-                let token = &after[spaces..];
-                if spaces > 0 && !token.is_empty() {
-                    let token_len = secret_run_len(token);
-                    if token_len > 0 {
-                        out.push_str(&rest[.."bearer".len()]);
-                        out.push(' ');
-                        out.push_str(REDACTED);
-                        index += "bearer".len() + spaces + token_len;
-                        continue;
-                    }
+                let (open, value_len) = secret_value(&after[spaces..]);
+                if spaces > 0 && value_len > 0 {
+                    let start = "bearer".len() + spaces + open;
+                    out.push_str(&rest[..start]);
+                    out.push_str(REDACTED);
+                    index += start + value_len;
+                    continue;
                 }
             }
             if let Some(prefix) = PREFIXES.iter().find(|prefix| rest.starts_with(**prefix)) {
@@ -654,11 +651,12 @@ fn redact_secrets(text: &str) -> String {
         if (boundary || previous == Some('_'))
             && let Some(name) = ASSIGNMENTS.iter().find(|name| starts_with_ci(rest, name))
         {
-            let value_len = assignment_value_len(&rest[name.len()..]);
+            let (open, value_len) = secret_value(&rest[name.len()..]);
             if value_len > 0 {
-                out.push_str(&rest[..name.len()]);
+                let start = name.len() + open;
+                out.push_str(&rest[..start]);
                 out.push_str(REDACTED);
-                index += name.len() + value_len;
+                index += start + value_len;
                 continue;
             }
         }
@@ -694,14 +692,33 @@ fn secret_run_len(text: &str) -> usize {
         .map_or(text.len(), |(index, _)| index)
 }
 
-/// The byte length of the value after `name=` at the start of `text`, up to a delimiter, or zero.
-fn assignment_value_len(text: &str) -> usize {
-    text.char_indices()
-        .find(|(_, character)| {
-            character.is_whitespace()
-                || matches!(character, '&' | ';' | ',' | ')' | ']' | '"' | '\'')
+/// The value at the start of `text`, after `name=` or `Bearer `: the byte length of the quote that
+/// opens it, if any, and of the value itself. A quoted value ends at the same quote, or with the
+/// text; its quotes may be escaped, as in JSON inside a message. Any other value ends at a
+/// delimiter.
+fn secret_value(text: &str) -> (usize, usize) {
+    let escapes = text.len() - text.trim_start_matches('\\').len();
+    let opening = text[escapes..].chars().next();
+    let Some(quote) = opening.filter(|character| matches!(character, '"' | '\'')) else {
+        let length = text
+            .find(|character: char| {
+                character.is_whitespace()
+                    || matches!(character, '&' | ';' | ',' | ')' | ']' | '"' | '\'')
+            })
+            .unwrap_or(text.len());
+        return (0, length);
+    };
+    let open = escapes + quote.len_utf8();
+    let value = &text[open..];
+    let mut after_backslash = false;
+    let length = value
+        .find(|character: char| {
+            let closes = character == quote && (escapes > 0 || !after_backslash);
+            after_backslash = character == '\\' && !after_backslash;
+            closes
         })
-        .map_or(text.len(), |(index, _)| index)
+        .unwrap_or(value.len());
+    (open, length)
 }
 
 fn truncate_message(text: String) -> String {
